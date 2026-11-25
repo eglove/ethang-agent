@@ -1004,6 +1004,7 @@ public sealed class ScriptTools
   public string lsp(object? args = null) => Invoke("lsp", args);
   public string openrouter_management(object? args = null) => Invoke("openrouter_management", args);
   public string pdf(object? args = null) => Invoke("pdf", args);
+  public string pptx(object? args = null) => Invoke("pptx", args);
   public string read_image(object? args = null) => Invoke("read_image", args);
 
   public string List() => string.Join("\n", _registry.Providers.SelectMany(p => p.Actions)

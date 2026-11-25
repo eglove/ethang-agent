@@ -145,6 +145,36 @@ public class AddAgentControlTests
     window.Close();
   }
 
+  /// <summary>"+" still starts an agent when the tab holds NO live card: closing the last card
+  ///     leaves a tab that knows its workspace and its provider, and that is all a launch needs.
+  ///     <para>THE DEFECT THIS PINS: the launch read the workspace and provider off the tab's
+  ///     LIVE CONTAINER, which a tab with no live card does not have - so the click threw
+  ///     <c>InvalidOperationException</c> out of an async command, and an unhandled exception on
+  ///     the UI thread terminated the process. A refused click must never cost the user the app.
+  ///     </para></summary>
+  [AvaloniaFact]
+  public async Task TheAddControl_Works_WhenTheTabHoldsNoLiveCard()
+  {
+    Shell shell = new();
+    _ = await shell.ViewModel.AddAgentInWorkspaceAsync().ConfigureAwait(true);
+    AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
+    Window window = shell.Show(width: 1200, height: 800);
+
+    // Close the only card: the tab survives, with nothing live in it.
+    await shell.ViewModel.CloseCellAsync(grid.Cells[0]).ConfigureAwait(true);
+    Dispatcher.UIThread.RunJobs();
+    Assert.Empty(grid.Cells);
+    Assert.Null(grid.LiveContainer);
+
+    ClickAdd(window);
+    PumpUntil(() => grid.Cells.Count == 1);
+
+    AgentCellViewModel added = Assert.Single(grid.Cells);
+    Assert.Equal(grid.WorkspaceRoot, added.ViewModel.WorkspaceRoot);
+    Assert.Null(shell.ViewModel.AddAgentNotice);
+    window.Close();
+  }
+
   /// <summary>A creation that fails renders a notice BESIDE THE CONTROL rather than doing
   ///     nothing visible: the click produced no card, so there is no transcript to carry the
   ///     reason.

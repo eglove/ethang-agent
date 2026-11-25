@@ -54,6 +54,7 @@ internal sealed partial class AgentTabViewModel : ObservableObject
         ? context.WorkspaceId
         : null;
     WorkspaceRoot = session.WorkspaceRoot;
+    ProviderName = session.ProviderName;
     AgentCellViewModel primary = new(session, sessionVm);
     primary.PropertyChanged += OnCellPropertyChanged;
     Cells = [primary];
@@ -153,11 +154,22 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   ///     whose last card was closed still knows where its next agent goes.</summary>
   public string WorkspaceRoot { get; }
 
+  /// <summary>The vendor this tab's sessions are recorded under: the identity a new session is
+  ///     created with, and the half of the preference key its model, effort and sampling choices
+  ///     are stored against.
+  ///     <para>IT IS AN IDENTITY, NOT A CAPABILITY. The container holds every vendor it was wired
+  ///     with and each model entry names its own vendor, so a session recorded under one vendor
+  ///     still serves a model another vendor provides; this decides which provider a session is
+  ///     created with and where its preferences live, not which models it can reach.</para>
+  ///     <para>STORED for the same reason as <see cref="WorkspaceRoot"/>: a tab whose last card
+  ///     was closed still has both, and starting an agent needs nothing else.</para></summary>
+  public string ProviderName { get; }
+
   public string Subtitle => WorkspaceRoot;
 
-  /// <summary>What the tab's header states on hover: the workspace it belongs to, the
-  ///     provider it is wired for, and the session it holds. A tab holding no live session
-  ///     states its workspace alone.</summary>
+  /// <summary>What the tab's header states on hover: the workspace it belongs to, the vendor
+  ///     its sessions are recorded under, and the session it holds. A tab holding no live
+  ///     session states its workspace alone.</summary>
   public string Tooltip
   {
     get

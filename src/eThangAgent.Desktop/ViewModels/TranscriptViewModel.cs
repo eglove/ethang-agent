@@ -222,45 +222,68 @@ internal sealed class TranscriptViewModel(Func<double>? secondsClock = null,
 
   public void EndIteration() => CloseOpen();
 
-  /// <summary>M17: disposes the decoded bitmaps of all tool-result entries when the
-  ///     transcript is reset (session close/resume), keeping GPU/memory pressure bounded.</summary>
-  /// <summary>Releases the decoded bitmaps of every tool-result entry while KEEPING the
-  ///     entries themselves (issue #329). A transcript that stays on screen as a finished card
-  ///     must render what ran, and the image payloads are the only thing that must go.</summary>
-  public void ReleaseEntries()
-  {
-    foreach (TranscriptEntry entry in Entries)
-    {
-      if (entry is ToolResultEntry { Images: { } images })
-      {
-        foreach (TranscriptImage image in images)
-        {
-          image.Dispose();
-        }
-      }
-    }
-  }
+  /// <summary>Disposes every decoded bitmap while KEEPING the entries: a card that stays on
+  ///     screen as a finished record must still render what ran, and the image payloads are the
+  ///     only thing that goes.</summary>
+  public void ReleaseEntries() => ReleaseImages(keepEntries: true);
 
-  public void DisposeEntries()
+  /// <summary>Disposes every decoded bitmap and clears the entries.</summary>
+  public void DisposeEntries() => ReleaseImages(keepEntries: false);
+
+  /// <summary>Drops every decoded bitmap and disposes it, keeping or clearing the entries.
+  ///     <para>THE REFERENCE GOES BEFORE THE PAYLOAD DOES. A kept entry is still on screen, so an
+  ///     Image control stays bound to its bitmap; disposing that bitmap first leaves the control
+  ///     holding a disposed object, and the next measure pass throws inside
+  ///     <c>Image.MeasureOverride</c>, which on the UI thread terminates the process. Each entry
+  ///     is therefore replaced with an image-free copy first, which unbinds the control, and the
+  ///     bitmaps are disposed only once nothing references them.</para>
+  ///     <para>BOTH IMAGE-BEARING KINDS ARE COVERED: a user message carries pasted images as well
+  ///     as a tool result, and both render through the same binding.</para></summary>
+  /// <param name="keepEntries">Whether the entries stay (a card still on screen) or clear.</param>
+  private void ReleaseImages(bool keepEntries)
   {
-    foreach (TranscriptEntry entry in Entries)
+    List<TranscriptImage> released = [];
+    for (int i = 0; i < Entries.Count; i++)
     {
-      if (entry is ToolResultEntry { Images: { } images })
+      if (ImagesOf(Entries[i]) is { } images)
       {
-        foreach (TranscriptImage image in images)
-        {
-          image.Dispose();
-        }
+        released.AddRange(images);
+        Entries[i] = WithoutImages(Entries[i]);
       }
     }
 
-    Entries.Clear();
-    // THE OPEN-BLOCK BOOKKEEPING GOES WITH THE ENTRIES. A stale index here would make the next
-    // CloseOpen read past the end of a cleared collection, which throws on a UI post.
-    _openIndex = -1;
-    _openReasoning = null;
-    _runningTool = null;
+    if (!keepEntries)
+    {
+      Entries.Clear();
+      // THE OPEN-BLOCK BOOKKEEPING GOES WITH THE ENTRIES. A stale index here would make the next
+      // CloseOpen read past the end of a cleared collection, which throws on a UI post.
+      _openIndex = -1;
+      _openReasoning = null;
+      _runningTool = null;
+    }
+
+    foreach (TranscriptImage image in released)
+    {
+      image.Dispose();
+    }
   }
+
+  /// <summary>The decoded images one entry carries, or null when it carries none.</summary>
+  private static IReadOnlyList<TranscriptImage>? ImagesOf(TranscriptEntry entry) => entry switch
+  {
+    ToolResultEntry { Images: { } images } => images,
+    UserMessageEntry { Images: { } images } => images,
+    _ => null,
+  };
+
+  /// <summary>The same entry with its images detached, so nothing renders a payload that is about
+  ///     to be disposed.</summary>
+  private static TranscriptEntry WithoutImages(TranscriptEntry entry) => entry switch
+  {
+    ToolResultEntry result => result with { Images = null },
+    UserMessageEntry user => user with { Images = null },
+    _ => entry,
+  };
 
   /// <summary>
   /// Replays a persisted transcript into the entries list — the resume surface, called

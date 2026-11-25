@@ -1050,7 +1050,7 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     tab.ViewModel.ApplyModelChoice(entries, variant, retention);
-    await PersistModelChoiceAsync(tab.Container.ProviderName, tab.Container.WorkspaceRoot,
+    await PersistModelChoiceAsync(tab.ProviderName, tab.WorkspaceRoot,
         entries, variant, retention);
   }
 
@@ -1079,7 +1079,7 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     tab.ViewModel.ApplyEffortChoice(effort);
-    await PersistEffortChoiceAsync(tab.Container.ProviderName, tab.Container.WorkspaceRoot, effort);
+    await PersistEffortChoiceAsync(tab.ProviderName, tab.WorkspaceRoot, effort);
   }
 
   /// <summary>Applies a Model Settings save to the selected tab and persists it
@@ -1103,8 +1103,8 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     tab.ViewModel.ApplySamplingSettings(snapshot.Preferences);
-    string providerName = tab.Container.ProviderName;
-    string workspaceRoot = tab.Container.WorkspaceRoot;
+    string providerName = tab.ProviderName;
+    string workspaceRoot = tab.WorkspaceRoot;
     // The embedded model section rides the same save: Unchanged leaves the
     // session's model choice (and its persisted preference) untouched; Auto
     // clears it (automatic resolution applies from the next turn); Pinned pins
@@ -1462,9 +1462,11 @@ internal sealed partial class MainViewModel : ObservableObject
 
     if (reuseExistingTab)
     {
+      // THE TAB'S OWN IDENTITY: a tab whose last card was closed still matches, and reading
+      // the live container here would throw instead of reusing it.
       AgentTabViewModel? existing = Tabs.FirstOrDefault(t =>
-          string.Equals(t.Container.WorkspaceRoot, full, StringComparison.OrdinalIgnoreCase)
-          && string.Equals(t.Container.ProviderName, providerName, StringComparison.Ordinal));
+          string.Equals(t.WorkspaceRoot, full, StringComparison.OrdinalIgnoreCase)
+          && string.Equals(t.ProviderName, providerName, StringComparison.Ordinal));
       if (existing is not null)
       {
         SelectedTab = existing;
@@ -1794,7 +1796,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // built from it would put the next session's stores - plan and chain alike - under the
     // worktree's identity instead of the workspace's.
     string workspaceRoot = tab.WorkspaceRoot;
-    string providerName = tab.Container.ProviderName;
+    string providerName = tab.ProviderName;
     int index = Tabs.IndexOf(tab);
 
     // THE START OWNS A HOST FROM HERE (issue #368): counted BEFORE the container is built, so
@@ -2519,8 +2521,11 @@ internal sealed partial class MainViewModel : ObservableObject
           "that tab is no longer open; no agent was added."));
     }
 
-    string workspaceRoot = tab.Container.WorkspaceRoot;
-    string providerName = tab.Container.ProviderName;
+    // THE TAB'S OWN IDENTITY, not its live card's: a tab whose last card was closed still has
+    // a workspace and a provider, and that is all a new agent needs. Reading them off the live
+    // container made '+' throw on exactly that tab.
+    string workspaceRoot = tab.WorkspaceRoot;
+    string providerName = tab.ProviderName;
     // COUNTED AS A START (issue #368): the container this builds owns a host process before the
     // cell that will name it exists, so a shutdown begun meanwhile waits for it.
     BeginStart();
@@ -2904,8 +2909,8 @@ internal sealed partial class MainViewModel : ObservableObject
   {
     ArgumentNullException.ThrowIfNull(tab);
     ArgumentNullException.ThrowIfNull(request);
-    string workspaceRoot = tab.Container.WorkspaceRoot;
-    string providerName = tab.Container.ProviderName;
+    string workspaceRoot = tab.WorkspaceRoot;
+    string providerName = tab.ProviderName;
     Task<Result<AgentSession>> scheduled;
     // COUNTED FOR THE BUILD ONLY (issue #368): this path hands the session back to its caller,
     // which appends it under its own claim, so the count here covers the container build and
@@ -2942,7 +2947,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // under the worktree's identity instead of the workspace's. The tab records the workspace
     // it was opened on, which is the fact a launch into it needs.
     string workspaceRoot = tab.WorkspaceRoot;
-    string providerName = tab.Container.ProviderName;
+    string providerName = tab.ProviderName;
     Result<ChainBriefLaunch> launch = await SeedForAsync(tab, request).ConfigureAwait(true);
     if (!launch.IsSuccess)
     {
@@ -3749,11 +3754,11 @@ internal sealed partial class MainViewModel : ObservableObject
         new RootSessionLifecycle(store),
         agentId,
         new Conversation(),
-        provider: tab.Container.ProviderName,
+        provider: tab.ProviderName,
         modelId: string.Empty,
         new AgentSessionViewModelOptions
         {
-          WorkspaceRoot = tab.Container.WorkspaceRoot,
+          WorkspaceRoot = tab.WorkspaceRoot,
           // The app owns no turn for this agent, so the submit routes to the steering seam
           // instead of the local runner (issue #330).
           RunsInOwnHost = true,
@@ -4222,7 +4227,7 @@ internal sealed partial class MainViewModel : ObservableObject
     AgentTabViewModel? tab = SelectedTab;
     return tab is null
         ? null
-        : await ReadSamplingPrefsAsync(tab.Container.ProviderName, tab.Container.WorkspaceRoot);
+        : await ReadSamplingPrefsAsync(tab.ProviderName, tab.WorkspaceRoot);
   }
 
   /// <summary>Persists (or, for the all-unset map, clears) the per-workspace
