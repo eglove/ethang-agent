@@ -101,6 +101,23 @@ public class ComputerToolTests
     Assert.Contains("0..30", d, StringComparison.Ordinal);
   }
 
+  /// <summary>The selector form and its two failure codes are part of the contract: a model
+  ///     that does not read them re-observes to find an index it could have named, and reads
+  ///     AMBIGUOUS_ELEMENT as an internal fault instead of a request to pick one candidate.
+  ///     </summary>
+  [Fact]
+  public void Definition_DescriptionDocumentsTheElementSelectorAndAmbiguousElement()
+  {
+    string d = Make(new ScriptedComputerAccess()).Definition.Description;
+
+    Assert.Contains("{type: element, role: <string>, name: <string>}", d, StringComparison.Ordinal);
+    Assert.Contains("An element target takes EITHER index OR role and name, never both", d, StringComparison.Ordinal);
+    Assert.Contains("role is matched case-insensitively against the role the observe rows show", d, StringComparison.Ordinal);
+    Assert.Contains("An EXACT name match wins outright", d, StringComparison.Ordinal);
+    Assert.Contains("AMBIGUOUS_ELEMENT", d, StringComparison.Ordinal);
+    Assert.Contains("reobserve (ELEMENT_UNAVAILABLE, AMBIGUOUS_ELEMENT, STALE_STATE", d, StringComparison.Ordinal);
+  }
+
   /// <summary>The standing preference is part of the contract: the tree is the first choice
   ///     for every action, and pixels are for surfaces that have no tree. A caller that does
   ///     not read this reaches for a coordinate while the element it wants is listed.</summary>

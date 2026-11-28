@@ -28,6 +28,7 @@ public class ComputerRecordsTests
   private static string[] Codes() =>
   [
     ComputerErrorCodes.AppNotFound, ComputerErrorCodes.AmbiguousApp, ComputerErrorCodes.ElementUnavailable,
+    ComputerErrorCodes.AmbiguousElement,
     ComputerErrorCodes.StaleState, ComputerErrorCodes.NotSettable, ComputerErrorCodes.NotSelectable,
     ComputerErrorCodes.ActionUnavailable, ComputerErrorCodes.ForegroundRequired, ComputerErrorCodes.ControllerBusy,
     ComputerErrorCodes.ControlStopped, ComputerErrorCodes.HelperUnavailable, ComputerErrorCodes.VersionMismatch,
@@ -111,6 +112,30 @@ public class ComputerRecordsTests
     Assert.Null(target.Y);
   }
 
+  /// <summary>A selector target names the control rather than its position, so it carries
+  ///     role and name and no index; resolution to an index happens in the ACL.</summary>
+  [Fact]
+  public void Target_Selector_CarriesRoleAndName()
+  {
+    ComputerTarget target = ComputerTarget.Selector("Button", "Open");
+    Assert.Equal("Button", target.Role);
+    Assert.Equal("Open", target.Name);
+    Assert.Null(target.ElementIndex);
+    Assert.Null(target.X);
+    Assert.Null(target.Y);
+  }
+
+  [Fact]
+  public void Target_Selector_WithNeitherMember_Throws() =>
+      _ = Assert.Throws<ArgumentException>(() => ComputerTarget.Selector(null, null));
+
+  [Fact]
+  public void Target_Selector_WithAnEmptyMember_Throws()
+  {
+    _ = Assert.Throws<ArgumentException>(() => ComputerTarget.Selector("", "Open"));
+    _ = Assert.Throws<ArgumentException>(() => ComputerTarget.Selector("Button", ""));
+  }
+
   [Fact]
   public void Target_Coordinate_CarriesPoint()
   {
@@ -184,7 +209,7 @@ public class ComputerRecordsTests
   {
     string[] expected =
     [
-      "APP_NOT_FOUND", "AMBIGUOUS_APP", "ELEMENT_UNAVAILABLE", "STALE_STATE",
+      "APP_NOT_FOUND", "AMBIGUOUS_APP", "ELEMENT_UNAVAILABLE", "AMBIGUOUS_ELEMENT", "STALE_STATE",
       "NOT_SETTABLE", "NOT_SELECTABLE", "ACTION_UNAVAILABLE", "FOREGROUND_REQUIRED",
       "CONTROLLER_BUSY", "CONTROL_STOPPED", "HELPER_UNAVAILABLE", "VERSION_MISMATCH",
       "TIMEOUT", "INVALID_APP", "LAUNCH_FAILED", "INTERNAL",
@@ -206,6 +231,7 @@ public class ComputerRecordsTests
 
   [Theory]
   [InlineData("ELEMENT_UNAVAILABLE", "reobserve")]
+  [InlineData("AMBIGUOUS_ELEMENT", "reobserve")]
   [InlineData("STALE_STATE", "reobserve")]
   [InlineData("CONTROLLER_BUSY", "never")]
   [InlineData("CONTROL_STOPPED", "never")]

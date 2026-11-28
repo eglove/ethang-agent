@@ -232,12 +232,11 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   }
 
   /// <summary>The input-path commands: resolve the target BEFORE any wire round trip
-  ///     (a stale element or a dead frame never dispatches input), take the lease,
-  ///     then dispatch the method with its parameters.</summary>
+  ///     (a stale element, an ambiguous selector, or a dead frame never dispatches input),
+  ///     take the lease, then dispatch the method with its parameters.</summary>
   private async Task<ComputerOutcome> ActionAsync(ComputerCommand command, CancellationToken ct)
   {
-    (ComputerOutcome.Failure? failure, FrameCoordinateResult.Hit? primaryHit, FrameCoordinateResult.Hit? toHit) =
-      ResolveTargets(command);
+    (ComputerOutcome.Failure? failure, ResolvedTarget primary, ResolvedTarget to) = ResolveTargets(command);
     if (failure is not null)
     {
       return failure;
@@ -249,7 +248,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       return leaseFailure;
     }
 
-    JsonElement parameters = ParametersFor(command, primaryHit, toHit);
+    JsonElement parameters = ParametersFor(command, primary, to);
     ComputerOutcome outcome = await RequestAsync(MethodFor(command), parameters, ct).ConfigureAwait(false);
 
     // I9: return_state=compact|full drives a post-action re-observe so the option is
@@ -288,92 +287,192 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   };
 
   /// <summary>Resolves every target the command carries (drag: from AND to) in ONE pass;
-  ///     the returned hits travel to ParametersFor so coordinates resolve exactly once (I11).
-  ///     Null failure means every present target resolved.</summary>
-  private (ComputerOutcome.Failure? Failure, FrameCoordinateResult.Hit? PrimaryHit, FrameCoordinateResult.Hit? ToHit) ResolveTargets(
+  ///     the resolved targets travel to ParametersFor so an index or a coordinate resolves
+  ///     exactly once (I11). Null failure means every present target resolved.</summary>
+  private (ComputerOutcome.Failure? Failure, ResolvedTarget Primary, ResolvedTarget To) ResolveTargets(
       ComputerCommand command)
   {
     ComputerTarget? primary = TargetOf(command);
     ComputerTarget? to = command is ComputerCommand.Drag d ? d.To : null;
 
-    ComputerOutcome.Failure? primaryFailure = ResolvePrimaryTarget(command, primary, out FrameCoordinateResult.Hit? primaryHit);
+    ComputerOutcome.Failure? primaryFailure = ResolvePrimaryTarget(command, primary, out ResolvedTarget primaryResolved);
     if (primaryFailure is not null)
     {
-      return (primaryFailure, null, null);
+      return (primaryFailure, ResolvedTarget.None, ResolvedTarget.None);
     }
 
-    ComputerOutcome.Failure? toFailure = ResolveDragToTarget(command, to, out FrameCoordinateResult.Hit? toHit);
-    return toFailure is not null ? (toFailure, null, null) : (null, primaryHit, toHit);
+    ComputerOutcome.Failure? toFailure = ResolveDragToTarget(command, to, out ResolvedTarget toResolved);
+    return toFailure is not null
+      ? (toFailure, ResolvedTarget.None, ResolvedTarget.None)
+      : (null, primaryResolved, toResolved);
+  }
+
+  /// <summary>One resolved target: the element index the wire carries (either the one the
+  ///     caller named or the one a selector resolved to), or the coordinate hit the frame
+  ///     registry produced. Exactly one of the two is set for a present target, and neither
+  ///     is set when the command carried no target.</summary>
+  internal readonly record struct ResolvedTarget(int? ElementIndex, FrameCoordinateResult.Hit? Hit)
+  {
+    /// <summary>The absent target: a command that names no target at this slot.</summary>
+    public static ResolvedTarget None => default;
   }
 
   /// <summary>Resolves the primary target: the ledger validates an element index
-  ///     (fail-closed ELEMENT_UNAVAILABLE/STALE_STATE), the frame registry resolves a
-  ///     coordinate against the newest delivered frame. Neither present is a typed
-  ///     InvalidApp failure. The resolved coordinate hit travels out through
-  ///     <paramref name="hit"/> so coordinates resolve exactly once (I11).</summary>
-  private ComputerOutcome.Failure? ResolvePrimaryTarget(
-      ComputerCommand command, ComputerTarget? target, out FrameCoordinateResult.Hit? hit)
+  ///     (fail-closed ELEMENT_UNAVAILABLE/STALE_STATE) or resolves a role-and-name selector
+  ///     against the latest observation, the frame registry resolves a coordinate against
+  ///     the newest delivered frame. Neither present is a typed InvalidApp failure. The
+  ///     resolved target travels out through <paramref name="resolved"/> so an index or a
+  ///     coordinate resolves exactly once (I11).</summary>
+  internal ComputerOutcome.Failure? ResolvePrimaryTarget(
+      ComputerCommand command, ComputerTarget? target, out ResolvedTarget resolved)
   {
-    hit = null;
-    if (target is not { } p)
+    resolved = ResolvedTarget.None;
+    return target is not { } present ? null : ResolvePresentTarget(command, present, out resolved);
+  }
+
+  /// <summary>Resolves a target the command actually carries, by the form it names: an
+  ///     index, a role-and-name selector, or a coordinate.</summary>
+  private ComputerOutcome.Failure? ResolvePresentTarget(ComputerCommand command, ComputerTarget target,
+      out ResolvedTarget resolved)
+  {
+    resolved = ResolvedTarget.None;
+    return target.ElementIndex is { } index
+      ? ResolveElementIndex(command, index, out resolved)
+      : SelectOrCoordinate(command, target, out resolved);
+  }
+
+  /// <summary>Splits the two non-index forms: a selector resolves against the latest
+  ///     observation, a coordinate against the newest delivered frame.</summary>
+  private ComputerOutcome.Failure? SelectOrCoordinate(ComputerCommand command, ComputerTarget target,
+      out ResolvedTarget resolved)
+  {
+    resolved = ResolvedTarget.None;
+    return target.Role is not null || target.Name is not null
+      ? ResolveElementSelector(command, target, out resolved)
+      : ResolveCoordinateOrRefuse(target, out resolved);
+  }
+
+  /// <summary>A target that is neither indexed nor selected is a coordinate, resolved
+  ///     against the newest delivered frame; a target carrying none of the three is the
+  ///     construction gate's job, so reaching that arm is a typed failure rather than a
+  ///     silent no-op.</summary>
+  private ComputerOutcome.Failure? ResolveCoordinateOrRefuse(ComputerTarget target, out ResolvedTarget resolved)
+  {
+    resolved = ResolvedTarget.None;
+    return target.X is { } px && target.Y is { } py
+      ? ResolveCoordinateTarget(_frames, px, py, out resolved, "the coordinate target does not resolve against a delivered screenshot frame; observe with include_screenshot first.")
+      : new ComputerOutcome.Failure(ComputerErrorCodes.InvalidApp, "target carries neither element index, selector, nor coordinates.");
+  }
+
+  /// <summary>Validates a named element index against the latest observation of the
+  ///     command's window.</summary>
+  private ComputerOutcome.Failure? ResolveElementIndex(ComputerCommand command, int index,
+      out ResolvedTarget resolved)
+  {
+    LedgerIndexCheck check = _ledger.ValidateIndex(LedgerKeyFor(AppOf(command)), index);
+    resolved = check.Ok ? new ResolvedTarget(index, null) : ResolvedTarget.None;
+    return check.Ok
+      ? null
+      : new ComputerOutcome.Failure(
+          check.Error ?? ComputerErrorCodes.ElementUnavailable,
+          check.Message ?? "element target does not resolve; observe first.");
+  }
+
+  /// <summary>Resolves a role-and-name selector against the latest observation of the
+  ///     command's window. The broker still receives an element index, so the wire protocol
+  ///     is untouched; the zero-match and ambiguous outcomes are typed here, where the model
+  ///     reads them, rather than in the host.
+  ///     <para>A selector is deliberately not gated on STALE_STATE: naming a control by role
+  ///     and name is the addressing form that survives a renumbered tree, so refusing it
+  ///     because the model has not seen the newest tree would remove the reason it exists.
+  ///     A window with no observation on record is still ELEMENT_UNAVAILABLE.</para></summary>
+  private ComputerOutcome.Failure? ResolveElementSelector(ComputerCommand command, ComputerTarget target,
+      out ResolvedTarget resolved)
+  {
+    resolved = ResolvedTarget.None;
+    IReadOnlyDictionary<int, LedgerElementRef>? refs = _ledger.TryGetCurrentRefs(LedgerKeyFor(AppOf(command)));
+    if (refs is null)
     {
+      return new ComputerOutcome.Failure(ComputerErrorCodes.ElementUnavailable,
+          "no observation of this window is on record; observe first.");
+    }
+
+    Result<int> found = ObservationLedger.ResolveSelector(refs, target.Role, target.Name);
+    if (found.IsSuccess)
+    {
+      resolved = new ResolvedTarget(found.Value, null);
       return null;
     }
 
-    if (p.ElementIndex is { } index)
-    {
-      LedgerIndexCheck check = _ledger.ValidateIndex(LedgerKeyFor(AppOf(command)), index);
-      return check.Ok
-        ? null
-        : new ComputerOutcome.Failure(
-            check.Error ?? ComputerErrorCodes.ElementUnavailable,
-            check.Message ?? "element target does not resolve; observe first.");
-    }
-
-    return p.X is { } px && p.Y is { } py
-      ? ResolveCoordinateTarget(_frames, px, py, out hit, "the coordinate target does not resolve against a delivered screenshot frame; observe with include_screenshot first.")
-      : new ComputerOutcome.Failure(ComputerErrorCodes.InvalidApp, "target carries neither element index nor coordinates.");
+    return new ComputerOutcome.Failure(found.Error.Code, found.Error.Message);
   }
 
   /// <summary>Resolves the drag 'to' target by the same fail-closed rules as the
-  ///     primary target (ledger for element indexes, frame registry for coordinates);
-  ///     the per-side failure messages name the drag 'to' slot.</summary>
-  private ComputerOutcome.Failure? ResolveDragToTarget(
-      ComputerCommand command, ComputerTarget? target, out FrameCoordinateResult.Hit? hit)
+  ///     primary target (ledger for element indexes and selectors, frame registry for
+  ///     coordinates); the per-side failure messages name the drag 'to' slot.</summary>
+  internal ComputerOutcome.Failure? ResolveDragToTarget(
+      ComputerCommand command, ComputerTarget? target, out ResolvedTarget resolved)
   {
-    hit = null;
-    if (target is not { } toTarget)
-    {
-      return null;
-    }
+    resolved = ResolvedTarget.None;
+    return target is not { } present ? null : ResolveDragPresent(command, present, out resolved);
+  }
 
-    if (toTarget.ElementIndex is { } toIndex)
-    {
-      LedgerIndexCheck toCheck = _ledger.ValidateIndex(LedgerKeyFor(AppOf(command)), toIndex);
-      return toCheck.Ok
-        ? null
-        : new ComputerOutcome.Failure(
-            toCheck.Error ?? ComputerErrorCodes.ElementUnavailable,
-            toCheck.Message ?? "drag 'to' element target does not resolve; observe first.");
-    }
+  /// <summary>Resolves a drag 'to' target the command actually carries.</summary>
+  private ComputerOutcome.Failure? ResolveDragPresent(ComputerCommand command, ComputerTarget target,
+      out ResolvedTarget resolved)
+  {
+    resolved = ResolvedTarget.None;
+    return target.ElementIndex is { } toIndex
+      ? ResolveDragToIndex(command, toIndex, out resolved)
+      : DragSelectOrCoordinate(command, target, out resolved);
+  }
 
-    return toTarget.X is { } tx && toTarget.Y is { } ty
-      ? ResolveCoordinateTarget(_frames, tx, ty, out hit, "the drag 'to' coordinate does not resolve against a delivered screenshot frame; observe with include_screenshot first.")
-      : new ComputerOutcome.Failure(ComputerErrorCodes.InvalidApp, "drag 'to' carries neither element index nor coordinates.");
+  /// <summary>Splits the two non-index drag 'to' forms.</summary>
+  private ComputerOutcome.Failure? DragSelectOrCoordinate(ComputerCommand command, ComputerTarget target,
+      out ResolvedTarget resolved)
+  {
+    resolved = ResolvedTarget.None;
+    return target.Role is not null || target.Name is not null
+      ? ResolveElementSelector(command, target, out resolved)
+      : ResolveDragToCoordinate(target, out resolved);
+  }
+
+  /// <summary>Resolves the drag 'to' coordinate; a target carrying none of the three forms
+  ///     is a typed failure naming the slot.</summary>
+  private ComputerOutcome.Failure? ResolveDragToCoordinate(ComputerTarget target, out ResolvedTarget resolved)
+  {
+    resolved = ResolvedTarget.None;
+    return target.X is { } tx && target.Y is { } ty
+      ? ResolveCoordinateTarget(_frames, tx, ty, out resolved, "the drag 'to' coordinate does not resolve against a delivered screenshot frame; observe with include_screenshot first.")
+      : new ComputerOutcome.Failure(ComputerErrorCodes.InvalidApp, "drag 'to' carries neither element index, selector, nor coordinates.");
+  }
+
+  /// <summary>Validates the drag 'to' element index; the failure message names the slot.
+  ///     </summary>
+  private ComputerOutcome.Failure? ResolveDragToIndex(ComputerCommand command, int index,
+      out ResolvedTarget resolved)
+  {
+    LedgerIndexCheck check = _ledger.ValidateIndex(LedgerKeyFor(AppOf(command)), index);
+    resolved = check.Ok ? new ResolvedTarget(index, null) : ResolvedTarget.None;
+    return check.Ok
+      ? null
+      : new ComputerOutcome.Failure(
+          check.Error ?? ComputerErrorCodes.ElementUnavailable,
+          check.Message ?? "drag 'to' element target does not resolve; observe first.");
   }
 
   /// <summary>Resolves one coordinate pair against the newest delivered frame
-  ///     (STALE_STATE on any miss); the hit travels out through <paramref name="hit"/>.</summary>
+  ///     (STALE_STATE on any miss); the hit travels out through <paramref name="resolved"/>.</summary>
   private static ComputerOutcome.Failure? ResolveCoordinateTarget(
-      FrameRegistry frames, int x, int y, out FrameCoordinateResult.Hit? hit, string failureMessage)
+      FrameRegistry frames, int x, int y, out ResolvedTarget resolved, string failureMessage)
   {
-    hit = null;
-    if (frames.ResolveForCoordinate(FrameRegistry.LatestToken, x, y) is not FrameCoordinateResult.Hit resolved)
+    resolved = ResolvedTarget.None;
+    if (frames.ResolveForCoordinate(FrameRegistry.LatestToken, x, y) is not FrameCoordinateResult.Hit hit)
     {
       return new ComputerOutcome.Failure(ComputerErrorCodes.StaleState, failureMessage);
     }
 
-    hit = resolved;
+    resolved = new ResolvedTarget(null, hit);
     return null;
   }
 
@@ -387,8 +486,11 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
 
   private static string MethodForKey(double? holdSeconds) => holdSeconds is { } hold && hold > 0 ? "hold_key" : "press_key";
 
-  private static JsonElement ParametersFor(ComputerCommand command,
-      FrameCoordinateResult.Hit? primaryHit, FrameCoordinateResult.Hit? toHit)
+  /// <summary>The broker parameters for one input command: its own per-command map plus the
+  ///     resolved targets. Internal so the wire shape a selector produces is asserted without
+  ///     a broker.</summary>
+  internal static JsonElement ParametersFor(ComputerCommand command,
+      ResolvedTarget primary, ResolvedTarget to)
   {
     Dictionary<string, object?> map = ParameterBuilders.TryGetValue(command.GetType(),
         out Func<ComputerCommand, Dictionary<string, object?>>? build)
@@ -397,10 +499,10 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
 
     // The primary target resolves client-side once (I11): the broker receives the
     // resolved global screen point or the observation element index.
-    ApplyPrimaryTarget(command, primaryHit, map);
+    ApplyPrimaryTarget(command, primary, map);
 
     // C3: drag carries BOTH endpoints - the 'to' target resolves identically.
-    ApplyDragToTarget(command, toHit, map);
+    ApplyDragToTarget(command, to, map);
 
     if (AppOf(command) is { } app)
     {
@@ -410,38 +512,43 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     return JsonSerializer.SerializeToElement(map, BrokerWire.Options);
   }
 
-  private static void ApplyPrimaryTarget(ComputerCommand command, FrameCoordinateResult.Hit? primaryHit,
+  /// <summary>Writes the primary target onto the parameter map: the element index (whether
+  ///     the caller named it or a selector resolved to it) or the resolved screen point.
+  ///     </summary>
+  private static void ApplyPrimaryTarget(ComputerCommand command, ResolvedTarget primary,
       Dictionary<string, object?> map)
   {
-    if (TargetOf(command) is not { } primaryTarget)
+    if (TargetOf(command) is null)
     {
       return;
     }
 
-    if (primaryTarget.ElementIndex is { } index)
+    if (primary.ElementIndex is { } index)
     {
       map["element"] = index;
     }
-    else if (primaryHit is { } hit)
+    else if (primary.Hit is { } hit)
     {
       map["x"] = (int)hit.Resolution.X;
       map["y"] = (int)hit.Resolution.Y;
     }
   }
 
-  private static void ApplyDragToTarget(ComputerCommand command, FrameCoordinateResult.Hit? toHit,
+  /// <summary>Writes the drag 'to' target onto the parameter map, by the same rules as the
+  ///     primary target.</summary>
+  private static void ApplyDragToTarget(ComputerCommand command, ResolvedTarget to,
       Dictionary<string, object?> map)
   {
-    if (command is not ComputerCommand.Drag drag)
+    if (command is not ComputerCommand.Drag)
     {
       return;
     }
 
-    if (drag.To.ElementIndex is { } toIndex)
+    if (to.ElementIndex is { } toIndex)
     {
       map["to_element"] = toIndex;
     }
-    else if (toHit is { } toPoint)
+    else if (to.Hit is { } toPoint)
     {
       map["to_x"] = (int)toPoint.Resolution.X;
       map["to_y"] = (int)toPoint.Resolution.Y;

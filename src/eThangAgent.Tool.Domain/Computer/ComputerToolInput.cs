@@ -601,18 +601,18 @@ public sealed record ComputerToolInput(
       "The 'observe' action requires app_ref: an object with exactly one of name (string), pid (integer), or aumid (string), optionally plus window_id (integer).");
 
   private static Result<ComputerToolInput> ValidateClickAction(ComputerToolInput input) => Required(input, input.Target is not null, "target",
-      "The 'click' action requires target: {type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
+      "The 'click' action requires target: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
       .Bind(_ => ValidateClick(input));
 
   private static Result<ComputerToolInput> ValidateDrag(ComputerToolInput input) => Required(input, input.From is not null, "from_target",
-      "The 'drag' action requires from_target: {type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
+      "The 'drag' action requires from_target: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
       .Bind(_ => Required(input, input.To is not null, "to",
-      "The 'drag' action requires to: {type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>}."))
+      "The 'drag' action requires to: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}."))
       .Bind(_ => ValidateModifiers(input))
       .Bind(_ => ReturnStateCheck(input));
 
   private static Result<ComputerToolInput> ValidateScroll(ComputerToolInput input) => Required(input, input.Target is not null, "target",
-      "The 'scroll' action requires target: {type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
+      "The 'scroll' action requires target: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
       .Bind(_ => Required(input, input.ScrollDirection is not null, "scroll_direction",
       "The 'scroll' action requires scroll_direction: exactly one of up, down, left, or right (case-sensitive)."))
       .Bind(_ => Check(input, input.ScrollDirection is null or "up" or "down" or "left" or "right",
@@ -630,7 +630,7 @@ public sealed record ComputerToolInput(
       .Bind(_ => DispatchChecks(input));
 
   private static Result<ComputerToolInput> ValidateSetValue(ComputerToolInput input) => Required(input, input.Target is not null, "target",
-      "The 'set_value' action requires target: {type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
+      "The 'set_value' action requires target: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
       .Bind(_ => Required(input, input.Value is not null, "value",
       "The 'set_value' action requires value: the replacement value, non-empty."))
       .Bind(_ => Check(input, input.Value == null || input.Value.Length > 0,
@@ -638,7 +638,7 @@ public sealed record ComputerToolInput(
       .Bind(_ => DispatchChecks(input));
 
   private static Result<ComputerToolInput> ValidateSelectText(ComputerToolInput input) => Required(input, input.Target is not null, "target",
-      "The 'select_text' action requires target: {type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
+      "The 'select_text' action requires target: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
       .Bind(_ => Required(input, input.Text is not null, "text",
       "The 'select_text' action requires text: the text to select, non-empty."))
       .Bind(_ => Check(input, input.Text == null || input.Text.Length > 0,
@@ -666,7 +666,7 @@ public sealed record ComputerToolInput(
       .Bind(_ => ReturnStateCheck(input));
 
   private static Result<ComputerToolInput> ValidatePerformAction(ComputerToolInput input) => Required(input, input.Target is not null, "target",
-      "The 'perform_action' action requires target: {type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
+      "The 'perform_action' action requires target: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
       .Bind(_ => Required(input, input.ActionName is not null, "action_name",
       "The 'perform_action' action requires action_name: the element action to invoke (non-empty; must be one the element advertises)."))
       .Bind(_ => Check(input, input.ActionName == null || input.ActionName.Length > 0,
@@ -920,31 +920,88 @@ public sealed record ComputerToolInput(
     };
   }
 
+  /// <summary>An element target is addressed EITHER by an observation index OR by a role
+  ///     and name selector; naming both is a typed error rather than a silent preference,
+  ///     because a caller that supplies both believes something the tool cannot honour.
+  ///     </summary>
   private static Result<ComputerTarget> ElementTarget(JsonElement target, string key)
   {
-    DomainError? unknownKey = ToolArguments.RejectUnknownParameters(target, "type", "index");
+    DomainError? unknownKey = ToolArguments.RejectUnknownParameters(target, "type", "index", "role", "name");
     if (unknownKey is not null)
     {
       return Result.Failure<ComputerTarget>(unknownKey);
     }
 
-    if (!Has(target, "index"))
+    bool hasIndex = Has(target, "index");
+    bool hasRole = Has(target, "role");
+    bool hasName = Has(target, "name");
+    return hasIndex
+      ? IndexedElement(target, key, hasRole || hasName)
+      : SelectedElement(target, key, hasRole, hasName);
+  }
+
+  /// <summary>The index form: index present and no selector alongside it.</summary>
+  private static Result<ComputerTarget> IndexedElement(JsonElement target, string key, bool alsoSelects)
+  {
+    if (alsoSelects)
     {
       return Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"'{key}' with type element requires index: an integer >= 0."));
+          $"'{key}' with type element takes either index or role and name, never both: an index names one element and a selector names one element, so supplying both leaves the tool to guess which you meant."));
     }
 
     Result<int> index = ToolArguments.RequireInt(target, "index", "The element index addresses the app's latest observation.");
-    if (!index.IsSuccess)
+    return !index.IsSuccess
+      ? Result.Failure<ComputerTarget>(index.Error)
+      : NonNegativeElement(index.Value);
+  }
+
+  /// <summary>An index below zero is a typed error rather than a clamped one.</summary>
+  private static Result<ComputerTarget> NonNegativeElement(int index) => index < 0
+    ? Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+        $"'index' must be >= 0 (got {index})."))
+    : Result.Success(ComputerTarget.Element(index));
+
+  /// <summary>The selector form: at least one of role or name, both read as strings. The
+  ///     empty string is rejected here rather than treated as absent, so a caller that
+  ///     interpolated a missing value is told instead of silently matching everything.
+  ///     </summary>
+  private static Result<ComputerTarget> SelectedElement(JsonElement target, string key, bool hasRole, bool hasName)
+  {
+    if (!hasRole && !hasName)
     {
-      return Result.Failure<ComputerTarget>(index.Error);
+      return Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+          $"'{key}' with type element requires index: an integer >= 0, or role and/or name: the role and accessible name the observe rows show."));
     }
 
-    Result<ComputerTarget> element = index.Value < 0
-      ? Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"'index' must be >= 0 (got {index.Value})."))
-      : Result.Success(ComputerTarget.Element(index.Value));
-    return element;
+    Result<string?> role = ToolArguments.OptionalString(target, "role");
+    return !role.IsSuccess
+      ? Result.Failure<ComputerTarget>(role.Error)
+      : SelectedWith(target, key, role.Value);
+  }
+
+  /// <summary>Reads the name half of the selector once the role half parsed.</summary>
+  private static Result<ComputerTarget> SelectedWith(JsonElement target, string key, string? role)
+  {
+    Result<string?> name = ToolArguments.OptionalString(target, "name");
+    return !name.IsSuccess
+      ? Result.Failure<ComputerTarget>(name.Error)
+      : SelectorOf(key, role, name.Value);
+  }
+
+  /// <summary>Builds the selector target, rejecting an empty member with the key that
+  ///     carried it.</summary>
+  private static Result<ComputerTarget> SelectorOf(string key, string? role, string? name)
+  {
+    foreach ((string member, string? value) in new[] { ("role", role), ("name", name) })
+    {
+      if (value is { Length: 0 })
+      {
+        return Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+            $"'{key}.{member}' must be non-empty when given; omit it to match on the other member alone."));
+      }
+    }
+
+    return Result.Success(ComputerTarget.Selector(role, name));
   }
 
   private static Result<ComputerTarget> CoordinateTarget(JsonElement target, string key)

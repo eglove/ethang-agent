@@ -26,6 +26,7 @@ public static class BrokerErrorMapper
     ["launch_failed"] = ComputerErrorCodes.LaunchFailed,
     ["invalid_request"] = ComputerErrorCodes.InvalidApp,
     ["element_unavailable"] = ComputerErrorCodes.ElementUnavailable,
+    ["ambiguous_element"] = ComputerErrorCodes.AmbiguousElement,
     ["not_settable"] = ComputerErrorCodes.NotSettable,
     ["not_selectable"] = ComputerErrorCodes.NotSelectable,
     ["action_unavailable"] = ComputerErrorCodes.ActionUnavailable,

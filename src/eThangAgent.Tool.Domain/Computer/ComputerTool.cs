@@ -37,7 +37,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         new ToolParameter("app_ref", ToolParameterType.ObjectValue,
             "Object selecting the app: exactly one of name (string), pid (integer), or aumid (string), optionally plus window_id (integer). Required for list_windows and observe; optional elsewhere. The bare-string shorthand is not accepted."),
         new ToolParameter("target", ToolParameterType.ObjectValue,
-            "{type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>}. Required for click, scroll, set_value, select_text, perform_action; optional for type and paste."),
+            "{type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}. Required for click, scroll, set_value, select_text, perform_action; optional for type and paste."),
         new ToolParameter("include_screenshot", ToolParameterType.Flag,
             "Optional, observe only (default false): capture a screenshot of the window."),
         new ToolParameter("disable_diffing", ToolParameterType.Flag,
@@ -114,8 +114,13 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(string.Join(", ", ActionNames))
         .Append(" (case-sensitive).")
         .Append(" app_ref is an object with exactly one of name (string), pid (integer; pid must be positive), or aumid (string), optionally plus window_id (integer; window_id must be positive);")
-        .Append(" it is required for list_windows and observe. target is an object: {type: element, index: <int >= 0>} or {type: coordinate, x: <int >= 0>, y: <int >= 0>};")
+        .Append(" it is required for list_windows and observe. target is an object: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>};")
         .Append(" it is required for click, scroll, set_value, select_text, and perform_action, optional for type and paste.")
+        .Append(" An element target takes EITHER index OR role and name, never both - naming both is an InvalidParameterValue error, because the tool cannot know which one you meant.")
+        .Append(" The selector form names the control instead of its position, so it survives the tree being renumbered between observations: role is matched case-insensitively against the role the observe rows show (for example 'button'), and name is matched against the row's name.")
+        .Append(" An EXACT name match wins outright; only when no element carries the exact name does a case-insensitive match apply, so a page holding both 'Open' and 'open' resolves 'open' to the element that reads 'open'.")
+        .Append(" The selector resolves against the latest observation of the referenced window and travels to the app as an element index - it is the same click, addressed by name.")
+        .Append(" No element matching the selector is ELEMENT_UNAVAILABLE naming the role and name searched; more than one match is AMBIGUOUS_ELEMENT listing every candidate's index, role, name, and box, so you pick one by index rather than observing again.")
         .Append(" Observe accepts include_screenshot, disable_diffing, force, offset, limit, and region (force always re-scans and returns the full tree); stop accepts reason; drag takes from_target and to; perform_action takes action_name;")
         .Append(" select_text takes prefix, suffix, and selection_type; key takes repeat and hold_seconds; paste takes format; click takes mouse_button, click_count, and modifiers.")
         .Append(" locate_image takes template_path (an image file to find inside the window's raster) and min_score (0..1, default 0.8);")
@@ -155,9 +160,9 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" Every other action renders one line `[computer] ok <action> action_sent=<true|false> dispatch=<accepted|possibly_sent>`;")
         .Append(" when the command requested a post-action state and the receipt carries a tree, that tree is appended;")
         .Append(" when a click, drag, or scroll reports effect_evidence=unchanged, the line `[computer] effect_evidence=unchanged - the app state is byte-identical; do not repeat the same coordinate; prefer an element index or keyboard` is appended.")
-        .Append(" Failures render `Error [Code]: <message>` plus a `retry=<hint>` line where hint is reobserve (ELEMENT_UNAVAILABLE, STALE_STATE - the desktop moved, observe first),")
+        .Append(" Failures render `Error [Code]: <message>` plus a `retry=<hint>` line where hint is reobserve (ELEMENT_UNAVAILABLE, AMBIGUOUS_ELEMENT, STALE_STATE - the desktop moved or the selector was not specific enough, observe first),")
         .Append(" never (CONTROLLER_BUSY, CONTROL_STOPPED, NOT_SETTABLE, NOT_SELECTABLE, ACTION_UNAVAILABLE, VERSION_MISMATCH - repeating cannot help), or retry (everything else).")
-        .Append(" Error codes: APP_NOT_FOUND, AMBIGUOUS_APP, ELEMENT_UNAVAILABLE, STALE_STATE, NOT_SETTABLE, NOT_SELECTABLE, ACTION_UNAVAILABLE, FOREGROUND_REQUIRED,")
+        .Append(" Error codes: APP_NOT_FOUND, AMBIGUOUS_APP, ELEMENT_UNAVAILABLE, AMBIGUOUS_ELEMENT, STALE_STATE, NOT_SETTABLE, NOT_SELECTABLE, ACTION_UNAVAILABLE, FOREGROUND_REQUIRED,")
         .Append(" CONTROLLER_BUSY, CONTROL_STOPPED, HELPER_UNAVAILABLE, VERSION_MISMATCH, TIMEOUT, INVALID_APP, LAUNCH_FAILED, INTERNAL. Parser errors use Error [Code]: too.");
     return d.ToString();
   }

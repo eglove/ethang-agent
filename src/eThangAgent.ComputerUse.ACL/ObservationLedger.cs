@@ -1,4 +1,6 @@
+#pragma warning disable CA1819 // Named decision: Bounds is a wire row cell (int[4] x,y,w,h), copied verbatim from the capture; a defensive copy per read would allocate per recorded element.
 using System.Globalization;
+using eThangAgent.SharedKernel;
 using eThangAgent.ToolDomain;
 
 namespace eThangAgent.ComputerUse.ACL;
@@ -30,7 +32,8 @@ public sealed class ObservationLedger
 
     SortedDictionary<int, LedgerElementRef> currentRefs = [with(elements
         .OrderBy(static e => e.Index)
-        .ToDictionary(static e => e.Index, static e => new LedgerElementRef(e.Role, e.Title ?? "")))];
+        .ToDictionary(static e => e.Index,
+            static e => new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds)))];
 
     (int? modelVisibleState, SortedDictionary<int, LedgerElementRef>? modelVisibleRefs, LedgerWindow? baseline) =
       ResolveBaseline(window, next, currentRefs, fingerprint, treeShownToModel, screenshotOnly);
@@ -118,6 +121,100 @@ public sealed class ObservationLedger
   private static bool ReplacedSinceLastLook(LedgerEntry entry) => entry.BaselineFingerprint is LedgerWindow baseline
     && !baseline.Equals(entry.CurrentFingerprint);
 
+  /// <summary>The element refs of the window's LATEST observation, keyed by sparse index;
+  ///     null when no observation of the window is on record. A selector resolves against
+  ///     these rather than against the model-visible baseline, because a control named by
+  ///     role and name is addressable whatever the model has already seen.</summary>
+  public IReadOnlyDictionary<int, LedgerElementRef>? TryGetCurrentRefs(LedgerKey window)
+  {
+    ArgumentNullException.ThrowIfNull(window);
+    return _entries.TryGetValue(window, out LedgerEntry? entry) ? entry.CurrentRefs : null;
+  }
+
+  /// <summary>Resolves a role-and-name selector against one observation's element refs.
+  ///     <para>An EXACT name match wins outright; only when no element carries the exact
+  ///     name does a case-insensitive comparison apply. The order is what stops a page
+  ///     holding both 'Open' and 'open' from resolving 'open' to the wrong control.</para>
+  ///     <para>Role matching is case-insensitive and compares the rendered role string the
+  ///     observe rows carry, so the model can copy a role straight off a row.</para>
+  ///     <para>Zero matches is ELEMENT_UNAVAILABLE naming what was searched; more than one
+  ///     match is AMBIGUOUS_ELEMENT listing every candidate's index, role, name and box, so
+  ///     the caller can address one by index instead of observing again.</para></summary>
+  /// <param name="refs">The observation's element refs, keyed by sparse index.</param>
+  /// <param name="role">The role to match, or null to match on name alone.</param>
+  /// <param name="name">The name to match, or null to match on role alone.</param>
+  internal static Result<int> ResolveSelector(IReadOnlyDictionary<int, LedgerElementRef> refs,
+      string? role, string? name)
+  {
+    ArgumentNullException.ThrowIfNull(refs);
+    if (role is null && name is null)
+    {
+      return Result.Failure<int>(new DomainError(ComputerErrorCodes.ElementUnavailable,
+          "an element selector needs a role, a name, or both; observe first to see the roles and names the window carries."));
+    }
+
+    List<KeyValuePair<int, LedgerElementRef>> byRole = [.. refs.Where(r => RoleMatches(r.Value, role))];
+    List<KeyValuePair<int, LedgerElementRef>> matches = NarrowByName(byRole, name);
+    return matches.Count switch
+    {
+      0 => Result.Failure<int>(new DomainError(ComputerErrorCodes.ElementUnavailable,
+          $"no element matches {SelectorText(role, name)} in the latest observation of this window ({refs.Count} element(s) present); observe first to see what it carries.")),
+      1 => Result.Success(matches[0].Key),
+      _ => Result.Failure<int>(new DomainError(ComputerErrorCodes.AmbiguousElement,
+          $"{matches.Count} elements match {SelectorText(role, name)}: {Candidates(matches)}. Address one by index instead of by selector.")),
+    };
+  }
+
+  /// <summary>True when the ref's role matches the selector's role; a null role matches
+  ///     every element, because the caller is then matching on name alone.</summary>
+  private static bool RoleMatches(LedgerElementRef element, string? role) =>
+    role is null || string.Equals(element.Role, role, StringComparison.OrdinalIgnoreCase);
+
+  /// <summary>Narrows the role matches by name: an exact match wins outright, and only
+  ///     when nothing matches exactly does a case-insensitive comparison apply.</summary>
+  private static List<KeyValuePair<int, LedgerElementRef>> NarrowByName(
+      List<KeyValuePair<int, LedgerElementRef>> byRole, string? name)
+  {
+    if (name is null)
+    {
+      return byRole;
+    }
+
+    List<KeyValuePair<int, LedgerElementRef>> exact =
+        [.. byRole.Where(r => string.Equals(r.Value.Title, name, StringComparison.Ordinal))];
+    return exact.Count > 0
+      ? exact
+      : [.. byRole.Where(r => string.Equals(r.Value.Title, name, StringComparison.OrdinalIgnoreCase))];
+  }
+
+  /// <summary>The selector as the failure messages name it, so the caller reads back what
+  ///     it searched for rather than a paraphrase.</summary>
+  private static string SelectorText(string? role, string? name) => (role, name) switch
+  {
+    (null, { } onlyName) => $"name '{onlyName}'",
+    ({ } onlyRole, null) => $"role '{onlyRole}'",
+    ({ } withRole, { } withName) => $"role '{withRole}' and name '{withName}'",
+    _ => "no selector",
+  };
+
+  /// <summary>One line per ambiguous candidate: its index, role, name, and box, which is
+  ///     everything the caller needs to address one of them by index.</summary>
+  private static string Candidates(List<KeyValuePair<int, LedgerElementRef>> matches) =>
+    string.Join("; ", matches.Select(static m => CandidateText(m.Key, m.Value)));
+
+  /// <summary>One candidate as the ambiguity message names it: its index, role, name, and
+  ///     box, which is everything needed to address it by index instead.</summary>
+  private static string CandidateText(int index, LedgerElementRef element) =>
+    string.Create(CultureInfo.InvariantCulture,
+        $"index {index} role '{element.Role}' name '{element.Title}' box={BoxText(element.Bounds)}");
+
+  /// <summary>The candidate's screen rect as [x,y,w,h]. The ledger records the capture's own
+  ///     bounds, which are screen pixels rather than the delivered raster's, so the message
+  ///     labels them as such rather than implying the row's box space.</summary>
+  private static string BoxText(int[] bounds) => bounds.Length < 4
+    ? "[unknown]"
+    : string.Create(CultureInfo.InvariantCulture, $"[{bounds[0]},{bounds[1]},{bounds[2]},{bounds[3]}]") + " (screen)";
+
   /// <summary>The diff baseline for the window: the state id and per-element
   ///     role+title pairs of the last tree the model saw; null after a reset
   ///     (screenshot-only observation) or before any model-visible tree.</summary>
@@ -155,9 +252,28 @@ public sealed record LedgerKey(int Pid, int WindowId);
 ///     window was replaced.</summary>
 public sealed record LedgerWindow(string Title, int X, int Y, int Width, int Height);
 
-/// <summary>One element identity row of a tree fingerprint: role plus title.
+/// <summary>One element identity row of a tree fingerprint: role, title, and the
+///     element's screen bounds as {x,y,w,h}. The bounds are carried so an ambiguous
+///     selector can name where each candidate is, which is what lets the caller pick an
+///     index instead of observing again.
+///     <para>Equality is structural over the bounds: two rows naming the same element are
+///     equal whatever array instance each was built from.</para>
 ///     </summary>
-public sealed record LedgerElementRef(string Role, string Title);
+public sealed record LedgerElementRef(string Role, string Title, int[] Bounds)
+{
+  /// <summary>True when every member matches, with the bounds compared element by element.
+  ///     </summary>
+  public bool Equals(LedgerElementRef? other) => other is not null
+    && string.Equals(Role, other.Role, StringComparison.Ordinal)
+    && string.Equals(Title, other.Title, StringComparison.Ordinal)
+    && Bounds.AsSpan().SequenceEqual(other.Bounds);
+
+  /// <inheritdoc />
+  public override int GetHashCode() => HashCode.Combine(
+    StringComparer.Ordinal.GetHashCode(Role),
+    StringComparer.Ordinal.GetHashCode(Title),
+    Bounds.Length);
+}
 
 /// <summary>Result of ValidateIndex: ok, or the surface code naming the failure
 ///     (ELEMENT_UNAVAILABLE or STALE_STATE) plus a human message.</summary>

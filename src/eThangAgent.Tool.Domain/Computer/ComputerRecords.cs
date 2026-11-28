@@ -162,18 +162,22 @@ public sealed record ComputerAppRef
   public int? WindowId { get; }
 }
 
-/// <summary>Interaction target: either an element index from the latest
-///     observation of the referenced app, or a pixel coordinate inside a
-///     registered frame (resolved by the ACL's frame registry). Index and
-///     coordinates are non-negative; violations throw ArgumentException.
-///     ElementIndex is set for element targets, X/Y for coordinates — a
-///     construction-gate discriminated union like <see cref="ComputerAppRef"/>.
-///     </summary>
+/// <summary>Interaction target: an element index from the latest observation of the
+///     referenced app, an element named by role and name, or a pixel coordinate inside a
+///     registered frame (resolved by the ACL's frame registry). Indexes and coordinates are
+///     non-negative; violations throw ArgumentException. ElementIndex, Role/Name, and X/Y are
+///     mutually exclusive — a construction-gate discriminated union like
+///     <see cref="ComputerAppRef"/>.
+///     <para>A selector names the control rather than its position, so it survives the tree
+///     being renumbered between observations. Resolution happens in the ACL against the
+///     latest observation, so the broker still receives an element index.</para></summary>
 public sealed record ComputerTarget
 {
-  private ComputerTarget(int? elementIndex, int? x, int? y)
+  private ComputerTarget(int? elementIndex, string? role, string? name, int? x, int? y)
   {
     ElementIndex = elementIndex;
+    Role = role;
+    Name = name;
     X = x;
     Y = y;
   }
@@ -183,7 +187,18 @@ public sealed record ComputerTarget
   {
     ArgumentOutOfRangeException.ThrowIfNegative(index);
 
-    return new ComputerTarget(index, null, null);
+    return new ComputerTarget(index, null, null, null, null);
+  }
+
+  /// <summary>Element target by role and name: at least one of the two must be given, and
+  ///     an empty string is no selector at all.</summary>
+  public static ComputerTarget Selector(string? role, string? name)
+  {
+    string? givenRole = NonEmpty(role, nameof(role));
+    string? givenName = NonEmpty(name, nameof(name));
+    return givenRole is null && givenName is null
+      ? throw new ArgumentException("An element selector needs a non-empty role, a non-empty name, or both.", nameof(role))
+      : new ComputerTarget(null, givenRole, givenName, null, null);
   }
 
   /// <summary>Coordinate target inside a registered frame.</summary>
@@ -193,10 +208,21 @@ public sealed record ComputerTarget
 
     ArgumentOutOfRangeException.ThrowIfNegative(y);
 
-    return new ComputerTarget(null, x, y);
+    return new ComputerTarget(null, null, null, x, y);
   }
 
+  /// <summary>The selector member as given, or null when absent; an empty string is a
+  ///     caller error rather than an absent selector.</summary>
+  private static string? NonEmpty(string? value, string parameterName) => value switch
+  {
+    null => null,
+    { Length: > 0 } => value,
+    _ => throw new ArgumentException("An element selector member must be non-empty when given.", parameterName),
+  };
+
   public int? ElementIndex { get; }
+  public string? Role { get; }
+  public string? Name { get; }
   public int? X { get; }
   public int? Y { get; }
 }

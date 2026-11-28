@@ -370,6 +370,68 @@ public class ComputerToolInputTests
     Assert.Equal("InvalidParameterValue", ErrorCode(json));
   }
 
+  // ---- element targets by role and name ----
+
+  [Fact]
+  public void Target_ElementByRoleAndName_Parses()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"role\":\"Button\",\"name\":\"Open\"}"));
+    ComputerCommand.Click command = Assert.IsType<ComputerCommand.Click>(input.ToCommand());
+    Assert.Equal("Button", command.Target.Role);
+    Assert.Equal("Open", command.Target.Name);
+    Assert.Null(command.Target.ElementIndex);
+  }
+
+  [Theory]
+  [InlineData("\"role\":\"Button\"")]
+  [InlineData("\"name\":\"Open\"")]
+  public void Target_ElementByOneSelectorMember_Parses(string member)
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\"," + member + "}"));
+    ComputerCommand.Click command = Assert.IsType<ComputerCommand.Click>(input.ToCommand());
+    Assert.True(command.Target.Role is not null || command.Target.Name is not null);
+    Assert.Null(command.Target.ElementIndex);
+  }
+
+  /// <summary>Example 4: an index and a selector together name two different elements, so
+  ///     the tool refuses rather than guessing which one was meant.</summary>
+  [Fact]
+  public void Target_ElementWithIndexAndSelector_Fails()
+  {
+    string json = WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"index\":3,\"role\":\"Button\"}");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+    Assert.Contains("never both", Parse(json).Error!.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Target_ElementWithNoIndexAndNoSelector_Fails()
+  {
+    string json = WithTimeout("\"action\":\"click\",\"target\":{\"type\":\"element\"}");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+    Assert.Contains("role", Parse(json).Error!.Message, StringComparison.Ordinal);
+  }
+
+  [Theory]
+  [InlineData("\"role\":\"\"")]
+  [InlineData("\"name\":\"\"")]
+  public void Target_ElementWithEmptySelectorMember_Fails(string member)
+  {
+    string json = WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\"," + member + "}");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+  }
+
+  [Fact]
+  public void Target_ElementSelectorWrongKind_Fails()
+  {
+    string json = WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"role\":7}");
+    Assert.Equal("InvalidParameterType", ErrorCode(json));
+  }
+
   // ---- ranges: no clamping ----
 
   [Fact]
@@ -598,13 +660,13 @@ public class ComputerToolInputTests
   }
 
   [Theory]
-  [InlineData("role")]
+  [InlineData("label")]
   [InlineData("z")]
   public void Target_InteriorUnknownKey_Fails(string junkKey)
   {
-    string target = junkKey == "role"
-      ? "{\"type\":\"element\",\"index\":3" + junkKeyFragment(junkKey) + "}"
-      : "{\"type\":\"coordinate\",\"x\":1,\"y\":2" + junkKeyFragment(junkKey) + "}";
+    string target = junkKey == "z"
+      ? "{\"type\":\"coordinate\",\"x\":1,\"y\":2" + junkKeyFragment(junkKey) + "}"
+      : "{\"type\":\"element\",\"index\":3" + junkKeyFragment(junkKey) + "}";
     string json = WithTimeout("\"action\":\"click\",\"target\":" + target);
     Assert.Equal("UnknownParameter", ErrorCode(json));
   }
