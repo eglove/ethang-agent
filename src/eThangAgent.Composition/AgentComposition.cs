@@ -735,6 +735,7 @@ public static class AgentComposition
         // moves the cursor, so a reviewer never has to close its own step after a denial - which
         // is the shape that froze a chain with its work finished.
         .AddSingleton<ChainVerdictService>()
+        .AddSingleton<ChainRefineService>()
         .AddSingleton(sp => new ChainCapabilityProvider(
             sp.GetRequiredService<ChainService>(),
             sp.GetRequiredService<IChainPlanSource>(),
@@ -762,7 +763,12 @@ public static class AgentComposition
                 // settles left the step Running whenever the reviewer obeyed the rule against
                 // closing it after a denial, so the chain froze with its work done.
                 Verdicts: new ChainVerdictActions((chainId, sessionId, ct) =>
-                    EnactVerdictAsync(sp, chainId, sessionId, ct)))));
+                    EnactVerdictAsync(sp, chainId, sessionId, ct)),
+                // AND A REFINE STEP COMPLETES THE SAME WAY. Its plan position carries implementation
+                // work that a later step will do, so a plan Done written by the refiner claims work
+                // nobody did - which is exactly what happened on chain #59.
+                Refinements: new ChainRefineActions((chainId, sessionId, ct) =>
+                    CompleteRefineAsync(sp, chainId, sessionId, ct)))));
   }
 
   /// <summary>True when <paramref name="sessionId"/> still names a session that could complete
@@ -808,6 +814,48 @@ public static class AgentComposition
         ? CapabilityInvocationResult.Ok(RenderVerdict(enacted.Value))
         : CapabilityInvocationResult.Fail(
             $"Error [{enacted.Error.Code}]: {enacted.Error.Message}");
+  }
+
+  /// <summary>The <c>chain.refine</c> action's work: settle the refine step and advance, then
+  ///     report what moved.
+  ///     <para>A CONTAINER WITH NO REFINE SERVICE REFUSES BY NAME, never a success: reporting
+  ///     'completed' while settling nothing would leave the step Running and the chain stopped,
+  ///     and the refiner - told its work landed - would have no reason to look again.</para></summary>
+  /// <param name="sp">The container.</param>
+  /// <param name="chainId">The chain the refine step belongs to.</param>
+  /// <param name="sessionId">The refining session.</param>
+  /// <param name="ct">Cancellation.</param>
+  private static async Task<CapabilityInvocationResult> CompleteRefineAsync(IServiceProvider sp,
+      int chainId, string sessionId, CancellationToken ct)
+  {
+    if (sp.GetService<ChainRefineService>() is not { } refinements)
+    {
+      return CapabilityInvocationResult.Fail(
+          "Error [RefineUnsupported]: this host cannot complete a refine step, so the step is "
+          + "still open and the chain did not move.");
+    }
+
+    Result<ChainRefineOutcome> completed = await refinements
+        .CompleteAsync(chainId, sessionId, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
+    return completed.IsSuccess
+        ? CapabilityInvocationResult.Ok(RenderRefine(completed.Value))
+        : CapabilityInvocationResult.Fail(
+            $"Error [{completed.Error.Code}]: {completed.Error.Message}");
+  }
+
+  /// <summary>What completing a refine step did, stated so the refiner knows the chain moved.
+  ///     <para>EVERY SHAPE SAYS 'DO NOT COMPLETE YOUR STEP AGAIN', because the step is already
+  ///     settled: a refiner that called this twice would be answered with 'already settled', and
+  ///     one that went looking for the next step itself would race the session this call
+  ///     started.</para></summary>
+  /// <param name="outcome">What the completion produced.</param>
+  private static string RenderRefine(ChainRefineOutcome outcome)
+  {
+    string next = outcome.StartedPosition is { } started && outcome.SessionId is { } session
+        ? $"step {started} started as {session}"
+        : outcome.Reason ?? "the chain is complete";
+    return $"[chain] completed refine for chain #{outcome.ChainId}: step {outcome.Position} "
+        + $"settled, and {next}. Do not mark a plan step done.";
   }
 
   /// <summary>What recording a verdict did, stated so the reviewer knows the chain already moved.

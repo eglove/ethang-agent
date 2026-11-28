@@ -222,37 +222,11 @@ public sealed class ChainVerdictService(ChainService chains, ChainReviewService 
         : Result.Failure<ChainVerdictOutcome>(parked.Error);
   }
 
-  /// <summary>Claims the step, launches its session, and corrects the claim to the real id,
-  ///     releasing the claim when the launch fails so the step stays available.
+  /// <summary>Claims the step and launches its session, through the sequence every role's own
+  ///     completion act shares.
   ///     <para>THE ORDER IS THE ADVANCE'S, for the same reason: the claim is what makes the new
   ///     session's ownership check pass.</para></summary>
-  private async Task<Result<string>> ClaimAndStartAsync(Chain chain, ChainStep step,
-      DateTimeOffset now, CancellationToken ct)
-  {
-    string provisional = "pending-" + Guid.NewGuid().ToString("N");
-    Result<Chain> claimed = await _chains
-        .ClaimStepAsync(chain.Id, step.Position, provisional, now, ct).ConfigureAwait(false);
-    if (!claimed.IsSuccess)
-    {
-      return Result.Failure<string>(claimed.Error);
-    }
-
-    Result<string> started = await _launch
-        .StartResumedSessionAsync(new ChainStepAssignment(chain.Id, chain.PlanId, step.Position,
-            null).WithRole(step.Role), ct).ConfigureAwait(false);
-    if (!started.IsSuccess)
-    {
-      _ = await _chains.ReleaseStepAsync(chain.Id, step.Position, ChainActor.Harness, now, ct)
-          .ConfigureAwait(false);
-      return started;
-    }
-
-    Result<Chain> reassigned = await _chains
-        .ReassignStepAsync(chain.Id, step.Position, started.Value, now, ct).ConfigureAwait(false);
-    return reassigned.IsSuccess
-        ? started
-        : Result.Failure<string>(new DomainError(ChainAdvanceCode.ClaimNotCorrected,
-            $"chain #{chain.Id} step {step.Position} was started as session {started.Value} but its "
-            + $"claim could not be corrected to it ({reassigned.Error.Code}: {reassigned.Error.Message})."));
-  }
+  private Task<Result<string>> ClaimAndStartAsync(Chain chain, ChainStep step,
+      DateTimeOffset now, CancellationToken ct) =>
+      ChainStepLauncher.ClaimAndStartAsync(_chains, _launch, chain, step, now, ct);
 }

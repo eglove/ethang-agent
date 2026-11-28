@@ -123,4 +123,61 @@ public class ChainStepOwnershipGateTests
 
     Assert.True(ownership.Allowed);
   }
+
+  [Fact]
+  public async Task Evaluate_ForARefineSessionMarkingItsPlanStepDone_RefusesNamingChainRefine()
+  {
+    // THE DEFECT THIS CLOSES. A refine step sits at a plan position that carries
+    // implementation work, and the refiner's assigned position IS that position - so the
+    // wrong-step check permitted the write and chain #59's refiner marked plan step 1 Done
+    // before any implementation commit existed.
+    Chain chain = Chain.NewFromSeeds("C:\\ws", 3, 1, "t", "session-root",
+        [new ChainStepSeed(1, ChainStepRole.Refine), ChainStepSeed.Implementing(2)], T0)
+        .ClaimStep(1, "session-refiner", T0);
+    ChainStepOwnershipGate gate = await GateForAsync(chain);
+
+    PlanStepOwnership ownership = await gate
+        .EvaluateAsync(3, 1, "session-refiner", TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    Assert.False(ownership.Allowed);
+    Assert.Equal(ChainAdvanceCode.RoleCompletesItsOwnStep, ownership.Code);
+    Assert.Contains("chain.refine", ownership.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Evaluate_ForAReviewSessionMarkingItsPlanStepDone_RefusesNamingChainJudge()
+  {
+    // The review role had the same defect and the same fix: its completion is chain.judge,
+    // and a plan Done from a reviewer would claim work it did not do.
+    Chain chain = Chain.NewFromSeeds("C:\\ws", 3, 1, "t", "session-root",
+        [ChainStepSeed.Implementing(1), new ChainStepSeed(2, ChainStepRole.Review)], T0)
+        .ClaimStep(2, "session-reviewer", T0);
+    ChainStepOwnershipGate gate = await GateForAsync(chain);
+
+    PlanStepOwnership ownership = await gate
+        .EvaluateAsync(3, 2, "session-reviewer", TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    Assert.False(ownership.Allowed);
+    Assert.Equal(ChainAdvanceCode.RoleCompletesItsOwnStep, ownership.Code);
+    Assert.Contains("chain.judge", ownership.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Evaluate_ForAnImplementSessionMarkingItsOwnPlanStepDone_Permits()
+  {
+    // THE GATE MUST NOT DEADLOCK THE LEGAL PATH. For an implement step the plan write IS the
+    // completion fact: it raises the plan-change event the advance reads, so at the moment of
+    // the write the chain step is Running by construction.
+    Chain chain = NewChain(3, 1).ClaimStep(1, "session-impl", T0);
+    ChainStepOwnershipGate gate = await GateForAsync(chain);
+
+    PlanStepOwnership ownership = await gate
+        .EvaluateAsync(3, 1, "session-impl", TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    Assert.True(ownership.Allowed);
+    Assert.False(ownership.BackedByThePlan);
+  }
 }

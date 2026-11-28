@@ -58,10 +58,35 @@ public sealed class ChainStepOwnershipGate(IChainStore chains) : IPlanStepOwners
   /// <param name="position">The 1-based step position being completed.</param>
   private static PlanStepOwnership Assigned(Chain chain, ChainStep assigned, int planId,
       int position) =>
-      WrongStep(chain, assigned, planId, position) ?? PlanStepOwnership.Permit with
-      {
-        BackedByThePlan = assigned.Role.IsRefine,
-      };
+      WrongStep(chain, assigned, planId, position) ?? RefineMayNotWriteThePlan(chain, assigned);
+
+  /// <summary>A REFINE STEP'S SESSION MAY NOT MARK A PLAN STEP DONE. Its plan position carries
+  ///     implementation work a later step will do, so a Done written there claims work nobody
+  ///     did - and because the refiner's assigned position IS that plan position, the wrong-step
+  ///     check permits it. The role completes through <c>chain.refine</c> instead.
+  ///     <para>SCOPED TO THE REFINE ROLE ON PURPOSE. For an IMPLEMENT step the plan write is the
+  ///     completion FACT: the write raises the plan-change event, the subscriber reads it, and
+  ///     the advance settles the chain step - so at the moment of the write the chain step is
+  ///     Running by construction. A blanket 'the chain step must already be Done' rule would
+  ///     refuse the one legal path. A reviewer is refused the same way for the same reason: its
+  ///     completion is <c>chain.judge</c>.</para></summary>
+  /// <param name="chain">The chain the session holds.</param>
+  /// <param name="assigned">The step it holds.</param>
+  private static PlanStepOwnership RefineMayNotWriteThePlan(Chain chain, ChainStep assigned)
+  {
+    if (!assigned.Role.IsRefine && !assigned.Role.IsReview)
+    {
+      return PlanStepOwnership.Permit;
+    }
+
+    string action = assigned.Role.IsRefine ? "chain.refine" : "chain.judge";
+    string why = assigned.Role.IsRefine
+        ? "The plan step at your position is the implementer's work, so a Done there would claim work nobody has done."
+        : "The verdict is your completion, and a Done on a plan step would claim work you did not do.";
+    return PlanStepOwnership.Refuse(ChainAdvanceCode.RoleCompletesItsOwnStep,
+        $"chain #{chain.Id} assigned you step {assigned.Position} as {assigned.Role.Kind}, and that "
+        + $"role completes through its own action rather than by marking a plan step done: use {action}. {why}");
+  }
 
   /// <summary>The assignment must be THIS plan's step at THIS position: the position alone is
   ///     not the assignment, or a session on chain #4's step 2 could complete step 2 of an

@@ -503,6 +503,85 @@ public class ChainCapabilityProviderTests
     Assert.Contains("Unknown parameter 'title'", result.Content, StringComparison.Ordinal);
   }
 
+  /// <summary>A refine call's arguments, built rather than written as an escaped literal, for
+  ///     the reason <see cref="Plan"/> states.</summary>
+  /// <param name="chainId">The chain whose refine step the session holds.</param>
+  private static string ChainId(int chainId) =>
+      "{ \"id\": " + chainId.ToString(CultureInfo.InvariantCulture) + " }";
+
+  [Fact]
+  public void Actions_DeclareRefine_AndDocumentItAsTheRolesCompletion()
+  {
+    // The tool description IS the contract. A role with a completion action the model cannot
+    // discover is a role that will write the plan Done instead - which is the defect.
+    ChainCapabilityProvider provider = New(1).Provider;
+    ActionDescriptor refine = Assert.Single(provider.Actions,
+        action => string.Equals(action.Name, "refine", StringComparison.Ordinal));
+
+    Assert.Contains("A REFINE STEP COMPLETES WITH THIS ACTION", refine.Description,
+        StringComparison.Ordinal);
+    Assert.Contains("not by marking a plan step done", refine.Description,
+        StringComparison.Ordinal);
+    Assert.Contains("[chain] completed refine for chain #<id>", refine.Description,
+        StringComparison.Ordinal);
+    Assert.Contains("RefineUnsupported", refine.Description, StringComparison.Ordinal);
+    Assert.Contains("ChainRefineNotARefineStep", refine.Description, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Refine_WithNoRefinePath_RefusesByNameAndMovesNothing()
+  {
+    // A host that can start a refine step but not complete one must say so: reporting
+    // 'completed' while settling nothing would leave the step Running and the chain stopped.
+    (ChainCapabilityProvider provider, _, _, _) = New(1);
+
+    CapabilityInvocationResult result = await provider
+        .InvokeAsync("refine", ChainId(1), TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    Assert.True(result.IsError);
+    Assert.Contains("RefineUnsupported", result.Content, StringComparison.Ordinal);
+    Assert.Contains("did not move", result.Content, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Refine_WithABadId_FailsInvalidActionInput()
+  {
+    (ChainCapabilityProvider provider, _, _, _) = New(1);
+
+    CapabilityInvocationResult result = await provider
+        .InvokeAsync("refine", "{}", TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    Assert.True(result.IsError);
+    Assert.Contains("InvalidActionInput", result.Content, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Refine_WithAWiredPath_DelegatesAndReportsWhatMoved()
+  {
+    // The provider does not settle the step itself; it hands the act to the service that can
+    // start a session, and reports the answer verbatim.
+    FakeStore store = new();
+    List<(int ChainId, string Session)> calls = [];
+    ChainCapabilityProvider provider = new(new ChainService(store), new FakePlans(1),
+        new FakeStart(), () => "session-refiner", new FixedClock(T0),
+        hooks: new ChainProviderHooks(Refinements: new ChainRefineActions((chainId, session, ct) =>
+        {
+          calls.Add((chainId, session));
+          return Task.FromResult(CapabilityInvocationResult.Ok(
+              $"[chain] completed refine for chain #{chainId}: step 1 settled, and step 2 started as session-x."));
+        })));
+
+    CapabilityInvocationResult result = await provider
+        .InvokeAsync("refine", ChainId(4), TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    Assert.False(result.IsError);
+    Assert.Equal((4, "session-refiner"), Assert.Single(calls));
+    Assert.Contains("step 1 settled", result.Content, StringComparison.Ordinal);
+  }
+
   [Fact]
   public async Task Invoke_WithAnUnknownAction_IsRefused()
   {

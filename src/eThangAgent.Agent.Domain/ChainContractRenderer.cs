@@ -100,8 +100,12 @@ public static class ChainContractRenderer
     lines.Add("EXECUTABLE, not to implement it. Do not write the feature - the steps after you do that.");
     lines.Add("");
     lines.Add("Change the plan's steps until each one states what must be observably true when it is");
-    lines.Add("done. Then mark this step done. That single write is the completion fact the harness");
-    lines.Add("reacts to, and it is the only step of this plan you may mark done.");
+    lines.Add("done. Then complete your step with `chain.refine`. That single call is the completion fact");
+    lines.Add("the harness reacts to.");
+    lines.Add("");
+    lines.Add("DO NOT MARK A PLAN STEP DONE. The plan step at your position is the implementer's work,");
+    lines.Add("and a Done there claims work nobody has done - the harness refuses that write from this");
+    lines.Add("session. Your completion is the refine step's, not a plan step's.");
     lines.Add("");
     lines.Add("Your done-claim is backed by the PLAN, not by a command: no shell run can show that a step");
     lines.Add("is checkable, so the completion gate does not apply to this step. What applies is that the");

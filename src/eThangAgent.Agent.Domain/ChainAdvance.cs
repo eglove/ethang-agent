@@ -29,6 +29,11 @@ public static class ChainAdvanceCode
   ///     Distinct from every other park: no gate could have licensed the act, so the remedy is a
   ///     human's decision rather than a re-run.</summary>
   public const string FloorTripped = "ChainFloorTripped";
+
+  /// <summary>A refine or review session tried to mark a plan step Done. Those roles complete
+  ///     through their own actions, and the plan step at their position belongs to the
+  ///     implementer that will do that work.</summary>
+  public const string RoleCompletesItsOwnStep = "ChainRoleCompletesItsOwnStep";
 }
 
 /// <summary>What the advance decided.</summary>

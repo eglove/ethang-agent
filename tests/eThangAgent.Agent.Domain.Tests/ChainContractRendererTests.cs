@@ -143,10 +143,10 @@ public sealed class ChainContractRendererTests
   {
     string text = ChainContractRenderer.Render(Contract(role: ChainStepRole.Refine));
 
-    // A refine step is still a chain step: it finishes by marking the step done, and the
+    // A refine step is still a chain step: it finishes through its own action, and the
     // harness - not the refiner - decides what follows.
     Assert.Contains("will start the next session when you mark", text, StringComparison.Ordinal);
-    Assert.Contains("step of this plan you may mark done", text, StringComparison.Ordinal);
+    Assert.Contains("complete your step with `chain.refine`", text, StringComparison.Ordinal);
   }
 
   [Fact]

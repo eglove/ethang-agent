@@ -60,7 +60,7 @@ public sealed class ChainCapabilityProvider(ChainService chains, IChainPlanSourc
   ///     <c>start</c> is also the truer name: the action does not merely write a record, it
   ///     converts a plan into a chain AND starts step 1.</para></summary>
   public static readonly string[] ActionNames =
-      ["start", "resume-parked", "repair", "abandon", "judge"];
+      ["start", "resume-parked", "repair", "abandon", "judge", "refine"];
 
   private const string IdParam = "id";
   private const string PlanIdParam = "planId";
@@ -91,6 +91,7 @@ public sealed class ChainCapabilityProvider(ChainService chains, IChainPlanSourc
   private readonly ChainRecoveryActions? _recovery = hooks?.Recovery;
   private readonly ChainReviewService? _reviews = hooks?.Reviews;
   private readonly ChainVerdictActions? _verdicts = hooks?.Verdicts;
+  private readonly ChainRefineActions? _refinements = hooks?.Refinements;
 
   public string Id => ProviderId;
 
@@ -185,6 +186,19 @@ public sealed class ChainCapabilityProvider(ChainService chains, IChainPlanSourc
                 new ActionParameter(FindingsParam, "Array", "Required. Findings: [{ 'text' (non-empty), 'citation' (non-empty: a requirement id, file path, test name, or step position) }]. An empty array is legal for a pass and refused for a fail."),
             ],
             [VerdictParam, FindingsParam]),
+            new("refine", "Complete a refine step: settle it and let the harness start what follows.",
+                  """
+                  A REFINE STEP COMPLETES WITH THIS ACTION, not by marking a plan step done. Your plan position carries implementation work that a later step will do, so a Done written there would claim work nobody did - the harness refuses that write and this action is what to use instead.
+                  Call it once you believe the plan is executable: every remaining step states what must be observably true when it is done. The action settles your refine step and moves the cursor in one call, so there is nothing else to do afterwards: do not mark a plan step done, and do not start the next step yourself.
+                  COMPLETING TWICE IS HARMLESS: a second call on a step that already settled reports that and moves nothing.
+                  If the plan cannot be made ready - a requirement contradicts another, or the goal is unachievable as stated - say so in the transcript and stop instead of calling this. The chain parks rather than guessing, and a parked chain is something a human can act on.
+                  Output contract:
+                  [chain] completed refine for chain #<id>: step <position> settled, and <what happened next>
+                  The second half is one of: 'step <n> started as session <sessionId>', 'the chain is complete', or 'nothing was available to start' with the reason.
+                  Errors: InvalidActionInput (bad params), RefineUnsupported (this host cannot complete a refine step), ChainRefineNotARefineStep (this session holds no refine step, so the call moves no chain), ChainNotFound.
+                  """,
+                  [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. The chain whose refine step you hold, >= 1.")],
+                  [IdParam]),
   ];
 
   public async Task<CapabilityInvocationResult> InvokeAsync(string actionName, string jsonArguments,
@@ -199,6 +213,7 @@ public sealed class ChainCapabilityProvider(ChainService chains, IChainPlanSourc
         "repair" => await RepairAsync(jsonArguments).ConfigureAwait(false),
         "abandon" => await AbandonAsync(jsonArguments).ConfigureAwait(false),
         "judge" => await JudgeAsync(jsonArguments, ct).ConfigureAwait(false),
+        "refine" => await RefineAsync(jsonArguments, ct).ConfigureAwait(false),
         _ => CapabilityInvocationResult.Fail($"Error [UnknownAction]: Unknown action: {actionName}."),
       };
     }
@@ -296,6 +311,23 @@ public sealed class ChainCapabilityProvider(ChainService chains, IChainPlanSourc
               "this host cannot act on a recorded verdict, so the review step was NOT settled and "
               + "the chain did not move. Mark the step done to let the cursor read the verdict.")))
           : _verdicts.Enact(chainId, sessionId, ct);
+
+  /// <summary>Completes the refine step this session holds (see the action's own contract).
+  ///     <para>A PROVIDER WITH NO REFINE PATH REFUSES BY NAME: reporting 'completed' while
+  ///     settling nothing would leave the step Running and the chain stopped, and the refiner -
+  ///     told its work landed - would have no reason to look again.</para></summary>
+  /// <param name="json">The action's arguments.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<CapabilityInvocationResult> RefineAsync(string json, CancellationToken ct)
+  {
+    Dictionary<string, JsonElement> args = ParseArgs(json, Allowed(IdParam));
+    int id = ReqChainId(args);
+    string? session = _sessionId();
+    return _refinements is null || session is null
+        ? Gutter(new DomainError("RefineUnsupported",
+            "this host cannot complete a refine step, so the step is still open and the chain did not move."))
+        : await _refinements.Complete(id, session, ct).ConfigureAwait(false);
+  }
 
   private async Task<CapabilityInvocationResult> CreateAsync(string json, CancellationToken ct)
   {
@@ -900,9 +932,11 @@ public sealed record ChainRecoveryActions(
 /// <param name="Reviews">Records and reads an implementation review.</param>
 /// <param name="Verdicts">Settles a review step and enacts its verdict, which recording alone
 ///     does not do.</param>
+/// <param name="Refinements">Settles a refine step and advances, which is how the refine role
+///     completes without writing a plan step Done.</param>
 public sealed record ChainProviderHooks(ChainWorkspaceGit? WorkspaceGit = null,
     ChainRecoveryActions? Recovery = null, ChainReviewService? Reviews = null,
-    ChainVerdictActions? Verdicts = null);
+    ChainVerdictActions? Verdicts = null, ChainRefineActions? Refinements = null);
 
 /// <summary>What recording a verdict does to the chain, as a delegate the provider cannot
 ///     implement itself.
@@ -918,3 +952,16 @@ public sealed record ChainProviderHooks(ChainWorkspaceGit? WorkspaceGit = null,
 ///     report the reviewer reads.</param>
 public sealed record ChainVerdictActions(
     Func<int, string, CancellationToken, Task<CapabilityInvocationResult>> Enact);
+
+/// <summary>What completing a refine step does to the chain, as a delegate the provider cannot
+///     implement itself.
+///     <para>A REFINE STEP COMPLETES BY ITS OWN ACT, never by writing a plan step Done. Its plan
+///     position carries implementation work that a later step will do, so a Done written there
+///     claims work nobody did - the defect this exists to make impossible.</para>
+///     <para>REQUIRED WHERE A REFINE STEP CAN BE DECLARED. A host that can start a refine step
+///     but not complete one would leave the role unable to finish, which is worse than the plan
+///     write it replaces.</para></summary>
+/// <param name="Complete">Settles the refine step and advances, answering with the report the
+///     refiner reads.</param>
+public sealed record ChainRefineActions(
+    Func<int, string, CancellationToken, Task<CapabilityInvocationResult>> Complete);

@@ -173,15 +173,15 @@ public sealed class ChainBriefRendererTests
   }
 
   [Fact]
-  public void Render_ForARefineStep_StillNamesTheOneStepItMayMarkDone()
+  public void Render_ForARefineStep_CompletesThroughChainRefine_NotAPlanWrite()
   {
     ChainBrief brief = ChainBriefRenderer.Render(Facts(role: ChainStepRole.Refine)).Value!;
 
-    // A refine step still has to COMPLETE its step - the ownership gate and the harness's
-    // advance both read that write. What changes is what the step is for.
-    Assert.Contains("plan.update-step id=104 position=2 status=Done", brief.Content,
-        StringComparison.Ordinal);
-    Assert.Contains("ONLY step you may mark done", brief.Content, StringComparison.Ordinal);
+    // A refine step still has to COMPLETE, and the completion is its OWN act. It used to be a
+    // plan step marked Done, which claimed implementation work the refiner had not done - the
+    // plan step at a refine step's position belongs to the implementer that will do it.
+    Assert.Contains("chain.refine id=7", brief.Content, StringComparison.Ordinal);
+    Assert.DoesNotContain("plan.update-step", brief.Content, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -192,7 +192,7 @@ public sealed class ChainBriefRendererTests
     // WHAT 'EXECUTABLE' MEANS, stated as the fact a refiner must apply: a step is ready when
     // someone can check it, and the refiner does not get to report progress it did not make.
     Assert.Contains("OBSERVABLY TRUE", brief.Content, StringComparison.Ordinal);
-    Assert.Contains("Do not change a step's STATUS", brief.Content, StringComparison.Ordinal);
+    Assert.Contains("Do not change any step's STATUS", brief.Content, StringComparison.Ordinal);
     Assert.Contains("Leave the plan's goal alone", brief.Content, StringComparison.Ordinal);
   }
 
