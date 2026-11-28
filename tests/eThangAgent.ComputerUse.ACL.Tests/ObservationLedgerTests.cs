@@ -22,11 +22,16 @@ public class ObservationLedgerTests
   private static CaptureAppElement Boxed(int index, string role, string title, int x, int y, int w, int h) =>
       new(index, role, "control", title, null, [x, y, w, h], true, false, [], false, false, false, false, null, null, null);
 
+  /// <summary>One element carrying a handle, so handle-to-index resolution is asserted
+  ///     against the token the observe row renders.</summary>
+  private static CaptureAppElement Handled(int index, string role, string title, string handle) =>
+      El(index, role, title) with { Handle = handle };
+
   /// <summary>The refs one observation produces, keyed by sparse index - the input a
-  ///     selector is resolved against.</summary>
+  ///     selector or a handle is resolved against.</summary>
   private static Dictionary<int, LedgerElementRef> Refs(params CaptureAppElement[] elements) =>
       elements.ToDictionary(
-          static e => e.Index, static e => new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds));
+          static e => e.Index, static e => new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds, e.Handle));
 
   [Fact]
   public void StateIds_AreMonotonicPerWindow_NotGlobal()
@@ -261,6 +266,73 @@ public class ObservationLedgerTests
 
     IReadOnlyDictionary<int, LedgerElementRef>? refs = ledger.TryGetCurrentRefs(Window);
     Assert.NotNull(refs);
-    Assert.Equal(new LedgerElementRef("button", "Open", [100, 100, 80, 24]), refs[2]);
+    Assert.Equal(new LedgerElementRef("button", "Open", [100, 100, 80, 24], null), refs[2]);
+  }
+
+  // ---- handle resolution: the addressing form that survives renumbering ----
+
+  /// <summary>A handle resolves to the element's CURRENT index, so the same handle answers 71
+  ///     in one observation and 115 in the next. That is what makes a click by handle need no
+  ///     fresh observation: the tree was renumbered around the control, and the handle still
+  ///     names it.</summary>
+  [Fact]
+  public void ResolveHandle_FollowsTheElementAcrossRenumbering()
+  {
+    ObservationLedger ledger = new();
+    _ = ledger.Record(Window, MainWin,
+        [El(0, "window", "Doc"), Handled(71, "button", "Open", "1a2b"), El(72, "edit", "Name")],
+        treeShownToModel: true, screenshotOnly: false);
+
+    Assert.Equal(71, ObservationLedger.ResolveHandle(ledger.TryGetCurrentRefs(Window)!, "1a2b").Value);
+
+    // A container expanded above the button, so the walk order shifted it to 115.
+    _ = ledger.Record(Window, MainWin,
+        [El(0, "window", "Doc"), El(1, "pane", "Sidebar"), Handled(115, "button", "Open", "1a2b"),
+          El(116, "edit", "Name")],
+        treeShownToModel: true, screenshotOnly: false);
+
+    Assert.Equal(115, ObservationLedger.ResolveHandle(ledger.TryGetCurrentRefs(Window)!, "1a2b").Value);
+  }
+
+  /// <summary>A handle the latest observation does not carry is ELEMENT_UNAVAILABLE naming the
+  ///     handle and telling the caller to observe again - a window that closed, or a control
+  ///     rebuilt with a new runtime id, is exactly this case.</summary>
+  [Fact]
+  public void ResolveHandle_AbsentHandle_IsElementUnavailableNamingIt()
+  {
+    IReadOnlyDictionary<int, LedgerElementRef> refs = Refs(Handled(4, "button", "Open", "1a2b"));
+
+    Result<int> found = ObservationLedger.ResolveHandle(refs, "deadbeef");
+
+    Assert.False(found.IsSuccess);
+    Assert.Equal(ComputerErrorCodes.ElementUnavailable, found.Error.Code);
+    Assert.Contains("'deadbeef'", found.Error.Message, StringComparison.Ordinal);
+    Assert.Contains("observe again", found.Error.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>A row whose runtime id could not be read carries no handle, so no handle target
+  ///     can resolve to it: the only handle that resolves is the other row's, and a handle
+  ///     naming nothing fails rather than falling back to the handle-less row.</summary>
+  [Fact]
+  public void ResolveHandle_NeverResolvesToARowWithNoHandle()
+  {
+    Dictionary<int, LedgerElementRef> refs = Refs(
+        Boxed(3, "button", "Open", 10, 10, 20, 20),
+        Handled(9, "button", "Cancel", "1a2b"));
+
+    Assert.Null(refs[3].Handle);
+    Assert.Equal(9, ObservationLedger.ResolveHandle(refs, "1a2b").Value);
+    Assert.False(ObservationLedger.ResolveHandle(refs, "1a2c").IsSuccess);
+  }
+
+  /// <summary>An empty handle is a precondition violation, not a lookup that finds nothing: the
+  ///     input parser refuses it before any resolution, so reaching the ledger with one is a
+  ///     programmer error rather than a caller's mistake to report.</summary>
+  [Fact]
+  public void ResolveHandle_EmptyHandle_IsAPreconditionViolation()
+  {
+    Dictionary<int, LedgerElementRef> refs = Refs(Handled(9, "button", "Cancel", "1a2b"));
+
+    _ = Assert.Throws<ArgumentException>(() => ObservationLedger.ResolveHandle(refs, ""));
   }
 }

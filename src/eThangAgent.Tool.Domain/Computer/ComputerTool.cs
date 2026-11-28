@@ -37,7 +37,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         new ToolParameter("app_ref", ToolParameterType.ObjectValue,
             "Object selecting the app: exactly one of name (string), pid (integer), or aumid (string), optionally plus window_id (integer). Required for list_windows and observe; optional elsewhere. The bare-string shorthand is not accepted."),
         new ToolParameter("target", ToolParameterType.ObjectValue,
-            "{type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}. Required for click, scroll, set_value, select_text, perform_action; optional for type and paste."),
+            "{type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}. Required for click, scroll, set_value, select_text, perform_action; optional for type and paste."),
         new ToolParameter("include_screenshot", ToolParameterType.Flag,
             "Optional, observe only (default false): capture a screenshot of the window."),
         new ToolParameter("disable_diffing", ToolParameterType.Flag,
@@ -114,9 +114,14 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(string.Join(", ", ActionNames))
         .Append(" (case-sensitive).")
         .Append(" app_ref is an object with exactly one of name (string), pid (integer; pid must be positive), or aumid (string), optionally plus window_id (integer; window_id must be positive);")
-        .Append(" it is required for list_windows and observe. target is an object: {type: element, index: <int >= 0>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>};")
+        .Append(" it is required for list_windows and observe. target is an object: {type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>};")
         .Append(" it is required for click, scroll, set_value, select_text, and perform_action, optional for type and paste.")
-        .Append(" An element target takes EITHER index OR role and name, never both - naming both is an InvalidParameterValue error, because the tool cannot know which one you meant.")
+        .Append(" An element target takes EXACTLY ONE of index, handle, or role and name - naming two is an InvalidParameterValue error, because the tool cannot know which one you meant.")
+        .Append(" Every element row carries a handle rendered as #<handle> immediately before its role, for example ` [71] #1a2b Button \"Open\"`; the handle is the control's UIA runtime id, so it names the SAME control for the life of its window.")
+        .Append(" A handle SURVIVES re-observation while an index does not: the tree is renumbered whenever a container expands, collapses, or a control appears, so index 71 in one observation can be a different control in the next, while #1a2b is still the button it named.")
+        .Append(" A handle target resolves to that element's CURRENT index in the latest observation, so a click by handle needs no fresh observe; address by handle when you have the row from an earlier observation and the tree may have moved.")
+        .Append(" A handle the latest observation does not carry is ELEMENT_UNAVAILABLE naming the handle - the window may have closed or the control been rebuilt - so observe again to see the handles the window carries now.")
+        .Append(" A row whose runtime id could not be read renders no #token, and no handle target can name it; address such a row by index.")
         .Append(" The selector form names the control instead of its position, so it survives the tree being renumbered between observations: role is matched case-insensitively against the role the observe rows show (for example 'button'), and name is matched against the row's name.")
         .Append(" An EXACT name match wins outright; only when no element carries the exact name does a case-insensitive match apply, so a page holding both 'Open' and 'open' resolves 'open' to the element that reads 'open'.")
         .Append(" The selector resolves against the latest observation of the referenced window and travels to the app as an element index - it is the same click, addressed by name.")

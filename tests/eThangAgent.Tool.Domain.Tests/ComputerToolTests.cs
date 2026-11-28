@@ -111,11 +111,30 @@ public class ComputerToolTests
     string d = Make(new ScriptedComputerAccess()).Definition.Description;
 
     Assert.Contains("{type: element, role: <string>, name: <string>}", d, StringComparison.Ordinal);
-    Assert.Contains("An element target takes EITHER index OR role and name, never both", d, StringComparison.Ordinal);
+    Assert.Contains("{type: element, handle: <string>}", d, StringComparison.Ordinal);
+    Assert.Contains("An element target takes EXACTLY ONE of index, handle, or role and name - naming two is an InvalidParameterValue error", d, StringComparison.Ordinal);
     Assert.Contains("role is matched case-insensitively against the role the observe rows show", d, StringComparison.Ordinal);
     Assert.Contains("An EXACT name match wins outright", d, StringComparison.Ordinal);
     Assert.Contains("AMBIGUOUS_ELEMENT", d, StringComparison.Ordinal);
     Assert.Contains("reobserve (ELEMENT_UNAVAILABLE, AMBIGUOUS_ELEMENT, STALE_STATE", d, StringComparison.Ordinal);
+  }
+
+  /// <summary>A handle is the addressing form that survives renumbering, so the contract has to
+  ///     say so: a model that reads only the index form re-observes after every expansion to
+  ///     find an index it could have carried from the observation it already had.</summary>
+  [Fact]
+  public void Definition_DescriptionStatesThatAHandleSurvivesReObservation()
+  {
+    string d = Make(new ScriptedComputerAccess()).Definition.Description;
+
+    Assert.Contains("Every element row carries a handle rendered as #<handle> immediately before its role",
+        d, StringComparison.Ordinal);
+    Assert.Contains("A handle SURVIVES re-observation while an index does not", d, StringComparison.Ordinal);
+    Assert.Contains("A handle target resolves to that element's CURRENT index in the latest observation, so a click by handle needs no fresh observe",
+        d, StringComparison.Ordinal);
+    Assert.Contains("A handle the latest observation does not carry is ELEMENT_UNAVAILABLE naming the handle",
+        d, StringComparison.Ordinal);
+    Assert.Contains("A row whose runtime id could not be read renders no #token", d, StringComparison.Ordinal);
   }
 
   /// <summary>The standing preference is part of the contract: the tree is the first choice

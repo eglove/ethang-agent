@@ -341,15 +341,46 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       : SelectOrCoordinate(command, target, out resolved);
   }
 
-  /// <summary>Splits the two non-index forms: a selector resolves against the latest
-  ///     observation, a coordinate against the newest delivered frame.</summary>
+  /// <summary>Splits the three non-index forms: a selector or a handle resolves against the
+  ///     latest observation, a coordinate against the newest delivered frame.</summary>
   private ComputerOutcome.Failure? SelectOrCoordinate(ComputerCommand command, ComputerTarget target,
       out ResolvedTarget resolved)
   {
     resolved = ResolvedTarget.None;
-    return target.Role is not null || target.Name is not null
-      ? ResolveElementSelector(command, target, out resolved)
-      : ResolveCoordinateOrRefuse(target, out resolved);
+    return target switch
+    {
+      _ when target.Handle is not null => ResolveElementHandle(command, target.Handle, out resolved),
+      _ when target.Role is not null || target.Name is not null => ResolveElementSelector(command, target, out resolved),
+      _ => ResolveCoordinateOrRefuse(target, out resolved),
+    };
+  }
+
+  /// <summary>Resolves an element handle against the latest observation of the command's
+  ///     window, yielding that element's CURRENT index - which is why a click by handle needs
+  ///     no fresh observation even after the tree was renumbered. The broker still receives an
+  ///     element index, so the wire protocol is untouched.
+  ///     <para>A handle the observation does not carry is ELEMENT_UNAVAILABLE naming it: the
+  ///     window may have closed, or the control may have been rebuilt with a new runtime id.
+  ///     </para></summary>
+  private ComputerOutcome.Failure? ResolveElementHandle(ComputerCommand command, string handle,
+      out ResolvedTarget resolved)
+  {
+    resolved = ResolvedTarget.None;
+    IReadOnlyDictionary<int, LedgerElementRef>? refs = _ledger.TryGetCurrentRefs(LedgerKeyFor(AppOf(command)));
+    if (refs is null)
+    {
+      return new ComputerOutcome.Failure(ComputerErrorCodes.ElementUnavailable,
+          "no observation of this window is on record; observe first.");
+    }
+
+    Result<int> found = ObservationLedger.ResolveHandle(refs, handle);
+    if (found.IsSuccess)
+    {
+      resolved = new ResolvedTarget(found.Value, null);
+      return null;
+    }
+
+    return new ComputerOutcome.Failure(found.Error.Code, found.Error.Message);
   }
 
   /// <summary>A target that is neither indexed nor selected is a coordinate, resolved
@@ -427,14 +458,17 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       : DragSelectOrCoordinate(command, target, out resolved);
   }
 
-  /// <summary>Splits the two non-index drag 'to' forms.</summary>
+  /// <summary>Splits the three non-index drag 'to' forms.</summary>
   private ComputerOutcome.Failure? DragSelectOrCoordinate(ComputerCommand command, ComputerTarget target,
       out ResolvedTarget resolved)
   {
     resolved = ResolvedTarget.None;
-    return target.Role is not null || target.Name is not null
-      ? ResolveElementSelector(command, target, out resolved)
-      : ResolveDragToCoordinate(target, out resolved);
+    return target switch
+    {
+      _ when target.Handle is not null => ResolveElementHandle(command, target.Handle, out resolved),
+      _ when target.Role is not null || target.Name is not null => ResolveElementSelector(command, target, out resolved),
+      _ => ResolveDragToCoordinate(target, out resolved),
+    };
   }
 
   /// <summary>Resolves the drag 'to' coordinate; a target carrying none of the three forms
@@ -728,6 +762,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
         ? new ComputerElementScroll(scroll.VerticalPercent, scroll.ViewPercent,
             scroll.HorizontallyScrollable, scroll.HorizontalPercent)
         : null,
+      Handle = e.Handle,
     })];
     return new ComputerOutcome.Observation(treeText, stateId, elements, frame, withheld, screenshot)
     {

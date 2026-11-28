@@ -432,6 +432,75 @@ public class ComputerToolInputTests
     Assert.Equal("InvalidParameterType", ErrorCode(json));
   }
 
+  // ---- element targets by handle ----
+
+  /// <summary>The handle form parses to a handle target and nothing else: the handle is the
+  ///     only member set, so resolution can only ever be by handle.</summary>
+  [Fact]
+  public void Target_ElementByHandle_Parses()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"handle\":\"1a2b\"}"));
+    ComputerCommand.Click command = Assert.IsType<ComputerCommand.Click>(input.ToCommand());
+    Assert.Equal("1a2b", command.Target.Handle);
+    Assert.Null(command.Target.ElementIndex);
+    Assert.Null(command.Target.Role);
+    Assert.Null(command.Target.Name);
+    Assert.Null(command.Target.X);
+  }
+
+  /// <summary>An index and a handle together name two different elements, so the tool refuses
+  ///     rather than guessing which one was meant - the same rule the selector form follows.
+  ///     </summary>
+  [Fact]
+  public void Target_ElementWithIndexAndHandle_Fails()
+  {
+    string json = WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"index\":3,\"handle\":\"1a2b\"}");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+    Assert.Contains("never both", Parse(json).Error!.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>A handle and a role-and-name selector together are refused for the same reason.
+  ///     </summary>
+  [Fact]
+  public void Target_ElementWithHandleAndSelector_Fails()
+  {
+    string json = WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"handle\":\"1a2b\",\"role\":\"Button\"}");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+    Assert.Contains("never both", Parse(json).Error!.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>An empty handle is a caller error, not an absent handle: it is rejected naming
+  ///     the key that carried it rather than resolving to nothing at click time.</summary>
+  [Fact]
+  public void Target_ElementWithEmptyHandle_FailsNamingTheKey()
+  {
+    string json = WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"handle\":\"\"}");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+    Assert.Contains("target.handle", Parse(json).Error!.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>A handle that is not a string is a type error, not a value error.</summary>
+  [Fact]
+  public void Target_ElementWithNonStringHandle_Fails()
+  {
+    string json = WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"handle\":7}");
+    Assert.Equal("InvalidParameterType", ErrorCode(json));
+  }
+
+  /// <summary>The handle form is named in the error that teaches an element target's shape, so
+  ///     a caller that omitted a target learns all three forms rather than two.</summary>
+  [Fact]
+  public void Target_RequiredError_NamesTheHandleForm()
+  {
+    string json = WithTimeout("\"action\":\"click\"");
+    Assert.Contains("{type: element, handle: <string>}", Parse(json).Error!.Message, StringComparison.Ordinal);
+  }
+
   // ---- ranges: no clamping ----
 
   [Fact]

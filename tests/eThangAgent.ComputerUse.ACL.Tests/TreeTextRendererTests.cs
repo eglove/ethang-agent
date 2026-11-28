@@ -17,12 +17,13 @@ public class TreeTextRendererTests
   private static CaptureAppElement El(int index, string role, string kind, string? title = null,
       string? value = null, int[]? bounds = null, bool enabled = true, bool editable = false,
       string[]? actions = null, bool focused = false, bool selected = false, bool pressable = false,
-      bool hasMenu = false, CaptureAppScroll? scroll = null)
+      bool hasMenu = false, CaptureAppScroll? scroll = null, string? handle = null)
   {
     return new(index, role, kind, title, value, bounds ?? [0, 0, 10, 10], enabled, editable,
         actions ?? [], focused, selected, pressable, hasMenu, null, null, null)
     {
       Scroll = scroll,
+      Handle = handle,
     };
   }
 
@@ -41,6 +42,47 @@ public class TreeTextRendererTests
   ///     delivered-raster pixels, the space a coordinate target accepts.</summary>
   private const string RasterBoxes =
       "boxes: every row ends with box=[x,y,w,h] in DELIVERED-RASTER pixels - the same space a coordinate target accepts, so an element's box is usable as-is.";
+
+  /// <summary>Every row that carries a handle renders it as #&lt;handle&gt; immediately before
+  ///     the role, so the token a handle target takes is readable straight off the row. A row
+  ///     whose runtime id could not be read renders no token at all rather than a placeholder
+  ///     that would look addressable and never resolve.</summary>
+  [Fact]
+  public void Full_RendersTheHandleImmediatelyBeforeTheRole_AndNothingWhenThereIsNone()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(71, "button", "button", "Open", bounds: [15, 30, 60, 24], actions: ["press"],
+            pressable: true, handle: "1a2b"),
+        El(72, "edit", "edit", "Name", bounds: [15, 60, 120, 24], editable: true));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    string expected = Lines(
+        "state_id s-1",
+        "app: Microsoft.WindowsNotepad_8wekyb3d8bbwe!App pid=1234 \"Notepad\"",
+        "window: \"Untitled - Notepad\" id=77 bounds=[10,20,800,600]",
+        WindowRelativeBoxes,
+        "elements (2):",
+        " [71] #1a2b button \"Open\" (pressable default_action) box=[5,10,60,24]",
+        " [72] edit \"Name\" (editable) box=[5,40,120,24]");
+    Assert.Equal(expected, text);
+  }
+
+  /// <summary>The handle token is the row's own, not a re-derivation: a delta row carries the
+  ///     handle of the element it names, so a changed row is still addressable by handle.
+  ///     </summary>
+  [Fact]
+  public void Delta_RendersTheHandleOnEveryChangedRow()
+  {
+    CaptureAppResult capture = Capture("s-2", "delta", "s-1", MainWindow,
+        El(115, "button", "button", "Open", bounds: [15, 30, 60, 24], actions: ["press"],
+            pressable: true, handle: "1a2b"));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains("~ [115] #1a2b button \"Open\" (pressable default_action) box=[5,10,60,24]",
+        text, StringComparison.Ordinal);
+  }
 
   [Fact]
   public void Full_RendersHeaderRowsFlagsAndActions_InCanonicalShape()

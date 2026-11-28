@@ -33,7 +33,7 @@ public sealed class ObservationLedger
     SortedDictionary<int, LedgerElementRef> currentRefs = [with(elements
         .OrderBy(static e => e.Index)
         .ToDictionary(static e => e.Index,
-            static e => new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds)))];
+            static e => new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds, e.Handle)))];
 
     (int? modelVisibleState, SortedDictionary<int, LedgerElementRef>? modelVisibleRefs, LedgerWindow? baseline) =
       ResolveBaseline(window, next, currentRefs, fingerprint, treeShownToModel, screenshotOnly);
@@ -165,6 +165,31 @@ public sealed class ObservationLedger
     };
   }
 
+  /// <summary>Resolves an element handle against one observation's element refs. A handle is
+  ///     the element's runtime id, which holds for the life of the owning window, so this is
+  ///     the addressing form that survives the tree being renumbered: the answer is the
+  ///     element's CURRENT index in that observation.
+  ///     <para>A handle the observation does not carry is ELEMENT_UNAVAILABLE naming the
+  ///     handle and telling the caller to observe again. A row whose runtime id could not be
+  ///     read carries no handle, so no handle can ever resolve to it.</para></summary>
+  /// <param name="refs">The observation's element refs, keyed by sparse index.</param>
+  /// <param name="handle">The handle to resolve, as an observe row renders it.</param>
+  internal static Result<int> ResolveHandle(IReadOnlyDictionary<int, LedgerElementRef> refs, string handle)
+  {
+    ArgumentNullException.ThrowIfNull(refs);
+    ArgumentException.ThrowIfNullOrEmpty(handle);
+    foreach ((int index, LedgerElementRef element) in refs)
+    {
+      if (string.Equals(element.Handle, handle, StringComparison.Ordinal))
+      {
+        return Result.Success(index);
+      }
+    }
+
+    return Result.Failure<int>(new DomainError(ComputerErrorCodes.ElementUnavailable,
+        $"no element in the latest observation of this window carries handle '{handle}' ({refs.Count} element(s) present); observe again to see the handles the window carries now."));
+  }
+
   /// <summary>True when the ref's role matches the selector's role; a null role matches
   ///     every element, because the caller is then matching on name alone.</summary>
   private static bool RoleMatches(LedgerElementRef element, string? role) =>
@@ -252,20 +277,22 @@ public sealed record LedgerKey(int Pid, int WindowId);
 ///     window was replaced.</summary>
 public sealed record LedgerWindow(string Title, int X, int Y, int Width, int Height);
 
-/// <summary>One element identity row of a tree fingerprint: role, title, and the
-///     element's screen bounds as {x,y,w,h}. The bounds are carried so an ambiguous
+/// <summary>One element identity row of a tree fingerprint: role, title, the element's
+///     screen bounds as {x,y,w,h}, and its handle. The bounds are carried so an ambiguous
 ///     selector can name where each candidate is, which is what lets the caller pick an
-///     index instead of observing again.
+///     index instead of observing again. The handle is carried because it is the element's
+///     identity across observations, so handle-to-index resolution happens here.
 ///     <para>Equality is structural over the bounds: two rows naming the same element are
 ///     equal whatever array instance each was built from.</para>
 ///     </summary>
-public sealed record LedgerElementRef(string Role, string Title, int[] Bounds)
+public sealed record LedgerElementRef(string Role, string Title, int[] Bounds, string? Handle)
 {
   /// <summary>True when every member matches, with the bounds compared element by element.
   ///     </summary>
   public bool Equals(LedgerElementRef? other) => other is not null
     && string.Equals(Role, other.Role, StringComparison.Ordinal)
     && string.Equals(Title, other.Title, StringComparison.Ordinal)
+    && string.Equals(Handle, other.Handle, StringComparison.Ordinal)
     && Bounds.AsSpan().SequenceEqual(other.Bounds);
 
   /// <inheritdoc />

@@ -14,10 +14,20 @@ public class ElementSelectorResolutionTests
   private const int WindowId = 77;
 
   private static string Row(int index, string role, string title, int x, int y, int w, int h) =>
+      RowOf(index, role, title, [x, y, w, h], null);
+
+  /// <summary>One row carrying a handle, so a handle target is resolved against the same wire
+  ///     shape the host emits.</summary>
+  private static string HandledRow(int index, string role, string title, string handle) =>
+      RowOf(index, role, title, [100, 100, 80, 24], handle);
+
+  private static string RowOf(int index, string role, string title, int[] bounds, string? handle) =>
       "{\"index\":" + index + ",\"role\":\"" + role + "\",\"kind\":\"control\","
-      + "\"title\":\"" + title + "\",\"value\":null,\"bounds\":[" + x + "," + y + "," + w + "," + h + "],"
+      + "\"title\":\"" + title + "\",\"value\":null,\"bounds\":[" + bounds[0] + "," + bounds[1] + "," + bounds[2] + "," + bounds[3] + "],"
       + "\"enabled\":true,\"editable\":false,\"actions\":[],\"focused\":false,\"selected\":false,"
-      + "\"pressable\":true,\"has_menu\":false}";
+      + "\"pressable\":true,\"has_menu\":false"
+      + (handle is null ? "" : ",\"handle\":\"" + handle + "\"")
+      + "}";
 
   private static string CaptureJson(params string[] rows) =>
       "{\"id\":1,\"result\":{\"state_id\":\"s-1\",\"snapshot_mode\":\"full\","
@@ -30,11 +40,18 @@ public class ElementSelectorResolutionTests
   ///     supervisor is never connected: nothing here takes a wire round trip.</summary>
   private static BrokerComputerAccess AccessWith(out BrokerSupervisor supervisor, params string[] rows)
   {
-    supervisor = new BrokerSupervisor("C:\\no\\such\\host.exe", "ethang-selector-test", "t");
-    BrokerComputerAccess access = new(supervisor, new VisionAccess());
+    BrokerComputerAccess access = AccessNeverObserved(out supervisor);
     BrokerReply reply = BrokerReply.Parse(CaptureJson(rows)) ?? throw new InvalidOperationException("fixture parse failed");
     _ = access.CaptureToObservation(reply);
     return access;
+  }
+
+  /// <summary>An access whose ledger holds no observation of the window at all, so a target has
+  ///     nothing to resolve against.</summary>
+  private static BrokerComputerAccess AccessNeverObserved(out BrokerSupervisor supervisor)
+  {
+    supervisor = new BrokerSupervisor("C:\\no\\such\\host.exe", "ethang-selector-test", "t");
+    return new(supervisor, new VisionAccess());
   }
 
   private static ComputerAppRef App => ComputerAppRef.ByPid(Pid, WindowId);
@@ -148,6 +165,75 @@ public class ElementSelectorResolutionTests
           new BrokerComputerAccess.ResolvedTarget(3, null), resolved);
       Assert.Equal(3, wire.GetProperty("element").GetInt32());
       Assert.Equal(9, wire.GetProperty("to_element").GetInt32());
+    }
+  }
+
+  /// <summary>A handle resolves against the LATEST observation, so the index that travels on
+  ///     the wire is the element's current one - 115 after the tree was renumbered, not the 71
+  ///     the caller last saw. The handle itself never reaches the broker: the wire carries an
+  ///     element index, exactly as an indexed target does.</summary>
+  [Fact]
+  public async Task Handle_ResolvesToTheCurrentIndex_AndOnlyTheIndexTravelsOnTheWire()
+  {
+    BrokerComputerAccess access = AccessWith(out _,
+        HandledRow(71, "button", "Open", "1a2b"),
+        HandledRow(72, "button", "Cancel", "1a2c"));
+    await using (access.ConfigureAwait(true))
+    {
+      // A second observation renumbered the tree around the same control.
+      BrokerReply renumbered = BrokerReply.Parse(CaptureJson(
+          Row(0, "pane", "Sidebar", 0, 0, 200, 600),
+          HandledRow(115, "button", "Open", "1a2b")))!;
+      _ = access.CaptureToObservation(renumbered);
+
+      ComputerCommand.Click click = ClickOn(ComputerTarget.ByHandle("1a2b"));
+      ComputerOutcome.Failure? failure = access.ResolvePrimaryTarget(
+          click, click.Target, out BrokerComputerAccess.ResolvedTarget resolved);
+
+      Assert.Null(failure);
+      Assert.Equal(115, resolved.ElementIndex);
+
+      JsonElement wire = BrokerComputerAccess.ParametersFor(click, resolved, BrokerComputerAccess.ResolvedTarget.None);
+      Assert.Equal(115, wire.GetProperty("element").GetInt32());
+      Assert.False(wire.TryGetProperty("handle", out _));
+      Assert.DoesNotContain("1a2b", wire.GetRawText(), StringComparison.Ordinal);
+    }
+  }
+
+  /// <summary>A handle the latest observation does not carry is ELEMENT_UNAVAILABLE naming it,
+  ///     and nothing is dispatched - a window that closed is exactly this case.</summary>
+  [Fact]
+  public async Task Handle_AbsentFromTheLatestObservation_IsElementUnavailableNamingIt()
+  {
+    BrokerComputerAccess access = AccessWith(out _,
+        HandledRow(4, "button", "Open", "1a2b"));
+    await using (access.ConfigureAwait(true))
+    {
+      ComputerCommand.Click click = ClickOn(ComputerTarget.ByHandle("deadbeef"));
+      ComputerOutcome.Failure? failure = access.ResolvePrimaryTarget(
+          click, click.Target, out BrokerComputerAccess.ResolvedTarget resolved);
+
+      Assert.NotNull(failure);
+      Assert.Equal(ComputerErrorCodes.ElementUnavailable, failure.Code);
+      Assert.Contains("'deadbeef'", failure.Message, StringComparison.Ordinal);
+      Assert.Null(resolved.ElementIndex);
+    }
+  }
+
+  /// <summary>A handle target on a window never observed is told to observe first, rather than
+  ///     being reported as a handle that does not exist.</summary>
+  [Fact]
+  public async Task Handle_WithNoObservationOnRecord_SaysObserveFirst()
+  {
+    BrokerComputerAccess access = AccessNeverObserved(out _);
+    await using (access.ConfigureAwait(true))
+    {
+      ComputerCommand.Click click = ClickOn(ComputerTarget.ByHandle("1a2b"));
+      ComputerOutcome.Failure? failure = access.ResolvePrimaryTarget(click, click.Target, out _);
+
+      Assert.NotNull(failure);
+      Assert.Equal(ComputerErrorCodes.ElementUnavailable, failure.Code);
+      Assert.Contains("observe first", failure.Message, StringComparison.Ordinal);
     }
   }
 

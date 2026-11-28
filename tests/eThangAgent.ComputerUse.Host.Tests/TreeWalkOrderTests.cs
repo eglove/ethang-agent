@@ -75,4 +75,39 @@ public class TreeWalkOrderTests
     Assert.True(reading.HorizontallyScrollable);
     Assert.Equal(0, reading.HorizontalPercent);
   }
+
+  /// <summary>A handle is derived from the runtime id alone, so the same control names the same
+  ///     handle however the tree was renumbered around it, and two controls never collide. The
+  ///     derivation is asserted on the pure function: a FlaUI AutomationElement cannot be faked
+  ///     (its only constructor takes a FrameworkAutomationElementBase with 62 abstract members),
+  ///     so the production path is the thin adapter over a real element's runtime id.</summary>
+  [Fact]
+  public void HandleFor_IsStableForOneRuntimeId_AndDistinctForAnother()
+  {
+    string? first = UiaWalk.HandleFor([26, 43]);
+
+    Assert.Equal(first, UiaWalk.HandleFor([26, 43]));
+    Assert.NotEqual(first, UiaWalk.HandleFor([26, 44]));
+    Assert.NotEqual(UiaWalk.HandleFor([26, 43]), UiaWalk.HandleFor([43, 26]));
+  }
+
+  /// <summary>The handle is lowercase hex of the runtime id's elements joined by '.', so a
+  ///     runtime id is readable straight off the row and two ids of different length cannot
+  ///     render the same token.</summary>
+  [Fact]
+  public void HandleFor_RendersLowercaseHexJoinedByDots()
+  {
+    Assert.Equal("1a.2b", UiaWalk.HandleFor([26, 43]));
+    Assert.Equal("ff.0", UiaWalk.HandleFor([255, 0]));
+    Assert.Equal("1a.2b.3c", UiaWalk.HandleFor([26, 43, 60]));
+  }
+
+  /// <summary>An element whose runtime id cannot be read carries no handle, so its row renders
+  ///     no #token and no handle target can ever name it.</summary>
+  [Fact]
+  public void HandleFor_NoRuntimeId_IsNull()
+  {
+    Assert.Null(UiaWalk.HandleFor(null));
+    Assert.Null(UiaWalk.HandleFor([]));
+  }
 }

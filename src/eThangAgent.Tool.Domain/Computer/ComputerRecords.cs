@@ -163,23 +163,27 @@ public sealed record ComputerAppRef
 }
 
 /// <summary>Interaction target: an element index from the latest observation of the
-///     referenced app, an element named by role and name, or a pixel coordinate inside a
-///     registered frame (resolved by the ACL's frame registry). Indexes and coordinates are
-///     non-negative; violations throw ArgumentException. ElementIndex, Role/Name, and X/Y are
-///     mutually exclusive — a construction-gate discriminated union like
-///     <see cref="ComputerAppRef"/>.
+///     referenced app, an element named by role and name, an element named by its handle, or
+///     a pixel coordinate inside a registered frame (resolved by the ACL's frame registry).
+///     Indexes and coordinates are non-negative; violations throw ArgumentException.
+///     ElementIndex, Role/Name, Handle, and X/Y are mutually exclusive — a construction-gate
+///     discriminated union like <see cref="ComputerAppRef"/>.
 ///     <para>A selector names the control rather than its position, so it survives the tree
 ///     being renumbered between observations. Resolution happens in the ACL against the
-///     latest observation, so the broker still receives an element index.</para></summary>
+///     latest observation, so the broker still receives an element index.</para>
+///     <para>A handle names the control by its UIA runtime id, which holds for the life of
+///     the owning window: it resolves to the element's CURRENT index, so a click by handle
+///     needs no fresh observation.</para></summary>
 public sealed record ComputerTarget
 {
-  private ComputerTarget(int? elementIndex, string? role, string? name, int? x, int? y)
+  private ComputerTarget(int? elementIndex, string? role, string? name, int? x, int? y, string? handle)
   {
     ElementIndex = elementIndex;
     Role = role;
     Name = name;
     X = x;
     Y = y;
+    Handle = handle;
   }
 
   /// <summary>Element target by observation index.</summary>
@@ -187,7 +191,7 @@ public sealed record ComputerTarget
   {
     ArgumentOutOfRangeException.ThrowIfNegative(index);
 
-    return new ComputerTarget(index, null, null, null, null);
+    return new ComputerTarget(index, null, null, null, null, null);
   }
 
   /// <summary>Element target by role and name: at least one of the two must be given, and
@@ -198,7 +202,17 @@ public sealed record ComputerTarget
     string? givenName = NonEmpty(name, nameof(name));
     return givenRole is null && givenName is null
       ? throw new ArgumentException("An element selector needs a non-empty role, a non-empty name, or both.", nameof(role))
-      : new ComputerTarget(null, givenRole, givenName, null, null);
+      : new ComputerTarget(null, givenRole, givenName, null, null, null);
+  }
+
+  /// <summary>Element target by handle: the runtime-id token an observe row renders as
+  ///     #&lt;handle&gt;. A handle names the control for the life of its owning window, so it
+  ///     resolves to that element's CURRENT index and needs no re-observation.</summary>
+  public static ComputerTarget ByHandle(string handle)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(handle);
+
+    return new ComputerTarget(null, null, null, null, null, handle);
   }
 
   /// <summary>Coordinate target inside a registered frame.</summary>
@@ -208,7 +222,7 @@ public sealed record ComputerTarget
 
     ArgumentOutOfRangeException.ThrowIfNegative(y);
 
-    return new ComputerTarget(null, null, null, x, y);
+    return new ComputerTarget(null, null, null, x, y, null);
   }
 
   /// <summary>The selector member as given, or null when absent; an empty string is a
@@ -225,6 +239,7 @@ public sealed record ComputerTarget
   public string? Name { get; }
   public int? X { get; }
   public int? Y { get; }
+  public string? Handle { get; }
 }
 
 /// <summary>An element's scroll state: how far down it is scrolled and how much of its
@@ -262,6 +277,12 @@ public sealed record ComputerElement(
 {
   /// <summary>The element's scroll state, or null when it does not scroll.</summary>
   public ComputerElementScroll? Scroll { get; init; }
+
+  /// <summary>The element's handle: its UIA runtime id rendered as lowercase hex joined by
+  ///     '.', or null when the broker could not read one. The handle names the control for
+  ///     the life of its owning window, so a target that carries it survives re-observation
+  ///     while an index does not.</summary>
+  public string? Handle { get; init; }
 }
 
 /// <summary>Reference to a registered screenshot frame: the delivered raster's

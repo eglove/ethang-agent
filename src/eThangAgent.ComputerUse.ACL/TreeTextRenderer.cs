@@ -599,6 +599,16 @@ public static class TreeTextRenderer
     return points;
   }
 
+  /// <summary>The row's handle token, rendered immediately before the role: '#&lt;handle&gt;'
+  ///     or an empty string when the row carries no handle. A handle names the control for the
+  ///     life of its owning window, so a target that carries it survives the tree being
+  ///     renumbered while an index does not.
+  ///     <para>A row whose runtime id could not be read carries no handle and renders no
+  ///     token, rather than a placeholder that would look addressable and never resolve.</para>
+  ///     </summary>
+  /// <param name="handle">The row's handle, or null when it has none.</param>
+  internal static string HandleTokenOf(string? handle) => handle is { Length: > 0 } ? "#" + handle : "";
+
   /// <summary>The box length for one axis: the window-relative length when no raster was
   ///     delivered, and otherwise that length in raster pixels, floored to at least 1 so a thin
   ///     element still renders a box that can be addressed.</summary>
@@ -624,6 +634,11 @@ public static class TreeTextRenderer
 
     _ = sb.Append(' ', 1 + Math.Min(indent, IndentCap));
     _ = sb.Append('[').Append(e.Index.ToString(CultureInfo.InvariantCulture)).Append("] ");
+    if (HandleTokenOf(e.Handle) is { Length: > 0 } handle)
+    {
+      _ = sb.Append(handle).Append(' ');
+    }
+
     _ = sb.Append(e.Role);
     if (HasText(e.Title))
     {

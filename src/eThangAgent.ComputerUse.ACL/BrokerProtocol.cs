@@ -327,6 +327,12 @@ public sealed record CaptureAppElement(
   ///     cannot scroll carries no scroll state, so the renderer has nothing to state.</summary>
   public CaptureAppScroll? Scroll { get; init; }
 
+  /// <summary>The element's handle: the UIA runtime id rendered as lowercase hex joined by
+  ///     '.', or null when the broker could not read one. A handle names the control for the
+  ///     life of its owning window, so it survives the tree being renumbered; an index does
+  ///     not.</summary>
+  public string? Handle { get; init; }
+
   internal static CaptureAppElement? From(JsonElement el) =>
     el.ValueKind == JsonValueKind.Object
       && Wire.Int(el, "index") is { } index
@@ -345,6 +351,7 @@ public sealed record CaptureAppElement(
       Wire.Int(el, "children_total"), Wire.Int(el, "children_shown"), Wire.Int(el, "children_offset"))
     {
       Scroll = el.TryGetProperty("scroll", out JsonElement scrollEl) ? CaptureAppScroll.From(scrollEl) : null,
+      Handle = Wire.StrOr(el, "handle") is { Length: > 0 } handle ? handle : null,
     };
 
   /// <summary>The row's advertised actions: the string entries of its actions array, and

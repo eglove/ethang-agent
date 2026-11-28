@@ -1,3 +1,4 @@
+using System.Globalization;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
@@ -33,6 +34,11 @@ public sealed record UiaElementRow(
   ///     totals and samples evenly instead of walking every child.</summary>
   public const int ContainerChildCap = 100;
 #pragma warning restore CA1819
+
+  /// <summary>The element's handle: the UIA runtime id rendered as lowercase hex joined by
+  ///     '.', or null when the runtime id could not be read. A handle names the control for
+  ///     the life of its owning window, so it survives the tree being renumbered.</summary>
+  public string? Handle { get; init; }
 }
 
 /// <summary>The scroll state one element's scroll pattern reports: how far down it is
@@ -278,8 +284,18 @@ public sealed record UiaWalk(IReadOnlyList<object> Rows, IReadOnlyList<Automatio
       children_shown = (int?)null,
       children_offset = (int?)null,
       scroll,
+      handle = HandleFor(element.Properties.RuntimeId.ValueOrDefault),
     };
   }
+
+  /// <summary>The handle for one runtime id: its elements as lowercase hex, joined by '.'.
+  ///     Null for a null or empty runtime id, which is what an element whose runtime id
+  ///     cannot be read reports - such a row carries no handle and no handle target can
+  ///     name it.</summary>
+  internal static string? HandleFor(int[]? runtimeId) =>
+    runtimeId is not { Length: > 0 }
+      ? null
+      : string.Join('.', runtimeId.Select(static part => part.ToString("x", CultureInfo.InvariantCulture)));
 
   /// <summary>The element's scroll state on the wire, or null when it does not scroll.
   ///     The pattern is read here, during the walk, so a scroll position costs no second
@@ -390,6 +406,7 @@ public sealed record UiaWalk(IReadOnlyList<object> Rows, IReadOnlyList<Automatio
       children_shown = (int?)null,
       children_offset = (int?)null,
       scroll = (object?)null,
+      handle = (string?)null,
     };
   }
 }
