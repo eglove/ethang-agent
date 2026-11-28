@@ -34,7 +34,7 @@ public sealed record InputHooks(
 ///     send hooks, and the two mode flags (double-backed wire-test surface, targeted
 ///     delivery). Parameter object for <see cref="InputDispatch"/>'s primary
 ///     constructor (S107: constructor parameter count).</summary>
-public sealed record InputDispatchServices(Func<int> ForegroundPid, InputHooks Hooks, bool DoubleBacked = false, bool Targeted = false, Func<int, BrokerResponse?>? BringForward = null, Action<PointerEventRecord>? PointerTrail = null);
+public sealed record InputDispatchServices(Func<int> ForegroundPid, InputHooks Hooks, bool DoubleBacked = false, bool Targeted = false, Func<int, BrokerResponse?>? BringForward = null, Action<PointerEventRecord>? PointerTrail = null, Func<int, ForegroundIdentity?>? ForegroundIdentity = null);
 
 public sealed partial class InputDispatch(InputDispatchServices services)
 {
@@ -46,6 +46,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   /// <summary>The hold bookkeeping record: chord, start, and the key-up deadline.</summary>
   private sealed record HoldRecord(KeyChord Chord, DateTimeOffset StartedAt, TimeSpan Duration);
   private readonly Func<int> _foregroundPid = services.ForegroundPid;
+  private readonly Func<int, ForegroundIdentity?>? _foregroundIdentity = services.ForegroundIdentity ?? ForegroundIdentityRead.Read;
   private readonly Action<PointerEventRecord>? _pointerTrail = services.PointerTrail;
   private Func<KeyChord, bool> ChordTarget { get; } = services.Hooks.SendChord ?? NativeInput.SendChord;
   private Func<string, bool> TextTarget { get; } = services.Hooks.SendText ?? NativeInput.SendText;
@@ -214,18 +215,33 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       return null;
     }
 
-    if (bringForward)
+    if (!bringForward)
     {
-      // The seam either surfaces the window (null) or names why it could not.
-      return _bringForward(target) ?? (_foregroundPid() == target ? null : Refuse(target));
+      return ForegroundRefusalFor(target);
     }
 
-    return Refuse(target);
+    // The seam either surfaces the window (null) or names why it could not.
+    BrokerResponse? attempt = _bringForward(target);
+    if (attempt is not { } refusal)
+    {
+      return _foregroundPid() == target ? null : ForegroundRefusalFor(target, ForegroundRefusal.AttemptOutcome(null));
+    }
 
-    BrokerResponse Refuse(int pid) => BrokerResponse.Fail("foreground_required",
-      $"the target app (pid {pid}) is not the foreground window (foreground pid: {current}); nothing was dispatched. " +
-      "Keyboard and pointer input reaches whatever window holds focus, so this action would have landed elsewhere. " +
-      "Pass foreground=true to bring the target forward first, or focus it yourself.",
+    // A target with no window at all never became a foreground question: the app itself is
+    // unresolvable, and its own refusal is the one that helps.
+    return refusal.Error?.Code == "app_not_found"
+      ? refusal
+      : ForegroundRefusalFor(target, ForegroundRefusal.AttemptOutcome(refusal));
+  }
+
+  /// <summary>The foreground_required refusal every gate produces: the foreground process's
+  ///     pid, executable file name, and main window title, read once per refusal.</summary>
+  private BrokerResponse ForegroundRefusalFor(int targetPid, string? bringForwardOutcome = null)
+  {
+    int foreground = _foregroundPid();
+    ForegroundIdentity identity = ForegroundRefusal.Read(_foregroundIdentity, foreground);
+    return BrokerResponse.Fail("foreground_required",
+      ForegroundRefusal.Message(targetPid, foreground, identity.ExeName, identity.WindowTitle, bringForwardOutcome),
       "action_sent=false");
   }
 
@@ -237,6 +253,11 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   /// <summary>True when a bring-forward surface is wired: the production construction
   ///     path carries the real one, and only a test double leaves it absent.</summary>
   public bool HasBringForwardSurface => services.BringForward is not null;
+
+  /// <summary>True when the foreground-identity read is the real one: the production
+  ///     construction path carries it by default, and only a test that injects its own
+  ///     lookup replaces it.</summary>
+  public bool HasRealForegroundIdentity => services.ForegroundIdentity is null;
 
   /// <summary>No bring-forward surface wired (test doubles): the refusal names it.</summary>
   private static BrokerResponse? NoBringForward(int pid)
@@ -390,9 +411,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     string? strategy = Str(parameters, "strategy");
     if (!GateAllows(strategy, targetPid))
     {
-      return BrokerResponse.Fail(
-        "foreground_required",
-        $"strategy=event requires the target app (pid {targetPid}) to be foreground; nothing was dispatched.");
+      return ForegroundRefusalFor(targetPid);
     }
 
     string button = Str(parameters, "mouse_button") ?? "left";
@@ -456,8 +475,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     string? strategy = Str(parameters, "strategy");
     if (!GateAllows(strategy, targetPid))
     {
-      return BrokerResponse.Fail("foreground_required",
-        $"strategy=event requires the target window (pid {targetPid}) in the foreground; nothing was dispatched.");
+      return ForegroundRefusalFor(targetPid);
     }
 
     if (!TryReadScrollDirection(parameters, out string direction))
@@ -568,8 +586,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     // ungated; paste gates in the broker's paste routing.
     if (Targeted && ReachesDeliveryHook(method, parameters) && !GateAllowsForPaste(targetPid))
     {
-      return BrokerResponse.Fail("foreground_required",
-        $"targeted delivery requires the target app (pid {targetPid}) to be foreground (foreground pid: {CurrentForegroundPid}); nothing was dispatched.");
+      return ForegroundRefusalFor(targetPid);
     }
     try
     {
@@ -591,8 +608,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   ///     currently has focus. Strategy-less keys stay ungated. Null when ungated.</summary>
   private BrokerResponse? GateKeyMethods(string method, JsonElement? parameters, int targetPid) =>
     method is "press_key" or "hold_key" && !GateAllows(Str(parameters, "strategy"), targetPid)
-      ? BrokerResponse.Fail("foreground_required",
-        $"strategy=event requires the target app (pid {targetPid}) to be foreground; nothing was dispatched.")
+      ? ForegroundRefusalFor(targetPid)
       : null;
 
   /// <summary>The ungated method switch: keyboard/text first, then the pointer and
@@ -671,9 +687,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       : null;
     if (!GateAllows(strategy, targetPid))
     {
-      return BrokerResponse.Fail("foreground_required",
-        $"strategy=event requires the target window (pid {targetPid}) in the foreground; got pid {_foregroundPid()}.",
-        "action_sent=false");
+      return ForegroundRefusalFor(targetPid);
     }
 
     if (!TryReadDragEndpoints(parameters, out string button, out int fromX, out int fromY, out int toX, out int toY))
@@ -903,7 +917,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     return ReadForegroundPid() == pid
       ? null
       : BrokerResponse.Fail("foreground_required",
-        $"pid {pid}'s window would not come to the foreground (foreground pid: {ReadForegroundPid()}); nothing was dispatched.",
+        $"pid {pid}'s window would not come to the foreground",
         "action_sent=false");
   }
 

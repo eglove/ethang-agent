@@ -16,6 +16,17 @@ public class BringForwardWiringTests
   }
 
   [Fact]
+  public void ProductionConstruction_CarriesRealForegroundIdentity()
+  {
+    // The refusal names the process that holds the foreground, so the production path must
+    // carry the real identity read: a null default would silently degrade every refusal to
+    // a bare pid.
+    PipeServer server = new(new BrokerConfig("pipe", "token"), new FakeObserver(), foregroundPid: () => -1);
+    Assert.True(server.InputDispatch.HasRealForegroundIdentity,
+      "the production construction path must wire the real foreground-identity read");
+  }
+
+  [Fact]
   public void InjectedSurface_IsUsedAsGiven()
   {
     // A test that needs the refusal shape injects it explicitly; the default is the
