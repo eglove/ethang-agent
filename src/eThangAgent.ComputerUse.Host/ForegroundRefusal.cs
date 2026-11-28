@@ -37,7 +37,10 @@ internal static class ForegroundRefusal
     + "Keyboard and pointer input reaches whatever window holds focus, so this action would have landed elsewhere. "
     + (bringForwardOutcome is null
       ? "Pass foreground=true to bring the target forward first, or focus it yourself."
-      : "Focus the window yourself, or close or minimize whatever holds the foreground.");
+      : "Focus the window yourself, or close or minimize whatever holds the foreground.")
+    + " If nothing can give this window focus, the actions that need none still work on it: "
+    + "observe, set_value, select_option, check and uncheck are window-targeted accessibility operations and need no foreground. "
+    + "Only typing, clicking, dragging and scrolling do.";
 
   /// <summary>What a bring-forward attempt returned, as a sentence fragment: the
   ///     refusal's own code and reason, or the fact that it reported no refusal yet the

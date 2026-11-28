@@ -120,7 +120,7 @@ internal static class FormFiller
       }
     }
 
-    lines.AddRange(StillEmpty(surface));
+    lines.AddRange(StillEmpty(surface, fields, lines));
     return Completed(lines, fields.Count, failed);
   }
 
@@ -156,34 +156,65 @@ internal static class FormFiller
         ? $" reads={reads.GetString()}"
         : string.Empty;
 
-  /// <summary>The closing block: ONE scan of the window, after the last field, naming every
-  ///     editable control still empty with the selector that addresses it. A scan is what
-  ///     the caller would otherwise have to observe for, so it names the follow-up form
-  ///     directly rather than describing the emptiness.
-  ///     </summary>
-  private static IEnumerable<string> StillEmpty(IFormSurface surface)
+  /// <summary>The closing block: ONE scan of the window, after the last field, stating what
+  ///     the call did NOT achieve and naming every editable control still empty with the
+  ///     selector that addresses it. A scan is what the caller would otherwise have to observe
+  ///     for, so it names the follow-up form directly rather than describing the emptiness.
+  ///     <para>The block reports the fields that FAILED alongside the controls that are still
+  ///     empty, because those are two different facts and the second does not imply the first.
+  ///     A call whose only field failed on a control the scan does not consider a form field
+  ///     used to answer 'every editable control carries a value', which is true of the scan
+  ///     and false of the call.</para></summary>
+  private static List<string> StillEmpty(IFormSurface surface, IReadOnlyList<FormField> fields,
+      List<string> lines)
+  {
+    List<string> block = [];
+    List<string> failed = [.. fields
+      .Where((_, i) => lines[i].Contains(" failed ", StringComparison.Ordinal))
+      .Select(static f => $"field {f.Position} {f.Action} {f.Label} (element {f.Element})")];
+    if (failed.Count > 0)
+    {
+      block.Add($"failed: {failed.Count} of {fields.Count} field(s) did not take: {string.Join(", ", failed)}.");
+    }
+
+    block.AddRange(EmptyBlock(surface, failed.Count > 0));
+    return block;
+  }
+
+  /// <summary>The 'still empty' lines for the controls the scan found, stating whether the
+  ///     call's own failures are among them.</summary>
+  private static List<string> EmptyBlock(IFormSurface surface, bool anyFailed)
   {
     IReadOnlyList<(string Selector, string Box)> empty = surface.EmptyEditableControls();
-    return empty.Count == 0
-      ? ["still empty: none - every editable control in this window carries a value."]
-      : [
+    if (empty.Count > 0)
+    {
+      return [
         $"still empty: {empty.Count} editable control(s) in this window carry no value; address one with target {{type: element, role: ..., name: ...}}:",
         .. empty.Select(static e => $"  {e.Selector} {e.Box}"),
       ];
+    }
+
+    string none = "still empty: none - every editable control this scan considers a form field carries a value.";
+    return [anyFailed ? none + " The failures above are not among them." : none];
   }
 
-  /// <summary>The receipt: the action_sent/dispatch triple the tool renders, with the field
-  ///     lines and the closing block as the detail. A call whose every field failed reports
-  ///     action_sent=false, because nothing it asked for took.</summary>
+  /// <summary>The receipt: the action_sent/dispatch pair the tool renders, with the field
+  ///     lines and the closing block as the detail.
+  ///     <para>action_sent and dispatch_status state the same fact and must agree. A call whose
+  ///     every field failed sent nothing, so it reports action_sent=false with
+  ///     dispatch_status=possibly_sent - never 'accepted', which is the vocabulary for a
+  ///     dispatch that completed. Reporting both at once told the caller a dispatch was
+  ///     accepted and that nothing was sent, in four lines.</para></summary>
   private static BrokerResponse Completed(List<string> lines, int fieldCount, int failed)
   {
     string head = failed == 0
       ? $"{fieldCount} of {fieldCount} field(s) filled."
       : $"{fieldCount - failed} of {fieldCount} field(s) filled; {failed} failed and the rest still ran.";
+    bool sent = failed < fieldCount;
     return BrokerResponse.Ok(JsonSerializer.SerializeToElement(new
     {
-      action_sent = failed < fieldCount,
-      dispatch_status = BrokerReceipt.Accepted,
+      action_sent = sent,
+      dispatch_status = sent ? BrokerReceipt.Accepted : BrokerReceipt.PossiblySent,
       detail = head + "\n" + string.Join("\n", lines),
     }));
   }

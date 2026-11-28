@@ -248,7 +248,9 @@ public class FormFillerTests
 
   /// <summary>A call whose every field failed reports action_sent=false: nothing it asked for
   ///     took, so claiming a dispatch happened would be the lie the receipt exists to prevent.
-  ///     </summary>
+  ///     <para>And the dispatch status must AGREE with it. Reproduced on a live desktop: a
+  ///     one-field call answered `action_sent=false dispatch=accepted` in the same line, which
+  ///     says a dispatch completed and that nothing was sent.</para></summary>
   [Fact]
   public void Fill_WhenEveryFieldFails_ReportsNothingWasSent()
   {
@@ -259,6 +261,26 @@ public class FormFillerTests
 
     Assert.True(response.Result is not null, response.Error?.Message);
     Assert.False(response.Result.Value.GetProperty("action_sent").GetBoolean());
+    Assert.Equal(BrokerReceipt.PossiblySent, response.Result.Value.GetProperty("dispatch_status").GetString());
+  }
+
+  /// <summary>The closing block names the fields that FAILED, not only the controls the scan
+  ///     found empty.
+  ///     <para>Reproduced on a live desktop: a one-field call whose field failed answered
+  ///     "still empty: none - every editable control in this window carries a value", which
+  ///     was true of the scan and false of the call. The two are different facts and the block
+  ///     now states both.</para></summary>
+  [Fact]
+  public void Fill_WhenAFieldFails_TheClosingBlockNamesIt()
+  {
+    FakeForm form = new();
+    form.Failures[1] = "not_settable";
+
+    string detail = Detail(FormFiller.Fill(form, [Field(1, "set_value", "Ada", First, position: 1)]));
+
+    Assert.Contains("failed: 1 of 1 field(s) did not take", detail, StringComparison.Ordinal);
+    Assert.Contains("field 1 set_value " + First, detail, StringComparison.Ordinal);
+    Assert.Contains("The failures above are not among them.", detail, StringComparison.Ordinal);
   }
 
   /// <summary>THE defect this surface exists to make impossible: a field is addressed by the

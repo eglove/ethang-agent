@@ -296,9 +296,23 @@ public sealed record ComputerFormField
   /// <summary>The value the action carries; null when the field carried none.</summary>
   public string? Value { get; }
 
-  /// <summary>The target as the caller named it, for the field's receipt line. A target's own
-  ///     rendering is its form and its members, which is what the caller wrote.</summary>
-  public string Label => Target.ToString() ?? "(no target)";
+  /// <summary>The control this field addresses, rendered the way a caller can read it back:
+  ///     the element index plus whichever selector named it. A record dump of the target's
+  ///     members is not a label - it repeats every unset field and buries the one fact the
+  ///     line exists to carry.</summary>
+  public string Label => Describe(Target);
+
+  /// <summary>The target as one readable phrase, by the form it names: 'element 7',
+  ///     'element by handle 2a.d0a74', 'element by role 'Edit' and name 'First Name'', or
+  ///     'coordinate (120, 40)'.</summary>
+  private static string Describe(ComputerTarget target) => target switch
+  {
+    { ElementIndex: int index } => $"element {index}",
+    { Handle: { Length: > 0 } handle } => $"element by handle {handle}",
+    { Role: not null } or { Name: not null } => $"element by role '{target.Role ?? "any"}' and name '{target.Name ?? "any"}'",
+    { X: int x, Y: int y } => $"coordinate ({x}, {y})",
+    _ => "(no target)",
+  };
 
   /// <summary>True when this field's action reaches the keyboard: 'type' is the one field
   ///     action that injects input, so it is the one that needs the window in front.</summary>

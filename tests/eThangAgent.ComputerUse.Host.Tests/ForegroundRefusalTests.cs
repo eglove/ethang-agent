@@ -22,8 +22,26 @@ public class ForegroundRefusalTests
     Assert.Equal(
       "the target app (pid 1234) is not the foreground window (foreground: pid 58728, chrome.exe, window " + QuotedTitle + "); nothing was dispatched. "
       + "Keyboard and pointer input reaches whatever window holds focus, so this action would have landed elsewhere. "
-      + "Pass foreground=true to bring the target forward first, or focus it yourself.",
+      + "Pass foreground=true to bring the target forward first, or focus it yourself. "
+      + "If nothing can give this window focus, the actions that need none still work on it: "
+      + "observe, set_value, select_option, check and uncheck are window-targeted accessibility operations and need no foreground. "
+      + "Only typing, clicking, dragging and scrolling do.",
       message);
+  }
+
+  /// <summary>The refusal names the path that needs no foreground, because an unattended run
+  ///     cannot apply 'focus it yourself'. Measured on a live desktop: four activation
+  ///     mechanisms - plain SetForegroundWindow, AttachThreadInput against the foreground
+  ///     thread, against the target thread, and SetWindowPos - all left the foreground
+  ///     unchanged, so the tool cannot promise it can move a window it does not own.</summary>
+  [Fact]
+  public void Message_NamesTheActionsThatNeedNoForeground()
+  {
+    string message = ForegroundRefusal.Message(TargetPid, Foreground, Exe, Title);
+
+    Assert.Contains("set_value, select_option, check and uncheck", message, StringComparison.Ordinal);
+    Assert.Contains("need no foreground", message, StringComparison.Ordinal);
+    Assert.Contains("Only typing, clicking, dragging and scrolling do.", message, StringComparison.Ordinal);
   }
 
   [Fact]

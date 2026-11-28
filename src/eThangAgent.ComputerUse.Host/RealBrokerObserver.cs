@@ -78,34 +78,89 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
 
   public JsonElement? ListApplications()
   {
-    List<object> rows = [];
-    rows.AddRange(EnumerateTopLevelWindows()
+    // One row per APP, not per window: a browser runs dozens of processes and shows several
+    // windows, and a row per window hands back pids that do not address the app the caller is
+    // looking at. The row names the pid of the app's first titled window, and says how many
+    // windows that app has, so a caller can go from the row to a window it can use.
+    int foreground = WindowFacts.ForegroundPid();
+    List<object> rows = [.. EnumerateTopLevelWindows()
       .Where(w => w.Pid > 0 && w.Title.Length > 0)
-      .Select(window =>
+      .GroupBy(w => w.Pid)
+      .Select(group =>
       {
-        AppIdentity identity = IdentityFor(window.Pid);
-        return (object)new { pid = window.Pid, name = identity.ExeName, exe = identity.ExePath, aumid = identity.Aumid ?? string.Empty, active = false };
-      }));
+        AppIdentity identity = IdentityFor(group.Key);
+        return (object)new
+        {
+          pid = group.Key,
+          name = identity.ExeName,
+          exe = identity.ExePath,
+          aumid = identity.Aumid ?? string.Empty,
+          active = group.Key == foreground,
+          windows = group.Count(),
+        };
+      })];
 
     return JsonSerializer.SerializeToElement(rows);
   }
 
   public JsonElement? ListWindows(JsonElement? parameters)
   {
+    ReadAppRef(parameters, out string? reqName, out string? reqAumid, out int? reqWindowId);
     int pid = RequestPid(parameters);
-    List<object> rows = [];
-    foreach (Win32Window window in EnumerateTopLevelWindows().Where(w => pid <= 0 || w.Pid == pid))
-    {
-      rows.Add(new
+    int foreground = WindowFacts.ForegroundPid();
+    List<object> rows = [.. EnumerateTopLevelWindows()
+      .Where(window => Matches(window, pid, reqName, reqAumid, reqWindowId))
+      .Select(window => (object)new
       {
         title = window.Title,
         window_id = (int)window.Handle,
+        pid = window.Pid,
+        active = window.Handle == foreground,
+        minimized = IsMinimized(window.Handle),
         bounds = new[] { window.Rect._left, window.Rect._top, window.Rect.Width, window.Rect.Height },
-      });
-    }
+      })];
 
     return JsonSerializer.SerializeToElement(rows);
   }
+
+  /// <summary>True when the window satisfies every selector the caller gave. Filtering on the
+  ///     pid alone silently returned the whole desktop for a name that matched nothing, which
+  ///     a caller cannot tell apart from an unfiltered answer.</summary>
+  private static bool Matches(Win32Window window, int pid, string? name, string? aumid, int? windowId)
+  {
+    return (pid <= 0 || window.Pid == pid)
+      && (windowId is not int wanted || window.Handle == wanted)
+      && ((name is null && aumid is null) || MatchesIdentity(window.Pid, name, aumid));
+  }
+
+  /// <summary>True when the process's identity satisfies the name or the aumid the caller
+  ///     gave. A name matches without its extension, so 'chrome' matches 'chrome.exe'.
+  ///     </summary>
+  private static bool MatchesIdentity(int pid, string? name, string? aumid)
+  {
+    AppIdentity identity = IdentityFor(pid);
+    bool byName = name is not null
+      && identity.ExeName?.Contains(StripExe(name), StringComparison.OrdinalIgnoreCase) == true;
+    return byName || (aumid is not null && string.Equals(identity.Aumid, aumid, StringComparison.OrdinalIgnoreCase));
+  }
+
+  /// <summary>True when the window is minimized. A minimized window reports its bounds as
+  ///     the minimized sentinel, so a coordinate read from them is meaningless and the row
+  ///     says so rather than leaving the caller to guess.</summary>
+  private static bool IsMinimized(nint window) =>
+    (FlaUI.Core.WindowsAPI.User32.GetWindowLong(window, GwlStyle) & WsMinimize) != 0;
+
+  /// <summary>GWL_STYLE and WS_MINIMIZE: the window-style bits a minimized window carries.
+  ///     </summary>
+  private const int GwlStyle = -16;
+
+  /// <summary>The WS_MINIMIZE style bit.</summary>
+  private const int WsMinimize = 0x20000000;
+
+  /// <summary>The name a caller gave without its extension, so 'notepad++' matches
+  ///     'Notepad++' and 'chrome' matches 'chrome.exe'.</summary>
+  private static string StripExe(string name) =>
+    name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
 
   public JsonElement? CaptureApp(JsonElement? parameters)
   {

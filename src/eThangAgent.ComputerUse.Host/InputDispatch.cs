@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using FlaUI.Core.WindowsAPI;
 
 namespace eThangAgent.ComputerUse.Host;
 
@@ -968,7 +969,14 @@ public sealed partial class InputDispatch(InputDispatchServices services)
 
   /// <summary>Brings the target window forward and verifies it arrived: restore it if it
   ///     is minimized, then activate it. A window that refuses to surface is named
-  ///     honestly rather than followed by a blind dispatch.</summary>
+  ///     honestly rather than followed by a blind dispatch.
+  ///     <para>The activation is attempted and VERIFIED, never assumed. Windows refuses
+  ///     <see cref="User32.SetForegroundWindow"/> unless the calling process already owns the
+  ///     foreground or was handed permission, and attaching to the foreground thread's input
+  ///     queue does not lift that on every desktop: measured here, the attach reports success
+  ///     and the foreground does not move. So the read-back is the answer, and a caller that
+  ///     gets a refusal is told the alternative that needs no foreground at all.</para>
+  ///     </summary>
   internal static BrokerResponse? BringWindowForward(int pid)
   {
     nint window = ForegroundWindowForPid(pid);
@@ -979,18 +987,50 @@ public sealed partial class InputDispatch(InputDispatchServices services)
         "action_sent=false");
     }
 
-    if (IsIconic(window))
-    {
-      _ = ShowWindow(window, SwRestore);
-    }
-
-    _ = SetForegroundWindow(window);
+    Restore(window);
+    Activate(window);
     return ReadForegroundPid() == pid
       ? null
       : BrokerResponse.Fail("foreground_required",
         $"pid {pid}'s window would not come to the foreground",
         "action_sent=false");
   }
+
+  /// <summary>Un-minimizes the window without activating it, which leaves the activation to
+  ///     <see cref="Activate"/> and keeps the two effects separable.</summary>
+  private static void Restore(nint window) =>
+    _ = User32.SetWindowPos(window, 0, 0, 0, 0, 0,
+      SetWindowPosFlags.SWP_NOMOVE | SetWindowPosFlags.SWP_NOSIZE
+      | SetWindowPosFlags.SWP_NOZORDER | SetWindowPosFlags.SWP_SHOWWINDOW);
+
+  /// <summary>Asks Windows to activate the window. The request is made with this thread's
+  ///     input queue attached to the foreground thread's, which is the documented way to make
+  ///     the call permissible; the caller verifies the result rather than trusting it, because
+  ///     the attach succeeding does not mean the activation did.
+  ///     <para>The attachment is undone in a finally block: a thread left attached to another
+  ///     process's input queue receives that process's input for as long as it lives.</para>
+  ///     </summary>
+  private static void Activate(nint window)
+  {
+    uint foregroundThread = User32.GetWindowThreadProcessId(GetForegroundWindow(), out _);
+    uint ownThread = Kernel32.GetCurrentThreadId();
+    bool attached = foregroundThread != 0 && foregroundThread != ownThread
+      && User32.AttachThreadInput(ownThread, foregroundThread, true);
+    try
+    {
+      _ = User32.SetForegroundWindow(window);
+    }
+    finally
+    {
+      if (attached)
+      {
+        _ = User32.AttachThreadInput(ownThread, foregroundThread, false);
+      }
+    }
+  }
+
+  /// <summary>The window that currently holds the foreground.</summary>
+  internal static nint ForegroundWindowForTest() => GetForegroundWindow();
 
   /// <summary>The first visible top-level window owned by the pid; 0 when the process has
   ///     none.</summary>
@@ -1027,23 +1067,6 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   [return: MarshalAs(UnmanagedType.Bool)]
   private static partial bool IsWindowVisible(nint window);
 
-  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-  [LibraryImport("user32.dll")]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static partial bool IsIconic(nint window);
-
-  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-  [LibraryImport("user32.dll")]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static partial bool ShowWindow(nint window, int command);
-
-  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-  [LibraryImport("user32.dll")]
-  [return: MarshalAs(UnmanagedType.Bool)]
-  private static partial bool SetForegroundWindow(nint window);
-
-  /// <summary>SW_RESTORE - un-minimize without changing the window's size.</summary>
-  private const int SwRestore = 9;
 };
 
 /// <summary>Receipt vocabulary (spec 7): accepted only after a real dispatch; possibly_sent
