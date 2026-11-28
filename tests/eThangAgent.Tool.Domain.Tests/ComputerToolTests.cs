@@ -132,6 +132,42 @@ public class ComputerToolTests
     Assert.Contains("at the top, at the end, or partway down with more below", d, StringComparison.Ordinal);
   }
 
+  /// <summary>The zoom space and the size change are documented verbatim: a caller that does not
+  ///     read this carries a coordinate from an earlier image into this one, or converts a zoomed
+  ///     pixel it should have used as-is.</summary>
+  [Fact]
+  public void Definition_DescriptionDocumentsTheZoomSpaceAndTheSizeChange()
+  {
+    string d = Make(new ScriptedComputerAccess()).Definition.Description;
+
+    Assert.Contains(
+        "A zoomed observation adds a `zoom:` line naming the region the image was cropped from and stating that its x and y are pixels of THAT zoomed image: " +
+        "a coordinate target resolves such a pixel against that region, so the pixel you read off the zoomed image is used as-is and needs no conversion.",
+        d, StringComparison.Ordinal);
+    Assert.Contains(
+        "When this observation's raster is a different size from the previous observation of the same window, the header adds a `size changed:` line naming the previous size " +
+        "and stating that a coordinate read from that earlier image is not valid for this one - read the coordinate off the image in THIS result.",
+        d, StringComparison.Ordinal);
+    Assert.Contains(
+        "An observation whose raster size matches the previous one, or the first observation of a window, states neither line.",
+        d, StringComparison.Ordinal);
+  }
+
+  /// <summary>The region parameter states the zoomed image's own pixels are what a coordinate
+  ///     target takes, and that a region running off the raster is reported as the part that
+  ///     exists.</summary>
+  [Fact]
+  public void Definition_RegionParameter_StatesTheZoomedSpaceAndTheClamp()
+  {
+    IReadOnlyList<ToolParameter> parameters = Make(new ScriptedComputerAccess()).Definition.Parameters;
+    ToolParameter region = Assert.Single(parameters, p => p.Name == "region");
+
+    Assert.Contains("A region that runs off the raster is delivered as the part that exists, and the header names that part.",
+        region.Description, StringComparison.Ordinal);
+    Assert.Contains("a coordinate read off the zoomed image is resolved against that region as-is, never converted",
+        region.Description, StringComparison.Ordinal);
+  }
+
   [Fact]
   public void Definition_ObjectShapedParameters_AreAdvertisedAsObject()
   {

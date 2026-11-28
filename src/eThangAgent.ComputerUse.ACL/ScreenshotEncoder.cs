@@ -194,6 +194,19 @@ public static class ScreenshotEncoder
     return new DeliveredScreenshot(targetW, targetH, jpeg, Convert.ToBase64String(jpeg), quality, overBound);
   }
 
+  /// <summary>The region a crop actually delivers: the requested region clamped to the raster.
+  ///     This is the rect the crop takes and the rect the header names, so a region that ran off
+  ///     the edge is reported as the part that exists rather than as the part that was asked
+  ///     for.</summary>
+  /// <param name="region">The requested region, in broker-raster pixels.</param>
+  /// <param name="rasterWidth">The broker raster's width.</param>
+  /// <param name="rasterHeight">The broker raster's height.</param>
+  internal static VisionRect DeliveredRegion(VisionRect region, int rasterWidth, int rasterHeight)
+  {
+    (Int32Rect crop, int w, int h) = ClampToRaster(region, rasterWidth, rasterHeight);
+    return new VisionRect(crop.X, crop.Y, w, h);
+  }
+
   /// <summary>Clamps a requested region to the raster, guaranteeing at least one pixel in
   ///     each axis so a region straddling the edge still yields an encodable crop.</summary>
   internal static (Int32Rect Crop, int Width, int Height) ClampToRaster(VisionRect region, int rasterWidth, int rasterHeight)

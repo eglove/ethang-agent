@@ -96,7 +96,9 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         new ToolParameter("region", ToolParameterType.ObjectValue,
             "Optional, observe and read_text: {x, y, width, height} in DELIVERED-RASTER pixels. " +
             "observe crops the screenshot to that rect and resamples it up to fill the delivery ceiling, so text too small to read at whole-window scale arrives legible; " +
-            "read_text restricts the OCR to that area. Reported bounds stay in the full raster's space."),
+            "read_text restricts the OCR to that area. " +
+            "A region that runs off the raster is delivered as the part that exists, and the header names that part. " +
+            "The zoomed image's own pixels are what a coordinate target takes: the header's `zoom:` line states the region the image was cropped from, and a coordinate read off the zoomed image is resolved against that region as-is, never converted."),
       ],
       [ToolTimeout.ParameterName, "action"]);
 
@@ -147,6 +149,9 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" otherwise the line `[computer] screenshot withheld: model has no image input` is appended (the capture is still requested).")
         .Append(" A screenshot is downscaled so its longest edge is at most 1280 pixels, and the tree header's `coordinates:` line states the contract exactly:")
         .Append(" a coordinate target takes DELIVERED-RASTER pixels - the pixel you read off the image, never multiplied by anything. When the text in a region is too small to read, observe again with region={x,y,width,height} to get that area zoomed.")
+        .Append(" A zoomed observation adds a `zoom:` line naming the region the image was cropped from and stating that its x and y are pixels of THAT zoomed image: a coordinate target resolves such a pixel against that region, so the pixel you read off the zoomed image is used as-is and needs no conversion.")
+        .Append(" When this observation's raster is a different size from the previous observation of the same window, the header adds a `size changed:` line naming the previous size and stating that a coordinate read from that earlier image is not valid for this one - read the coordinate off the image in THIS result.")
+        .Append(" An observation whose raster size matches the previous one, or the first observation of a window, states neither line.")
         .Append(" Every other action renders one line `[computer] ok <action> action_sent=<true|false> dispatch=<accepted|possibly_sent>`;")
         .Append(" when the command requested a post-action state and the receipt carries a tree, that tree is appended;")
         .Append(" when a click, drag, or scroll reports effect_evidence=unchanged, the line `[computer] effect_evidence=unchanged - the app state is byte-identical; do not repeat the same coordinate; prefer an element index or keyboard` is appended.")

@@ -25,6 +25,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   private readonly IVisionAccess _vision = vision ?? throw new ArgumentNullException(nameof(vision));
   private readonly ObservationLedger _ledger = new();
   private readonly FrameRegistry _frames = new();
+  private readonly DeliveredSizeMemory _deliveredSizes = new();
   private readonly bool _ownsSupervisor = ownsSupervisor;
 
   /// <summary>The connection generation this client took the controller lease on, or null
@@ -596,19 +597,22 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     bool treeShown = capture.SnapshotMode != "no_change";
     _lastObservedPid = capture.App.Pid;
     _lastObservedWindowId = capture.Window.WindowId;
+    LedgerKey window = new(capture.App.Pid, capture.Window.WindowId);
     string stateId = _ledger.Record(
-
-        new LedgerKey(capture.App.Pid, capture.Window.WindowId),
+        window,
         new LedgerWindow(capture.Window.Title, capture.Window.Bounds[0], capture.Window.Bounds[1],
             capture.Window.Bounds[2], capture.Window.Bounds[3]),
         capture.Elements, treeShownToModel: treeShown, screenshotOnly: false);
     _ = stateId;
 
+    (int Width, int Height)? previous = _deliveredSizes.Previous(window);
     RegisterScreenshot(capture, region, out ToolResultImage? screenshot, out string? withheld,
         out ComputerFrameRef? frame, out DeliveredScreenshot? delivered);
 
-    string treeText = TreeTextRenderer.Render(capture, deliveredWidth: delivered?.Width,
-        deliveredHeight: delivered?.Height, region: region);
+    string treeText = TreeTextRenderer.Render(capture,
+        new Delivery(delivered?.Width, delivered?.Height, region, previous?.Width, previous?.Height,
+            delivered is not null));
+    _deliveredSizes.Record(window, delivered);
     IReadOnlyList<ComputerElement> elements = [.. capture.Elements.Select(e => new ComputerElement(
         e.Index, e.Role, e.Kind, e.Title, e.Value, e.Bounds, e.Enabled, e.Editable, e.Actions,
         e.Focused, e.Selected, e.Pressable, e.HasMenu, e.ChildrenTotal, e.ChildrenShown, e.ChildrenOffset)

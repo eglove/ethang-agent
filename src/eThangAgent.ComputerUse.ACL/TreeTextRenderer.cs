@@ -4,6 +4,26 @@ using eThangAgent.ToolDomain;
 
 namespace eThangAgent.ComputerUse.ACL;
 
+/// <summary>What one render knows about the raster it describes: the delivered size (null
+///     when the caller does not know it and the broker's own is used instead), the region the
+///     raster was cropped from, and the size the previous observation of the same window
+///     delivered.</summary>
+/// <param name="Width">The delivered raster's width, or null for the broker's own.</param>
+/// <param name="Height">The delivered raster's height, or null for the broker's own.</param>
+/// <param name="Region">The region the raster was cropped from, or null when it was not cropped.</param>
+/// <param name="PreviousWidth">The previous observation's delivered width, or null when none is known.</param>
+/// <param name="PreviousHeight">The previous observation's delivered height, or null when none is known.</param>
+/// <param name="ScreenshotDelivered">Whether this observation delivered a raster of its own. A
+///     withheld raster is an image the model never received, so nothing may be stated about how
+///     its size compares with an earlier one.</param>
+internal readonly record struct Delivery(
+    int? Width,
+    int? Height,
+    VisionRect? Region,
+    int? PreviousWidth,
+    int? PreviousHeight,
+    bool ScreenshotDelivered);
+
 /// <summary>Renders the capture_app element table into the model-facing tree text
 ///     (spec 3.2): page header, per-element rows on the fixed flag order, the
 ///     delta/no_change summaries, and the priority trim with sparse indices.
@@ -23,28 +43,38 @@ public static class TreeTextRenderer
   ///     parameter is a TEST-ONLY knob so fixtures can exercise the trim on
   ///     small tables.</summary>
   public static string Render(CaptureAppResult capture, int maxElements = DefaultTrimCap,
-      int? deliveredWidth = null, int? deliveredHeight = null, VisionRect? region = null)
+      int? deliveredWidth = null, int? deliveredHeight = null, VisionRect? region = null) =>
+    Render(capture,
+        new Delivery(deliveredWidth, deliveredHeight, region, null, null, deliveredWidth is not null),
+        maxElements);
+
+  /// <summary>The same render, handed every fact it states about the raster: the delivered size,
+  ///     the region it was cropped from, whether a raster was delivered at all, and the size the
+  ///     previous observation of the same window delivered.</summary>
+  /// <param name="capture">The capture being rendered.</param>
+  /// <param name="delivery">What this render knows about the raster.</param>
+  /// <param name="maxElements">The trim cap; production always passes the default.</param>
+  internal static string Render(CaptureAppResult capture, Delivery delivery, int maxElements = DefaultTrimCap)
   {
     ArgumentNullException.ThrowIfNull(capture);
-    BoxSpace boxes = BoxSpaceFor(capture, deliveredWidth, deliveredHeight);
+    BoxSpace boxes = BoxSpaceFor(capture, delivery.Width, delivery.Height);
     return capture.SnapshotMode switch
     {
-      "delta" => RenderDelta(capture, deliveredWidth, deliveredHeight, region, boxes),
-      "no_change" => RenderNoChange(capture, deliveredWidth, deliveredHeight, region, boxes),
-      "full" => RenderFull(capture, maxElements, deliveredWidth, deliveredHeight, region, boxes),
+      "delta" => RenderDelta(capture, delivery, boxes),
+      "no_change" => RenderNoChange(capture, delivery, boxes),
+      "full" => RenderFull(capture, maxElements, delivery, boxes),
       _ => throw new InvalidOperationException(
           $"unknown snapshot_mode '{capture.SnapshotMode}': BrokerProtocol.CaptureAppResult.From fails closed on modes outside {{full, delta, no_change}}, so this is a programmer error"),
     };
   }
 
-  private static string RenderFull(CaptureAppResult capture, int maxElements,
-      int? deliveredWidth, int? deliveredHeight, VisionRect? region, BoxSpace boxes)
+  private static string RenderFull(CaptureAppResult capture, int maxElements, Delivery delivery, BoxSpace boxes)
   {
     int shown;
     IReadOnlyList<int> order;
     (shown, order) = Trim(capture.Elements, maxElements);
     StringBuilder sb = new();
-    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region, boxes);
+    AppendHeader(sb, capture, delivery, boxes);
     _ = sb.Append(CultureInfo.InvariantCulture, $"elements ({shown}):\n");
     foreach (int index in order)
     {
@@ -103,11 +133,10 @@ public static class TreeTextRenderer
     _ = sb.Append('\n');
   }
 
-  private static string RenderDelta(CaptureAppResult capture,
-      int? deliveredWidth, int? deliveredHeight, VisionRect? region, BoxSpace boxes)
+  private static string RenderDelta(CaptureAppResult capture, Delivery delivery, BoxSpace boxes)
   {
     StringBuilder sb = new();
-    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region, boxes);
+    AppendHeader(sb, capture, delivery, boxes);
     _ = sb.Append(CultureInfo.InvariantCulture,
         $"ax_snapshot: mode=delta base_state_id={capture.BaseStateId} elements={capture.Elements.Count}\n");
     _ = sb.Append(CultureInfo.InvariantCulture, $"elements ({capture.Elements.Count}):\n");
@@ -121,11 +150,10 @@ public static class TreeTextRenderer
     return sb.ToString();
   }
 
-  private static string RenderNoChange(CaptureAppResult capture,
-      int? deliveredWidth, int? deliveredHeight, VisionRect? region, BoxSpace boxes)
+  private static string RenderNoChange(CaptureAppResult capture, Delivery delivery, BoxSpace boxes)
   {
     StringBuilder sb = new();
-    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region, boxes);
+    AppendHeader(sb, capture, delivery, boxes);
     _ = sb.Append("No material accessibility change since ")
         .Append(capture.BaseStateId)
         .Append(": the accessibility element list, its order, and every index are identical. ")
@@ -134,8 +162,7 @@ public static class TreeTextRenderer
     return sb.ToString();
   }
 
-  private static void AppendHeader(StringBuilder sb, CaptureAppResult capture,
-      int? deliveredWidth, int? deliveredHeight, VisionRect? region, BoxSpace boxes)
+  private static void AppendHeader(StringBuilder sb, CaptureAppResult capture, Delivery delivery, BoxSpace boxes)
   {
     _ = sb.Append("state_id ").Append(capture.StateId).Append('\n');
     // The brief pins the app line to aumid|exe only; when neither is known the
@@ -146,7 +173,7 @@ public static class TreeTextRenderer
     CaptureAppWindow w = capture.Window;
     _ = sb.Append("window: ").Append(Quote(w.Title)).Append(" id=")
         .Append(CultureInfo.InvariantCulture, $"{w.WindowId} bounds=[{w.Bounds[0]},{w.Bounds[1]},{w.Bounds[2]},{w.Bounds[3]}]\n");
-    AppendScreenshotScale(sb, capture, w, deliveredWidth, deliveredHeight, region);
+    AppendScreenshotScale(sb, capture, w, delivery);
     _ = sb.Append(BoxSpaceSentence(boxes)).Append('\n');
     AppendScrollSummary(sb, capture);
     if (PointerLines(capture.PointerBlock, boxes) is { Length: > 0 } pointer)
@@ -167,31 +194,109 @@ public static class TreeTextRenderer
   ///     disclosed for orientation only: it is what the raster shrinks the window by, and
   ///     it is NOT applied to a coordinate target. The factor uses the DELIVERED raster's
   ///     width, never the broker's, because the broker's describes an image the model never
-  ///     sees and would report 1 while the delivered image is shrunk.</summary>
+  ///     sees and would report 1 while the delivered image is shrunk.
+  ///     <para>A cropped raster is named by the region that was ACTUALLY delivered, which is
+  ///     the requested region clamped to the broker raster - the same clamp the crop itself
+  ///     and the registered frame use, so the three cannot name different rects.</para>
+  ///     <para>Two further sentences follow: the zoom sentence, which states that the pixels
+  ///     are this zoomed image's own and that a coordinate target resolves them against the
+  ///     region they were cropped from; and the size-changed sentence, which states the
+  ///     previous observation's delivered size when it differs, so a coordinate remembered
+  ///     from an earlier image is not carried into this one.</para></summary>
   private static void AppendScreenshotScale(StringBuilder sb, CaptureAppResult capture,
-      CaptureAppWindow window, int? deliveredWidth, int? deliveredHeight, VisionRect? region = null)
+      CaptureAppWindow window, Delivery delivery)
   {
     if (capture.Screenshot is not { } shot || window.Bounds.Length < 4 || window.Bounds[2] <= 0)
     {
       return;
     }
 
-    int width = deliveredWidth ?? shot.Width;
-    int height = deliveredHeight ?? shot.Height;
+    int width = delivery.Width ?? shot.Width;
+    int height = delivery.Height ?? shot.Height;
     if (width <= 0 || height <= 0)
     {
       return;
     }
 
     double factor = window.Bounds[2] / (double)width;
-    string crop = region is { } r
-      ? $" (zoomed to region {r.X},{r.Y} {r.Width}x{r.Height} of the full raster, resampled up to fill this one)"
-      : string.Empty;
+    VisionRect? delivered = delivery.Region is { } requested
+      ? ScreenshotEncoder.DeliveredRegion(requested, shot.Width, shot.Height)
+      : null;
     _ = sb.Append(CultureInfo.InvariantCulture,
-        $"screenshot: {width}x{height} pixels for a {window.Bounds[2]}x{window.Bounds[3]} window (the window is {factor:0.###}x this raster){crop}.\n");
+        $"screenshot: {width}x{height} pixels for a {window.Bounds[2]}x{window.Bounds[3]} window (the window is {factor:0.###}x this raster){CropNote(delivered)}.\n");
     _ = sb.Append(CultureInfo.InvariantCulture,
         $"coordinates: x and y are DELIVERED-RASTER pixels, 0..{width - 1} across and 0..{height - 1} down - exactly what you read off the image. Do NOT multiply by {factor:0.###}; a coordinate target takes the raster pixel as-is.\n");
+    AppendSpaceSentences(sb, delivered, width, height, delivery);
   }
+
+  /// <summary>The parenthetical naming the region a cropped raster shows, or the empty string
+  ///     when the raster was not cropped.</summary>
+  /// <param name="delivered">The region actually delivered, or null when uncropped.</param>
+  private static string CropNote(VisionRect? delivered) =>
+    delivered is { } r
+      ? string.Create(CultureInfo.InvariantCulture,
+          $" (zoomed to region {r.X},{r.Y} {r.Width}x{r.Height} of the full raster, resampled up to fill this one)")
+      : string.Empty;
+
+  /// <summary>The two sentences that follow the coordinate contract: the zoom space, and the
+  ///     size change since the previous observation of the same window. Each is omitted when it
+  ///     has nothing to state.
+  ///     <para>The size change is stated only when this observation delivered a raster of its
+  ///     own: a withheld raster is an image the model never received, so comparing against it
+  ///     would report a change to a picture nobody saw.</para></summary>
+  /// <param name="sb">The header being built.</param>
+  /// <param name="delivered">The region actually delivered, or null when uncropped.</param>
+  /// <param name="width">The delivered raster's width.</param>
+  /// <param name="height">The delivered raster's height.</param>
+  /// <param name="delivery">What this render knows about the raster.</param>
+  private static void AppendSpaceSentences(StringBuilder sb, VisionRect? delivered, int width, int height,
+      Delivery delivery)
+  {
+    if (ZoomSpaceSentence(delivered, width, height) is { Length: > 0 } zoom)
+    {
+      _ = sb.Append(zoom).Append('\n');
+    }
+
+    if (!delivery.ScreenshotDelivered)
+    {
+      return;
+    }
+
+    if (SizeChangedSentence(delivery.PreviousWidth ?? 0, delivery.PreviousHeight ?? 0, width, height) is { } changed)
+    {
+      _ = sb.Append(changed).Append('\n');
+    }
+  }
+
+  /// <summary>The zoom sentence: what space a cropped observation's pixels are in. The numbers
+  ///     on a zoomed image are that image's own pixels, and a coordinate target resolves them
+  ///     against the region the image was cropped from, so the pixel is used as-is. Empty when
+  ///     the observation was not cropped, because an uncropped raster needs no second space
+  ///     named.</summary>
+  /// <param name="region">The region actually delivered, or null when the raster was not cropped.</param>
+  /// <param name="deliveredWidth">The delivered raster's width.</param>
+  /// <param name="deliveredHeight">The delivered raster's height.</param>
+  internal static string ZoomSpaceSentence(VisionRect? region, int deliveredWidth, int deliveredHeight) =>
+    region is { } r && deliveredWidth > 0 && deliveredHeight > 0
+      ? string.Create(CultureInfo.InvariantCulture,
+          $"zoom: x and y are pixels of THIS zoomed image, which shows region {r.X},{r.Y} {r.Width}x{r.Height} of the window's raster resampled up to {deliveredWidth}x{deliveredHeight} - a coordinate target resolves a pixel from this image against that region, so the pixel you read off this image is used as-is.")
+      : string.Empty;
+
+  /// <summary>The size-changed sentence: the previous observation of the same window delivered
+  ///     a different raster size, so a coordinate read off that earlier image names a different
+  ///     pixel here. Null when no previous size is known or when the size is unchanged, because
+  ///     a first observation and a repeated size have nothing to warn about.</summary>
+  /// <param name="previousWidth">The previous observation's delivered width, or 0 when unknown.</param>
+  /// <param name="previousHeight">The previous observation's delivered height, or 0 when unknown.</param>
+  /// <param name="deliveredWidth">This observation's delivered width.</param>
+  /// <param name="deliveredHeight">This observation's delivered height.</param>
+  internal static string? SizeChangedSentence(int previousWidth, int previousHeight,
+      int deliveredWidth, int deliveredHeight) =>
+    previousWidth <= 0 || previousHeight <= 0 || deliveredWidth <= 0 || deliveredHeight <= 0
+      || (previousWidth == deliveredWidth && previousHeight == deliveredHeight)
+      ? null
+      : string.Create(CultureInfo.InvariantCulture,
+          $"size changed: the previous observation of this window delivered {previousWidth}x{previousHeight} pixels and this one delivered {deliveredWidth}x{deliveredHeight} - a coordinate read from that earlier image is not valid for this one; read the coordinate off THIS image.");
 
   /// <summary>The space every row's box is stated in: the window's screen origin and size,
   ///     plus the delivered raster's size when a screenshot accompanied the observation.

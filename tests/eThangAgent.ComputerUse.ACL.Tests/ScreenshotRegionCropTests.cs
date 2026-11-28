@@ -54,4 +54,19 @@ public class ScreenshotRegionCropTests
     Assert.Equal(1280, w);
     Assert.Equal(640, h);
   }
+
+  /// <summary>The region the header names is the region the crop delivers: the requested rect
+  ///     clamped to the raster, so a header can never name a rect the model was not shown.</summary>
+  [Fact]
+  public void DeliveredRegion_IsTheRequestedRegionClampedToTheRaster()
+  {
+    Assert.Equal(new ToolDomain.VisionRect(100, 200, 300, 150),
+        ScreenshotEncoder.DeliveredRegion(new ToolDomain.VisionRect(100, 200, 300, 150), 1280, 698));
+
+    Assert.Equal(new ToolDomain.VisionRect(1200, 650, 80, 48),
+        ScreenshotEncoder.DeliveredRegion(new ToolDomain.VisionRect(1200, 650, 400, 400), 1280, 698));
+
+    Assert.Equal(new ToolDomain.VisionRect(1279, 697, 1, 1),
+        ScreenshotEncoder.DeliveredRegion(new ToolDomain.VisionRect(5000, 5000, 10, 10), 1280, 698));
+  }
 }
