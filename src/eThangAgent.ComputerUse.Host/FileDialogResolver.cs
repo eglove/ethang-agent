@@ -25,11 +25,16 @@ public sealed class FileDialogResolver(Func<nint, AutomationElement?> dialogFor,
 
     string dialogButton = Str(parameters, "dialog_button") ?? "open";
     int pid = RequestedPid(parameters);
-    List<FileDialogCandidate> windows = [.. WindowFacts.TopLevelWindows().Where(w => pid <= 0 || w.Pid == pid)];
+
+    // The whole enumeration travels, owned windows included: the dialog being looked for is
+    // often owned by a helper process of the app rather than by the app itself, so filtering
+    // to the app's own pid here would drop it before the search could match it by ownership.
+    // The refusal still lists only the app's own windows, which is what it is describing.
+    List<FileDialogCandidate> windows = WindowFacts.TopLevelWindows();
     IReadOnlyList<FileDialogCandidate> dialogs = FileDialogDriver.DialogsFor(windows, pid);
     if (dialogs.Count == 0)
     {
-      return FileDialogDriver.NoDialog(pid, windows);
+      return FileDialogDriver.NoDialog(pid, [.. windows.Where(w => pid <= 0 || w.Pid == pid)]);
     }
 
     FileDialogCandidate dialog = dialogs[0];

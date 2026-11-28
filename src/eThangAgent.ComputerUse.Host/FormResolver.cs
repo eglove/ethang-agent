@@ -8,13 +8,13 @@ namespace eThangAgent.ComputerUse.Host;
 ///     The closing scan therefore reads the SAME window the fields were resolved against.
 ///     </summary>
 public sealed class FormResolver(Func<int, FlaUI.Core.AutomationElements.AutomationElement?> resolve,
-    Func<FlaUI.Core.AutomationElements.AutomationElement?> root)
+    Func<FlaUI.Core.AutomationElements.AutomationElement?> root, Func<string, string?> type)
 {
   /// <summary>Runs fill_form against the fields the parameters carry.</summary>
   /// <param name="parameters">The wire parameters: app_ref and fields.</param>
   internal BrokerResponse Run(JsonElement? parameters) =>
     ReadFields(parameters) is { } fields
-      ? FormFiller.Fill(new UiaFormSurface(resolve, root()), fields)
+      ? FormFiller.Fill(new UiaFormSurface(resolve, root(), type), fields)
       : Malformed();
 
   /// <summary>The fields the parameters carry, or null when the array is absent, is not an
@@ -31,7 +31,7 @@ public sealed class FormResolver(Func<int, FlaUI.Core.AutomationElements.Automat
     List<FormField> fields = [];
     foreach (JsonElement entry in array.EnumerateArray())
     {
-      if (ReadField(entry) is not { } field)
+      if (ReadField(entry, fields.Count + 1) is not { } field)
       {
         return null;
       }
@@ -44,7 +44,7 @@ public sealed class FormResolver(Func<int, FlaUI.Core.AutomationElements.Automat
 
   /// <summary>One wire field, or null when it is missing the element index, the action, or
   ///     the value that action requires.</summary>
-  private static FormField? ReadField(JsonElement entry)
+  private static FormField? ReadField(JsonElement entry, int position)
   {
     if (entry.ValueKind != JsonValueKind.Object
       || !entry.TryGetProperty("element", out JsonElement indexEl) || !indexEl.TryGetInt32(out int element)
@@ -60,7 +60,7 @@ public sealed class FormResolver(Func<int, FlaUI.Core.AutomationElements.Automat
     string label = entry.TryGetProperty("label", out JsonElement labelEl) && labelEl.ValueKind == JsonValueKind.String
       ? labelEl.GetString()!
       : $"element {element}";
-    return new FormField(element, label, action, value);
+    return new FormField(position, element, label, action, value);
   }
 
   /// <summary>The refusal for a fields array this broker cannot read: the parser would

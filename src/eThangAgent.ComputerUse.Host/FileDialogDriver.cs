@@ -35,9 +35,24 @@ internal interface IFileDialogSurface
 }
 
 /// <summary>One candidate window the dialog search considers: its handle, owning pid, title,
-///     and window class name. The selection is a pure function over these facts, so which
-///     window counts as a dialog is decided without a live desktop.</summary>
-internal sealed record FileDialogCandidate(nint Handle, int Pid, string Title, string ClassName);
+///     window class name, and the pid of the window that owns it (0 when it has none). The
+///     selection is a pure function over these facts, so which window counts as a dialog is
+///     decided without a live desktop.
+///     <para><see cref="OwnerPid"/> is what makes a browser's upload dialog findable. That
+///     dialog is a #32770 window owned by a DIFFERENT process of the same browser, so it is
+///     neither a top-level window of the app the caller named nor of the pid that owns it: it
+///     is reachable only by following the ownership chain from the app's own window.</para>
+///     </summary>
+internal sealed record FileDialogCandidate(nint Handle, int Pid, string Title, string ClassName)
+{
+  /// <summary>The pid of the window that owns this one, or 0 when it is unowned.</summary>
+  public int OwnerPid { get; init; }
+
+  /// <summary>The handle of the window that owns this one, or 0 when it is unowned. A pid
+  ///     names a process, which is too coarse to answer 'did THIS window open that one'.
+  ///     </summary>
+  public nint OwnerHandle { get; init; }
+}
 
 /// <summary>One descendant the file-name field search considers: its AutomationId, its
 ///     accessible name, its control type, and whether it exposes a Value pattern. The
@@ -79,12 +94,30 @@ internal static class FileDialogDriver
   internal static string ButtonNameFor(string dialogButton) =>
     dialogButton == "save" ? "Save" : "Open";
 
-  /// <summary>The candidate windows belonging to the target pid that are file dialogs: a
-  ///     #32770 window class, or a class the surface classifier calls a dialog. The title
-  ///     travels back so a refusal can name the windows that do exist.</summary>
+  /// <summary>The candidate windows that are file dialogs of the target app: a #32770 window
+  ///     class, or a class the surface classifier calls a dialog, belonging to the app itself
+  ///     or owned by one of its windows. The title travels back so a refusal can name the
+  ///     windows that do exist.
+  ///     <para>Ownership is followed because a browser's file picker is a #32770 window owned
+  ///     by a helper process of the same browser. Matching on the app's own pid alone answers
+  ///     'no dialog is open' while the dialog is on screen, which is the failure this rule
+  ///     exists to prevent.</para></summary>
+  /// <param name="windows">Every visible window the enumeration produced, owned or not.
+  ///     </param>
+  /// <param name="pid">The app's pid, or -1 for whatever the foreground app is.</param>
   internal static IReadOnlyList<FileDialogCandidate> DialogsFor(
-      IReadOnlyList<FileDialogCandidate> windows, int pid) =>
-    [.. windows.Where(w => (pid <= 0 || w.Pid == pid) && IsDialogClass(w.ClassName))];
+      IReadOnlyList<FileDialogCandidate> windows, int pid)
+  {
+    ArgumentNullException.ThrowIfNull(windows);
+    HashSet<int> appPids = [.. windows.Where(w => pid <= 0 || w.Pid == pid).Select(static w => w.Pid)];
+    return [.. windows.Where(w => IsDialogClass(w.ClassName) && IsOfApp(w, appPids, pid))];
+  }
+
+  /// <summary>True when the window belongs to the app: it is one of the app's own windows, or
+  ///     it is owned by one of them. A window owned by an unrelated process is not the app's
+  ///     dialog, so a dialog of another application is never driven by mistake.</summary>
+  private static bool IsOfApp(FileDialogCandidate window, HashSet<int> appPids, int pid) =>
+    pid <= 0 || window.Pid == pid || (window.OwnerPid != 0 && appPids.Contains(window.OwnerPid));
 
   /// <summary>True when a window class names a dialog: the Win32 common-dialog class, or a
   ///     class the surface classifier already treats as one.</summary>

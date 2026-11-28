@@ -5,6 +5,10 @@
          unsafe code (the probes contain none); this flag exists solely so generator output
          compiles. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The desktop end-to-end tests stand up a real WinForms window and drive it through
+         UIA, so the test assembly needs the same Windows Forms surface the broker uses to
+         build one. Nothing else in this project touches it. -->
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/eThangAgent.ComputerUse.Host/eThangAgent.ComputerUse.Host.csproj" />

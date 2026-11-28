@@ -47,27 +47,35 @@ public class FormFillerTests
     public IReadOnlyList<string> InvokeCalls =>
       [.. Calls.Where(static c => c.Contains("invoke", StringComparison.Ordinal) || c.Contains("submit", StringComparison.Ordinal))];
 
-    public BrokerResponse Apply(int fieldIndex, string value)
+    public BrokerResponse Apply(FormField field, string value)
     {
-      Calls.Add($"apply:{fieldIndex}");
-      return Failures.TryGetValue(fieldIndex, out string? code)
-        ? BrokerResponse.Fail(code, $"element {fieldIndex} is not in the broker's latest observation; observe first.")
-        : BrokerResponse.Selected(Reads.GetValueOrDefault(fieldIndex, value));
+      Calls.Add($"apply:{field.Element}");
+      return Failures.TryGetValue(field.Element, out string? code)
+        ? BrokerResponse.Fail(code, $"element {field.Element} is not in the broker's latest observation; observe first.")
+        : BrokerResponse.Selected(Reads.GetValueOrDefault(field.Element, value));
     }
 
-    public BrokerResponse SelectOption(int fieldIndex, string value)
+    public BrokerResponse Type(FormField field, string value)
     {
-      Calls.Add($"select:{fieldIndex}");
-      return Failures.TryGetValue(fieldIndex, out string? code)
-        ? BrokerResponse.Fail(code, $"element {fieldIndex} carries no option named '{value}'.")
-        : BrokerResponse.Selected(Reads.GetValueOrDefault(fieldIndex, value));
+      Calls.Add($"type:{field.Element}");
+      return Failures.TryGetValue(field.Element, out string? code)
+        ? BrokerResponse.Fail(code, $"element {field.Element} could not be focused.")
+        : BrokerResponse.Accepted();
     }
 
-    public BrokerResponse Check(int fieldIndex, string state)
+    public BrokerResponse SelectOption(FormField field, string value)
     {
-      Calls.Add($"check:{fieldIndex}");
-      return Failures.TryGetValue(fieldIndex, out string? code)
-        ? BrokerResponse.Fail(code, $"element {fieldIndex} advertises no Toggle pattern.")
+      Calls.Add($"select:{field.Element}");
+      return Failures.TryGetValue(field.Element, out string? code)
+        ? BrokerResponse.Fail(code, $"element {field.Element} carries no option named '{value}'.")
+        : BrokerResponse.Selected(Reads.GetValueOrDefault(field.Element, value));
+    }
+
+    public BrokerResponse Check(FormField field, string state)
+    {
+      Calls.Add($"check:{field.Element}");
+      return Failures.TryGetValue(field.Element, out string? code)
+        ? BrokerResponse.Fail(code, $"element {field.Element} advertises no Toggle pattern.")
         : BrokerResponse.Selected(ToggleText(state));
     }
 
@@ -80,8 +88,12 @@ public class FormFillerTests
     }
   }
 
-  private static FormField Field(int element, string action, string? value = null, string? label = null) =>
-    new(element, label ?? $"element {element}", action, value);
+  /// <summary>One wire field: its 1-based position in the array, the element index its target
+  ///     resolved to, the action, and the value. The two numbers are passed separately on
+  ///     purpose - every test below that gives them different values is asserting that the
+  ///     element index is the one acted on.</summary>
+  private static FormField Field(int element, string action, string? value = null, string? label = null, int? position = null) =>
+    new(position ?? (element + 1), element, label ?? $"element {element}", action, value);
 
   private static string Detail(BrokerResponse response)
   {
@@ -102,8 +114,8 @@ public class FormFillerTests
 
     Assert.True(response.Error is null, response.Error?.Message);
     string detail = Detail(response);
-    Assert.Contains($"field 1 set_value {First}: ok reads=Ada", detail, StringComparison.Ordinal);
-    Assert.Contains($"field 2 set_value {Last}: ok reads=Lovelace", detail, StringComparison.Ordinal);
+    Assert.Contains($"field 1 set_value {First} (element 0): ok reads=Ada", detail, StringComparison.Ordinal);
+    Assert.Contains($"field 2 set_value {Last} (element 1): ok reads=Lovelace", detail, StringComparison.Ordinal);
     Assert.Contains("still empty: none", detail, StringComparison.Ordinal);
     Assert.Equal(1, form.ScanCount);
   }
@@ -125,7 +137,7 @@ public class FormFillerTests
     Assert.True(response.Error is null, response.Error?.Message);
     Assert.Equal(["apply:0", "apply:1", "apply:2"], form.Calls);
     string detail = Detail(response);
-    Assert.Contains("field 2 set_value " + Missing + ": failed element_unavailable", detail, StringComparison.Ordinal);
+    Assert.Contains("field 2 set_value " + Missing + " (element 1): failed element_unavailable", detail, StringComparison.Ordinal);
     Assert.Contains("2 of 3 field(s) filled; 1 failed and the rest still ran.", detail, StringComparison.Ordinal);
   }
 
@@ -216,9 +228,9 @@ public class FormFillerTests
 
     Assert.Equal(["check:0", "check:1", "check:2"], form.Calls);
     string detail = Detail(response);
-    Assert.Contains("field 1 check element 0: ok reads=checked", detail, StringComparison.Ordinal);
-    Assert.Contains("field 2 uncheck element 1: failed action_unavailable", detail, StringComparison.Ordinal);
-    Assert.Contains("field 3 check element 2: ok reads=checked", detail, StringComparison.Ordinal);
+    Assert.Contains("field 1 check element 0 (element 0): ok reads=checked", detail, StringComparison.Ordinal);
+    Assert.Contains("field 2 uncheck element 1 (element 1): failed action_unavailable", detail, StringComparison.Ordinal);
+    Assert.Contains("field 3 check element 2 (element 2): ok reads=checked", detail, StringComparison.Ordinal);
   }
 
   /// <summary>select_option routes to the selection surface with the value it names.</summary>
@@ -231,7 +243,7 @@ public class FormFillerTests
     BrokerResponse response = FormFiller.Fill(form, [Field(0, "select_option", "Yes")]);
 
     Assert.Equal(["select:0"], form.Calls);
-    Assert.Contains("field 1 select_option element 0: ok reads=Yes", Detail(response), StringComparison.Ordinal);
+    Assert.Contains("field 1 select_option element 0 (element 0): ok reads=Yes", Detail(response), StringComparison.Ordinal);
   }
 
   /// <summary>A call whose every field failed reports action_sent=false: nothing it asked for
@@ -247,6 +259,61 @@ public class FormFillerTests
 
     Assert.True(response.Result is not null, response.Error?.Message);
     Assert.False(response.Result.Value.GetProperty("action_sent").GetBoolean());
+  }
+
+  /// <summary>THE defect this surface exists to make impossible: a field is addressed by the
+  ///     ELEMENT index its target resolved to, never by its position in the caller's array.
+  ///     <para>Proven on a live desktop: six fields were sent, five of them resolving to
+  ///     element 116 and the sixth to element 118, and the third field's refusal named
+  ///     "element 2" - the position. The receipt printed ElementIndex = 118 while the action
+  ///     landed on element 5. On a real application form that types a caller's name into
+  ///     whatever control sits at that index, and reports per-field success while doing it.
+  ///     </para>
+  ///     <para>Every field here names an element index that differs from its position, so a
+  ///     filler that reads the position cannot pass this test by accident.</para></summary>
+  [Fact]
+  public void Fill_AddressesEachFieldByItsElementIndex_NotByItsPositionInTheArray()
+  {
+    FakeForm form = new();
+
+    BrokerResponse response = FormFiller.Fill(form, [
+      Field(116, "set_value", "Ada", First, position: 1),
+      Field(118, "select_option", "Missouri", position: 2),
+      Field(128, "check", null, position: 3),
+      Field(121, "set_value", "note", position: 4),
+    ]);
+
+    Assert.True(response.Error is null, response.Error?.Message);
+    Assert.Equal(["apply:116", "select:118", "check:128", "apply:121"], form.Calls);
+  }
+
+  /// <summary>The receipt names BOTH numbers, so a receipt can never again show an element
+  ///     index that is not the one the action reached: the two are printed side by side and a
+  ///     reader sees at a glance whether they are the same control.</summary>
+  [Fact]
+  public void Fill_TheReceiptNamesTheFieldPositionAndTheElementItAddressed()
+  {
+    FakeForm form = new();
+
+    string detail = Detail(FormFiller.Fill(form, [Field(116, "set_value", "Ada", First, position: 3)]));
+
+    Assert.Contains("field 3 set_value " + First + " (element 116): ok", detail, StringComparison.Ordinal);
+  }
+
+  /// <summary>type is a real field action: it routes to the typing surface rather than
+  ///     repeating the Value write. On a live Chrome input, choosing type produced the
+  ///     identical NOT_SETTABLE refusal that set_value did, so there was no way to type into
+  ///     a field through fill_form at all.</summary>
+  [Fact]
+  public void Fill_Type_RoutesToTheTypingSurface_NotTheValueWrite()
+  {
+    FakeForm form = new();
+
+    BrokerResponse response = FormFiller.Fill(form, [Field(116, "type", "Ada", First, position: 1)]);
+
+    Assert.Equal(["type:116"], form.Calls);
+    Assert.True(response.Error is null, response.Error?.Message);
+    Assert.Contains("field 1 type " + First + " (element 116): ok", Detail(response), StringComparison.Ordinal);
   }
 
   /// <summary>The field-count bounds: 1 and 50 fill, 0 and 51 are refused naming the limit,

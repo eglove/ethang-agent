@@ -11,21 +11,31 @@ internal interface IFormSurface
 {
   /// <summary>Writes value into the field's control through its Value pattern and reads it
   ///     back.</summary>
-  /// <param name="fieldIndex">The field's position in the caller's fields array.</param>
+  /// <param name="field">The field to fill. Its ELEMENT index is the control addressed: it is
+  ///     never the field's position in the array, which addresses a different control.</param>
   /// <param name="value">The value to write.</param>
-  BrokerResponse Apply(int fieldIndex, string value);
+  BrokerResponse Apply(FormField field, string value);
+
+  /// <summary>Focuses the field's control and types value into it, clearing what the control
+  ///     already holds first when it carries a Value pattern. This is the path a control with
+  ///     no Value pattern is filled through, and it never refuses for lack of one.</summary>
+  /// <param name="field">The field to fill, addressed by its element index.</param>
+  /// <param name="value">The text to type.</param>
+  BrokerResponse Type(FormField field, string value);
 
   /// <summary>Selects the named option on the field's control through its selection
   ///     pattern.</summary>
-  /// <param name="fieldIndex">The field's position in the caller's fields array.</param>
+  /// <param name="field">The field whose control carries the option, addressed by its element
+  ///     index.</param>
   /// <param name="value">The option name to select.</param>
-  BrokerResponse SelectOption(int fieldIndex, string value);
+  BrokerResponse SelectOption(FormField field, string value);
 
   /// <summary>Sets the field's control to the requested toggle state, flipping it only when
   ///     it already reads the other one, and reads the state back.</summary>
-  /// <param name="fieldIndex">The field's position in the caller's fields array.</param>
+  /// <param name="field">The field whose control carries the toggle, addressed by its element
+  ///     index.</param>
   /// <param name="state">The state to set: 'check' or 'uncheck'.</param>
-  BrokerResponse Check(int fieldIndex, string state);
+  BrokerResponse Check(FormField field, string state);
 
   /// <summary>The editable controls of the same window that are still empty, each with the
   ///     role-and-name selector that addresses it and the box its row would state. Called
@@ -35,14 +45,22 @@ internal interface IFormSurface
 
 /// <summary>One field a caller asked fill_form to fill, as the wire carries it: the element
 ///     index its target resolved to, the target as the caller named it, the action to take,
-///     and the value that action carries.</summary>
-/// <param name="Element">The element index the target resolved to in the latest observation.
-///     </param>
+///     and the value that action carries.
+///     <para>Two numbers travel here and they are not interchangeable. <see cref="Element"/>
+///     is the control the field addresses and is the ONLY one an operation may act on.
+///     <see cref="Position"/> is where the field sits in the caller's array and exists only so
+///     a receipt line can say which field it is talking about. Addressing a control by
+///     position types a caller's value into whatever control happens to sit at that index,
+///     which is the defect this split exists to make impossible.</para></summary>
+/// <param name="Position">The field's 1-based position in the caller's fields array, for the
+///     receipt line only.</param>
+/// <param name="Element">The element index the target resolved to in the latest observation:
+///     the control this field acts on.</param>
 /// <param name="Label">The target as the caller named it, for the field's receipt line.
 ///     </param>
 /// <param name="Action">One of type, set_value, select_option, check, uncheck.</param>
 /// <param name="Value">The value the action carries; null when the field carried none.</param>
-internal sealed record FormField(int Element, string Label, string Action, string? Value);
+internal sealed record FormField(int Position, int Element, string Label, string Action, string? Value);
 
 /// <summary>The whole of fill_form: run every field in the order given, record each one's
 ///     outcome, and then scan the window ONCE for the editable controls still empty. A
@@ -94,8 +112,8 @@ internal static class FormFiller
     for (int i = 0; i < fields.Count; i++)
     {
       FormField field = fields[i];
-      BrokerResponse response = RunField(surface, i, field);
-      lines.Add(FieldLine(i, field, response));
+      BrokerResponse response = RunField(surface, field);
+      lines.Add(FieldLine(field, response));
       if (response.Error is not null)
       {
         failed++;
@@ -106,23 +124,25 @@ internal static class FormFiller
     return Completed(lines, fields.Count, failed);
   }
 
-  /// <summary>Runs one field's action. The action name is validated by the parser, so an
-  ///     unknown one here is a programmer error rather than a caller error.</summary>
-  private static BrokerResponse RunField(IFormSurface surface, int index, FormField field) =>
+  /// <summary>Runs one field's action on the control the field's ELEMENT index names. The
+  ///     action name is validated by the parser, so an unknown one here is a programmer error
+  ///     rather than a caller error.</summary>
+  private static BrokerResponse RunField(IFormSurface surface, FormField field) =>
     field.Action switch
     {
-      "type" or "set_value" => surface.Apply(index, field.Value ?? string.Empty),
-      "select_option" => surface.SelectOption(index, field.Value ?? string.Empty),
-      "check" or "uncheck" => surface.Check(index, field.Action),
+      "type" => surface.Type(field, field.Value ?? string.Empty),
+      "set_value" => surface.Apply(field, field.Value ?? string.Empty),
+      "select_option" => surface.SelectOption(field, field.Value ?? string.Empty),
+      "check" or "uncheck" => surface.Check(field, field.Action),
       _ => throw new InvalidOperationException("unreachable: the parser admits only the documented field actions"),
     };
 
   /// <summary>One field's line: the control it addressed, what was attempted, and what the
   ///     control reads now. A failure carries the surface code and the message the surface
   ///     gave, because that message is the one that says what to do instead.</summary>
-  private static string FieldLine(int index, FormField field, BrokerResponse response)
+  private static string FieldLine(FormField field, BrokerResponse response)
   {
-    string head = $"field {index + 1} {field.Action} {field.Label}: ";
+    string head = $"field {field.Position} {field.Action} {field.Label} (element {field.Element}): ";
     return response.Error is { } error
       ? head + $"failed {error.Code} - {error.Message}"
       : head + "ok" + ReadsOf(response);

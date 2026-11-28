@@ -341,6 +341,56 @@ public class FileDialogDriverTests
     Assert.Equal("Open", dialogs[0].Title);
   }
 
+  /// <summary>THE defect that made file_dialog useless for a browser upload: the dialog IS on
+  ///     screen and belongs to a DIFFERENT process of the same app.
+  ///     <para>Proven on a live desktop. Chrome's upload picker is a #32770 "Open" window
+  ///     owned by pid 9292 while the browser window the caller named is pid 29040 - both
+  ///     chrome.exe. The enumeration dropped owned windows before the pid filter ran, so
+  ///     file_dialog answered APP_NOT_FOUND and listed window titles that did not include the
+  ///     dialog the user was looking at. Naming the owning pid did not help either, because
+  ///     the owned window was gone before the pid was consulted.</para>
+  ///     <para>Ownership is what makes it findable: the dialog is reachable by following the
+  ///     chain from the app's own window, which is what this asserts.</para></summary>
+  [Fact]
+  public void DialogsFor_FindsADialogOwnedByAnotherProcessOfTheSameApp()
+  {
+    FileDialogCandidate[] windows =
+    [
+      new(1, 29040, "form probe - Google Chrome", "Chrome_WidgetWin_1"),
+      new(2, 9292, "Open", "#32770") { OwnerPid = 29040 },
+    ];
+
+    IReadOnlyList<FileDialogCandidate> dialogs = FileDialogDriver.DialogsFor(windows, 29040);
+
+    _ = Assert.Single(dialogs);
+    Assert.Equal("Open", dialogs[0].Title);
+    Assert.Equal(9292, dialogs[0].Pid);
+  }
+
+  /// <summary>A dialog owned by an unrelated application is NOT this app's dialog, so one
+  ///     application's file picker is never driven on another's behalf.</summary>
+  [Fact]
+  public void DialogsFor_IgnoresADialogOwnedByAnUnrelatedApp()
+  {
+    FileDialogCandidate[] windows =
+    [
+      new(1, 29040, "form probe - Google Chrome", "Chrome_WidgetWin_1"),
+      new(2, 7777, "Open", "#32770") { OwnerPid = 8888 },
+    ];
+
+    Assert.Empty(FileDialogDriver.DialogsFor(windows, 29040));
+  }
+
+  /// <summary>An unowned dialog of the app's own pid is still found: the ownership rule adds a
+  ///     way to match, it does not replace the pid match.</summary>
+  [Fact]
+  public void DialogsFor_StillFindsTheAppsOwnUnownedDialog()
+  {
+    FileDialogCandidate[] windows = [new(1, 4242, "Open", "#32770")];
+
+    _ = Assert.Single(FileDialogDriver.DialogsFor(windows, 4242));
+  }
+
   /// <summary>The file-name field is chosen by AutomationId first, and the address bar is
   ///     never it - the address bar is an Edit with a Value pattern whose content is a
   ///     folder, so matching it would type the path into the wrong control.</summary>

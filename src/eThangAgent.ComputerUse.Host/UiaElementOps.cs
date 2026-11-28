@@ -548,38 +548,105 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
       }
     }
 
-    public void Expand()
+    /// <summary>Opens the popup. A control that advertises the pattern and then refuses -
+    ///     which is what a browser's select does when it is not the focused control - answers
+    ///     false instead of throwing out of the broker's dispatch boundary.</summary>
+    public bool Expand() => Run(static pattern => pattern.Expand());
+
+    /// <summary>Closes the popup, answering false when the control refused.</summary>
+    public bool Collapse() => Run(static pattern => pattern.Collapse());
+
+    private bool Run(Action<IExpandCollapsePattern> call)
     {
-      if (target.Patterns.ExpandCollapse.TryGetPattern(out IExpandCollapsePattern? expandCollapse))
+      if (!target.Patterns.ExpandCollapse.TryGetPattern(out IExpandCollapsePattern? expandCollapse))
       {
-        expandCollapse.Expand();
+        return false;
+      }
+
+      try
+      {
+        call(expandCollapse);
+        return true;
+      }
+      catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or FlaUIException or COMException)
+      {
+        return false;
       }
     }
 
-    public void Collapse()
-    {
-      if (target.Patterns.ExpandCollapse.TryGetPattern(out IExpandCollapsePattern? expandCollapse))
-      {
-        expandCollapse.Collapse();
-      }
-    }
+    /// <summary>The window class a Win32 combo box puts its option list in. The list is a
+    ///     SEPARATE top-level window of the same process, shown while the control is expanded,
+    ///     so it is never a descendant of the control.</summary>
+    private const string ComboListClassName = "ComboLBox";
 
     /// <summary>The options the popup carries: every descendant advertising SelectionItem,
-    ///     and - for the frameworks that keep their items under a list child rather than
-    ///     exposing them as direct descendants - the list child's own children.</summary>
+    ///     the list child's own children for the frameworks that keep their items under one,
+    ///     and - for a native combo box, whose option list is a separate top-level window -
+    ///     the items of the popup window the control opened.</summary>
     public IReadOnlyList<(string Name, Action Select)> NamedOptions()
     {
-      AutomationElement[] candidates = OptionsUnder(target);
-      return [.. candidates
-        .Select(static option => (Name: option.Name ?? string.Empty, Option: option))
-        .Where(static pair => pair.Name.Length > 0 && pair.Option.Patterns.SelectionItem.IsSupported)
-        .Select(static pair => (pair.Name, Select: (Action)(() =>
+      // Both sources are consulted, not one as a fallback for the other: a control can carry
+      // a child of its own (a combo box's edit) and still keep its options in a separate
+      // popup window, so a non-empty descendant list says nothing about where the options are.
+      AutomationElement[] candidates = [.. OptionsUnder(target), .. PopupItems()];
+
+      List<(string Name, Action Select)> named = [];
+      foreach (AutomationElement option in candidates)
+      {
+        if (ReadOptionName(option) is { Length: > 0 } name && IsSelectable(option))
         {
-          if (pair.Option.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selection))
-          {
-            selection.Select();
-          }
-        })))];
+          named.Add((name, () => SelectItem(option)));
+        }
+      }
+
+      return named;
+    }
+
+    /// <summary>An option's name, or null when the element cannot report one. A popup item
+    ///     that went away between being listed and being read reports no name at all, and an
+    ///     option nobody can name is one nobody can ask for.</summary>
+    private static string? ReadOptionName(AutomationElement option)
+    {
+      try
+      {
+        return option.Name;
+      }
+      catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or COMException)
+      {
+        return null;
+      }
+    }
+
+    /// <summary>True when the element advertises SelectionItem. A stale item that cannot
+    ///     answer is not selectable.</summary>
+    private static bool IsSelectable(AutomationElement option)
+    {
+      try
+      {
+        return option.Patterns.SelectionItem.IsSupported;
+      }
+      catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or COMException)
+      {
+        return false;
+      }
+    }
+
+    /// <summary>Selects one option, containing the refusal: an option that went away between
+    ///     being listed and being chosen is a selection that did not happen, not a fault that
+    ///     escapes the broker's dispatch boundary.</summary>
+    private static void SelectItem(AutomationElement option)
+    {
+      try
+      {
+        if (option.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selection))
+        {
+          selection.Select();
+        }
+      }
+      catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or FlaUIException or COMException)
+      {
+        // The option is gone: the read-back that follows reports what the control holds.
+      }
     }
 
     private static AutomationElement[] OptionsUnder(AutomationElement target)
@@ -594,23 +661,91 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
       return list is null ? [] : list.FindAllChildren();
     }
 
+    /// <summary>The items of the option-list window this control opened, or an empty set.
+    ///     <para>A Win32 combo box shows its options in a ComboLBox window of its own process
+    ///     rather than inside its own subtree, so a search of the control's descendants finds
+    ///     nothing there however the control is expanded - the options are simply not in that
+    ///     tree. The popup is found through the Win32 window enumeration and matched by
+    ///     process, which is what keeps one application's open list from being read on
+    ///     another's behalf.</para>
+    ///     <para>The window is wrapped by HANDLE rather than reached through the desktop's
+    ///     element tree: a ComboLBox window is not a child of the desktop in the UIA control
+    ///     view, so the tree cannot see it even though the window is on screen.</para>
+    ///     </summary>
+    private AutomationElement[] PopupItems()
+    {
+      try
+      {
+        int pid = target.Properties.ProcessId.ValueOrDefault;
+        foreach (FileDialogCandidate window in WindowFacts.TopLevelWindows())
+        {
+          if (!string.Equals(window.ClassName, ComboListClassName, StringComparison.Ordinal)
+              || window.Pid != pid)
+          {
+            continue;
+          }
+
+          AutomationElement? list = target.Automation.FromHandle(window.Handle);
+          AutomationElement[] items = list is null ? [] : list.FindAllChildren();
+          if (items.Length > 0)
+          {
+            return items;
+          }
+        }
+      }
+      catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or COMException)
+      {
+        // The popup closed between the expand and the search: no options to report.
+      }
+
+      return [];
+    }
+
+    /// <summary>Writes the option name through the control's own Value pattern: the write
+    ///     that moves a combo box whose popup selection it ignores. False when the control has
+    ///     no Value pattern or refused the write.</summary>
+    public bool TryWriteValue(string value)
+    {
+      if (!target.Patterns.Value.TryGetPattern(out IValuePattern? valuePattern))
+      {
+        return false;
+      }
+
+      try
+      {
+        valuePattern.SetValue(value);
+        return true;
+      }
+      catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or FlaUIException or COMException)
+      {
+        return false;
+      }
+    }
+
     /// <summary>What the control reads now: its Value pattern when it has one, otherwise the
     ///     name of the option that is selected, otherwise null - a control that exposes
     ///     neither is reported as having no readable value rather than as a success.</summary>
     public string? ReadValue()
     {
-      if (target.Patterns.Value.TryGetPattern(out IValuePattern? valuePattern))
+      try
       {
-        return valuePattern.Value.ValueOrDefault;
-      }
-
-      foreach (AutomationElement candidate in OptionsUnder(target))
-      {
-        if (candidate.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selection)
-            && selection.IsSelected.ValueOrDefault)
+        if (target.Patterns.Value.TryGetPattern(out IValuePattern? valuePattern))
         {
-          return candidate.Name ?? string.Empty;
+          return valuePattern.Value.ValueOrDefault;
         }
+
+        foreach (AutomationElement candidate in OptionsUnder(target))
+        {
+          if (candidate.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selection)
+              && selection.IsSelected.ValueOrDefault)
+          {
+            return candidate.Name ?? string.Empty;
+          }
+        }
+      }
+      catch (Exception ex) when (ex is InvalidOperationException or ElementNotAvailableException or FlaUIException or COMException)
+      {
+        // The control or its popup went away mid-read: it exposes no readable value now.
       }
 
       return null;

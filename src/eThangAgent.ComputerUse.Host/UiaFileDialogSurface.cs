@@ -158,7 +158,32 @@ internal sealed class UiaFileDialogSurface : IFileDialogSurface
     }
 
     int chosen = FileDialogDriver.SelectFileNameField(candidates);
-    return chosen < 0 ? null : descendants[chosen];
+    if (chosen < 0)
+    {
+      return null;
+    }
+
+    // The chosen control may be the field's CONTAINER rather than the field: a Win32 open
+    // dialog's file name is a ComboBox (AutomationId 1148) whose editable child Edit carries
+    // the Value pattern, so asking the ComboBox for one finds nothing and the path can never
+    // be written. The write goes to the control that actually carries the pattern.
+    AutomationElement field = descendants[chosen];
+    return field.Patterns.Value.IsSupported ? field : ValueBearingChild(field) ?? field;
+  }
+
+  /// <summary>The first descendant of the control that carries a Value pattern, or null when
+  ///     none does.</summary>
+  private static AutomationElement? ValueBearingChild(AutomationElement container)
+  {
+    try
+    {
+      return container.FindAllDescendants()
+          .FirstOrDefault(static child => child.Patterns.Value.IsSupported);
+    }
+    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or System.Runtime.InteropServices.COMException)
+    {
+      return null;
+    }
   }
 
   /// <summary>One descendant's selection facts; null when the element went stale mid-walk.

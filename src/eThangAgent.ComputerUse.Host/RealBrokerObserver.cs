@@ -43,8 +43,12 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
   }
 
   /// <summary>The fill_form driver for InputDispatch: the fields resolve through the same
-  ///     element cache the other element ops use, and the closing scan walks its root.</summary>
-  internal FormResolver CreateFormResolver() => new(ResolveElement, WalkRoot);
+  ///     element cache the other element ops use, the closing scan walks its root, and the
+  ///     'type' action delivers through the same keyboard hook a standalone type_text uses.
+  ///     </summary>
+  /// <param name="type">Sends text to the focused control, returning null on success or the
+  ///     reason it failed.</param>
+  internal FormResolver CreateFormResolver(Func<string, string?> type) => new(ResolveElement, WalkRoot, type);
 
   /// <summary>The file-dialog driver for InputDispatch: the dialog window is wrapped from the
   ///     same UIA session the element walk uses, so one automation object serves both.</summary>
@@ -581,7 +585,11 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       // native callback would silently abort the whole enumeration.
       try
       {
-        if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GwOwner) != 0)
+        // Owned windows are enumerated, not dropped: a browser's file picker is a #32770
+        // window owned by a helper process of the same browser, so dropping owned windows
+        // made the dialog invisible to the file-dialog search while it was on screen. An
+        // owned window is still a window this app shows, which is what the caller asked.
+        if (!IsWindowVisible(hwnd))
         {
           return true;
         }
@@ -628,8 +636,6 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     _ = GetClassName(hwnd, sb, sb.Capacity);
     return sb.ToString();
   }
-
-  private const uint GwOwner = 4;
 
   /// <summary>The cursor's screen point as GetCursorPos reports it.</summary>
   [StructLayout(LayoutKind.Sequential)]

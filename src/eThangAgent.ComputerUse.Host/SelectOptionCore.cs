@@ -41,17 +41,24 @@ internal interface ISelectableSurface
   /// <summary>Selects the target itself through SelectionItem.</summary>
   void Select();
 
-  /// <summary>Opens the target's popup of options.</summary>
-  void Expand();
+  /// <summary>Opens the target's popup of options. False when the control refused to open
+  ///     it, which is the answer some frameworks give for a control that advertises the
+  ///     pattern but cannot be expanded while it is not the focused control.</summary>
+  bool Expand();
 
-  /// <summary>Closes the target's popup of options.</summary>
-  void Collapse();
+  /// <summary>Closes the target's popup of options. False when the control refused.</summary>
+  bool Collapse();
 
   /// <summary>The options the target carries, each with the call that selects it.</summary>
   IReadOnlyList<(string Name, Action Select)> NamedOptions();
 
   /// <summary>What the target reads now, or null when it exposes no readable value.</summary>
   string? ReadValue();
+
+  /// <summary>Writes the option name through the target's Value pattern. False when the
+  ///     target has no Value pattern or refused the write.</summary>
+  /// <param name="value">The option name to write.</param>
+  bool TryWriteValue(string value);
 }
 
 /// <summary>The whole of select_option: which pattern to use, every message, and the
@@ -94,19 +101,46 @@ internal static class SelectOptionCore
       return BrokerResponse.Fail("not_selectable", NoSelectionPattern(element, surface));
     }
 
-    surface.Expand();
+    if (!surface.Expand())
+    {
+      return BrokerResponse.Fail("not_selectable", PopupRefused(element, value));
+    }
+
     IReadOnlyList<(string Name, Action Select)> options = surface.NamedOptions();
     if (Match(options, value) is not { } chosen)
     {
-      surface.Collapse();
-      return BrokerResponse.Fail("not_selectable", UnknownOption(element, value, options));
+      _ = surface.Collapse();
+
+      // A control that carries a Value pattern is asked to write the name before the call is
+      // refused: a Win32 combo box lists its options in a popup window that closes the moment
+      // the list is read, so the option names are frequently unreadable even though the control
+      // itself can be moved. The read-back decides whether the write took.
+      return surface.TryWriteValue(value)
+        ? Receipt(element, value, value, surface)
+        : BrokerResponse.Fail("not_selectable", UnknownOption(element, value, options));
     }
 
     chosen.Select();
-    surface.Collapse();
+    _ = surface.Collapse();
     // The read-back is compared against the selected option's own name, because a
     // case-insensitive match selects an option whose name differs from the caller's spelling.
-    return Receipt(element, value, chosen.Name, surface);
+    return ReceiptOrWrite(element, value, chosen.Name, surface);
+  }
+
+  /// <summary>The receipt for a selection that was made, with the Value-pattern write as the
+  ///     fallback when the pattern call did not move the control.
+  ///     <para>Some controls advertise SelectionItem on their options and then ignore a
+  ///     selection made through the popup: a Win32 combo box lists its options in a separate
+  ///     window, and selecting an item there reports success while the control keeps its old
+  ///     value. The control's own Value pattern is the write that actually moves it, so a
+  ///     selection that did not land is retried through that before it is reported as a
+  ///     failure.</para></summary>
+  private static BrokerResponse ReceiptOrWrite(int element, string requested, string expected, ISelectableSurface surface)
+  {
+    BrokerResponse pattern = Receipt(element, requested, expected, surface);
+    return pattern.Error is not null && surface.TryWriteValue(expected)
+      ? Receipt(element, requested, expected, surface)
+      : pattern;
   }
 
   /// <summary>The option whose name matches: an exact match wins outright, and only when
@@ -155,6 +189,13 @@ internal static class SelectOptionCore
   private static string ReadBackMismatch(int element, string value, string observed) =>
     $"element {element} was asked to select '{value}' and now reads '{observed}': the selection did not take, so this is not a success. "
     + "The control may be driven by its own model rather than by SelectionItem; observe again to see what it carries now.";
+
+  /// <summary>The refusal for a control that advertises the ExpandCollapse pattern and then
+  ///     refuses to open: its options cannot be listed, so no name can be matched against
+  ///     them. The caller is told what to do instead rather than handed a crash.</summary>
+  private static string PopupRefused(int element, string value) =>
+    $"element {element} was asked to select '{value}' and its control refused to open the popup the options are listed from; nothing was selected. "
+    + "Observe the window, click the control to open it, and address the option it shows.";
 
   private static string UnknownOption(int element, string value, IReadOnlyList<(string Name, Action Select)> options) =>
     options.Count == 0

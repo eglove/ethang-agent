@@ -9,12 +9,18 @@ namespace eThangAgent.ComputerUse.Host;
 ///     can never disagree about which windows an app shows.</summary>
 internal static partial class WindowFacts
 {
-  /// <summary>The GW_OWNER relationship: a window with an owner is not a top-level window of
-  ///     its process for this purpose.</summary>
+  /// <summary>The GW_OWNER relationship: the window that owns this one, or 0.</summary>
   private const uint GwOwner = 4;
 
-  /// <summary>Every visible top-level window, in enumeration order. A window that fails
-  ///     mid-read (dead, hung, protected) is skipped rather than aborting the walk.</summary>
+  /// <summary>Every visible top-level window, in enumeration order, INCLUDING owned ones,
+  ///     each carrying the pid of its owner. A window that fails mid-read (dead, hung,
+  ///     protected) is skipped rather than aborting the walk.
+  ///     <para>Owned windows are enumerated rather than dropped because a browser's file
+  ///     picker is one: it is a #32770 window owned by a helper process of the same browser,
+  ///     so an enumeration that dropped owned windows made it invisible to the file-dialog
+  ///     search while it was plainly on screen. Whether a window counts as top-level for a
+  ///     given purpose is the caller's decision, and <see cref="WindowsOfPid"/> is the
+  ///     caller that still wants only the app's own.</para></summary>
   internal static List<FileDialogCandidate> TopLevelWindows()
   {
     List<FileDialogCandidate> windows = [];
@@ -23,13 +29,18 @@ internal static partial class WindowFacts
       _ = parameter;
       try
       {
-        if (!IsWindowVisible(hwnd) || GetWindow(hwnd, GwOwner) != 0)
+        if (!IsWindowVisible(hwnd))
         {
           return true;
         }
 
         _ = GetWindowThreadProcessId(hwnd, out int pid);
-        windows.Add(new FileDialogCandidate(hwnd, pid, Title(hwnd), ClassName(hwnd)));
+        nint owner = GetWindow(hwnd, GwOwner);
+        windows.Add(new FileDialogCandidate(hwnd, pid, Title(hwnd), ClassName(hwnd))
+        {
+          OwnerPid = OwnerPidOf(owner),
+          OwnerHandle = owner,
+        });
       }
 #pragma warning disable CA1031 // Named decision: one dead window must not abort the enumeration.
       catch (Exception)
@@ -45,10 +56,22 @@ internal static partial class WindowFacts
     return windows;
   }
 
-  /// <summary>The visible top-level windows of one pid, as handles, in enumeration order.
-  ///     </summary>
+  /// <summary>The visible unowned windows of one pid, as handles, in enumeration order: the
+  ///     app's own windows, which is what a 'the app now shows' question means.</summary>
   internal static IReadOnlyList<nint> WindowsOfPid(int pid) =>
-    [.. TopLevelWindows().Where(w => w.Pid == pid).Select(static w => w.Handle)];
+    [.. TopLevelWindows().Where(w => w.Pid == pid && w.OwnerPid == 0).Select(static w => w.Handle)];
+
+  /// <summary>The pid of the given owner window, or 0 when there is no owner.</summary>
+  private static int OwnerPidOf(nint owner)
+  {
+    if (owner == 0)
+    {
+      return 0;
+    }
+
+    _ = GetWindowThreadProcessId(owner, out int pid);
+    return pid;
+  }
 
   /// <summary>A window's title, or null when it has none.</summary>
   internal static string? TitleOf(nint window)

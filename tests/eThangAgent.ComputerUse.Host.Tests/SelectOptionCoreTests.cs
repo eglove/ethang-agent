@@ -28,20 +28,64 @@ public class SelectOptionCoreTests
     /// <summary>The calls this surface received, in the order it received them.</summary>
     public IReadOnlyList<string> Calls => _calls;
 
+    /// <summary>When true the control advertises ExpandCollapse and then refuses to open,
+    ///     which is what a browser's select does when it is not the focused control.</summary>
+    public bool RefusesToExpand { get; init; }
+
     public void Select() => _calls.Add("select");
 
-    public void Expand() => _calls.Add("expand");
+    public bool Expand()
+    {
+      _calls.Add("expand");
+      return !RefusesToExpand;
+    }
 
-    public void Collapse() => _calls.Add("collapse");
+    public bool Collapse()
+    {
+      _calls.Add("collapse");
+      return true;
+    }
+
+    /// <summary>True when the control accepts a write through its Value pattern. False by
+    ///     default: a control with no Value pattern is the common case, and a fake that
+    ///     accepted writes would hide the popup path behind the fallback.</summary>
+    public bool Writable { get; set; }
+
+    /// <summary>True when the control ignores a selection made through its popup, which is
+    ///     what a Win32 combo box does.</summary>
+    public bool IgnoresPopupSelection { get; set; }
 
     public IReadOnlyList<(string Name, Action Select)> NamedOptions() => _options;
 
     public string? ReadValue() => Reads;
 
-    /// <summary>Adds one selectable option whose selection records itself by name.</summary>
+    public bool TryWriteValue(string value)
+    {
+      _calls.Add("write:" + value);
+      if (!Writable)
+      {
+        return false;
+      }
+
+      Reads = value;
+      return true;
+    }
+
+    /// <summary>Adds one selectable option whose selection records itself by name. A surface
+    ///     that ignores popup selection records the call and leaves the read-back alone, which
+    ///     is exactly what a real combo box does.</summary>
     public FakeSurface WithOption(string name)
     {
-      _options.Add((name, () => _calls.Add("select:" + name)));
+      _options.Add((name, () =>
+      {
+        _calls.Add("select:" + name);
+        if (!IgnoresPopupSelection)
+        {
+          Reads = name;
+        }
+      }
+      ));
+
       return this;
     }
   }
@@ -105,6 +149,96 @@ public class SelectOptionCoreTests
     Assert.Equal("Yes", ResultOf(response).GetProperty("reads").GetString());
   }
 
+  /// <summary>A control that advertises ExpandCollapse and then refuses to open is a typed
+  ///     refusal, never an exception escaping the broker's dispatch boundary. Proven on a live
+  ///     desktop: a plain Chrome select answered
+  ///     `Error [INTERNAL]: the broker handler failed: Operation is not valid due to the current
+  ///     state of the object`, which is the fault boundary catching an InvalidOperationException
+  ///     and turning a refusal into a crash report. Every ATS dropdown - state, veteran status,
+  ///     degree, yes/no - was unreachable that way.</summary>
+  [Fact]
+  public void Select_OnAControlThatRefusesToExpand_IsATypedRefusalNamingWhatToDoInstead()
+  {
+    FakeSurface surface = new() { SupportsExpandCollapse = true, RefusesToExpand = true };
+    _ = surface.WithOption("Missouri");
+
+    BrokerResponse response = SelectOptionCore.Select(125, "Missouri", surface);
+
+    BrokerWireErrorView error = ErrorOf(response);
+    Assert.Equal("not_selectable", error.Code);
+    Assert.Contains("element 125", error.Message, StringComparison.Ordinal);
+    Assert.Contains("'Missouri'", error.Message, StringComparison.Ordinal);
+    Assert.Contains("refused to open the popup", error.Message, StringComparison.Ordinal);
+    Assert.Contains("nothing was selected", error.Message, StringComparison.Ordinal);
+    // The refusal is followable: it names the sequence that does work.
+    Assert.Contains("click the control to open it", error.Message, StringComparison.Ordinal);
+    Assert.DoesNotContain("select:Missouri", surface.Calls);
+  }
+
+  /// <summary>A control that advertises SelectionItem on its options and then ignores the
+  ///     selection is moved through its own Value pattern instead, and the receipt reports the
+  ///     value the control actually reads.
+  ///     <para>Proven on a live desktop: a Win32 combo box lists its options in a ComboLBox
+  ///     window of its own, and selecting an item there reports success while the control keeps
+  ///     its old value - so a receipt built on the pattern call alone claimed a selection that
+  ///     never happened. Every ATS dropdown of the plain-&lt;select&gt; kind behaves this way.
+  ///     </para></summary>
+  [Fact]
+  public void Select_OnAControlThatIgnoresThePopupSelection_FallsBackToTheValueWrite()
+  {
+    FakeSurface surface = new()
+    {
+      SupportsExpandCollapse = true,
+      IgnoresPopupSelection = true,
+      Writable = true,
+      Reads = "-- Select --",
+    };
+    _ = surface.WithOption("-- Select --").WithOption("Missouri");
+
+    BrokerResponse response = SelectOptionCore.Select(125, "Missouri", surface);
+
+    Assert.Null(response.Error);
+    Assert.Equal(["expand", "select:Missouri", "collapse", "write:Missouri"], surface.Calls);
+    Assert.Equal("Missouri", ResultOf(response).GetProperty("reads").GetString());
+  }
+
+  /// <summary>When the control refuses the write as well, the refusal is the honest one: the
+  ///     selection did not take and the receipt says so rather than reporting a success.
+  ///     </summary>
+  [Fact]
+  public void Select_WhenNeitherThePopupNorTheValueWriteMovesTheControl_IsTheTypedRefusal()
+  {
+    FakeSurface surface = new()
+    {
+      SupportsExpandCollapse = true,
+      IgnoresPopupSelection = true,
+      Writable = false,
+      Reads = "-- Select --",
+    };
+    _ = surface.WithOption("Missouri");
+
+    BrokerResponse response = SelectOptionCore.Select(125, "Missouri", surface);
+
+    BrokerWireErrorView error = ErrorOf(response);
+    Assert.Equal("not_selectable", error.Code);
+    Assert.Contains("did not take", error.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>An option name the popup does not carry is written through the control's Value
+  ///     pattern when it has one, because a popup whose names could not be read says nothing
+  ///     about whether the control can be moved. The read-back decides.</summary>
+  [Fact]
+  public void Select_WithAnUnreadableOptionList_WritesTheNameThroughTheValuePattern()
+  {
+    FakeSurface surface = new() { SupportsExpandCollapse = true, Writable = true, Reads = "-- Select --" };
+
+    BrokerResponse response = SelectOptionCore.Select(125, "Missouri", surface);
+
+    Assert.Null(response.Error);
+    Assert.Equal(["expand", "collapse", "write:Missouri"], surface.Calls);
+    Assert.Equal("Missouri", ResultOf(response).GetProperty("reads").GetString());
+  }
+
   [Fact]
   public void Select_OnAnExpandCollapseTarget_DoesNotSelectADifferentOption()
   {
@@ -160,8 +294,10 @@ public class SelectOptionCoreTests
     Assert.Contains("'Yes'", error.Message, StringComparison.Ordinal);
     Assert.Contains("element 12", error.Message, StringComparison.Ordinal);
     Assert.Contains("Nothing was selected", error.Message, StringComparison.Ordinal);
-    // The popup was opened to look, so it is closed again rather than left hanging over the app.
-    Assert.Equal(["expand", "collapse"], surface.Calls);
+    // The popup was opened to look, so it is closed again rather than left hanging over the
+    // app. The write is attempted because a control with a Value pattern can still be moved
+    // when its option list could not be read; this fake has none, so the refusal stands.
+    Assert.Equal(["expand", "collapse", "write:Yess"], surface.Calls);
   }
 
   /// <summary>A refusal that listed every option of a 25-item popup would be a wall of

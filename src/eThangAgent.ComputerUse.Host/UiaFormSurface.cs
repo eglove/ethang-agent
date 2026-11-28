@@ -16,33 +16,39 @@ internal sealed class UiaFormSurface : IFormSurface
 {
   private readonly Func<int, AutomationElement?> _resolve;
   private readonly AutomationElement? _root;
+  private readonly Func<string, string?> _type;
 
   /// <summary>Wraps the window's latest walk: the element resolver the other element ops
-  ///     use, plus the walk's root for the closing scan.</summary>
+  ///     use, the walk's root for the closing scan, and the keyboard hook the 'type' action
+  ///     delivers through.</summary>
   /// <param name="resolve">Resolves an observation index to its live element.</param>
   /// <param name="root">The window root of that same walk, or null when none was walked.
   ///     </param>
-  internal UiaFormSurface(Func<int, AutomationElement?> resolve, AutomationElement? root)
+  /// <param name="type">Sends text to the focused control; null when the text was sent.
+  ///     </param>
+  internal UiaFormSurface(Func<int, AutomationElement?> resolve, AutomationElement? root,
+      Func<string, string?> type)
   {
     _resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
     _root = root;
+    _type = type ?? throw new ArgumentNullException(nameof(type));
   }
 
   /// <summary>Writes the value through the element's Value pattern and reads it back over
   ///     the same settle window a standalone set_value uses, so a write the control did not
   ///     take is the typed refusal rather than a reported success.</summary>
-  public BrokerResponse Apply(int fieldIndex, string value)
+  public BrokerResponse Apply(FormField field, string value)
   {
-    AutomationElement? target = Resolve(fieldIndex);
+    AutomationElement? target = Resolve(field);
     if (target is null)
     {
-      return Unavailable(fieldIndex);
+      return Unavailable(field);
     }
 
     if (!target.Patterns.Value.TryGetPattern(out IValuePattern? valuePattern))
     {
       return BrokerResponse.Fail("not_settable",
-        $"field {fieldIndex + 1} addresses an element that does not support the UIA Value pattern; nothing was changed. "
+        $"field {field.Position} (element {field.Element}) addresses a control that does not support the UIA Value pattern; nothing was changed. "
         + "A control with no Value pattern is filled by focusing it and typing, which is the 'type' field action.");
     }
 
@@ -52,75 +58,123 @@ internal sealed class UiaFormSurface : IFormSurface
     }
     catch (ElementNotAvailableException)
     {
-      return Unavailable(fieldIndex);
+      return Unavailable(field);
     }
     catch (Exception ex) when (ex is FlaUIException or System.Runtime.InteropServices.COMException)
     {
-      return BrokerResponse.Fail("not_settable", $"field {fieldIndex + 1} was refused the value (UIA {ex.HResult}); nothing was changed.");
+      return BrokerResponse.Fail("not_settable", $"field {field.Position} (element {field.Element}) was refused the value (UIA {ex.HResult}); nothing was changed.");
     }
 
-    return UiaElementOps.SettleValue(fieldIndex, value, () => valuePattern.Value.ValueOrDefault, Thread.Sleep);
+    return UiaElementOps.SettleValue(field.Element, value, () => valuePattern.Value.ValueOrDefault, Thread.Sleep);
   }
 
-  /// <summary>Selects the named option through the same resolution order a standalone
-  ///     select_option uses.</summary>
-  public BrokerResponse SelectOption(int fieldIndex, string value)
+  /// <summary>Focuses the control and types into it: the path a control without a Value
+  ///     pattern is filled through. A control that carries one is cleared first, so typing
+  ///     into a field that already holds text appends nothing to it. The text is delivered
+  ///     through the dispatcher's own keyboard hook, which the caller supplies, so this
+  ///     surface never injects input on its own.</summary>
+  public BrokerResponse Type(FormField field, string value)
   {
-    AutomationElement? target = Resolve(fieldIndex);
+    AutomationElement? target = Resolve(field);
     if (target is null)
     {
-      return Unavailable(fieldIndex);
+      return Unavailable(field);
     }
 
     try
     {
-      return SelectOptionCore.Select(fieldIndex, value, new UiaElementOps.UiaSelectableSurface(target));
+      target.Focus();
+      if (target.Patterns.Value.TryGetPattern(out IValuePattern? valuePattern))
+      {
+        valuePattern.SetValue(string.Empty);
+      }
     }
     catch (ElementNotAvailableException)
     {
-      return Unavailable(fieldIndex);
+      return Unavailable(field);
     }
     catch (Exception ex) when (ex is FlaUIException or System.Runtime.InteropServices.COMException)
     {
-      return BrokerResponse.Fail("not_selectable", $"field {fieldIndex + 1} was refused the selection (UIA {ex.HResult}); nothing was selected.");
+      return BrokerResponse.Fail("not_settable", $"field {field.Position} (element {field.Element}) could not be focused (UIA {ex.HResult}); nothing was typed.");
+    }
+
+    return _type(value) is { Length: > 0 } failure
+      ? BrokerResponse.Fail("internal", $"field {field.Position} (element {field.Element}) was focused but the text could not be sent: {failure} nothing was typed.", "action_sent=false")
+      : BrokerResponse.Accepted();
+  }
+
+  /// <summary>Selects the named option through the same resolution order a standalone
+  ///     select_option uses.</summary>
+  public BrokerResponse SelectOption(FormField field, string value)
+  {
+    AutomationElement? target = Resolve(field);
+    if (target is null)
+    {
+      return Unavailable(field);
+    }
+
+    try
+    {
+      return SelectOptionCore.Select(field.Element, value, new UiaElementOps.UiaSelectableSurface(target));
+    }
+    catch (ElementNotAvailableException)
+    {
+      return Unavailable(field);
+    }
+    catch (InvalidOperationException)
+    {
+      return NotSelectable(field, value);
+    }
+    catch (Exception ex) when (ex is FlaUIException or System.Runtime.InteropServices.COMException)
+    {
+      return BrokerResponse.Fail("not_selectable",
+        $"field {field.Position} (element {field.Element}) was refused the selection ({ex.GetType().Name} UIA {ex.HResult}: {ex.Message}); nothing was selected.");
     }
   }
+
+  /// <summary>The refusal for a control whose selection pattern refuses to open: the popup it
+  ///     would list its options from cannot be expanded, so no option name can be matched
+  ///     against it. A control that reports this is one the caller has to open itself.</summary>
+  private static BrokerResponse NotSelectable(FormField field, string value) =>
+    BrokerResponse.Fail("not_selectable",
+      $"field {field.Position} (element {field.Element}) was asked to select '{value}' and its control refused to open the popup the options are listed from; nothing was selected. "
+      + "Observe the window, click the control to open it, and address the option it shows.");
 
   /// <summary>Sets the toggle state through the element's own Toggle pattern: the state is
   ///     read first, so a control already in the requested state is not flipped out of it,
   ///     and read again after, so the receipt states what the control holds.</summary>
-  public BrokerResponse Check(int fieldIndex, string state)
+  public BrokerResponse Check(FormField field, string state)
   {
-    AutomationElement? target = Resolve(fieldIndex);
+    AutomationElement? target = Resolve(field);
     if (target is null)
     {
-      return Unavailable(fieldIndex);
+      return Unavailable(field);
     }
 
     if (!target.Patterns.Toggle.TryGetPattern(out ITogglePattern? toggle))
     {
       return BrokerResponse.Fail("action_unavailable",
-        $"field {fieldIndex + 1} addresses an element that advertises no Toggle pattern, so '{state}' cannot be applied to it; nothing was changed. "
+        $"field {field.Position} (element {field.Element}) addresses a control that advertises no Toggle pattern, so '{state}' cannot be applied to it; nothing was changed. "
         + "check and uncheck act on a check box, a radio button, or a toggle button; a text field is filled with set_value or type, and a list or combo box with select_option.");
     }
 
     try
     {
-      return ToggleTo(fieldIndex, state, toggle);
+      return ToggleTo(field, state, toggle);
     }
     catch (ElementNotAvailableException)
     {
-      return Unavailable(fieldIndex);
+      return Unavailable(field);
     }
     catch (Exception ex) when (ex is FlaUIException or System.Runtime.InteropServices.COMException)
     {
-      return BrokerResponse.Fail("action_unavailable", $"field {fieldIndex + 1} rejected the toggle (UIA {ex.HResult}); nothing was changed.");
+      return BrokerResponse.Fail("action_unavailable", $"field {field.Position} (element {field.Element}) rejected the toggle (UIA {ex.HResult}); nothing was changed.");
     }
   }
 
   /// <summary>Flips the control only when it does not already read the requested state, then
   ///     reads the state back and refuses when it did not land.</summary>
-  private static BrokerResponse ToggleTo(int fieldIndex, string state, ITogglePattern toggle)
+  private static BrokerResponse ToggleTo(FormField field, string state, ITogglePattern toggle)
   {
     bool wanted = state == "check";
     ToggleState before = toggle.ToggleState.ValueOrDefault;
@@ -134,7 +188,7 @@ internal sealed class UiaFormSurface : IFormSurface
     return Matches(after, wanted)
       ? BrokerResponse.Selected(StateText(after))
       : BrokerResponse.Fail("action_unavailable",
-        $"field {fieldIndex + 1} was asked to {state} and reads '{StateText(after)}' instead: the toggle did not take, so this is not a success. "
+        $"field {field.Position} (element {field.Element}) was asked to {state} and reads '{StateText(after)}' instead: the toggle did not take, so this is not a success. "
         + "The control may be driven by its own model rather than by the Toggle pattern; observe again to see what it carries now.");
   }
 
@@ -237,9 +291,9 @@ internal sealed class UiaFormSurface : IFormSurface
       : string.Create(CultureInfo.InvariantCulture,
         $"box=[{bounds.X - window.X},{bounds.Y - window.Y},{bounds.Width},{bounds.Height}] (window-relative)");
 
-  private AutomationElement? Resolve(int fieldIndex) => _resolve(fieldIndex);
+  private AutomationElement? Resolve(FormField field) => _resolve(field.Element);
 
-  private static BrokerResponse Unavailable(int fieldIndex) =>
+  private static BrokerResponse Unavailable(FormField field) =>
     BrokerResponse.Fail("element_unavailable",
-      $"field {fieldIndex + 1} addresses an element that is not in the broker's latest observation; observe first, then address the control by index or by role and name.");
+      $"field {field.Position} addresses element {field.Element}, which is not in the broker's latest observation; observe first, then address the control by index or by role and name.");
 }

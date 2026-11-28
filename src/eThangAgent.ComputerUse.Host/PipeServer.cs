@@ -126,7 +126,7 @@ public sealed class PipeServer
     if (observer is RealBrokerObserver dialogs)
     {
       InputDispatch.SetFileDialogResolver(dialogs.CreateFileDialogResolver());
-      InputDispatch.SetFormSurface(dialogs.CreateFormResolver().Run);
+      InputDispatch.SetFormSurface(dialogs.CreateFormResolver(InputDispatch.TypeForForm).Run);
     }
 
     Lease.OwnerLost += Observer.OnOwnerLost;

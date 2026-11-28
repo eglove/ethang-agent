@@ -360,6 +360,12 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     }));
   }
 
+  /// <summary>The text hook the fill_form 'type' action delivers through: the same send path
+  ///     a standalone type_text uses, so a form field filled by typing is indistinguishable
+  ///     from one filled by hand. Null on success, or the reason the send failed.</summary>
+  internal Func<string, string?> TypeForForm => text =>
+    TextTarget(text) ? null : "SendInput reported failure for the text sequence.";
+
   /// <summary>The element-focus surface (F7/F8): focuses the element through the wired
   ///     element sink so a subsequent keyboard action lands in it. A focus failure IS
   ///     the honest answer - the caller dispatches nothing. Without a focus-capable
