@@ -62,7 +62,7 @@ public sealed class DefaultContextCompactor(IModelProviderFactory providerFactor
     }
 
     List<Message> evicted = [.. messages.Skip(plan.ProtectedCount).Take(plan.EvictCount)];
-    List<Message> keptTail = CompressTail(messages, plan, window, policy.TargetPercent);
+    List<Message> keptTail = CompressTail(messages, plan, window, policy.TargetPercent).Kept;
     Result<SummaryResult> summary = await SummarizeAsync(evicted, keptTail, servingModel, ct).ConfigureAwait(false);
     if (!summary.IsSuccess)
     {
@@ -152,11 +152,15 @@ public sealed class DefaultContextCompactor(IModelProviderFactory providerFactor
       IReadOnlyList<Message> messages, int window, double targetPercent)
   {
     ContextEvictionPlan plan = new(ProtectedCount: 0, EvictCount: 0, KeptCount: messages.Count);
-    List<Message> keptTail = CompressTail(messages, plan, window, targetPercent);
+    TailCompression compression = CompressTail(messages, plan, window, targetPercent);
+    List<Message> keptTail = compression.Kept;
     if (keptTail.Select(x => x.Content).SequenceEqual(messages.Select(x => x.Content)))
     {
       return Result.Failure<CompactionOutcome>(new DomainError("CompactionImpossible",
-          "Nothing outside the kept tail to evict."));
+          compression.RecencySkipped > 0
+              ? "The kept tail is over budget, but every result large enough to compress arrived in the most"
+                  + " recent exchange - the one just handed to the model, which has not read it yet."
+              : "Nothing outside the kept tail to evict."));
     }
 
     Result<bool> compacted = conversation.Compact(keptTail);
@@ -165,13 +169,20 @@ public sealed class DefaultContextCompactor(IModelProviderFactory providerFactor
         : Result.Failure<CompactionOutcome>(compacted.Error);
   }
 
+  /// <summary>The compressed kept list, and how many oversized results the recency guard
+  ///     left alone.</summary>
+  internal readonly record struct TailCompression(List<Message> Kept, int RecencySkipped);
+
   /// <summary>Compresses the kept tail's oversized tool results to deterministic
   ///     relocation markers, oldest-first, until the tail's estimated size fits the
   ///     target budget. Only the content is replaced — role, tool-call id, timestamp,
   ///     and parts stay intact, so <see cref="Conversation.Compact"/>'s pairing
   ///     invariants hold by construction. Kept carries absolute indexes so the marker
-  ///     can find the paired tool call in the ORIGINAL list.</summary>
-  private static List<Message> CompressTail(IReadOnlyList<Message> messages, ContextEvictionPlan plan,
+  ///     can find the paired tool call in the ORIGINAL list.
+  ///     <para>A result in the most recent exchange group is never compressed: the model
+  ///     has not read it yet, so replacing it with a relocation marker would take away
+  ///     the answer to the call it just made.</para></summary>
+  internal static TailCompression CompressTail(IReadOnlyList<Message> messages, ContextEvictionPlan plan,
       int window, double targetPercent)
   {
     long budgetChars = (long)window * ContextEvictionPolicy.CharsPerTokenEstimate;
@@ -181,10 +192,18 @@ public sealed class DefaultContextCompactor(IModelProviderFactory providerFactor
     List<(int Index, Message Message)> kept = [.. messages.Select((m, i) => (i, m))
         .Where(x => x.i < plan.ProtectedCount || x.i >= plan.ProtectedCount + plan.EvictCount)];
     long keptSize = ContextEvictionPolicy.SizeOf(kept.Select(x => x.Message));
+    int lastGroupStart = ContextEvictionPolicy.LastGroupStart(messages);
+    int recencySkipped = 0;
     for (int k = 0; k < kept.Count && keptSize > targetChars; k++)
     {
       if (kept[k].Message.Role is not Role.Tool || kept[k].Message.Content.Length <= thresholdChars)
       {
+        continue;
+      }
+
+      if (IsInMostRecentGroup(kept[k].Index, lastGroupStart))
+      {
+        recencySkipped++;
         continue;
       }
 
@@ -193,8 +212,13 @@ public sealed class DefaultContextCompactor(IModelProviderFactory providerFactor
       kept[k] = (kept[k].Index, kept[k].Message with { Content = marker });
     }
 
-    return [.. kept.Select(x => x.Message)];
+    return new TailCompression([.. kept.Select(x => x.Message)], recencySkipped);
   }
+
+  /// <summary>True when the message at <paramref name="index"/> belongs to the exchange
+  ///     group the conversation is currently in, which is the last group the eviction
+  ///     policy forms.</summary>
+  private static bool IsInMostRecentGroup(int index, int lastGroupStart) => index >= lastGroupStart;
 
   /// <summary>Exact wire render of the compaction request: verbatim Role: content lines,
   ///     tool calls as tool_call(id): name(arguments). Pinned by tests.</summary>

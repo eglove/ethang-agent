@@ -78,7 +78,17 @@ public static class ContextEvictionPolicy
     return messages.Count;
   }
 
-  private static List<List<Message>> SplitIntoGroups(List<Message> messages)
+  /// <summary>The first index of the most recent exchange group: everything from here
+  ///     to the end of the list belongs to the group the conversation is currently in.
+  ///     Derived from <see cref="SplitIntoGroups"/> so it cannot disagree with the plan.</summary>
+  internal static int LastGroupStart(IReadOnlyList<Message> messages)
+  {
+    ArgumentNullException.ThrowIfNull(messages);
+    List<List<Message>> groups = SplitIntoGroups([.. messages.Skip(ProtectedHeadCount(messages))]);
+    return groups.Count == 0 ? messages.Count : messages.Count - groups[^1].Count;
+  }
+
+  private static List<List<Message>> SplitIntoGroups(IReadOnlyList<Message> messages)
   {
     List<List<Message>> groups = [];
     for (int i = 0; i < messages.Count;)
