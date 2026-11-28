@@ -8,8 +8,11 @@ namespace eThangAgent.Composition.Tests;
 ///     <para>Process-wide and static by necessity: disposal runs on whichever thread closed
 ///     the session, and the caller that reads the facts (the assembly-level leak guard) is a
 ///     different object entirely. These tests pin the record's shape and its bound.</para>
-///     <para>Deliberately NOT in the EnvironmentSensitive collection: nothing here touches a
-///     real process, and the ledger is cleared around each case.</para></summary>
+///     <para>Not in the EnvironmentSensitive collection: nothing here touches a real process.
+///     It IS in the process-global collection, because the ledger it clears and asserts on is
+///     written by every session-opening test in this assembly - without that membership a case
+///     that asserts one fact sees another test's facts too.</para></summary>
+[Collection(ProcessGlobal.Ledger)]
 public sealed class HostProcessLedgerTests : IDisposable
 {
   public HostProcessLedgerTests() => HostProcessLedger.Clear();

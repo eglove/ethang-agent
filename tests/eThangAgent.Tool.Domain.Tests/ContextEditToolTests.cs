@@ -192,6 +192,23 @@ public class ContextEditToolTests
   }
 
   [Fact]
+  public void Definition_Documents_AboveNAndAll_AsTrimSelections()
+  {
+    // A selection form the description does not name is a form the model will never
+    // use, and the description is the contract.
+    ContextEditTool tool = new(new FakeContextService());
+    string description = tool.Definition.Description;
+    Assert.Contains("'above N'", description, StringComparison.Ordinal);
+    Assert.Contains("'all'", description, StringComparison.Ordinal);
+    Assert.Contains("'above 0' and 'all' select the same results", description, StringComparison.Ordinal);
+    Assert.Contains("At most 40 rows", description, StringComparison.Ordinal);
+    Assert.Contains("the size range among them", description, StringComparison.Ordinal);
+    ToolParameter selection = Assert.Single(tool.Definition.Parameters, p => p.Name == "selection");
+    Assert.Contains("'above N'", selection.Description, StringComparison.Ordinal);
+    Assert.Contains("'all'", selection.Description, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public void Definition_Carries_Milestone_Timing_Guidance()
   {
     ContextEditTool tool = new(new FakeContextService());

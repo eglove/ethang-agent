@@ -50,7 +50,8 @@ public sealed class ConversationContextService(Conversation conversation)
   ///     the tool that produced it, its size, and the arguments that identify it.
   ///     Only results that still hold their content are listed - a result already
   ///     trimmed is not a trim candidate. Capped at <see cref="ListLimit"/> lines;
-  ///     the count left out is stated so the list is never mistaken for the whole.</summary>
+  ///     the count left out and the smallest size among them are stated, so the
+  ///     'above N' selection is usable without seeing the rows it omits.</summary>
   public string ListTrimmable()
   {
     IReadOnlyList<Message> messages = _conversation.Messages;
@@ -82,16 +83,24 @@ public sealed class ConversationContextService(Conversation conversation)
     List<string> lines = [];
     foreach ((int Ordinal, int Position, Message Message, ToolCall? Call) row in ordered.Take(ListLimit))
     {
-      int tokens = row.Message.Content.Length / ToolResultMarker.CharsPerToken;
+      int tokens = EstimatedTokens(row.Message);
       lines.Add($"r{row.Ordinal}\tmsg {row.Position}\t{Describe(row.Call)}\t~{tokens} tok\t{Identify(row.Call)}{Parts(row.Message)}");
     }
 
     int omitted = ordered.Count - lines.Count;
     string header = omitted > 0
-        ? $"[context: {ordered.Count} trimmable result(s); {omitted} smaller one(s) omitted - trim these, or name ordinals directly]"
+        ? $"[context: {ordered.Count} trimmable result(s); {omitted} smaller one(s) omitted, "
+            + $"~{EstimatedTokens(ordered[^1].Message)} to ~{EstimatedTokens(ordered[lines.Count].Message)} tok "
+            + "- trim these, name ordinals directly, or use 'above N']"
         : $"[context: {ordered.Count} trimmable result(s)]";
     return header + "\n" + string.Join("\n", lines);
   }
+
+  /// <summary>The size estimate every size this service reports is computed from: the
+  ///     listing's '~N tok' column and the 'above N' threshold alike, so the two can
+  ///     never disagree about what a result costs.</summary>
+  private static int EstimatedTokens(Message message) =>
+      message.Content.Length / ToolResultMarker.CharsPerToken;
 
   /// <summary>How many rows the listing renders before it starts omitting.</summary>
   public const int ListLimit = 40;
@@ -238,11 +247,12 @@ public sealed class ConversationContextService(Conversation conversation)
   }
 
   /// <summary>Replaces the selected tool results' content in place with relocation
-  ///     markers. The selection names tool-result ordinals ('rN'), 'last N', or
-  ///     nothing for every trimmable result outside the recent tail. A selection that
-  ///     names something untrimmable trims the rest and reports what it skipped - the
-  ///     model's intent is the trim, not the validation. Pairing ids stay, so the
-  ///     aggregate's tool-call/result invariants hold by construction.</summary>
+  ///     markers. The selection names tool-result ordinals ('rN'), 'last N', 'above N'
+  ///     (estimated tokens), 'all', or nothing for every trimmable result outside the
+  ///     recent tail. A selection that names something untrimmable trims the rest and
+  ///     reports what it skipped - the model's intent is the trim, not the validation.
+  ///     Pairing ids stay, so the aggregate's tool-call/result invariants hold by
+  ///     construction.</summary>
   public Result<string> TrimToolResults(string selection)
   {
     Result<TrimSelection> parsed = TrimSelection.Parse(selection);
@@ -297,10 +307,61 @@ public sealed class ConversationContextService(Conversation conversation)
 
   private static string DefaultNothingToTrimReason(TrimSelection selection)
   {
-    return selection.Ordinals is null && selection.LastCount is null
-        ? $"No trimmable result outside the most recent {TrimSelection.DefaultProtectedTail}; "
-            + "name ordinals with 'selection' to trim inside that window."
-        : "Nothing selected to trim.";
+    return selection.Threshold is { } threshold
+        ? $"No trimmable result outside the most recent {TrimSelection.DefaultProtectedTail} "
+            + $"is at least {threshold} estimated token(s); lower the threshold, or name ordinals with 'selection'."
+        : DefaultWindowReason(selection);
+  }
+
+  private static string DefaultWindowReason(TrimSelection selection) =>
+      selection.Ordinals is null && selection.LastCount is null
+          ? $"No trimmable result outside the most recent {TrimSelection.DefaultProtectedTail}; "
+              + "name ordinals with 'selection' to trim inside that window."
+          : "Nothing selected to trim.";
+
+  /// <summary>Every tool result outside the most recent
+  ///     <see cref="TrimSelection.DefaultProtectedTail"/> results: the set the default,
+  ///     'all', and 'above N' all select from.</summary>
+  private static IEnumerable<int> OutsideProtectedTail(List<int> toolPositions) =>
+      toolPositions.Take(Math.Max(0, toolPositions.Count - TrimSelection.DefaultProtectedTail));
+
+  /// <summary>The positions an ordinal selection names, recording every ordinal past
+  ///     the end of the tool-result list in <paramref name="skipped"/>.</summary>
+  private static List<int> ChosenOrdinals(IReadOnlyList<int> ordinals, List<int> toolPositions,
+      List<string> skipped)
+  {
+    List<int> chosen = [];
+    foreach (int ordinal in ordinals)
+    {
+      if (ordinal > toolPositions.Count)
+      {
+        skipped.Add($"r{ordinal} (no such tool result; the list has {toolPositions.Count})");
+      }
+      else
+      {
+        chosen.Add(toolPositions[ordinal - 1]);
+      }
+    }
+
+    return chosen;
+  }
+
+  /// <summary>The positions the 'last N', 'above N', and default forms name. The
+  ///     threshold and default forms both select from the results outside the
+  ///     protected tail; the threshold form keeps those at or above the size.</summary>
+  private static List<int> ChosenTail(TrimSelection selection, IReadOnlyList<Message> messages,
+      List<int> toolPositions)
+  {
+    if (selection.LastCount is { } last)
+    {
+      return [.. toolPositions.Skip(Math.Max(0, toolPositions.Count - last))];
+    }
+
+    // The threshold form starts from the same set the default does and keeps those at
+    // or above the size, so 'above 0' and 'all' select identical results.
+    return selection.Threshold is { } threshold
+        ? [.. OutsideProtectedTail(toolPositions).Where(p => EstimatedTokens(messages[p]) >= threshold)]
+        : [.. OutsideProtectedTail(toolPositions)];
   }
 
   /// <summary>Maps a parsed selection onto the positions it names, keeping only the
@@ -309,29 +370,9 @@ public sealed class ConversationContextService(Conversation conversation)
   private static List<int> ResolveTrimPositions(TrimSelection selection, IReadOnlyList<Message> messages,
       List<int> toolPositions, List<string> skipped)
   {
-    List<int> chosen = [];
-    if (selection.Ordinals is { } ordinals)
-    {
-      foreach (int ordinal in ordinals)
-      {
-        if (ordinal > toolPositions.Count)
-        {
-          skipped.Add($"r{ordinal} (no such tool result; the list has {toolPositions.Count})");
-        }
-        else
-        {
-          chosen.Add(toolPositions[ordinal - 1]);
-        }
-      }
-    }
-    else if (selection.LastCount is { } last)
-    {
-      chosen.AddRange(toolPositions.Skip(Math.Max(0, toolPositions.Count - last)));
-    }
-    else
-    {
-      chosen.AddRange(toolPositions.Take(Math.Max(0, toolPositions.Count - TrimSelection.DefaultProtectedTail)));
-    }
+    List<int> chosen = selection.Ordinals is { } ordinals
+        ? ChosenOrdinals(ordinals, toolPositions, skipped)
+        : ChosenTail(selection, messages, toolPositions);
 
     List<int> trimmable = [];
     foreach (int position in chosen.Distinct().Order())

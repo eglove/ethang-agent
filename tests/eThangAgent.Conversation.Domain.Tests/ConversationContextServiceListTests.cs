@@ -1,3 +1,5 @@
+using eThangAgent.SharedKernel;
+
 namespace eThangAgent.ConversationDomain.Tests;
 
 public class ConversationContextServiceListTests
@@ -77,5 +79,33 @@ public class ConversationContextServiceListTests
     ConversationContextService service = new(conversation);
     string listing = service.ListTrimmable();
     Assert.Contains("5 smaller one(s) omitted", listing, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void ListTrimmable_StatesTheLargestOmittedSize_SoAboveNIsUsableUnseen()
+  {
+    // 594 results of 1_000..594_000 chars. The 40 biggest are rendered; the largest
+    // omitted is result 554, holding 554_000 chars = 138_500 estimated tokens.
+    Conversation conversation = Seeded(594);
+    ConversationContextService service = new(conversation);
+    string listing = service.ListTrimmable();
+    Assert.Contains("594 trimmable result(s)", listing, StringComparison.Ordinal);
+    Assert.Contains("554 smaller one(s) omitted", listing, StringComparison.Ordinal);
+    Assert.Contains("~250 to ~138500 tok", listing, StringComparison.Ordinal);
+    Assert.Contains("'above N'", listing, StringComparison.Ordinal);
+
+    // The stated size is the boundary the selection can reach down to: results
+    // 554..589 are the ones at or above it outside the protected tail, so 'above
+    // 138500' trims 36 and one token more trims 35. A caller who never sees the
+    // omitted rows can still name the size that reaches the largest of them.
+    Assert.Equal(36, TrimCount(Seeded(594), "above 138500"));
+    Assert.Equal(35, TrimCount(Seeded(594), "above 138501"));
+  }
+
+  private static int TrimCount(Conversation conversation, string selection)
+  {
+    Result<string> result = new ConversationContextService(conversation).TrimToolResults(selection);
+    Assert.True(result.IsSuccess, result.Error?.Message);
+    return conversation.Messages.Count(m => m.Content.StartsWith(ToolResultMarker.Prefix, StringComparison.Ordinal));
   }
 }

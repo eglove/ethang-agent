@@ -24,13 +24,18 @@ public sealed class ContextEditTool(IConversationContextService service) : ITool
       "action is List, Remove, Shorten, or Trim (any case). " +
       "LIST shows what can be trimmed - one line per trimmable tool result, biggest " +
       "first: 'rN' (the ordinal Trim names), 'msg M' (the message position Remove and " +
-      "Shorten name), the tool, its size, and the arguments that identify it. Run List " +
-      "before choosing. " +
+      "Shorten name), the tool, its size in estimated tokens, and the arguments that " +
+      "identify it. At most 40 rows are rendered; when more exist the header states how " +
+      "many were omitted and the size range among them, so 'above N' is usable without " +
+      "seeing them. Run List before choosing. " +
       "TRIM replaces the selected tool results' content with a one-line marker naming " +
       "what produced it and how to re-fetch it - nothing is deleted, so this is the safe " +
-      "way to reclaim context. selection is 'r3', 'r3,r7', 'r3-r12', 'last N', or " +
-      "omitted for every trimmable result outside the most recent 5. Anything selected " +
-      "that cannot be trimmed is skipped and named in the result; the rest still trims. " +
+      "way to reclaim context. selection is 'r3', 'r3,r7', 'r3-r12', 'last N', " +
+      "'above N' (every result outside the most recent 5 whose estimated token size is " +
+      "at least N, so 'above 500' means the same thing as the listing's '~N tok' column), " +
+      "'all' (every trimmable result outside the most recent 5), or omitted for that same " +
+      "set. 'above 0' and 'all' select the same results. Anything selected that cannot be " +
+      "trimmed is skipped and named in the result; the rest still trims. " +
       "REMOVE deletes the selected messages: selection is 'last N' or 'S..E' (1-based " +
       "message positions; a bare 'S' means S..S). Tool calls and their results are " +
       "removed together - removing one side fails with UnansweredToolCall / " +
@@ -54,8 +59,8 @@ public sealed class ContextEditTool(IConversationContextService service) : ITool
           new ToolParameter(ActionName, ToolParameterType.Text,
               "List, Remove, Shorten, or Trim (any case)."),
           new ToolParameter(SelectionName, ToolParameterType.Text,
-              "Trim: 'r3', 'r3,r7', 'r3-r12', 'last N', or omitted for all but the last 5. " +
-              "Remove and Shorten: 'last N', 'S..E', or a message position."),
+              "Trim: 'r3', 'r3,r7', 'r3-r12', 'last N', 'above N', 'all', or omitted for " +
+              "all but the last 5. Remove and Shorten: 'last N', 'S..E', or a message position."),
           new ToolParameter(TextName, ToolParameterType.Text,
               "Shorten only: the replacement content for the selected message. Non-empty."),
       ],

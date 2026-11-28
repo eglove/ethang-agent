@@ -93,6 +93,79 @@ public class ConversationContextServiceTrimTests
     Assert.Contains("selection", result.Error.Message, StringComparison.Ordinal);
   }
 
+  /// <summary>Nine tool results outside the protected tail, with sizes chosen so a
+  ///     threshold can separate them: results 1..9 hold 4_000..36_000 chars, i.e.
+  ///     1_000..9_000 estimated tokens at 4 chars per token.</summary>
+  private static Conversation SizedForThreshold()
+  {
+    List<Message> messages = [new(Role.User, "go", DateTimeOffset.UtcNow)];
+    for (int i = 1; i <= 14; i++)
+    {
+      messages.Add(new Message(Role.Assistant, "", DateTimeOffset.UtcNow,
+          [new ToolCall($"c{i}", "read", "{}")]));
+      messages.Add(new Message(Role.Tool, new string('x', i * 4_000), DateTimeOffset.UtcNow, ToolCallId: $"c{i}"));
+    }
+
+    return new(messages);
+  }
+
+  private static bool IsMarker(Conversation conversation, int index) =>
+      conversation.Messages[index].Content.StartsWith(ToolResultMarker.Prefix, StringComparison.Ordinal);
+
+  [Fact]
+  public void TrimToolResults_AboveN_TrimsEveryResultAtOrAboveTheThreshold_AndNoneBelow()
+  {
+    // Tool result i holds i*1000 estimated tokens. 'above 5000' must trim exactly
+    // results 5..9 - result 5 is EXACTLY 5000, so the comparison is inclusive.
+    Conversation conversation = SizedForThreshold();
+    ConversationContextService service = new(conversation);
+    Result<string> result = service.TrimToolResults("above 5000");
+    Assert.True(result.IsSuccess, result.Error?.Message);
+    Assert.Contains("5 message(s)", result.Value, StringComparison.Ordinal);
+
+    for (int ordinal = 1; ordinal <= 14; ordinal++)
+    {
+      int position = ordinal * 2;
+      bool expected = ordinal is >= 5 and <= 9;
+      Assert.True(expected == IsMarker(conversation, position),
+          $"r{ordinal} (~{ordinal * 1000} tok) should {(expected ? "" : "not ")}have been trimmed");
+    }
+  }
+
+  [Fact]
+  public void TrimToolResults_AboveZero_AndAll_SelectTheSameSet_OutsideTheProtectedTail()
+  {
+    Conversation byThreshold = SizedForThreshold();
+    Conversation byAll = SizedForThreshold();
+    Result<string> threshold = new ConversationContextService(byThreshold).TrimToolResults("above 0");
+    Result<string> all = new ConversationContextService(byAll).TrimToolResults("all");
+    Assert.True(threshold.IsSuccess, threshold.Error?.Message);
+    Assert.True(all.IsSuccess, all.Error?.Message);
+
+    Assert.Equal(all.Value, threshold.Value);
+    for (int i = 0; i < byAll.Messages.Count; i++)
+    {
+      Assert.Equal(IsMarker(byAll, i), IsMarker(byThreshold, i));
+    }
+
+    // The protected tail is untouched by both: results 10..14 hold their content.
+    for (int ordinal = 10; ordinal <= 14; ordinal++)
+    {
+      Assert.False(IsMarker(byAll, ordinal * 2), $"r{ordinal} is inside the protected tail");
+    }
+  }
+
+  [Fact]
+  public void TrimToolResults_AboveEverySize_SelectsNothing_AndSaysHowToProceed()
+  {
+    Conversation conversation = SizedForThreshold();
+    ConversationContextService service = new(conversation);
+    Result<string> result = service.TrimToolResults("above 999999");
+    Assert.False(result.IsSuccess);
+    Assert.Equal("NothingToTrim", result.Error.Code);
+    Assert.Contains("999999", result.Error.Message, StringComparison.Ordinal);
+  }
+
   [Fact]
   public void Shorten_ReplacesWithExcerpt()
   {
