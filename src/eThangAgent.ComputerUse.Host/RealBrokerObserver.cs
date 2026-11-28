@@ -31,6 +31,21 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     }
   }
 
+  /// <summary>The window root of the latest walk: index 0 of the same cache the element ops
+  ///     resolve against, so the fill_form closing scan reads the window the fields were
+  ///     resolved in.</summary>
+  private AutomationElement? WalkRoot()
+  {
+    lock (_gate)
+    {
+      return _elementCache.Count > 0 ? _elementCache[0] : null;
+    }
+  }
+
+  /// <summary>The fill_form driver for InputDispatch: the fields resolve through the same
+  ///     element cache the other element ops use, and the closing scan walks its root.</summary>
+  internal FormResolver CreateFormResolver() => new(ResolveElement, WalkRoot);
+
   /// <summary>The file-dialog driver for InputDispatch: the dialog window is wrapped from the
   ///     same UIA session the element walk uses, so one automation object serves both.</summary>
   internal FileDialogResolver CreateFileDialogResolver() =>

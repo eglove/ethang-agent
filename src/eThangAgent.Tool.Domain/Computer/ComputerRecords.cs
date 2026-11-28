@@ -68,6 +68,13 @@ public abstract record ComputerCommand
   public sealed record FileDialog(string Path, string DialogButton, ComputerAppRef? App,
       string ReturnState = "none") : ComputerCommand;
 
+  /// <summary>Fills a form in one call: every field in the order given, then one scan of
+  ///     the window for the editable controls still empty. A failing field is recorded and the
+  ///     remaining fields still run; the form is never submitted and no button the caller did
+  ///     not name is pressed.</summary>
+  public sealed record FillForm(IReadOnlyList<ComputerFormField> Fields, ComputerAppRef? App,
+      string ReturnState = "none") : ComputerCommand;
+
   /// <summary>Selects text inside an editable element.</summary>
   public sealed record SelectText(ComputerTarget Target, string Text, string? Prefix, string? Suffix,
       string SelectionType, ComputerAppRef? App, string ReturnState = "none") : ComputerCommand;
@@ -255,6 +262,47 @@ public sealed record ComputerTarget
   public int? X { get; }
   public int? Y { get; }
   public string? Handle { get; }
+}
+
+/// <summary>One field of a fill_form call: the control it addresses, the action to take on
+///     it, and the value that action carries. The action is one of type, set_value,
+///     select_option, check, uncheck; a construction gate rejects anything else, because the
+///     parser is the only place a caller's spelling becomes an action.</summary>
+public sealed record ComputerFormField
+{
+  /// <summary>The actions a field may carry, in the order the contract lists them.</summary>
+  public static readonly string[] Actions = ["type", "set_value", "select_option", "check", "uncheck"];
+
+  public ComputerFormField(ComputerTarget target, string action, string? value)
+  {
+    ArgumentNullException.ThrowIfNull(target);
+    ArgumentException.ThrowIfNullOrEmpty(action);
+    if (Array.IndexOf(Actions, action) < 0)
+    {
+      throw new ArgumentException($"A fill_form field action is one of {string.Join(", ", Actions)}; got '{action}'.", nameof(action));
+    }
+
+    Target = target;
+    Action = action;
+    Value = value;
+  }
+
+  /// <summary>The control this field addresses.</summary>
+  public ComputerTarget Target { get; }
+
+  /// <summary>The action to take on it.</summary>
+  public string Action { get; }
+
+  /// <summary>The value the action carries; null when the field carried none.</summary>
+  public string? Value { get; }
+
+  /// <summary>The target as the caller named it, for the field's receipt line. A target's own
+  ///     rendering is its form and its members, which is what the caller wrote.</summary>
+  public string Label => Target.ToString() ?? "(no target)";
+
+  /// <summary>True when this field's action reaches the keyboard: 'type' is the one field
+  ///     action that injects input, so it is the one that needs the window in front.</summary>
+  public bool ReachesKeyboard => Action == "type";
 }
 
 /// <summary>An element's scroll state: how far down it is scrolled and how much of its

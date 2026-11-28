@@ -23,7 +23,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
   [
     "list_apps", "list_windows", "observe", "click", "drag", "scroll", "type",
     "set_value", "select_text", "select_option", "key", "paste", "perform_action", "stop",
-    "locate_image", "read_text", "file_dialog",
+    "locate_image", "read_text", "file_dialog", "fill_form",
   ];
 
   /// <inheritdoc />
@@ -33,7 +33,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
       [
         new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
         new ToolParameter("action", ToolParameterType.Text,
-            "Exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop, file_dialog (case-sensitive)."),
+            "Exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop, file_dialog, fill_form (case-sensitive)."),
         new ToolParameter("app_ref", ToolParameterType.ObjectValue,
             "Object selecting the app: exactly one of name (string), pid (integer), or aumid (string), optionally plus window_id (integer). Required for list_windows and observe; optional elsewhere. The bare-string shorthand is not accepted."),
         new ToolParameter("target", ToolParameterType.ObjectValue,
@@ -156,6 +156,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
          .Append(" The manual sequence is still available and is what file_dialog replaces: observe the dialog, set_value the 'File name:' edit to the absolute path (the receipt is verified against what the element reads back),")
         .Append(" then click the Open button by element index. Both steps are UIA operations on the dialog itself, so neither depends on which window holds focus; type and Return do, and are the fallback only when the edit exposes no Value pattern.")
          .Append(" A set_value receipt is verified against the element's read-back over a short settle window; a write the element never took is refused as NOT_SETTABLE naming BOTH the value written and the value the element reads now, so a write that did nothing is never reported as success.")
+         .Append(FillFormContract())
          .Append(" Every observation carries a pointer block: the line `pointer: cursor=(x,y)` states where the cursor is, and each of the most recent pointer events since the previous observation follows as `at N: <kind> <button|direction> (x,y)` - a drag reads `at N: drag left (x,y) -> (x,y)` with both endpoints on the one line, never two clicks.")
          .Append(" The events are numbered from 1 and newest last, at most 10; an observation with no pointer input since the previous one says `no pointer events since the previous observation` rather than omitting the block.")
          .Append(" The pointer points are in the same space as the element boxes, so a point is usable as a coordinate target as-is. The trail is cleared by every observation, so the numbers always describe this result and never a stale one.")
@@ -191,6 +192,14 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" CONTROLLER_BUSY, CONTROL_STOPPED, HELPER_UNAVAILABLE, VERSION_MISMATCH, TIMEOUT, INVALID_APP, LAUNCH_FAILED, INTERNAL. Parser errors use Error [Code]: too.");
     return d.ToString();
   }
+
+  /// <summary>The fill_form contract: the field shape, the failure isolation, the closing
+  ///     scan, and the fact that the form is never submitted.</summary>
+  private static string FillFormContract() =>
+      " fill_form fills a whole form in ONE call and REPLACES a sequence of set_value, select_option, and perform_action calls: it takes fields, an array of between 1 and 50 {target, action, value} objects, where target is the same object the target parameter takes and action is exactly one of type, set_value, select_option, check, or uncheck (case-sensitive)."
+      + " The fields run in the order you give them, and a field that FAILS does not stop the rest: its line carries the typed error and the remaining fields still execute, so a half-filled form reports its own state instead of bailing on field two. A value is required for type, set_value, and select_option, and must be non-empty; check and uncheck take no value and require the element to advertise the Toggle pattern, which an element without it fails as ACTION_UNAVAILABLE while the loop continues."
+      + " The receipt is one line per field naming the control it addressed, the action attempted, and what the control reads afterwards, followed by ONE closing scan of the same window listing every editable control that is STILL EMPTY with the role-and-name selector that addresses it - so a follow-up fill_form can name an omitted control directly, with no observe in between. That scan runs once, after the last field, never per field."
+      + " fill_form NEVER submits the form: it presses no button and sends no key, so the only control it touches is one you named. Submitting is a separate click on the button you choose. A field count outside 1..50 is INVALID_APP naming the limit and nothing is filled.";
 
   /// <inheritdoc />
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
@@ -300,7 +309,12 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
 
     if (receipt.Detail is { Length: > 0 } detail)
     {
-      _ = sb.Append('\n').Append(CultureInfo.InvariantCulture, $"[computer] {detail}");
+      // Every line carries the prefix: a multi-line detail is one account of what the action
+      // did, and an unprefixed continuation line would read as the tool's own output.
+      foreach (string line in detail.Split('\n'))
+      {
+        _ = sb.Append('\n').Append(CultureInfo.InvariantCulture, $"[computer] {line}");
+      }
     }
 
     if (receipt.EffectEvidence == "unchanged" && IsPointer(v.Action))

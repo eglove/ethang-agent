@@ -135,7 +135,7 @@ public class FileDialogToolTests
   {
     string d = new ComputerTool(new ScriptedComputerAccess(new ComputerOutcome.Receipt(false, "accepted", null, null)), new NoImageInput()).Definition.Description;
 
-    Assert.Contains("read_text, file_dialog (case-sensitive)", d, StringComparison.Ordinal);
+    Assert.Contains("read_text, file_dialog, fill_form (case-sensitive)", d, StringComparison.Ordinal);
   }
 
   /// <summary>The receipt renders the action's own account of what it did on its own line,

@@ -44,7 +44,8 @@ public sealed record ComputerToolInput(
     double? MinScore = null,
     VisionRect? Region = null,
     string? Path = null,
-    string? DialogButton = null)
+    string? DialogButton = null,
+    IReadOnlyList<ComputerFormField>? Fields = null)
 {
 
   /// <summary>Parses raw JSON arguments into validated input on the strict
@@ -112,6 +113,7 @@ public sealed record ComputerToolInput(
     ["locate_image"] = ComputerAction.LocateImage,
     ["read_text"] = ComputerAction.ReadText,
     ["file_dialog"] = ComputerAction.FileDialog,
+    ["fill_form"] = ComputerAction.FillForm,
   }.ToFrozenDictionary();
 
   /// <summary>The allowed argument keys per action (timeoutSeconds belongs to
@@ -138,6 +140,7 @@ public sealed record ComputerToolInput(
     [ComputerAction.LocateImage] = ["action", ToolTimeout.ParameterName, "app_ref", "template_path", "min_score"],
     [ComputerAction.ReadText] = ["action", ToolTimeout.ParameterName, "app_ref", "region"],
     [ComputerAction.FileDialog] = ["action", ToolTimeout.ParameterName, "app_ref", "path", "dialog_button", "return_state"],
+    [ComputerAction.FillForm] = ["action", ToolTimeout.ParameterName, "app_ref", "fields", "return_state"],
   }.ToFrozenDictionary();
 
   /// <summary>Builds the seam command, applying the documented defaults for
@@ -164,6 +167,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.LocateImage] = v => new ComputerCommand.LocateImage(v.AppRef!, v.TemplatePath!, v.MinScore ?? 0.8),
         [ComputerAction.ReadText] = v => new ComputerCommand.ReadText(v.AppRef!, v.Region),
         [ComputerAction.FileDialog] = v => new ComputerCommand.FileDialog(v.Path!, v.DialogButton ?? "open", v.AppRef, v.ReturnState ?? "none"),
+        [ComputerAction.FillForm] = v => new ComputerCommand.FillForm(v.Fields!, v.AppRef, v.ReturnState ?? "none"),
       }.ToFrozenDictionary();
 
   /// <summary>Parses the per-action fields against the already-validated action.
@@ -185,7 +189,7 @@ public sealed record ComputerToolInput(
         f._prefix, f._suffix, f._selectionType, f._repeat, f._holdSeconds,
         f._format, f._actionName, f._mouseButton, f._clickCount, f._modifiers,
         f._strategy, f._returnState, f._reason,
-        f._templatePath, f._minScore, f._region, f._path, f._dialogButton);
+        f._templatePath, f._minScore, f._region, f._path, f._dialogButton, f._fields);
 
     return Validate(action, input);
   }
@@ -222,6 +226,7 @@ public sealed record ComputerToolInput(
     public VisionRect? _region { get; set; }
     public string? _path { get; set; }
     public string? _dialogButton { get; set; }
+    public IReadOnlyList<ComputerFormField>? _fields { get; set; }
 
     public int? _offset { get; set; }
 
@@ -258,6 +263,13 @@ public sealed record ComputerToolInput(
       return to.Error;
     }
     f._to = to.Value;
+
+    Result<IReadOnlyList<ComputerFormField>?> fields = ParseFieldsField(json);
+    if (!fields.IsSuccess)
+    {
+      return fields.Error;
+    }
+    f._fields = fields.Value;
 
     return null;
   }
@@ -565,6 +577,99 @@ public sealed record ComputerToolInput(
       : Result.Failure<ComputerAppRef?>(parsed.Error);
   }
 
+  /// <summary>The fill_form fields array: absent reads as null, and every entry is a
+  ///     {target, action, value} object whose target is the same shape a top-level target
+  ///     takes. The entry's position names it in every error, so a caller filling fifty
+  ///     fields is told which one is wrong rather than that one of them is.</summary>
+  private static Result<IReadOnlyList<ComputerFormField>?> ParseFieldsField(JsonElement json)
+  {
+    if (!Has(json, "fields"))
+    {
+      return Result.Success<IReadOnlyList<ComputerFormField>?>(null);
+    }
+
+    JsonElement array = json.GetProperty("fields");
+    if (array.ValueKind != JsonValueKind.Array)
+    {
+      return Result.Failure<IReadOnlyList<ComputerFormField>?>(new DomainError(ToolErrorCodes.InvalidParameterType,
+          $"'fields' must be an array of {{target, action, value}}, but got {array.ValueKind}."));
+    }
+
+    List<ComputerFormField> fields = [];
+    int position = 0;
+    foreach (JsonElement entry in array.EnumerateArray())
+    {
+      position++;
+      Result<ComputerFormField> parsed = ParseFormField(entry, position);
+      if (!parsed.IsSuccess)
+      {
+        return Result.Failure<IReadOnlyList<ComputerFormField>?>(parsed.Error);
+      }
+
+      fields.Add(parsed.Value);
+    }
+
+    return Result.Success<IReadOnlyList<ComputerFormField>?>(fields);
+  }
+
+  /// <summary>One field: its target, its action, and the value that action carries. The
+  ///     action is membership-checked here, because the field record's construction gate
+  ///     throws on an unknown name and a caller's spelling must never reach a throw.
+  ///     </summary>
+  private static Result<ComputerFormField> ParseFormField(JsonElement entry, int position)
+  {
+    string where = $"'fields[{position - 1}]'";
+    if (entry.ValueKind != JsonValueKind.Object)
+    {
+      return Result.Failure<ComputerFormField>(new DomainError(ToolErrorCodes.InvalidParameterType,
+          $"{where} must be an object {{target, action, value}}, but got {entry.ValueKind}."));
+    }
+
+    DomainError? unknown = ToolArguments.RejectUnknownParameters(entry, "target", "action", "value");
+    if (unknown is not null)
+    {
+      return Result.Failure<ComputerFormField>(unknown);
+    }
+
+    if (!Has(entry, "target"))
+    {
+      return Result.Failure<ComputerFormField>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+          $"{where} requires target: {{type: element, index: <int >= 0>}}, {{type: element, handle: <string>}}, or {{type: element, role: <string>, name: <string>}}."));
+    }
+
+    Result<ComputerTarget> target = ParseTarget(entry, "target", where + ".target");
+    if (!target.IsSuccess)
+    {
+      return Result.Failure<ComputerFormField>(target.Error);
+    }
+
+    Result<string> action = ToolArguments.RequireString(entry, "action", $"{where} requires action: one of {string.Join(", ", ComputerFormField.Actions)}.");
+    if (!action.IsSuccess)
+    {
+      return Result.Failure<ComputerFormField>(action.Error);
+    }
+
+    if (Array.IndexOf(ComputerFormField.Actions, action.Value) < 0)
+    {
+      return Result.Failure<ComputerFormField>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+          $"{where}.action must be exactly one of {string.Join(", ", ComputerFormField.Actions)} (case-sensitive), but got '{action.Value}'."));
+    }
+
+    Result<string?> value = ToolArguments.OptionalString(entry, "value");
+    return !value.IsSuccess
+      ? Result.Failure<ComputerFormField>(value.Error)
+      : FormFieldWith(target.Value, action.Value, value.Value, where);
+  }
+
+  /// <summary>The value each action requires, checked before the field is built: an action
+  ///     that carries a value and was given none is a typed error naming the field, never a
+  ///     field that silently writes an empty string.</summary>
+  private static Result<ComputerFormField> FormFieldWith(ComputerTarget target, string action, string? value, string where) =>
+    action is "check" or "uncheck" || value is { Length: > 0 }
+      ? Result.Success(new ComputerFormField(target, action, value))
+      : Result.Failure<ComputerFormField>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+          $"{where} requires value: the '{action}' action writes it, so it must be a non-empty string."));
+
   /// <summary>Optional target-shaped sub-object: null when absent; the
   ///     sub-object's typed error when present but malformed.</summary>
   private static Result<ComputerTarget?> ParseTargetField(JsonElement json, string key)
@@ -608,6 +713,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.LocateImage] = ValidateLocateImage,
         [ComputerAction.ReadText] = ValidateReadText,
         [ComputerAction.FileDialog] = ValidateFileDialog,
+        [ComputerAction.FillForm] = ValidateFillForm,
       }.ToFrozenDictionary();
 
   private static Result<ComputerToolInput> ValidateLocateImage(ComputerToolInput input) => Required(input, input.AppRef is not null, "app_ref",
@@ -676,6 +782,23 @@ public sealed record ComputerToolInput(
       .Bind(_ => Check(input, input.DialogButton is null or "open" or "save",
           ToolErrorCodes.InvalidParameterValue, $"'dialog_button' must be exactly one of open, save (case-sensitive), but got '{input.DialogButton}'."))
       .Bind(_ => ReturnStateCheck(input));
+
+  /// <summary>fill_form's required keys and bounds: the fields array is required and holds
+  ///     between 1 and 50 entries, and return_state keeps its own membership. The bounds are
+  ///     checked here rather than in the broker so an out-of-range count never dispatches.
+  ///     </summary>
+  private static Result<ComputerToolInput> ValidateFillForm(ComputerToolInput input) => Required(input, input.Fields is not null, "fields",
+      "The 'fill_form' action requires fields: an array of {target, action, value} objects, between 1 and 50 entries.")
+      .Bind(_ => Check(input, input.Fields is null || (input.Fields.Count >= FillFormMinFields && input.Fields.Count <= FillFormMaxFields),
+          ToolErrorCodes.InvalidParameterValue,
+          $"'fields' must hold between {FillFormMinFields} and {FillFormMaxFields} entries (got {input.Fields?.Count}); values are never clamped."))
+      .Bind(_ => ReturnStateCheck(input));
+
+  /// <summary>The fewest fields a fill_form call may carry.</summary>
+  private const int FillFormMinFields = 1;
+
+  /// <summary>The most fields a fill_form call may carry.</summary>
+  private const int FillFormMaxFields = 50;
 
   private static Result<ComputerToolInput> ValidateSelectText(ComputerToolInput input) => Required(input, input.Target is not null, "target",
       "The 'select_text' action requires target: {type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
@@ -936,19 +1059,25 @@ public sealed record ComputerToolInput(
   /// <summary>Target: object with type=element + integer index >= 0, or
   ///     type=coordinate + integer x,y >= 0. Wrong shape fails
   ///     InvalidParameterValue; wrong JSON kinds fail InvalidParameterType.</summary>
-  private static Result<ComputerTarget> ParseTarget(JsonElement json, string key)
+  private static Result<ComputerTarget> ParseTarget(JsonElement json, string key) => ParseTarget(json, key, key);
+
+  /// <summary>The same parse under a display key: the property is read under
+  ///     <paramref name="key"/> and every message names <paramref name="shown"/>, so a target
+  ///     nested inside a fields entry is named by its position rather than by the bare word
+  ///     'target'.</summary>
+  private static Result<ComputerTarget> ParseTarget(JsonElement json, string key, string shown)
   {
     JsonElement target = json.GetProperty(key);
     if (target.ValueKind != JsonValueKind.Object)
     {
       return Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterType,
-          $"'{key}' must be an object with type element or coordinate, but got {target.ValueKind}."));
+          $"'{shown}' must be an object with type element or coordinate, but got {target.ValueKind}."));
     }
 
     if (!Has(target, "type"))
     {
       return Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"'{key}' must carry type: exactly 'element' or 'coordinate' (case-sensitive)."));
+          $"'{shown}' must carry type: exactly 'element' or 'coordinate' (case-sensitive)."));
     }
 
     JsonElement typeEl = target.GetProperty("type");
@@ -961,10 +1090,10 @@ public sealed record ComputerToolInput(
     string type = typeEl.GetString()!;
     return type switch
     {
-      "element" => ElementTarget(target, key),
-      "coordinate" => CoordinateTarget(target, key),
+      "element" => ElementTarget(target, shown),
+      "coordinate" => CoordinateTarget(target, shown),
       _ => Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"'{key}.type' must be exactly 'element' or 'coordinate' (case-sensitive), but got '{type}'.")),
+          $"'{shown}.type' must be exactly 'element' or 'coordinate' (case-sensitive), but got '{type}'.")),
     };
   }
 
@@ -1142,5 +1271,6 @@ public enum ComputerAction
   LocateImage,
   ReadText,
   FileDialog,
+  FillForm,
 }
 

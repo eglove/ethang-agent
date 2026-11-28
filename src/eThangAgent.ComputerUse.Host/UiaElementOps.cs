@@ -529,7 +529,7 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
   /// <summary>Adapts one real element onto <see cref="ISelectableSurface"/>: the three
   ///     pattern probes the walker already performs, the popup's named options, and the
   ///     read-back the receipt reports.</summary>
-  private sealed class UiaSelectableSurface(AutomationElement target) : ISelectableSurface
+  internal sealed class UiaSelectableSurface(AutomationElement target) : ISelectableSurface
   {
     public bool SupportsSelectionItem => target.Patterns.SelectionItem.IsSupported;
 

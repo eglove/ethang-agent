@@ -49,6 +49,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).ReturnState,
       [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).ReturnState,
       [typeof(ComputerCommand.FileDialog)] = static c => ((ComputerCommand.FileDialog)c).ReturnState,
+      [typeof(ComputerCommand.FillForm)] = static c => ((ComputerCommand.FillForm)c).ReturnState,
     }.ToFrozenDictionary();
 
   /// <summary>Per-command app-reference readers, keyed by the sealed case's runtime
@@ -67,6 +68,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).App,
       [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).App,
       [typeof(ComputerCommand.FileDialog)] = static c => ((ComputerCommand.FileDialog)c).App,
+      [typeof(ComputerCommand.FillForm)] = static c => ((ComputerCommand.FillForm)c).App,
     }.ToFrozenDictionary();
 
   /// <summary>Per-command broker-method selectors, keyed by the sealed case's runtime
@@ -86,6 +88,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.Paste)] = static _ => "paste",
       [typeof(ComputerCommand.PerformAction)] = static _ => "element_perform_action",
       [typeof(ComputerCommand.FileDialog)] = static _ => "file_dialog",
+      [typeof(ComputerCommand.FillForm)] = static _ => "fill_form",
     }.ToFrozenDictionary();
 
   /// <summary>Per-command parameter builders, keyed by the sealed case's runtime type:
@@ -105,6 +108,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.Paste)] = static c => ParameterMapForPaste((ComputerCommand.Paste)c),
       [typeof(ComputerCommand.PerformAction)] = static c => ParameterMapForPerformAction((ComputerCommand.PerformAction)c),
       [typeof(ComputerCommand.FileDialog)] = static c => ParameterMapForFileDialog((ComputerCommand.FileDialog)c),
+      [typeof(ComputerCommand.FillForm)] = static c => ParameterMapForFillForm((ComputerCommand.FillForm)c),
     }.ToFrozenDictionary();
 
   /// <inheritdoc />
@@ -245,6 +249,11 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   ///     take the lease, then dispatch the method with its parameters.</summary>
   private async Task<ComputerOutcome> ActionAsync(ComputerCommand command, CancellationToken ct)
   {
+    if (command is ComputerCommand.FillForm form)
+    {
+      return await FillFormAsync(form, ct).ConfigureAwait(false);
+    }
+
     (ComputerOutcome.Failure? failure, ResolvedTarget primary, ResolvedTarget to) = ResolveTargets(command);
     if (failure is not null)
     {
@@ -277,6 +286,69 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     }
 
     return outcome;
+  }
+
+  /// <summary>fill_form: EVERY field's target resolves before any wire round trip, so a
+  ///     field naming an element the observation does not carry is refused here rather than
+  ///     half-filling the form. The resolved indices travel as the wire's element indices, so
+  ///     the host receives the same shape an indexed target produces and the protocol is
+  ///     untouched.</summary>
+  private async Task<ComputerOutcome> FillFormAsync(ComputerCommand.FillForm form, CancellationToken ct)
+  {
+    JsonElement parameters = FillFormParameters(form, out ComputerOutcome.Failure? failure);
+    if (failure is not null)
+    {
+      return failure;
+    }
+
+    ComputerOutcome? leaseFailure = await EnsureLeaseAsync(ct).ConfigureAwait(false);
+    return leaseFailure ?? await RequestAsync("fill_form", parameters, ct).ConfigureAwait(false);
+  }
+
+  /// <summary>The fill_form wire parameters: every field's target resolved to its element index,
+  ///     in the order the caller gave them. Internal so the wire shape is asserted without a
+  ///     broker, and so the resolve-everything-first rule is observable: a single unresolvable
+  ///     field fails the whole call rather than half-filling the form.</summary>
+  /// <param name="form">The command.</param>
+  /// <param name="failure">The first field that did not resolve, or null.</param>
+  internal JsonElement FillFormParameters(ComputerCommand.FillForm form, out ComputerOutcome.Failure? failure)
+  {
+    failure = null;
+    List<Dictionary<string, object?>> fields = [];
+    for (int i = 0; i < form.Fields.Count; i++)
+    {
+      ComputerFormField field = form.Fields[i];
+      if (field.Target.X is not null)
+      {
+        failure = new ComputerOutcome.Failure(ComputerErrorCodes.InvalidApp,
+            $"field {i + 1} names a coordinate: fill_form addresses a CONTROL, and a pixel names none to read back. "
+            + "Use an element target - {type: element, index}, {type: element, handle}, or {type: element, role, name} - for every field. Nothing was filled.");
+        return default;
+      }
+
+      failure = ResolvePrimaryTarget(form, field.Target, out ResolvedTarget resolved);
+      if (failure is not null)
+      {
+        return default;
+      }
+
+
+      fields.Add(new Dictionary<string, object?>
+      {
+        ["element"] = resolved.ElementIndex,
+        ["action"] = field.Action,
+        ["value"] = field.Value,
+        ["label"] = field.Label,
+      });
+    }
+
+    Dictionary<string, object?> map = new() { ["fields"] = fields };
+    if (form.App is { } app)
+    {
+      map["app_ref"] = AppRef(app);
+    }
+
+    return JsonSerializer.SerializeToElement(map, BrokerWire.Options);
   }
 
   private static string? ReturnStateOf(ComputerCommand command) =>
@@ -694,6 +766,12 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
 
   private static Dictionary<string, object?> ParameterMapForFileDialog(ComputerCommand.FileDialog d) =>
     new() { ["path"] = d.Path, ["dialog_button"] = d.DialogButton };
+
+  /// <summary>The fill_form parameter map: the fields list, filled by
+  ///     <see cref="FillFormAsync"/> as each field's target resolves. It carries no targets
+  ///     of its own, so a field's target resolves exactly once.</summary>
+  private static Dictionary<string, object?> ParameterMapForFillForm(ComputerCommand.FillForm f) =>
+    new() { ["fields"] = new List<Dictionary<string, object?>>(f.Fields.Count) };
 
   private Task<ComputerOutcome?> EnsureLeaseAsync(CancellationToken ct) =>
     HoldsLease ? Task.FromResult<ComputerOutcome?>(null) : TakeOverAsync(ct);

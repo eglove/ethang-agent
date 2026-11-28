@@ -645,6 +645,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       "element_focus" or "element_set_value" or "element_perform_action"
         or "element_select_text" or "element_press" or "element_select_option" => ElementPath(method, parameters),
       "file_dialog" => FileDialog(parameters),
+      "fill_form" => FillForm(parameters),
       _ => BrokerResponse.Fail("method_not_found", $"unknown input method: {method}."),
     };
   }
@@ -657,9 +658,25 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     {
       "press_key" or "hold_key" or "drag" or "type_text" => true,
       "click" or "scroll" => TargetsPointNotElement(parameters),
+      "fill_form" => FieldsReachKeyboard(parameters),
       _ => false,
     };
   }
+
+  /// <summary>True when any fill_form field carries the 'type' action, which is the one
+  ///     field action that injects input: set_value, select_option, check, and uncheck are
+  ///     window-targeted UIA operations and need no foreground.</summary>
+  internal static bool FillFormReachesKeyboard(JsonElement parameters) =>
+    FieldsReachKeyboard(parameters);
+
+  private static bool FieldsReachKeyboard(JsonElement? parameters) =>
+    parameters is { } p && p.TryGetProperty("fields", out JsonElement fields)
+      && fields.ValueKind == JsonValueKind.Array
+      && fields.EnumerateArray().Any(static field =>
+        field.ValueKind == JsonValueKind.Object
+        && field.TryGetProperty("action", out JsonElement action)
+        && action.ValueKind == JsonValueKind.String
+        && FormFiller.ReachesKeyboard(action.GetString()!));
 
   /// <summary>True when the parameters carry a coordinate point and no element index -
   ///     the shape that routes to a positioned delivery hook.</summary>
@@ -678,6 +695,22 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       ? dialogs.Run(parameters, File.Exists, Thread.Sleep)
       : BrokerResponse.Fail("action_unavailable",
         "file_dialog is not wired in this broker; nothing was dispatched. Observe the dialog and set_value its file-name edit instead.",
+        "action_sent=false");
+
+  /// <summary>fill_form: the fields are resolved and the closing scan runs over the
+  ///     broker's latest walk. A broker with no form surface wired answers the typed refusal
+  ///     rather than a fabricated receipt.</summary>
+  private Func<JsonElement?, BrokerResponse>? _fillForm;
+
+  internal void SetFormSurface(Func<JsonElement?, BrokerResponse> fillForm) => _fillForm = fillForm;
+
+  /// <summary>fill_form: every field in the order given, then ONE closing scan of the window
+  ///     for the editable controls still empty.</summary>
+  private BrokerResponse FillForm(JsonElement? parameters) =>
+    _fillForm is { } fill
+      ? fill(parameters)
+      : BrokerResponse.Fail("action_unavailable",
+        "fill_form is not wired in this broker; nothing was dispatched. Observe the window and set_value each control by its element index instead.",
         "action_sent=false");
 
   /// <summary>The element resolver + real UIA ops (R1): set at broker composition from

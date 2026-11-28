@@ -87,7 +87,7 @@ public sealed class PipeServer
   private static readonly HashSet<string> InputMethods = [with(comparer: StringComparer.Ordinal),
     "click", "scroll", "drag", "type_text", "press_key", "hold_key", "paste",
     "element_focus", "element_set_value", "element_perform_action", "element_select_text", "element_press",
-    "element_select_option", "file_dialog",
+    "element_select_option", "file_dialog", "fill_form",
   ];
 
   private readonly BrokerConfig _config;
@@ -126,6 +126,7 @@ public sealed class PipeServer
     if (observer is RealBrokerObserver dialogs)
     {
       InputDispatch.SetFileDialogResolver(dialogs.CreateFileDialogResolver());
+      InputDispatch.SetFormSurface(dialogs.CreateFormResolver().Run);
     }
 
     Lease.OwnerLost += Observer.OnOwnerLost;
