@@ -148,6 +148,11 @@ public static class TreeTextRenderer
         .Append(CultureInfo.InvariantCulture, $"{w.WindowId} bounds=[{w.Bounds[0]},{w.Bounds[1]},{w.Bounds[2]},{w.Bounds[3]}]\n");
     AppendScreenshotScale(sb, capture, w, deliveredWidth, deliveredHeight, region);
     _ = sb.Append(BoxSpaceSentence(boxes)).Append('\n');
+    if (PointerLines(capture.PointerBlock, boxes) is { Length: > 0 } pointer)
+    {
+      _ = sb.Append(pointer).Append('\n');
+    }
+
     if (w.SurfaceKind != "window" || w.SurfaceLifecycle != "stable")
     {
       _ = sb.Append("surface: kind=").Append(w.SurfaceKind).Append(" lifecycle=").Append(w.SurfaceLifecycle).Append('\n');
@@ -200,19 +205,26 @@ public static class TreeTextRenderer
       int? deliveredHeight)
   {
     ArgumentNullException.ThrowIfNull(capture);
-    int[] bounds = capture.Window.Bounds;
+    return capture.Screenshot is { } shot
+      ? BoxSpaceFor(capture.Window.Bounds, deliveredWidth ?? shot.Width, deliveredHeight ?? shot.Height)
+      : BoxSpaceFor(capture.Window.Bounds, null, null);
+  }
+
+  /// <summary>The same space, built from a window rect and a raster size rather than a
+  ///     capture: the one construction both the rows and the pointer markers use.</summary>
+  /// <param name="bounds">The window's screen bounds as {x,y,w,h}.</param>
+  /// <param name="rasterWidth">The raster's width, or null when no raster is in play.</param>
+  /// <param name="rasterHeight">The raster's height, or null when no raster is in play.</param>
+  internal static BoxSpace BoxSpaceFor(int[] bounds, int? rasterWidth, int? rasterHeight)
+  {
+    ArgumentNullException.ThrowIfNull(bounds);
     if (bounds.Length < 4)
     {
       return new BoxSpace(0, 0, 0, 0, 0, 0);
     }
 
-    if (capture.Screenshot is not { } shot)
-    {
-      return new BoxSpace(bounds[0], bounds[1], bounds[2], bounds[3], 0, 0);
-    }
-
-    int width = deliveredWidth ?? shot.Width;
-    int height = deliveredHeight ?? shot.Height;
+    int width = rasterWidth ?? 0;
+    int height = rasterHeight ?? 0;
     return width > 0 && height > 0 && bounds[2] > 0 && bounds[3] > 0
       ? new BoxSpace(bounds[0], bounds[1], bounds[2], bounds[3], width, height)
       : new BoxSpace(bounds[0], bounds[1], bounds[2], bounds[3], 0, 0);
@@ -257,6 +269,128 @@ public static class TreeTextRenderer
     return boxes.RasterWidth > 0
       ? (Scale(x, boxes.RasterWidth, boxes.WindowWidth), Scale(y, boxes.RasterHeight, boxes.WindowHeight))
       : (x, y);
+  }
+
+  /// <summary>The pointer block as the model reads it: one `pointer:` line naming the
+  ///     cursor, then one `at` line per recent event, numbered from 1 and newest last, all in
+  ///     the same space the rows' boxes are in. An observation with no events since the
+  ///     previous one says so in one line rather than omitting the block.
+  ///     <para>Returns the empty string when the capture carried no pointer block at all -
+  ///     a broker that reports none has nothing to disclose, and inventing a cursor line
+  ///     would be a fabricated fact.</para></summary>
+  /// <param name="pointer">The parsed pointer block, or null when the capture carried none.</param>
+  /// <param name="boxes">The space the rows are rendered in.</param>
+  internal static string PointerLines(CaptureAppPointerBlock? pointer, BoxSpace boxes)
+  {
+    if (pointer is null)
+    {
+      return string.Empty;
+    }
+
+    StringBuilder sb = new();
+    _ = sb.Append("pointer: ");
+    if (pointer.CursorX is { } cx && pointer.CursorY is { } cy)
+    {
+      (int x, int y) = BoxPoint(cx, cy, boxes);
+      _ = sb.Append(CultureInfo.InvariantCulture, $"cursor=({x},{y})");
+    }
+    else
+    {
+      _ = sb.Append("cursor=(unavailable)");
+    }
+
+    if (pointer.Events.Count == 0)
+    {
+      _ = sb.Append(" - no pointer events since the previous observation.");
+      return sb.ToString();
+    }
+
+    _ = sb.Append('\n');
+    for (int i = 0; i < pointer.Events.Count; i++)
+    {
+      if (i > 0)
+      {
+        _ = sb.Append('\n');
+      }
+
+      _ = sb.Append(CultureInfo.InvariantCulture, $"at {i + 1}: ").Append(PointerEventText(pointer.Events[i], boxes));
+    }
+
+    return sb.ToString();
+  }
+
+  /// <summary>One event's text: its kind, the point it landed on, and the button or
+  ///     direction it carried. A drag states both endpoints on the one line.</summary>
+  /// <param name="pointerEvent">The event to render.</param>
+  /// <param name="boxes">The space the rows are rendered in.</param>
+  private static string PointerEventText(CaptureAppPointerEvent pointerEvent, BoxSpace boxes)
+  {
+    (int x, int y) = BoxPoint(pointerEvent.X, pointerEvent.Y, boxes);
+    return pointerEvent.Kind switch
+    {
+      "drag" when pointerEvent.ToX is { } tx && pointerEvent.ToY is { } ty =>
+        string.Create(CultureInfo.InvariantCulture,
+          $"drag {ButtonOf(pointerEvent)} ({x},{y}) -> {PointText(tx, ty, boxes)}"),
+      "scroll" when pointerEvent.Direction is { } direction =>
+        string.Create(CultureInfo.InvariantCulture, $"scroll {direction} ({x},{y})"),
+      _ => string.Create(CultureInfo.InvariantCulture, $"{pointerEvent.Kind} {ButtonOf(pointerEvent)} ({x},{y})"),
+    };
+  }
+
+  private static string ButtonOf(CaptureAppPointerEvent pointerEvent) =>
+    string.IsNullOrEmpty(pointerEvent.Button) ? "left" : pointerEvent.Button;
+
+  private static string PointText(int screenX, int screenY, BoxSpace boxes)
+  {
+    (int x, int y) = BoxPoint(screenX, screenY, boxes);
+    return string.Create(CultureInfo.InvariantCulture, $"({x},{y})");
+  }
+
+  /// <summary>The raster points the overlay marks, in the delivered raster's pixels: the
+  ///     cursor first when it is known, then one entry per event point in the order the `at`
+  ///     lines name them - a drag contributes both endpoints. The label is the `at` number; the
+  ///     cursor carries <see cref="PointerOverlay.CursorLabel"/>.
+  ///     <para>The transform is <see cref="BoxPoint"/> over the delivered raster's space, the
+  ///     same one the rows' boxes use, so a marker can never name a pixel the corresponding
+  ///     box would not.</para></summary>
+  /// <param name="pointer">The parsed pointer block, or null when the capture carried none.</param>
+  /// <param name="windowBounds">The window's screen bounds as {x,y,w,h}.</param>
+  /// <param name="deliveredWidth">The delivered raster's width.</param>
+  /// <param name="deliveredHeight">The delivered raster's height.</param>
+  internal static IReadOnlyList<(int X, int Y, int Label)> MarkerPoints(CaptureAppPointerBlock? pointer,
+      int[] windowBounds, int deliveredWidth, int deliveredHeight)
+  {
+    List<(int X, int Y, int Label)> points = [];
+    if (pointer is null || deliveredWidth <= 0 || deliveredHeight <= 0)
+    {
+      return points;
+    }
+
+    BoxSpace boxes = BoxSpaceFor(windowBounds, deliveredWidth, deliveredHeight);
+    if (boxes.RasterWidth <= 0)
+    {
+      return points;
+    }
+
+    if (pointer.CursorX is { } cx && pointer.CursorY is { } cy)
+    {
+      (int x, int y) = BoxPoint(cx, cy, boxes);
+      points.Add((x, y, PointerOverlay.CursorLabel));
+    }
+
+    for (int i = 0; i < pointer.Events.Count; i++)
+    {
+      CaptureAppPointerEvent pointerEvent = pointer.Events[i];
+      (int x, int y) = BoxPoint(pointerEvent.X, pointerEvent.Y, boxes);
+      points.Add((x, y, i + 1));
+      if (pointerEvent.ToX is { } tx && pointerEvent.ToY is { } ty)
+      {
+        (int ex, int ey) = BoxPoint(tx, ty, boxes);
+        points.Add((ex, ey, i + 1));
+      }
+    }
+
+    return points;
   }
 
   /// <summary>The box length for one axis: the window-relative length when no raster was

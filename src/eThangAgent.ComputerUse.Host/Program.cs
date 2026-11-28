@@ -28,7 +28,7 @@ log.Write("serving pipe " + options.PipeName);
 // With --input-targeted the send hooks deliver input as window messages to the verified
 // foreground target (TargetedInputDelivery) instead of global SendInput — the
 // no-global-injection mode; every gate still runs on the real foreground read.
-RealBrokerObserver observer = new();
+using RealBrokerObserver observer = new();
 PipeServer broker = options.TargetedInput
     ? new PipeServer(new BrokerConfig(options.PipeName, options.Token), observer,
         hooks: new InputHooks(

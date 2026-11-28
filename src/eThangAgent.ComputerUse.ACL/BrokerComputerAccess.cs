@@ -648,13 +648,39 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     }
 
     byte[] png = Convert.FromBase64String(shot.Data);
+    PointerOverlay overlay = OverlayFor(capture, shot);
     DeliveredScreenshot encoded = region is { } crop
-      ? ScreenshotEncoder.EncodeRegion(png, crop)
-      : ScreenshotEncoder.Encode(png);
+      ? ScreenshotEncoder.EncodeRegion(png, crop, overlay)
+      : ScreenshotEncoder.Encode(png, overlay);
     delivered = encoded;
     screenshot = new ToolResultImage("image/jpeg", encoded.Base64);
     ScreenshotWindowRect rect = FrameRectFor(capture, shot, region);
     frame = _frames.Add(encoded.Width, encoded.Height, rect, actionable: true);
+  }
+
+  /// <summary>The pointer markers to draw onto the delivered raster, in the BROKER raster's
+  ///     pixels: the cursor and one marker per point the observation's `at` lines name. The
+  ///     markers are the same points the tree text states, projected through the same
+  ///     transform, so the numbers on the image and the numbers in the text cannot disagree.
+  ///     <para>A marker outside the crop is dropped by the overlay rather than clamped: the
+  ///     zoomed image only covers the region, and a clamped marker would name a pixel the
+  ///     event never landed on.</para></summary>
+  private static PointerOverlay OverlayFor(CaptureAppResult capture, CaptureAppScreenshot shot)
+  {
+    if (capture.PointerBlock is not { } pointer)
+    {
+      return PointerOverlay.None;
+    }
+
+    BoxSpace rasterSpace = TreeTextRenderer.BoxSpaceFor(capture.Window.Bounds, shot.Width, shot.Height);
+    List<(int X, int Y, int Label)> markers = [];
+    foreach ((int x, int y, int label) in
+      TreeTextRenderer.MarkerPoints(pointer, capture.Window.Bounds, shot.Width, shot.Height))
+    {
+      markers.Add((x + rasterSpace.WindowX, y + rasterSpace.WindowY, label));
+    }
+
+    return new PointerOverlay(markers);
   }
 
   /// <summary>The screen rect a delivered raster maps onto: the whole window for an

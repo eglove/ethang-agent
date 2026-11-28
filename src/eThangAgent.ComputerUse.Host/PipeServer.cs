@@ -47,6 +47,16 @@ public interface IBrokerObserver
   /// <summary>A3: the lease owner was lost; observation-side bookkeeping resets here in
   ///     task 17's implementation (frame registry, surface lifecycle).</summary>
   void OnOwnerLost(int ownerConnectionId);
+}
+
+/// <summary>The pointer trail an observation reports and the input path feeds: the cursor's
+///     position and the events dispatched since the previous observation. An observer that
+///     does not implement it reports no pointer block, and the dispatch path records
+///     nothing - a broker without a trail never fabricates one.</summary>
+public interface IBrokerPointerTrail
+{
+  /// <summary>Records one dispatched pointer event with its resolved screen point.</summary>
+  void RecordPointer(PointerEventRecord pointerEvent);
 };
 
 /// <summary>The broker's request dispatcher and per-connection bookkeeping (task 16).
@@ -92,6 +102,7 @@ public sealed class PipeServer
     // error: partial injection is what let wire tests live-fire). No honest-false
     // defaults exist in the resolution path.
     bool anyHook = RequireCompleteHookSet(hooks);
+    Action<PointerEventRecord>? pointerTrail = observer is IBrokerPointerTrail trail ? trail.RecordPointer : null;
 
     // The DEFAULT foreground read is the REAL one: production (Program.cs) wires no
     // explicit read, and the strategy=event / paste / targeted gates must consult the
@@ -102,7 +113,8 @@ public sealed class PipeServer
         hooks ?? InputDispatch.RealHooks(),
         DoubleBacked: anyHook,
         Targeted: targetedInput,
-        BringForward: bringForward ?? InputDispatch.BringWindowForward));
+        BringForward: bringForward ?? InputDispatch.BringWindowForward,
+        PointerTrail: pointerTrail));
     Observer = observer ?? new SkeletonObserver();
     Lease.OwnerLost += Observer.OnOwnerLost;
     Lease.OwnerLost += _ => InputDispatch.CancelActiveInput();

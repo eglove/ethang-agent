@@ -159,6 +159,10 @@ public sealed record CaptureAppResult(
   /// <summary>True when the depth cap cut the tree short, so <see cref="ElementTotal"/> is
   ///     a floor rather than a count.</summary>
   public bool ElementTruncated { get; init; }
+
+  /// <summary>The pointer block: where the cursor is and what pointer input landed since
+  ///     the previous observation. Null when the broker sent none.</summary>
+  public CaptureAppPointerBlock? PointerBlock { get; init; }
   /// <summary>Parses the reply's result as a capture_app result; null when the result is
   ///     absent, not an object, or missing required keys of the wrong kinds.</summary>
   public static CaptureAppResult? From(BrokerReply reply)
@@ -181,6 +185,7 @@ public sealed record CaptureAppResult(
         ElementOffset = Wire.Int(root, "element_offset") ?? 0,
         ElementTotal = Wire.Int(root, "element_total") ?? elements.Count,
         ElementTruncated = Wire.Bool(root, "element_truncated"),
+        PointerBlock = CaptureAppPointerBlock.FromRoot(root),
       }
       : null;
 
@@ -366,6 +371,79 @@ public sealed record CaptureAppPointer(int X, int Y, int W, int H)
     || Wire.Int(el, "y") is not { } y || Wire.Int(el, "w") is not { } w || Wire.Int(el, "h") is not { } h
     ? null
     : new CaptureAppPointer(x, y, w, h);
+}
+
+/// <summary>One pointer event the broker dispatched since the previous observation: its
+///     kind, the screen point it landed on, and the button or direction it carried. A drag
+///     carries both endpoints as ONE event, never two clicks.</summary>
+public sealed record CaptureAppPointerEvent(
+  string Kind, int X, int Y, int? ToX, int? ToY, string? Button, string? Direction, string? StateId)
+{
+  internal static CaptureAppPointerEvent? From(JsonElement el)
+  {
+    if (el.ValueKind != JsonValueKind.Object)
+    {
+      return null;
+    }
+
+    string? kind = Wire.Str(el, "kind");
+    int? x = Wire.Int(el, "x");
+    int? y = Wire.Int(el, "y");
+    if (kind is not ("click" or "drag" or "scroll") || x is null || y is null)
+    {
+      return null;
+    }
+
+    int? toX = Wire.Int(el, "to_x");
+    int? toY = Wire.Int(el, "to_y");
+    bool isDrag = kind == "drag";
+    bool bothEnds = toX is not null && toY is not null;
+    return isDrag != bothEnds
+      ? null
+      : new CaptureAppPointerEvent(kind, x.Value, y.Value, toX, toY,
+        Wire.StrOr(el, "button"), Wire.StrOr(el, "direction"), Wire.StrOr(el, "state_id"));
+  }
+}
+
+/// <summary>The pointer block of one observation: the cursor's screen position and the
+///     ordered pointer events dispatched since the previous observation, newest last.
+///     The cursor is null only when the broker could not read it.</summary>
+public sealed record CaptureAppPointerBlock(
+  int? CursorX, int? CursorY, IReadOnlyList<CaptureAppPointerEvent> Events)
+{
+  /// <summary>Reads the capture's top-level 'pointer' key; null when absent, and a
+  ///     present-but-malformed block fails the whole capture (fail-closed, never a guess).</summary>
+  internal static CaptureAppPointerBlock? FromRoot(JsonElement root) =>
+    root.TryGetProperty("pointer", out JsonElement el) && el.ValueKind == JsonValueKind.Object
+      ? From(el)
+      : null;
+
+  private static CaptureAppPointerBlock? From(JsonElement el)
+  {
+    int? cursorX = Wire.Int(el, "cursor_x");
+    int? cursorY = Wire.Int(el, "cursor_y");
+    if ((cursorX is null) != (cursorY is null))
+    {
+      return null;
+    }
+
+    List<CaptureAppPointerEvent> events = [];
+    if (el.TryGetProperty("events", out JsonElement eventsEl) && eventsEl.ValueKind == JsonValueKind.Array)
+    {
+      foreach (JsonElement row in eventsEl.EnumerateArray())
+      {
+        CaptureAppPointerEvent? parsed = CaptureAppPointerEvent.From(row);
+        if (parsed is null)
+        {
+          return null;
+        }
+
+        events.Add(parsed);
+      }
+    }
+
+    return new CaptureAppPointerBlock(cursorX, cursorY, events);
+  }
 }
 
 /// <summary>Action receipt (spec 7): delivery-state honesty on the wire. action_sent=false

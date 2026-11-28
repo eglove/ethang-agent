@@ -34,7 +34,7 @@ public sealed record InputHooks(
 ///     send hooks, and the two mode flags (double-backed wire-test surface, targeted
 ///     delivery). Parameter object for <see cref="InputDispatch"/>'s primary
 ///     constructor (S107: constructor parameter count).</summary>
-public sealed record InputDispatchServices(Func<int> ForegroundPid, InputHooks Hooks, bool DoubleBacked = false, bool Targeted = false, Func<int, BrokerResponse?>? BringForward = null);
+public sealed record InputDispatchServices(Func<int> ForegroundPid, InputHooks Hooks, bool DoubleBacked = false, bool Targeted = false, Func<int, BrokerResponse?>? BringForward = null, Action<PointerEventRecord>? PointerTrail = null);
 
 public sealed partial class InputDispatch(InputDispatchServices services)
 {
@@ -46,6 +46,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   /// <summary>The hold bookkeeping record: chord, start, and the key-up deadline.</summary>
   private sealed record HoldRecord(KeyChord Chord, DateTimeOffset StartedAt, TimeSpan Duration);
   private readonly Func<int> _foregroundPid = services.ForegroundPid;
+  private readonly Action<PointerEventRecord>? _pointerTrail = services.PointerTrail;
   private Func<KeyChord, bool> ChordTarget { get; } = services.Hooks.SendChord ?? NativeInput.SendChord;
   private Func<string, bool> TextTarget { get; } = services.Hooks.SendText ?? NativeInput.SendText;
   private Func<string, int, int, bool> ButtonAtTarget { get; } = services.Hooks.SendMouseButtonAt ?? NoButtonAt;
@@ -437,6 +438,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     _ = Interlocked.Increment(ref _clickCalls);
     LastClickPoint = (x, y);
     LastClickButton = button;
+    _pointerTrail?.Invoke(new PointerEventRecord("click", x, y, Button: button));
     return sent
       ? BrokerResponse.Accepted()
       : BrokerResponse.Fail("internal", "SendInput reported failure for the click.", "action_sent=false");
@@ -526,6 +528,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     _ = Interlocked.Increment(ref _scrollCalls);
     LastScrollPoint = (x, y);
     LastScrollRequest = (direction, pages);
+    _pointerTrail?.Invoke(new PointerEventRecord("scroll", x, y, Direction: direction));
     return sent
       ? BrokerResponse.Accepted()
       : BrokerResponse.Fail("internal", "SendInput reported failure for the scroll.", "action_sent=false");
@@ -685,6 +688,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     _ = Interlocked.Increment(ref _dragCalls);
     _lastDragFrom = (fromX, fromY);
     _lastDragTo = (toX, toY);
+    _pointerTrail?.Invoke(new PointerEventRecord("drag", fromX, fromY, toX, toY, button));
     return sent
       ? BrokerResponse.Accepted()
       : BrokerResponse.Fail("internal", "SendInput reported failure for the drag sequence.", "action_sent=false");

@@ -68,9 +68,18 @@ public static class ScreenshotEncoder
   ///     termination); a genuinely broken raster is an infrastructure error that
   ///     surfaces as an exception the session access maps to a typed failure.
   ///     </summary>
-  public static DeliveredScreenshot Encode(byte[] pngBytes)
+  public static DeliveredScreenshot Encode(byte[] pngBytes) => Encode(pngBytes, PointerOverlay.None);
+
+  /// <summary>Encodes one broker PNG, drawing the pointer overlay onto the delivered raster.
+  ///     The overlay is expressed in BROKER-raster pixels and is re-projected onto whatever
+  ///     size the ladder settles on, so a shrunk delivery keeps its markers on the right
+  ///     pixels and no second encode is needed.</summary>
+  /// <param name="pngBytes">The broker's PNG.</param>
+  /// <param name="overlay">The markers to draw, in the broker raster's pixels.</param>
+  public static DeliveredScreenshot Encode(byte[] pngBytes, PointerOverlay overlay)
   {
     ArgumentNullException.ThrowIfNull(pngBytes);
+    ArgumentNullException.ThrowIfNull(overlay);
     if (pngBytes.Length == 0)
     {
       throw new ArgumentException("PNG bytes must not be empty.", nameof(pngBytes));
@@ -86,7 +95,7 @@ public static class ScreenshotEncoder
     // alpha ambiguity at JPEG time.
     (int targetW, int targetH) = ScaledTo(w, h, MaxEdge);
     TransformedBitmap downscaled = Scaled(converted, w, h, targetW, targetH);
-    byte[] pixels = RasterPixels(downscaled, targetW, targetH);
+    byte[] pixels = RasterPixels(downscaled, targetW, targetH, overlay, w, h);
 
     byte[] jpeg = EncodeJpeg(pixels, targetW, targetH, StartQuality);
     int quality = StartQuality;
@@ -114,7 +123,7 @@ public static class ScreenshotEncoder
       targetW = shrunkW;
       targetH = shrunkH;
       downscaled = Scaled(converted, w, h, targetW, targetH);
-      pixels = RasterPixels(downscaled, targetW, targetH);
+      pixels = RasterPixels(downscaled, targetW, targetH, overlay, w, h);
       quality = StartQuality;
       jpeg = EncodeJpeg(pixels, targetW, targetH, quality);
     }
@@ -135,9 +144,19 @@ public static class ScreenshotEncoder
   ///     off the edge gets the part that exists rather than an error, because the rect
   ///     came from reading the image and a rounding overshoot is not a mistake worth
   ///     failing.</para></summary>
-  public static DeliveredScreenshot EncodeRegion(byte[] pngBytes, VisionRect region)
+  public static DeliveredScreenshot EncodeRegion(byte[] pngBytes, VisionRect region) =>
+    EncodeRegion(pngBytes, region, PointerOverlay.None);
+
+  /// <summary>Encodes the crop the caller asked for, drawing the pointer overlay onto the
+  ///     delivered raster. The overlay is in BROKER-raster pixels, so a marker outside the
+  ///     crop is dropped rather than clamped onto an edge it never occupied.</summary>
+  /// <param name="pngBytes">The broker's PNG.</param>
+  /// <param name="region">The region to crop, in broker-raster pixels.</param>
+  /// <param name="overlay">The markers to draw, in the broker raster's pixels.</param>
+  public static DeliveredScreenshot EncodeRegion(byte[] pngBytes, VisionRect region, PointerOverlay overlay)
   {
     ArgumentNullException.ThrowIfNull(pngBytes);
+    ArgumentNullException.ThrowIfNull(overlay);
     if (pngBytes.Length == 0)
     {
       throw new ArgumentException("PNG bytes must not be empty.", nameof(pngBytes));
@@ -154,7 +173,7 @@ public static class ScreenshotEncoder
     CroppedBitmap cropped = new(converted, crop);
     cropped.Freeze();
     TransformedBitmap scaled = Scaled(cropped, cropW, cropH, targetW, targetH, BitmapScalingMode.NearestNeighbor);
-    byte[] pixels = RasterPixels(scaled, targetW, targetH);
+    byte[] pixels = RasterPixels(scaled, targetW, targetH, overlay, cropW, cropH, crop);
 
     byte[] jpeg = EncodeJpeg(pixels, targetW, targetH, StartQuality);
     int quality = StartQuality;
@@ -230,15 +249,25 @@ public static class ScreenshotEncoder
   }
 
   /// <summary>Renders the scaled bitmap over a white rectangle into a fresh pixel
-  ///     buffer: the alpha composite (spec 3.5) and a contiguous stride in one pass.
+  ///     buffer: the alpha composite (spec 3.5) and a contiguous stride in one pass. The
+  ///     pointer overlay is drawn last, so a marker is never hidden by the image under it.
   ///     </summary>
-  private static byte[] RasterPixels(TransformedBitmap bmp, int w, int h)
+  /// <param name="bmp">The scaled source.</param>
+  /// <param name="w">The delivered raster's width.</param>
+  /// <param name="h">The delivered raster's height.</param>
+  /// <param name="overlay">The markers, in source-raster pixels.</param>
+  /// <param name="sourceWidth">The source raster's width the overlay is expressed in.</param>
+  /// <param name="sourceHeight">The source raster's height the overlay is expressed in.</param>
+  /// <param name="sourceOrigin">The source rect's origin when the source is a crop.</param>
+  private static byte[] RasterPixels(TransformedBitmap bmp, int w, int h, PointerOverlay overlay,
+      int sourceWidth, int sourceHeight, Int32Rect sourceOrigin = default)
   {
     DrawingVisual visual = new();
     using (DrawingContext dc = visual.RenderOpen())
     {
       dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, w, h));
       dc.DrawImage(bmp, new Rect(0, 0, w, h));
+      overlay.Draw(dc, sourceOrigin, sourceWidth, sourceHeight, w, h);
     }
 
     RenderTargetBitmap rtb = new(w, h, 96, 96, PixelFormats.Pbgra32);

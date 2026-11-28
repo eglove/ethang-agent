@@ -11,9 +11,10 @@ namespace eThangAgent.ComputerUse.Host;
 ///     walk order and cached for the element-op dispatcher), window listing, application
 ///     identity, and the PrintWindow raster with blank detection. Owner loss resets the
 ///     element cache (A3: a new controller starts from a fresh observation).</summary>
-public partial class RealBrokerObserver : IBrokerObserver, IDisposable
+public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, IDisposable
 {
   private readonly Lock _gate = new();
+  private readonly PointerTrail _pointer = new(ReadCursor);
   private readonly SurfaceTracker _surfaces = new();
   private readonly Uia3Session _session = new();
   private readonly List<AutomationElement?> _elementCache = [];
@@ -29,6 +30,10 @@ public partial class RealBrokerObserver : IBrokerObserver, IDisposable
       return index >= 0 && index < _elementCache.Count ? _elementCache[index] : null;
     }
   }
+
+  /// <summary>Records one dispatched pointer event for the next observation to report.</summary>
+  /// <param name="pointerEvent">The event, with its resolved screen point.</param>
+  public void RecordPointer(PointerEventRecord pointerEvent) => _pointer.Record(pointerEvent);
 
   /// <summary>Releases the UIA3 automation object the walk and element operations share.</summary>
   public void Dispose()
@@ -225,6 +230,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IDisposable
       element_offset = window.Offset,
       element_total = window.Total,
       element_truncated = window.Truncated,
+      pointer = PointerObject(stateId),
       screenshot,
     };
     return JsonSerializer.SerializeToElement(envelope);
@@ -501,6 +507,38 @@ public partial class RealBrokerObserver : IBrokerObserver, IDisposable
       },
     });
 
+  /// <summary>The pointer block this observation reports: the cursor's screen position and
+  ///     the events dispatched since the previous observation, newest last. Draining CLEARS
+  ///     the trail, so the numbers an overlay draws always correspond to the `at` lines in
+  ///     this same result.</summary>
+  /// <param name="stateId">The state id this observation carries; it becomes the state the
+  ///     next dispatched event is recorded against.</param>
+  private JsonElement PointerObject(string stateId)
+  {
+    (int? cursorX, int? cursorY, IReadOnlyList<PointerEventRecord> events) = _pointer.Drain();
+    _pointer.NoteState(stateId);
+    return JsonSerializer.SerializeToElement(new
+    {
+      cursor_x = cursorX,
+      cursor_y = cursorY,
+      events = events.Select(e => new
+      {
+        kind = e.Kind,
+        x = e.X,
+        y = e.Y,
+        to_x = e.ToX,
+        to_y = e.ToY,
+        button = e.Button,
+        direction = e.Direction,
+        state_id = e.StateId,
+      }),
+    });
+  }
+
+  /// <summary>The cursor's screen position, or null when it cannot be read.</summary>
+  private static (int X, int Y)? ReadCursor() =>
+    GetCursorPos(out NativePoint point) ? (point._x, point._y) : null;
+
   private static string NewStateId() => "s-" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
       .ToString(System.Globalization.CultureInfo.InvariantCulture);
 
@@ -573,6 +611,14 @@ public partial class RealBrokerObserver : IBrokerObserver, IDisposable
 
   private const uint GwOwner = 4;
 
+  /// <summary>The cursor's screen point as GetCursorPos reports it.</summary>
+  [StructLayout(LayoutKind.Sequential)]
+  internal struct NativePoint
+  {
+    public int _x;
+    public int _y;
+  }
+
   [StructLayout(LayoutKind.Sequential)]
   internal struct NativeRect
   {
@@ -603,6 +649,10 @@ public partial class RealBrokerObserver : IBrokerObserver, IDisposable
 
   [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
   private static partial uint GetWindowThreadProcessId(nint hwnd, out int pid);
+
+  [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+  [return: MarshalAs(UnmanagedType.Bool)]
+  private static partial bool GetCursorPos(out NativePoint point);
 
 #pragma warning disable SYSLIB1054, CA1838 // Named decision (T12-13 precedent): LibraryImport cannot marshal StringBuilder; DllImport with CharSet.Unicode plus a char buffer marshals identically here.
   [DllImport("user32.dll", EntryPoint = "GetWindowTextW", CharSet = CharSet.Unicode), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
