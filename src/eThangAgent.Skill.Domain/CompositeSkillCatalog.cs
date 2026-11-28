@@ -34,12 +34,24 @@ public sealed class CompositeSkillCatalog(ISkillCatalog builtIns, ISkillDirector
   public async Task<Result<SkillDefinition>> GetAsync(string name, CancellationToken ct = default)
   {
     CompositeLoad load = await EnsureLoadedAsync(ct).ConfigureAwait(false);
-    return load.Visible.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.Ordinal))
-        is SkillDefinition skill
-        ? Result.Success(skill)
-        : Result.Failure<SkillDefinition>(new DomainError("SkillNotFound",
-            $"No skill named '{name}'. Use skill_list to see available skills."));
+    return Resolve(load, name);
   }
+
+  /// <summary>Resolves one skill from a load performed now. The memoized load is
+  ///     neither consulted nor replaced, and no reload diff is produced: the read
+  ///     answers from its own pass and leaves the catalog exactly as it was.</summary>
+  public async Task<Result<SkillDefinition>> GetFreshAsync(string name, CancellationToken ct = default)
+  {
+    CompositeLoad fresh = await PerformLoadAsync(ct).ConfigureAwait(false);
+    return Resolve(fresh, name);
+  }
+
+  private static Result<SkillDefinition> Resolve(CompositeLoad load, string name) =>
+      load.Visible.FirstOrDefault(s => string.Equals(s.Name, name, StringComparison.Ordinal))
+          is SkillDefinition skill
+          ? Result.Success(skill)
+          : Result.Failure<SkillDefinition>(new DomainError("SkillNotFound",
+              $"No skill named '{name}'. Use skill_list to see available skills."));
 
   /// <summary>All diagnostics memoized with the load: built-in and per-directory
   /// load failures, per-file diagnostics passed through from each load, and one
