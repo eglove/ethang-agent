@@ -101,6 +101,37 @@ public class ComputerToolTests
     Assert.Contains("0..30", d, StringComparison.Ordinal);
   }
 
+  /// <summary>The standing preference is part of the contract: the tree is the first choice
+  ///     for every action, and pixels are for surfaces that have no tree. A caller that does
+  ///     not read this reaches for a coordinate while the element it wants is listed.</summary>
+  [Fact]
+  public void Definition_DescriptionStatesTheAccessibilityTreeIsPreferredOverPixels()
+  {
+    string d = Make(new ScriptedComputerAccess()).Definition.Description;
+
+    Assert.Contains(
+        "The accessibility tree is the first choice for every action: when an element you need is in the tree, address it by index - " +
+        "an element target is preferred whenever one exists, because it names the control rather than a pixel and survives the window moving, resizing, or being partly covered.",
+        d, StringComparison.Ordinal);
+    Assert.Contains(
+        "A screenshot and coordinate targets are for surfaces with no tree - a canvas, a remote desktop, a video frame, a drawing - " +
+        "and for the cases the tree cannot express: a drag between two arbitrary points, or a control whose row you have but whose pattern refuses the action.",
+        d, StringComparison.Ordinal);
+  }
+
+  /// <summary>The scroll disclosure is documented verbatim: the row token, the header line,
+  ///     and the three states the header names.</summary>
+  [Fact]
+  public void Definition_DescriptionDocumentsTheScrollTokenAndHeaderLine()
+  {
+    string d = Make(new ScriptedComputerAccess()).Definition.Description;
+
+    Assert.Contains("`scroll=<position>%/<view>%`", d, StringComparison.Ordinal);
+    Assert.Contains("`horizontal=<position>%`", d, StringComparison.Ordinal);
+    Assert.Contains("one `scroll:` line per scrollable element", d, StringComparison.Ordinal);
+    Assert.Contains("at the top, at the end, or partway down with more below", d, StringComparison.Ordinal);
+  }
+
   [Fact]
   public void Definition_ObjectShapedParameters_AreAdvertisedAsObject()
   {

@@ -279,6 +279,28 @@ public sealed record CaptureAppWindow(string Title, int WindowId, int[] Bounds, 
   }
 }
 
+/// <summary>An element's scroll state as the wire reports it: how far down it is scrolled
+///     and how much of its content is visible, as percentages, plus whether the horizontal
+///     axis scrolls and how far across it is. Every percentage is UIA's own 0..100 scale.
+///     </summary>
+public sealed record CaptureAppScroll(
+  double VerticalPercent,
+  double ViewPercent,
+  bool HorizontallyScrollable,
+  double HorizontalPercent)
+{
+  internal static CaptureAppScroll? From(JsonElement el) =>
+    el.ValueKind == JsonValueKind.Object && Wire.Double(el, "vertical_percent") is { } vertical && vertical >= 0
+      ? new CaptureAppScroll(vertical, Wire.Double(el, "view_percent") ?? NoScroll,
+        Wire.Bool(el, "horizontally_scrollable"), Wire.Double(el, "horizontal_percent") ?? NoScroll)
+      : null;
+
+  /// <summary>UIA's sentinel for an axis that does not scroll, on the same scale as the
+  ///     percentages: a scroll pattern reporting it has nothing to disclose. A real position
+  ///     is never negative, so any negative percentage reads as this sentinel.</summary>
+  public const double NoScroll = -1;
+}
+
 /// <summary>One observed element row: the spec 3.1 element table, wire-faithful.
 ///     There is NO default_action flag on the wire: the renderer derives it from
 ///     actions[] containing press/invoke (the ubiquitous default press).</summary>
@@ -301,38 +323,50 @@ public sealed record CaptureAppElement(
   int? ChildrenShown,
   int? ChildrenOffset)
 {
-  internal static CaptureAppElement? From(JsonElement el)
+  /// <summary>The element's scroll state, or null when it does not scroll. A row that
+  ///     cannot scroll carries no scroll state, so the renderer has nothing to state.</summary>
+  public CaptureAppScroll? Scroll { get; init; }
+
+  internal static CaptureAppElement? From(JsonElement el) =>
+    el.ValueKind == JsonValueKind.Object
+      && Wire.Int(el, "index") is { } index
+      && Wire.Str(el, "role") is { } role
+      && Wire.Str(el, "kind") is { } kind
+      && Wire.Bounds(el) is { } bounds
+      ? RowOf(el, index, role, kind, bounds)
+      : null;
+
+  /// <summary>The row built from a header that has already been validated, with the scroll
+  ///     state read from the row's own scroll block when it carries one.</summary>
+  private static CaptureAppElement RowOf(JsonElement el, int index, string role, string kind, int[] bounds) =>
+    new(index, role, kind, Wire.StrOr(el, "title"), Wire.StrOr(el, "value"),
+      bounds, Wire.Bool(el, "enabled"), Wire.Bool(el, "editable"), ActionsOf(el), Wire.Bool(el, "focused"),
+      Wire.Bool(el, "selected"), Wire.Bool(el, "pressable"), Wire.Bool(el, "has_menu"),
+      Wire.Int(el, "children_total"), Wire.Int(el, "children_shown"), Wire.Int(el, "children_offset"))
+    {
+      Scroll = el.TryGetProperty("scroll", out JsonElement scrollEl) ? CaptureAppScroll.From(scrollEl) : null,
+    };
+
+  /// <summary>The row's advertised actions: the string entries of its actions array, and
+  ///     nothing else. A row with no array, or with non-string entries, advertises none.</summary>
+  /// <param name="el">The wire row.</param>
+  private static List<string> ActionsOf(JsonElement el)
   {
-    if (el.ValueKind != JsonValueKind.Object)
-    {
-      return null;
-    }
-
-    int? index = Wire.Int(el, "index");
-    string? role = Wire.Str(el, "role");
-    string? kind = Wire.Str(el, "kind");
-    int[]? bounds = Wire.Bounds(el);
-    if (index is null || role is null || kind is null || bounds is null)
-    {
-      return null;
-    }
-
     List<string> actions = [];
-    if (el.TryGetProperty("actions", out JsonElement actionsEl) && actionsEl.ValueKind == JsonValueKind.Array)
+    if (!el.TryGetProperty("actions", out JsonElement actionsEl) || actionsEl.ValueKind != JsonValueKind.Array)
     {
-      foreach (JsonElement a in actionsEl.EnumerateArray())
+      return actions;
+    }
+
+    foreach (JsonElement a in actionsEl.EnumerateArray())
+    {
+      if (a.ValueKind == JsonValueKind.String)
       {
-        if (a.ValueKind == JsonValueKind.String)
-        {
-          actions.Add(a.GetString()!);
-        }
+        actions.Add(a.GetString()!);
       }
     }
 
-    return new CaptureAppElement(index.Value, role, kind, Wire.StrOr(el, "title"), Wire.StrOr(el, "value"),
-      bounds, Wire.Bool(el, "enabled"), Wire.Bool(el, "editable"), actions, Wire.Bool(el, "focused"),
-      Wire.Bool(el, "selected"), Wire.Bool(el, "pressable"), Wire.Bool(el, "has_menu"),
-      Wire.Int(el, "children_total"), Wire.Int(el, "children_shown"), Wire.Int(el, "children_offset"));
+    return actions;
   }
 }
 
@@ -488,6 +522,9 @@ internal static class Wire
 
   public static int? Int(JsonElement el, string name) => el.TryGetProperty(name, out JsonElement e)
     && e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out int v) ? v : null;
+
+  public static double? Double(JsonElement el, string name) => el.TryGetProperty(name, out JsonElement e)
+    && e.ValueKind == JsonValueKind.Number && e.TryGetDouble(out double v) ? v : null;
 
 
 

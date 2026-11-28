@@ -611,7 +611,13 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
         deliveredHeight: delivered?.Height, region: region);
     IReadOnlyList<ComputerElement> elements = [.. capture.Elements.Select(e => new ComputerElement(
         e.Index, e.Role, e.Kind, e.Title, e.Value, e.Bounds, e.Enabled, e.Editable, e.Actions,
-        e.Focused, e.Selected, e.Pressable, e.HasMenu, e.ChildrenTotal, e.ChildrenShown, e.ChildrenOffset))];
+        e.Focused, e.Selected, e.Pressable, e.HasMenu, e.ChildrenTotal, e.ChildrenShown, e.ChildrenOffset)
+    {
+      Scroll = e.Scroll is { } scroll
+        ? new ComputerElementScroll(scroll.VerticalPercent, scroll.ViewPercent,
+            scroll.HorizontallyScrollable, scroll.HorizontalPercent)
+        : null,
+    })];
     return new ComputerOutcome.Observation(treeText, stateId, elements, frame, withheld, screenshot)
     {
       ElementWindow = new ComputerElementWindow(

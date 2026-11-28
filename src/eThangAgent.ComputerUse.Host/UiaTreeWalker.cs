@@ -2,6 +2,7 @@ using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.Core.Exceptions;
+using FlaUI.Core.Patterns;
 
 namespace eThangAgent.ComputerUse.Host;
 
@@ -33,6 +34,16 @@ public sealed record UiaElementRow(
   public const int ContainerChildCap = 100;
 #pragma warning restore CA1819
 }
+
+/// <summary>The scroll state one element's scroll pattern reports: how far down it is
+///     scrolled and how much of its content is visible, as percentages, plus the horizontal
+///     extent. A value of -1 in either percent is UIA's NoScroll sentinel, which means that
+///     axis does not scroll.</summary>
+public readonly record struct ScrollReading(
+  double VerticalPercent,
+  double VerticalViewPercent,
+  bool HorizontallyScrollable,
+  double HorizontalPercent);
 
 /// <summary>The element rows of one window, in walk order, with the runtime elements
 ///     the element-op dispatcher resolves model indices against. The cache holds null
@@ -247,6 +258,7 @@ public sealed record UiaWalk(IReadOnlyList<object> Rows, IReadOnlyList<Automatio
     string? value = ElementValue(element, valueBacked);
     bool selected = element.Patterns.SelectionItem.IsSupported;
     bool hasMenu = element.ControlType == ControlType.Menu;
+    object? scroll = ScrollObject(element);
     return new
     {
       index,
@@ -265,8 +277,66 @@ public sealed record UiaWalk(IReadOnlyList<object> Rows, IReadOnlyList<Automatio
       children_total = (int?)null,
       children_shown = (int?)null,
       children_offset = (int?)null,
+      scroll,
     };
   }
+
+  /// <summary>The element's scroll state on the wire, or null when it does not scroll.
+  ///     The pattern is read here, during the walk, so a scroll position costs no second
+  ///     round trip per element.</summary>
+  private static object? ScrollObject(AutomationElement element) =>
+    ScrollReadingOf(element) is { } reading
+      ? new
+      {
+        vertical_percent = reading.VerticalPercent,
+        view_percent = reading.VerticalViewPercent,
+        horizontally_scrollable = reading.HorizontallyScrollable,
+        horizontal_percent = reading.HorizontalPercent,
+      }
+      : null;
+
+  /// <summary>Reads the element's scroll pattern into a <see cref="ScrollReading"/>; null
+  ///     when the element supports no scroll pattern or reports no vertical scroll.</summary>
+  private static ScrollReading? ScrollReadingOf(AutomationElement element)
+  {
+    IScrollPattern? pattern = element.Patterns.Scroll.PatternOrDefault;
+    if (pattern is null)
+    {
+      return null;
+    }
+
+    try
+    {
+      return ScrollReadingFor(
+        supported: true,
+        verticalPercent: Read(pattern.VerticalScrollPercent),
+        verticalViewPercent: Read(pattern.VerticalViewSize),
+        horizontallyScrollable: pattern.HorizontallyScrollable.ValueOrDefault,
+        horizontalPercent: Read(pattern.HorizontalScrollPercent));
+    }
+    catch (ElementNotAvailableException)
+    {
+      return null;
+    }
+
+    static double Read(AutomationProperty<double> property) =>
+      property.TryGetValue(out double value) ? value : ScrollPatternConstants.NoScroll;
+  }
+
+  /// <summary>The scroll decision over the pattern's numbers, with no element involved: a
+  ///     reading exists only when the pattern is supported and the vertical axis actually
+  ///     scrolls. An unsupported property reads as UIA's NoScroll sentinel, so a control
+  ///     that cannot scroll is never reported at 0%.</summary>
+  /// <param name="supported">True when the element advertises the scroll pattern.</param>
+  /// <param name="verticalPercent">How far down the element is scrolled, or NoScroll.</param>
+  /// <param name="verticalViewPercent">How much of the content is visible, or NoScroll.</param>
+  /// <param name="horizontallyScrollable">True when the horizontal axis scrolls.</param>
+  /// <param name="horizontalPercent">How far across the element is scrolled, or NoScroll.</param>
+  internal static ScrollReading? ScrollReadingFor(bool supported, double verticalPercent,
+      double verticalViewPercent, bool horizontallyScrollable, double horizontalPercent) =>
+    !supported || verticalPercent < 0
+      ? null
+      : new ScrollReading(verticalPercent, verticalViewPercent, horizontallyScrollable, horizontalPercent);
 
   /// <summary>The action list from the pressable/toggleable pattern flags.</summary>
   private static string[] ActionsFor(bool pressable, bool toggleable)
@@ -284,7 +354,7 @@ public sealed record UiaWalk(IReadOnlyList<object> Rows, IReadOnlyList<Automatio
   ///     mid-read (the element died between the pattern check and the read) is null.</summary>
   private static string? ElementValue(AutomationElement element, bool valueBacked)
   {
-    if (!valueBacked || !element.Patterns.Value.TryGetPattern(out FlaUI.Core.Patterns.IValuePattern? pattern))
+    if (!valueBacked || !element.Patterns.Value.TryGetPattern(out IValuePattern? pattern))
     {
       return null;
     }
@@ -319,6 +389,7 @@ public sealed record UiaWalk(IReadOnlyList<object> Rows, IReadOnlyList<Automatio
       children_total = (int?)null,
       children_shown = (int?)null,
       children_offset = (int?)null,
+      scroll = (object?)null,
     };
   }
 }

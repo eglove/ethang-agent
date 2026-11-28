@@ -201,6 +201,15 @@ public sealed record ComputerTarget
   public int? Y { get; }
 }
 
+/// <summary>An element's scroll state: how far down it is scrolled and how much of its
+///     content is visible, as percentages, plus whether the horizontal axis scrolls and how
+///     far across it is. Every percentage is on UIA's own 0..100 scale.</summary>
+public sealed record ComputerElementScroll(
+    double VerticalPercent,
+    double ViewPercent,
+    bool HorizontallyScrollable,
+    double HorizontalPercent);
+
 /// <summary>One observed accessibility element: a sparse index addressing the
 ///     app's latest observation, the element's role and kind, title/value,
 ///     bounds [x, y, width, height], state flags, the actions it advertises
@@ -223,7 +232,11 @@ public sealed record ComputerElement(
     bool HasMenu,
     int? ChildrenTotal,
     int? ChildrenShown,
-    int? ChildrenOffset);
+    int? ChildrenOffset)
+{
+  /// <summary>The element's scroll state, or null when it does not scroll.</summary>
+  public ComputerElementScroll? Scroll { get; init; }
+}
 
 /// <summary>Reference to a registered screenshot frame: the delivered raster's
 ///     id and pixel size. Coordinate targets resolve through the registry.

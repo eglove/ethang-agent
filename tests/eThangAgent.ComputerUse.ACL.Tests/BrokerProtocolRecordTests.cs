@@ -85,6 +85,56 @@ public class BrokerProtocolRecordTests
     Assert.Empty(parsed.Elements);
   }
 
+  /// <summary>A row's scroll block survives the wire: the position, the visible share, and the
+  ///     horizontal extent arrive as the numbers the walker read, so the renderer states what
+  ///     the broker actually observed rather than a capability flag.</summary>
+  [Fact]
+  public void CaptureAppElement_ScrollBlock_ParsesPositionAndExtent()
+  {
+    string element = "{" + J("index") + ":4," + J("role") + ":" + J("document") + "," + J("kind") + ":" + J("control")
+      + "," + J("bounds") + ":[0,0,800,600]," + J("scroll") + ":{" + J("vertical_percent") + ":45.3,"
+      + J("view_percent") + ":20.4," + J("horizontally_scrollable") + ":true," + J("horizontal_percent") + ":0}}";
+    string app = "{" + J("pid") + ":5," + J("name") + ":" + J("n") + "}";
+    string window = "{" + J("title") + ":" + J("t") + "," + J("window_id") + ":1," + J("bounds") + ":[0,0,800,600],"
+      + J("surface_kind") + ":" + J("window") + "," + J("surface_lifecycle") + ":" + J("stable") + "}";
+    string fixture = "{" + J("id") + ":1," + J("result") + ":{" + J("state_id") + ":" + J("s-1") + "," + J("snapshot_mode")
+      + ":" + J("full") + "," + J("app") + ":" + app + "," + J("window") + ":" + window + "," + J("elements")
+      + ":[" + element + "]}}";
+    BrokerReply reply = BrokerReply.Parse(fixture) ?? throw new InvalidOperationException("parse failed");
+
+    CaptureAppElement parsed = Assert.Single(CaptureAppResult.From(reply)!.Elements);
+
+    Assert.NotNull(parsed.Scroll);
+    Assert.Equal(45.3, parsed.Scroll.VerticalPercent);
+    Assert.Equal(20.4, parsed.Scroll.ViewPercent);
+    Assert.True(parsed.Scroll.HorizontallyScrollable);
+    Assert.Equal(0, parsed.Scroll.HorizontalPercent);
+  }
+
+  /// <summary>A row with no scroll block carries no scroll state, and a row whose block
+  ///     reports UIA's no-scroll sentinel carries none either - an element that cannot scroll
+  ///     has no position to state.</summary>
+  [Fact]
+  public void CaptureAppElement_NoScrollBlock_CarriesNoScrollState()
+  {
+    string plain = "{" + J("index") + ":0," + J("role") + ":" + J("button") + "," + J("kind") + ":" + J("control")
+      + "," + J("bounds") + ":[0,0,10,10]}";
+    string noScroll = "{" + J("index") + ":1," + J("role") + ":" + J("button") + "," + J("kind") + ":" + J("control")
+      + "," + J("bounds") + ":[0,0,10,10]," + J("scroll") + ":{" + J("vertical_percent") + ":-1,"
+      + J("view_percent") + ":-1," + J("horizontally_scrollable") + ":false," + J("horizontal_percent") + ":-1}}";
+    string app = "{" + J("pid") + ":5," + J("name") + ":" + J("n") + "}";
+    string window = "{" + J("title") + ":" + J("t") + "," + J("window_id") + ":1," + J("bounds") + ":[0,0,800,600],"
+      + J("surface_kind") + ":" + J("window") + "," + J("surface_lifecycle") + ":" + J("stable") + "}";
+    string fixture = "{" + J("id") + ":1," + J("result") + ":{" + J("state_id") + ":" + J("s-1") + "," + J("snapshot_mode")
+      + ":" + J("full") + "," + J("app") + ":" + app + "," + J("window") + ":" + window + "," + J("elements")
+      + ":[" + plain + "," + noScroll + "]}}";
+    BrokerReply reply = BrokerReply.Parse(fixture) ?? throw new InvalidOperationException("parse failed");
+
+    IReadOnlyList<CaptureAppElement> parsed = CaptureAppResult.From(reply)!.Elements;
+
+    Assert.All(parsed, e => Assert.Null(e.Scroll));
+  }
+
   [Fact]
   public void CaptureAppResult_FromWrongShape_FailsNull()
   {

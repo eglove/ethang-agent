@@ -17,8 +17,14 @@ public class TreeTextRendererTests
   private static CaptureAppElement El(int index, string role, string kind, string? title = null,
       string? value = null, int[]? bounds = null, bool enabled = true, bool editable = false,
       string[]? actions = null, bool focused = false, bool selected = false, bool pressable = false,
-      bool hasMenu = false) => new(index, role, kind, title, value, bounds ?? [0, 0, 10, 10],
-      enabled, editable, actions ?? [], focused, selected, pressable, hasMenu, null, null, null);
+      bool hasMenu = false, CaptureAppScroll? scroll = null)
+  {
+    return new(index, role, kind, title, value, bounds ?? [0, 0, 10, 10], enabled, editable,
+        actions ?? [], focused, selected, pressable, hasMenu, null, null, null)
+    {
+      Scroll = scroll,
+    };
+  }
 
   private static CaptureAppResult Capture(string stateId, string mode, string? baseStateId,
       CaptureAppWindow window, params CaptureAppElement[] elements) =>
@@ -464,5 +470,127 @@ public class TreeTextRendererTests
     Assert.Contains(" [0] pane \"Root\"", text, StringComparison.Ordinal);
     Assert.Contains("  [1] pane \"Mid\"", text, StringComparison.Ordinal);
     Assert.Contains("   [2] button \"Deep\"", text, StringComparison.Ordinal);
+  }
+
+  /// <summary>A document scrolled 45% down with 20% of its content visible: the row carries
+  ///     the position and the visible share, and the header says the region is partway down
+  ///     with more below - the fact a caller needs to know before scrolling again.</summary>
+  [Fact]
+  public void Scroll_PartwayDown_RendersRowTokenAndHeaderLine()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "document", "control", "Results", bounds: [0, 0, 800, 600],
+            scroll: new CaptureAppScroll(45, 20, false, CaptureAppScroll.NoScroll)));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains("scroll: [0] \"Results\" 45% down, more below (scroll=45%/20%)", text, StringComparison.Ordinal);
+    Assert.Contains("box=[-10,-20,800,600] scroll=45%/20%", text, StringComparison.Ordinal);
+  }
+
+  /// <summary>The same document scrolled to the end: the header says so, because a caller
+  ///     that cannot tell the end from the middle scrolls a region that will not move.</summary>
+  [Fact]
+  public void Scroll_AtTheEnd_SaysSoInsteadOfMoreBelow()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "document", "control", "Results", bounds: [0, 0, 800, 600],
+            scroll: new CaptureAppScroll(80, 20, false, CaptureAppScroll.NoScroll)));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains("scroll: [0] \"Results\" at the end, nothing below (scroll=80%/20%)", text, StringComparison.Ordinal);
+    Assert.DoesNotContain("more below", text, StringComparison.Ordinal);
+  }
+
+  /// <summary>The top of a region: position 0 is stated as the top, not as '0% down'.</summary>
+  [Fact]
+  public void Scroll_AtTheTop_SaysAtTheTop()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "document", "control", "Results", bounds: [0, 0, 800, 600],
+            scroll: new CaptureAppScroll(0, 25, false, CaptureAppScroll.NoScroll)));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains("scroll: [0] \"Results\" at the top (scroll=0%/25%)", text, StringComparison.Ordinal);
+  }
+
+  /// <summary>A horizontally scrollable table at 0% horizontal states the horizontal extent
+  ///     in the same token: a table scrolled off to the side is as invisible as one scrolled
+  ///     down, and the caller needs the position on both axes from the one row.</summary>
+  [Fact]
+  public void Scroll_HorizontallyScrollable_CarriesTheHorizontalPart()
+  {
+    string? token = TreeTextRenderer.ScrollToken(10, 40, horizontallyScrollable: true, horizontalPercent: 0);
+
+    Assert.Equal("scroll=10%/40% horizontal=0%", token);
+  }
+
+  /// <summary>A non-scrollable element renders no token: UIA's no-scroll sentinel means the
+  ///     axis does not scroll, so there is no position to disclose.</summary>
+  [Fact]
+  public void ScrollToken_NoScrollSentinel_ReturnsNull()
+  {
+    Assert.Null(TreeTextRenderer.ScrollToken(CaptureAppScroll.NoScroll, 100, false, CaptureAppScroll.NoScroll));
+    Assert.Null(TreeTextRenderer.ScrollToken(null, 100, false, null));
+  }
+
+  [Fact]
+  public void ScrollToken_RoundsPercentagesToWholeNumbers()
+  {
+    Assert.Equal("scroll=45%/20%", TreeTextRenderer.ScrollToken(45.3, 20.4, false, null));
+    Assert.Equal("scroll=46%/21%", TreeTextRenderer.ScrollToken(45.5, 20.5, false, null));
+  }
+
+  /// <summary>An element with no scroll pattern renders no token and contributes no header
+  ///     line, so an observation of a surface with no scrollable region is unchanged.</summary>
+  [Fact]
+  public void Scroll_NonScrollableElement_RendersNoTokenAndNoHeaderLine()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "button", "button", "OK", bounds: [0, 0, 60, 24], actions: ["press"], pressable: true));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.DoesNotContain("scroll", text, StringComparison.Ordinal);
+    Assert.Contains(" [0] button \"OK\" (pressable default_action) box=[-10,-20,60,24]", text, StringComparison.Ordinal);
+  }
+
+  /// <summary>Every scrollable element gets its own header line, each naming its index, so a
+  ///     caller with two scrolled regions can tell which one is where.</summary>
+  [Fact]
+  public void Scroll_TwoScrollableElements_RenderOneLineEach()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "pane", "pane", "Sidebar", bounds: [0, 0, 200, 600],
+            scroll: new CaptureAppScroll(0, 90, false, CaptureAppScroll.NoScroll)),
+        El(1, "document", "control", "Results", bounds: [200, 0, 600, 600],
+            scroll: new CaptureAppScroll(50, 10, false, CaptureAppScroll.NoScroll)));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains("scroll: [0] \"Sidebar\" at the top (scroll=0%/90%)", text, StringComparison.Ordinal);
+    Assert.Contains("scroll: [1] \"Results\" 50% down, more below (scroll=50%/10%)", text, StringComparison.Ordinal);
+  }
+
+  /// <summary>The three wordings are produced by one pure function, so the end condition
+  ///     cannot drift between the header and the token.</summary>
+  [Fact]
+  public void ScrollPositionText_NamesTopPartwayAndEnd()
+  {
+    Assert.Equal("at the top", TreeTextRenderer.ScrollPositionText(0, 100));
+    Assert.Equal("45% down, more below", TreeTextRenderer.ScrollPositionText(45, 20));
+    Assert.Equal("at the end, nothing below", TreeTextRenderer.ScrollPositionText(90, 10));
+  }
+
+  /// <summary>An untitled region still renders a header line: the index is what addresses it,
+  ///     and an empty title is no reason to withhold the position.</summary>
+  [Fact]
+  public void ScrollSummary_UntitledElement_StillRendersTheIndex()
+  {
+    string? line = TreeTextRenderer.ScrollSummary(7, null, new CaptureAppScroll(30, 30, false, CaptureAppScroll.NoScroll));
+
+    Assert.Equal("scroll: [7] \"\" 30% down, more below (scroll=30%/30%)", line);
   }
 }

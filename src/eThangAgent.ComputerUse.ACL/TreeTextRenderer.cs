@@ -148,6 +148,7 @@ public static class TreeTextRenderer
         .Append(CultureInfo.InvariantCulture, $"{w.WindowId} bounds=[{w.Bounds[0]},{w.Bounds[1]},{w.Bounds[2]},{w.Bounds[3]}]\n");
     AppendScreenshotScale(sb, capture, w, deliveredWidth, deliveredHeight, region);
     _ = sb.Append(BoxSpaceSentence(boxes)).Append('\n');
+    AppendScrollSummary(sb, capture);
     if (PointerLines(capture.PointerBlock, boxes) is { Length: > 0 } pointer)
     {
       _ = sb.Append(pointer).Append('\n');
@@ -346,6 +347,106 @@ public static class TreeTextRenderer
     return string.Create(CultureInfo.InvariantCulture, $"({x},{y})");
   }
 
+  /// <summary>The row's scroll token, or null when the element does not scroll. The
+  ///     position is how far down the element is scrolled and the view is how much of its
+  ///     content is visible, both as whole percentages. A horizontally scrollable extent is
+  ///     stated in the same token, because a table scrolled off to the side is as invisible
+  ///     to the caller as one scrolled down.
+  ///     <para>Null when the vertical axis reports UIA's no-scroll sentinel: an element that
+  ///     cannot scroll has no position to disclose, and rendering 0%/100% for it would state
+  ///     a fact about a scrollbar that does not exist.</para></summary>
+  /// <param name="verticalPercent">How far down the element is scrolled, or the no-scroll sentinel.</param>
+  /// <param name="viewPercent">How much of the content is visible, or the no-scroll sentinel.</param>
+  /// <param name="horizontallyScrollable">True when the horizontal axis scrolls.</param>
+  /// <param name="horizontalPercent">How far across the element is scrolled, or the no-scroll sentinel.</param>
+  internal static string? ScrollToken(double? verticalPercent, double? viewPercent,
+      bool horizontallyScrollable, double? horizontalPercent)
+  {
+    if (verticalPercent is not { } position || position < 0)
+    {
+      return null;
+    }
+
+    string token = string.Create(CultureInfo.InvariantCulture,
+      $"scroll={Whole(position)}%/{Whole(viewPercent ?? CaptureAppScroll.NoScroll)}%");
+    return horizontallyScrollable
+      ? string.Create(CultureInfo.InvariantCulture,
+        $"{token} horizontal={Whole(horizontalPercent ?? CaptureAppScroll.NoScroll)}%")
+      : token;
+  }
+
+  /// <summary>The row's scroll token from the parsed scroll state: the empty string when the
+  ///     element does not scroll, so a row appends nothing.</summary>
+  /// <param name="scroll">The element's scroll state, or null when it does not scroll.</param>
+  private static string ScrollTokenOf(CaptureAppScroll? scroll) => scroll is null
+    ? string.Empty
+    : ScrollToken(scroll.VerticalPercent, scroll.ViewPercent, scroll.HorizontallyScrollable,
+        scroll.HorizontalPercent) ?? string.Empty;
+
+  /// <summary>One percentage as a whole number, rounded: UIA reports fractions of a percent
+  ///     and a caller needs the position, not the precision.</summary>
+  /// <param name="percent">The percentage to render.</param>
+  private static string Whole(double percent) =>
+    ((int)Math.Round(percent, MidpointRounding.AwayFromZero)).ToString(CultureInfo.InvariantCulture);
+
+  /// <summary>The scroll summary: one `scroll:` line per scrollable element, naming its index,
+  ///     its title, and where the region sits - at the top, at the end, or partway down with
+  ///     more below. The distinction between the three is the whole point: a caller that has
+  ///     scrolled to the end must be able to tell that from a caller that has not.
+  ///     <para>Nothing is appended when no element scrolls, so an observation of a surface
+  ///     with no scrollable region renders exactly as it did before.</para></summary>
+  /// <param name="sb">The header being built.</param>
+  /// <param name="capture">The capture being rendered.</param>
+  private static void AppendScrollSummary(StringBuilder sb, CaptureAppResult capture)
+  {
+    foreach (CaptureAppElement element in capture.Elements)
+    {
+      if (ScrollSummary(element.Index, element.Title, element.Scroll) is { } line)
+      {
+        _ = sb.Append(line).Append('\n');
+      }
+    }
+  }
+
+  /// <summary>One scrollable element's summary line, or null when the element does not
+  ///     scroll. The line states the position, the share of the content visible, and which
+  ///     of the three states the region is in.</summary>
+  /// <param name="index">The element's index in the observation.</param>
+  /// <param name="title">The element's title, or null when it has none.</param>
+  /// <param name="scroll">The element's scroll state, or null when it does not scroll.</param>
+  internal static string? ScrollSummary(int index, string? title, CaptureAppScroll? scroll)
+  {
+    if (scroll is null || ScrollToken(scroll.VerticalPercent, scroll.ViewPercent,
+        scroll.HorizontallyScrollable, scroll.HorizontalPercent) is not { } token)
+    {
+      return null;
+    }
+
+    StringBuilder line = new();
+    _ = line.Append(CultureInfo.InvariantCulture, $"scroll: [{index}] {Quote(Flatten(title))} ");
+    _ = line.Append(ScrollPositionText(scroll.VerticalPercent, scroll.ViewPercent));
+    _ = line.Append(CultureInfo.InvariantCulture, $" ({token})");
+    return line.ToString();
+  }
+
+  /// <summary>Where the region sits, in words: at the top, at the end, or partway down with
+  ///     more below. The end is decided by the position plus the visible share reaching 100%,
+  ///     which is the only arithmetic that makes the two numbers agree.</summary>
+  /// <param name="verticalPercent">How far down the region is scrolled.</param>
+  /// <param name="viewPercent">How much of the content is visible.</param>
+  internal static string ScrollPositionText(double verticalPercent, double viewPercent) =>
+    verticalPercent <= 0 ? "at the top" : EndOrPartway(verticalPercent, viewPercent);
+
+  /// <summary>The wording for a region that has scrolled somewhere: the end when the visible
+  ///     share reaches the bottom of the content, and partway down with more below otherwise.
+  ///     </summary>
+  /// <param name="verticalPercent">How far down the region is scrolled.</param>
+  /// <param name="viewPercent">How much of the content is visible.</param>
+  private static string EndOrPartway(double verticalPercent, double viewPercent) =>
+    verticalPercent + Math.Max(viewPercent, 0) >= 100
+      ? "at the end, nothing below"
+      : string.Create(CultureInfo.InvariantCulture, $"{Whole(verticalPercent)}% down, more below");
+
   /// <summary>The raster points the overlay marks, in the delivered raster's pixels: the
   ///     cursor first when it is known, then one entry per event point in the order the `at`
   ///     lines name them - a drag contributes both endpoints. The label is the `at` number; the
@@ -442,6 +543,11 @@ public static class TreeTextRenderer
     }
 
     _ = sb.Append(' ').Append(BoxToken(e.Bounds, boxes));
+    if (ScrollTokenOf(e.Scroll) is { Length: > 0 } scroll)
+    {
+      _ = sb.Append(' ').Append(scroll);
+    }
+
     _ = sb.Append('\n');
   }
 
