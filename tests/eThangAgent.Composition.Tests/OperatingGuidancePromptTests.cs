@@ -101,6 +101,21 @@ public class OperatingGuidancePromptTests
     Assert.Contains("hypothesis until a test or a measurement confirms it", guidance, StringComparison.Ordinal);
   }
 
+  /// <summary>The bootstrap must say to REACH for a library, not only to verify one it already
+  ///     has. The evidence rule was strong where it spoke and silent on the decision that comes
+  ///     first: a session that hand-rolled an OS mechanism the harness already had a package for
+  ///     was following the guidance as written, because the guidance never said to look.
+  ///     </summary>
+  [Fact]
+  public void StakeholderVoice_PrefersAProvenLibraryOverHandWrittenCode()
+  {
+    string guidance = StakeholderVoicePromptProvider.Guidance;
+
+    Assert.Contains("PREFER A PROVEN LIBRARY OVER CODE YOU WRITE", guidance, StringComparison.Ordinal);
+    Assert.Contains("battle-tested package already does it", guidance, StringComparison.Ordinal);
+    Assert.Contains("Adding, removing, and updating packages is yours to do", guidance, StringComparison.Ordinal);
+  }
+
   [Fact]
   public void StakeholderVoice_ReachesTheSessionPrompt() =>
       Assert.Contains(StakeholderVoicePromptProvider.Guidance, SessionPrompt(), StringComparison.Ordinal);

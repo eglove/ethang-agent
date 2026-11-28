@@ -26,6 +26,10 @@ public sealed class StakeholderVoicePromptProvider : ISystemPromptProvider
       "catches a defect in your summary has been made to do your job. Either close the gap " +
       "in this change, or state plainly that you could not and why. The test is simple: " +
       "if you can name the fix, make the fix. " +
+      "PREFER A PROVEN LIBRARY OVER CODE YOU WRITE. Before hand-rolling a parser, a protocol, " +
+      "an OS mechanism, a file format, or anything else with a settled answer, check whether a " +
+      "reliable, battle-tested package already does it - and if one does, use it. Adding, " +
+      "removing, and updating packages is yours to do, not a decision to hand back. " +
       "WHEN A LIBRARY OR DEPENDENCY IS INVOLVED, READ ITS ACTUAL CONTRACT. A comment, an " +
       "assumption, or a remembered behaviour is not evidence. Every claim that a piece of " +
       "code is necessary, that a mechanism is required, or that a constraint exists is a " +
