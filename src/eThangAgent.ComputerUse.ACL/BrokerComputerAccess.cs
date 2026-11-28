@@ -48,6 +48,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.Key)] = static c => ((ComputerCommand.Key)c).ReturnState,
       [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).ReturnState,
       [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).ReturnState,
+      [typeof(ComputerCommand.FileDialog)] = static c => ((ComputerCommand.FileDialog)c).ReturnState,
     }.ToFrozenDictionary();
 
   /// <summary>Per-command app-reference readers, keyed by the sealed case's runtime
@@ -65,6 +66,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.Key)] = static c => ((ComputerCommand.Key)c).App,
       [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).App,
       [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).App,
+      [typeof(ComputerCommand.FileDialog)] = static c => ((ComputerCommand.FileDialog)c).App,
     }.ToFrozenDictionary();
 
   /// <summary>Per-command broker-method selectors, keyed by the sealed case's runtime
@@ -83,6 +85,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.Key)] = static c => MethodForKey(((ComputerCommand.Key)c).HoldSeconds),
       [typeof(ComputerCommand.Paste)] = static _ => "paste",
       [typeof(ComputerCommand.PerformAction)] = static _ => "element_perform_action",
+      [typeof(ComputerCommand.FileDialog)] = static _ => "file_dialog",
     }.ToFrozenDictionary();
 
   /// <summary>Per-command parameter builders, keyed by the sealed case's runtime type:
@@ -101,6 +104,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.Key)] = static c => ParameterMapForKey((ComputerCommand.Key)c),
       [typeof(ComputerCommand.Paste)] = static c => ParameterMapForPaste((ComputerCommand.Paste)c),
       [typeof(ComputerCommand.PerformAction)] = static c => ParameterMapForPerformAction((ComputerCommand.PerformAction)c),
+      [typeof(ComputerCommand.FileDialog)] = static c => ParameterMapForFileDialog((ComputerCommand.FileDialog)c),
     }.ToFrozenDictionary();
 
   /// <inheritdoc />
@@ -688,6 +692,9 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   private static Dictionary<string, object?> ParameterMapForPerformAction(ComputerCommand.PerformAction a) =>
     new() { ["action_name"] = a.Action };
 
+  private static Dictionary<string, object?> ParameterMapForFileDialog(ComputerCommand.FileDialog d) =>
+    new() { ["path"] = d.Path, ["dialog_button"] = d.DialogButton };
+
   private Task<ComputerOutcome?> EnsureLeaseAsync(CancellationToken ct) =>
     HoldsLease ? Task.FromResult<ComputerOutcome?>(null) : TakeOverAsync(ct);
 
@@ -756,6 +763,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       return new ComputerOutcome.Receipt(receipt.ActionSent, receipt.DispatchStatus, receipt.EffectEvidence, null)
       {
         Reads = receipt.Reads,
+        Detail = receipt.Detail,
       };
     }
 

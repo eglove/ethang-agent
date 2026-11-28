@@ -499,6 +499,10 @@ public sealed record BrokerActionReceipt(bool ActionSent, string DispatchStatus,
   ///     every action that observes nothing, so an absent read-back is never reported as one.</summary>
   public string? Reads { get; init; }
 
+  /// <summary>The action's own account of what it did, when one action did several things
+  ///     worth naming. Null when the broker sent none.</summary>
+  public string? Detail { get; init; }
+
   internal static BrokerActionReceipt? From(JsonElement el)
   {
     if (el.ValueKind != JsonValueKind.Object || !el.TryGetProperty("action_sent", out JsonElement sentEl)
@@ -513,6 +517,7 @@ public sealed record BrokerActionReceipt(bool ActionSent, string DispatchStatus,
       : new BrokerActionReceipt(sentEl.ValueKind == JsonValueKind.True, dispatch, Wire.StrOr(el, "effect_evidence"))
       {
         Reads = Wire.StrOr(el, "reads"),
+        Detail = Wire.StrOr(el, "detail"),
       };
   }
 

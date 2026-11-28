@@ -644,6 +644,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     {
       "element_focus" or "element_set_value" or "element_perform_action"
         or "element_select_text" or "element_press" or "element_select_option" => ElementPath(method, parameters),
+      "file_dialog" => FileDialog(parameters),
       _ => BrokerResponse.Fail("method_not_found", $"unknown input method: {method}."),
     };
   }
@@ -669,11 +670,27 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     return !element && point;
   }
 
+  /// <summary>file_dialog: the driver finds the dialog, writes the path, verifies the
+  ///     read-back, invokes the button through UIA, and waits for the close. A broker with no
+  ///     driver wired answers the typed refusal rather than a fabricated receipt.</summary>
+  private BrokerResponse FileDialog(JsonElement? parameters) =>
+    _fileDialogs is { } dialogs
+      ? dialogs.Run(parameters, File.Exists, Thread.Sleep)
+      : BrokerResponse.Fail("action_unavailable",
+        "file_dialog is not wired in this broker; nothing was dispatched. Observe the dialog and set_value its file-name edit instead.",
+        "action_sent=false");
+
   /// <summary>The element resolver + real UIA ops (R1): set at broker composition from
   ///     the observer's last-walk cache; null keeps the legacy pulse (tests).</summary>
   private IElementBoundsResolver? _elementOps;
 
   public void SetElementOps(IElementBoundsResolver ops) => _elementOps = ops;
+
+  /// <summary>The file-dialog driver (R1): set at broker composition from the observer's own
+  ///     UIA session; null keeps the typed refusal (tests).</summary>
+  private FileDialogResolver? _fileDialogs;
+
+  internal void SetFileDialogResolver(FileDialogResolver resolver) => _fileDialogs = resolver;
 
   /// <summary>C3: drag dispatch. Coordinate targets dispatch the real pointer sequence
   ///     (button down, interpolated absolute moves, button up); element targets resolve the

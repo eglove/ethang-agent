@@ -23,7 +23,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
   [
     "list_apps", "list_windows", "observe", "click", "drag", "scroll", "type",
     "set_value", "select_text", "select_option", "key", "paste", "perform_action", "stop",
-    "locate_image", "read_text",
+    "locate_image", "read_text", "file_dialog",
   ];
 
   /// <inheritdoc />
@@ -33,7 +33,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
       [
         new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
         new ToolParameter("action", ToolParameterType.Text,
-            "Exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop (case-sensitive)."),
+            "Exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop, file_dialog (case-sensitive)."),
         new ToolParameter("app_ref", ToolParameterType.ObjectValue,
             "Object selecting the app: exactly one of name (string), pid (integer), or aumid (string), optionally plus window_id (integer). Required for list_windows and observe; optional elsewhere. The bare-string shorthand is not accepted."),
         new ToolParameter("target", ToolParameterType.ObjectValue,
@@ -93,6 +93,10 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
             "Required, locate_image only: the image file to find inside the window's raster. The template needs visual variation (a shape, icon, or text); a flat patch is refused."),
         new ToolParameter("min_score", ToolParameterType.WholeNumber,
             "Optional, locate_image only: the match threshold 0..1 (default 0.8). Never clamped."),
+        new ToolParameter("path", ToolParameterType.Text,
+            "Required, file_dialog only: the ABSOLUTE path to enter in the dialog, for example C:\\work\\report.pdf. A relative path is refused, because the dialog resolves it against its own current folder."),
+        new ToolParameter("dialog_button", ToolParameterType.Text,
+            "Optional, file_dialog only: open | save (default open). The button invoked after the path is written and verified."),
         new ToolParameter("region", ToolParameterType.ObjectValue,
             "Optional, observe and read_text: {x, y, width, height} in DELIVERED-RASTER pixels. " +
             "observe crops the screenshot to that rect and resamples it up to fill the delivery ceiling, so text too small to read at whole-window scale arrives legible; " +
@@ -142,7 +146,14 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" Every input action naming an app_ref brings that window to the foreground first, automatically: injection reaches whatever window holds focus, so the tool focuses the target rather than requiring the caller to ask.")
         .Append(" When the target still is not foreground, the FOREGROUND_REQUIRED refusal names the process that holds it - its pid, its executable file name, and its main window title - so you can see what you are competing with instead of guessing.")
         .Append(" When a bring-forward was attempted, the refusal also states that it was attempted and what the attempt returned; when the foreground process's identity cannot be read (it exited, or its window has no title), the refusal names the pid alone and says the identity was unavailable rather than inventing a name.")
-        .Append(" Uploading a file through a native Open dialog: observe the dialog, set_value the 'File name:' edit to the absolute path (the receipt is verified against what the element reads back),")
+        .Append(" file_dialog drives a native Open or Save dialog in ONE call and REPLACES the observe-set_value-click sequence: it takes path (the absolute path to enter) and dialog_button (open, the default, or save).")
+         .Append(" It finds the dialog itself - a window of the target app (or of the foreground app when you name no app_ref) whose window class is #32770 or whose surface kind is a dialog - so you never have to observe the dialog first.")
+         .Append(" It writes the path into the dialog's file-name field through the Value pattern, READS THE FIELD BACK, and only then invokes the button through UIA Invoke: chosen by AutomationId 1 (the dialog's default push button) and falling back to a button whose name matches Open or Save.")
+         .Append(" The button is NEVER clicked by coordinate - a coordinate on it lands on the type-ahead suggestion list, which is a separate popup over the button - and the path is never typed followed by Return, because Return goes to whatever holds focus and the dialog frequently does not.")
+         .Append(" It then waits up to 10 seconds for the dialog to close and reports the window that replaced it. The receipt is `[computer] ok file_dialog action_sent=true dispatch=accepted reads=<the path>`, followed by a line naming the dialog found, the path written and verified, the button invoked, and the replacing window.")
+         .Append(" Failures are typed and each says whether anything was dispatched: a path that does not exist on disk is INVALID_APP naming the path with nothing typed and no button pressed; an app with no dialog open is APP_NOT_FOUND listing the window titles that app does show; a file-name field that exposes no Value pattern, or a write the field did not take, is NOT_SETTABLE quoting the value written and the value the field reads; a dialog with no invokable button is ACTION_UNAVAILABLE; and a dialog still open after the bound is TIMEOUT naming the dialog's title and what its file-name field reads now.")
+         .Append(" The Open dialog is driven entirely through patterns. A Save dialog built on the Vista IFileDialog may expose no Value or Invoke pattern on its field and button; file_dialog then refuses with the typed error above rather than clicking, and observe plus set_value on the dialog's own elements is the path for it.")
+         .Append(" The manual sequence is still available and is what file_dialog replaces: observe the dialog, set_value the 'File name:' edit to the absolute path (the receipt is verified against what the element reads back),")
         .Append(" then click the Open button by element index. Both steps are UIA operations on the dialog itself, so neither depends on which window holds focus; type and Return do, and are the fallback only when the edit exposes no Value pattern.")
          .Append(" A set_value receipt is verified against the element's read-back over a short settle window; a write the element never took is refused as NOT_SETTABLE naming BOTH the value written and the value the element reads now, so a write that did nothing is never reported as success.")
          .Append(" Every observation carries a pointer block: the line `pointer: cursor=(x,y)` states where the cursor is, and each of the most recent pointer events since the previous observation follows as `at N: <kind> <button|direction> (x,y)` - a drag reads `at N: drag left (x,y) -> (x,y)` with both endpoints on the one line, never two clicks.")
@@ -285,6 +296,11 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
     if (receipt.Reads is { } reads)
     {
       _ = sb.Append(CultureInfo.InvariantCulture, $" reads={reads}");
+    }
+
+    if (receipt.Detail is { Length: > 0 } detail)
+    {
+      _ = sb.Append('\n').Append(CultureInfo.InvariantCulture, $"[computer] {detail}");
     }
 
     if (receipt.EffectEvidence == "unchanged" && IsPointer(v.Action))

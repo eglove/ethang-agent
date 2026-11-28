@@ -31,6 +31,11 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     }
   }
 
+  /// <summary>The file-dialog driver for InputDispatch: the dialog window is wrapped from the
+  ///     same UIA session the element walk uses, so one automation object serves both.</summary>
+  internal FileDialogResolver CreateFileDialogResolver() =>
+    new(_session.FromHandle, WindowFacts.ForegroundPid, WindowFacts.WindowsOfPid, WindowFacts.TitleOf);
+
   /// <summary>Records one dispatched pointer event for the next observation to report.</summary>
   /// <param name="pointerEvent">The event, with its resolved screen point.</param>
   public void RecordPointer(PointerEventRecord pointerEvent) => _pointer.Record(pointerEvent);

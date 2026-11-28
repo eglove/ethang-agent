@@ -60,6 +60,14 @@ public abstract record ComputerCommand
   public sealed record SelectOption(ComputerTarget Target, string Value, ComputerAppRef? App,
       string ReturnState = "none") : ComputerCommand;
 
+  /// <summary>Drives a native file dialog in one call: writes the absolute path into its
+  ///     file-name field, verifies the read-back, invokes its Open or Save button through the
+  ///     accessibility pattern, and waits for the dialog to close. The button is never clicked
+  ///     by coordinate, because a coordinate on it lands on the type-ahead popup above it.
+  ///     </summary>
+  public sealed record FileDialog(string Path, string DialogButton, ComputerAppRef? App,
+      string ReturnState = "none") : ComputerCommand;
+
   /// <summary>Selects text inside an editable element.</summary>
   public sealed record SelectText(ComputerTarget Target, string Text, string? Prefix, string? Suffix,
       string SelectionType, ComputerAppRef? App, string ReturnState = "none") : ComputerCommand;
@@ -334,6 +342,11 @@ public abstract record ComputerOutcome
     /// <summary>What the control read after the action, when the broker read it back. Null
     ///     for an action that observes nothing.</summary>
     public string? Reads { get; init; }
+
+    /// <summary>The action's own account of what it did, when one action did several things
+    ///     worth naming - a file dialog's found dialog, verified path, invoked button, and
+    ///     replacing window. Null for an action that needs no such line.</summary>
+    public string? Detail { get; init; }
   }
 
   /// <summary>A vision result: the matches a locate_image found, or the words a

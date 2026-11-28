@@ -42,7 +42,9 @@ public sealed record ComputerToolInput(
     string? Reason,
     string? TemplatePath = null,
     double? MinScore = null,
-    VisionRect? Region = null)
+    VisionRect? Region = null,
+    string? Path = null,
+    string? DialogButton = null)
 {
 
   /// <summary>Parses raw JSON arguments into validated input on the strict
@@ -109,6 +111,7 @@ public sealed record ComputerToolInput(
     ["stop"] = ComputerAction.Stop,
     ["locate_image"] = ComputerAction.LocateImage,
     ["read_text"] = ComputerAction.ReadText,
+    ["file_dialog"] = ComputerAction.FileDialog,
   }.ToFrozenDictionary();
 
   /// <summary>The allowed argument keys per action (timeoutSeconds belongs to
@@ -134,6 +137,7 @@ public sealed record ComputerToolInput(
     [ComputerAction.Stop] = ["action", ToolTimeout.ParameterName, "reason"],
     [ComputerAction.LocateImage] = ["action", ToolTimeout.ParameterName, "app_ref", "template_path", "min_score"],
     [ComputerAction.ReadText] = ["action", ToolTimeout.ParameterName, "app_ref", "region"],
+    [ComputerAction.FileDialog] = ["action", ToolTimeout.ParameterName, "app_ref", "path", "dialog_button", "return_state"],
   }.ToFrozenDictionary();
 
   /// <summary>Builds the seam command, applying the documented defaults for
@@ -159,6 +163,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.Stop] = v => new ComputerCommand.Stop(v.Reason),
         [ComputerAction.LocateImage] = v => new ComputerCommand.LocateImage(v.AppRef!, v.TemplatePath!, v.MinScore ?? 0.8),
         [ComputerAction.ReadText] = v => new ComputerCommand.ReadText(v.AppRef!, v.Region),
+        [ComputerAction.FileDialog] = v => new ComputerCommand.FileDialog(v.Path!, v.DialogButton ?? "open", v.AppRef, v.ReturnState ?? "none"),
       }.ToFrozenDictionary();
 
   /// <summary>Parses the per-action fields against the already-validated action.
@@ -180,7 +185,7 @@ public sealed record ComputerToolInput(
         f._prefix, f._suffix, f._selectionType, f._repeat, f._holdSeconds,
         f._format, f._actionName, f._mouseButton, f._clickCount, f._modifiers,
         f._strategy, f._returnState, f._reason,
-        f._templatePath, f._minScore, f._region);
+        f._templatePath, f._minScore, f._region, f._path, f._dialogButton);
 
     return Validate(action, input);
   }
@@ -215,6 +220,8 @@ public sealed record ComputerToolInput(
     public string? _templatePath { get; set; }
     public double? _minScore { get; set; }
     public VisionRect? _region { get; set; }
+    public string? _path { get; set; }
+    public string? _dialogButton { get; set; }
 
     public int? _offset { get; set; }
 
@@ -457,6 +464,20 @@ public sealed record ComputerToolInput(
     }
     f._reason = reason.Value;
 
+    Result<string?> path = ToolArguments.OptionalString(json, "path");
+    if (!path.IsSuccess)
+    {
+      return path.Error;
+    }
+    f._path = path.Value;
+
+    Result<string?> dialogButton = OptionalName(json, "dialog_button");
+    if (!dialogButton.IsSuccess)
+    {
+      return dialogButton.Error;
+    }
+    f._dialogButton = dialogButton.Value;
+
     Result<string?> templatePath = ToolArguments.OptionalString(json, "template_path");
     if (!templatePath.IsSuccess)
     {
@@ -586,6 +607,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.PerformAction] = ValidatePerformAction,
         [ComputerAction.LocateImage] = ValidateLocateImage,
         [ComputerAction.ReadText] = ValidateReadText,
+        [ComputerAction.FileDialog] = ValidateFileDialog,
       }.ToFrozenDictionary();
 
   private static Result<ComputerToolInput> ValidateLocateImage(ComputerToolInput input) => Required(input, input.AppRef is not null, "app_ref",
@@ -640,6 +662,20 @@ public sealed record ComputerToolInput(
       .Bind(_ => Check(input, input.Value == null || input.Value.Length > 0,
           ToolErrorCodes.InvalidParameterValue, "'value' must be non-empty."))
       .Bind(_ => DispatchChecks(input));
+
+  /// <summary>file_dialog's required keys and membership: the path is required and must be
+  ///     absolute, dialog_button is open or save, and return_state keeps its own membership.
+  ///     A relative path is refused here rather than at the dialog, because the dialog
+  ///     resolves it against its own current folder, which is not the caller's.</summary>
+  private static Result<ComputerToolInput> ValidateFileDialog(ComputerToolInput input) => Required(input, input.Path is not null, "path",
+      "The 'file_dialog' action requires path: the absolute path to enter in the dialog, for example C:\\work\\report.pdf.")
+      .Bind(_ => Check(input, input.Path is null || input.Path.Length > 0,
+          ToolErrorCodes.InvalidParameterValue, "'path' must be non-empty."))
+      .Bind(_ => Check(input, input.Path is null || System.IO.Path.IsPathFullyQualified(input.Path),
+          ToolErrorCodes.InvalidParameterValue, $"'path' must be absolute (got '{input.Path}'): the dialog resolves a relative path against its own current folder, which is not yours."))
+      .Bind(_ => Check(input, input.DialogButton is null or "open" or "save",
+          ToolErrorCodes.InvalidParameterValue, $"'dialog_button' must be exactly one of open, save (case-sensitive), but got '{input.DialogButton}'."))
+      .Bind(_ => ReturnStateCheck(input));
 
   private static Result<ComputerToolInput> ValidateSelectText(ComputerToolInput input) => Required(input, input.Target is not null, "target",
       "The 'select_text' action requires target: {type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
@@ -1105,5 +1141,6 @@ public enum ComputerAction
   Stop,
   LocateImage,
   ReadText,
+  FileDialog,
 }
 
