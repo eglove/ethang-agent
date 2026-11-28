@@ -417,17 +417,17 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     string button = Str(parameters, "mouse_button") ?? "left";
     return parameters is { } p && p.TryGetProperty("element", out JsonElement el)
       && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int element)
-      ? ClickElement(element)
+      ? ClickElement(element, Str(parameters, "box"))
       : ClickCoordinate(parameters, button);
   }
 
   /// <summary>Element target: route through the element path (F1a) - UIA invoke, never a
   ///     coordinate click. A missing sink is the unresolvable-target refusal.</summary>
-  private BrokerResponse ClickElement(int element)
+  private BrokerResponse ClickElement(int element, string? box)
   {
     if (_elementOps is IElementActionSink sink)
     {
-      BrokerResponse routed = sink.Invoke(element);
+      BrokerResponse routed = sink.Invoke(element, box);
       if (routed.Error is null)
       {
         _ = Interlocked.Increment(ref _dispatchCount);
@@ -811,7 +811,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     return method switch
     {
       "element_focus" => sink.Focus(element),
-      "element_press" or "element_perform_action" or "click" => sink.Invoke(element),
+      "element_press" or "element_perform_action" or "click" => sink.Invoke(element, Str(parameters, "box")),
       "scroll" => sink.Scroll(element, ScrollDirection(parameters), ScrollPages(parameters)),
       "element_select_option" => SelectOption(sink, element, parameters),
       "element_set_value" or "element_select_text" => BrokerResponse.Fail("action_unavailable",

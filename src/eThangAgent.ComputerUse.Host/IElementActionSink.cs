@@ -7,7 +7,12 @@ namespace eThangAgent.ComputerUse.Host;
 ///     real pattern call, a typed wire error otherwise.</summary>
 public interface IElementActionSink
 {
-  BrokerResponse Invoke(int element);
+  /// <summary>Clicks the element through its own pattern. The box is the element's
+  ///     observe-row token, which a refusal names so the caller can fall back to a
+  ///     coordinate; null when the caller holds no observation to take it from.</summary>
+  /// <param name="element">The element index.</param>
+  /// <param name="box">The element's box token as an observe row renders it, or null.</param>
+  BrokerResponse Invoke(int element, string? box);
 
   BrokerResponse Focus(int element);
 

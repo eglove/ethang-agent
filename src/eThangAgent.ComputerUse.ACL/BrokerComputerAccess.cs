@@ -26,6 +26,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   private readonly ObservationLedger _ledger = new();
   private readonly FrameRegistry _frames = new();
   private readonly DeliveredSizeMemory _deliveredSizes = new();
+  private readonly ObservedBoxSpaces _boxes = new();
   private readonly bool _ownsSupervisor = ownsSupervisor;
 
   /// <summary>The connection generation this client took the controller lease on, or null
@@ -325,6 +326,13 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   {
     /// <summary>The absent target: a command that names no target at this slot.</summary>
     public static ResolvedTarget None => default;
+
+    /// <summary>The element's box token exactly as an observe row renders it, or null when the
+    ///     target is not an element or no observation of the window states one. It travels to
+    ///     the broker so a refusal can name the coordinate a caller would fall back to: the
+    ///     box is stated in the delivered raster's space, which only the observation knows.
+    ///     </summary>
+    internal string? Box { get; init; }
   }
 
   /// <summary>Resolves the primary target: the ledger validates an element index
@@ -338,6 +346,26 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   {
     resolved = ResolvedTarget.None;
     return target is not { } present ? null : ResolvePresentTarget(command, present, out resolved);
+  }
+
+  /// <summary>The element's box token as the latest observation of the command's window renders
+  ///     it, or null when the target is not an element or no observation of that window is on
+  ///     record. The token is produced by the renderer's own transform over the box space that
+  ///     observation stated, so it is the same string the row carries and is usable as a
+  ///     coordinate target without conversion.
+  ///     <para>Null is the honest answer for a window never observed: the space is a property
+  ///     of one observation, and a box computed from a fresh screen rect would be in a
+  ///     different space from every row the caller has seen.</para></summary>
+  /// <param name="command">The command whose window the box is stated for.</param>
+  /// <param name="index">The element index within that observation.</param>
+  private string? BoxFor(ComputerCommand command, int index)
+  {
+    LedgerKey window = LedgerKeyFor(AppOf(command));
+    return _ledger.TryGetCurrentRefs(window) is not { } refs
+      || !refs.TryGetValue(index, out LedgerElementRef? element)
+      || _boxes.For(window) is not { } space
+        ? null
+        : TreeTextRenderer.BoxToken(element.Bounds, space);
   }
 
   /// <summary>Resolves a target the command actually carries, by the form it names: an
@@ -386,7 +414,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     Result<int> found = ObservationLedger.ResolveHandle(refs, handle);
     if (found.IsSuccess)
     {
-      resolved = new ResolvedTarget(found.Value, null);
+      resolved = new ResolvedTarget(found.Value, null) { Box = BoxFor(command, found.Value) };
       return null;
     }
 
@@ -411,7 +439,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       out ResolvedTarget resolved)
   {
     LedgerIndexCheck check = _ledger.ValidateIndex(LedgerKeyFor(AppOf(command)), index);
-    resolved = check.Ok ? new ResolvedTarget(index, null) : ResolvedTarget.None;
+    resolved = check.Ok ? new ResolvedTarget(index, null) { Box = BoxFor(command, index) } : ResolvedTarget.None;
     return check.Ok
       ? null
       : new ComputerOutcome.Failure(
@@ -441,7 +469,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     Result<int> found = ObservationLedger.ResolveSelector(refs, target.Role, target.Name);
     if (found.IsSuccess)
     {
-      resolved = new ResolvedTarget(found.Value, null);
+      resolved = new ResolvedTarget(found.Value, null) { Box = BoxFor(command, found.Value) };
       return null;
     }
 
@@ -497,7 +525,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       out ResolvedTarget resolved)
   {
     LedgerIndexCheck check = _ledger.ValidateIndex(LedgerKeyFor(AppOf(command)), index);
-    resolved = check.Ok ? new ResolvedTarget(index, null) : ResolvedTarget.None;
+    resolved = check.Ok ? new ResolvedTarget(index, null) { Box = BoxFor(command, index) } : ResolvedTarget.None;
     return check.Ok
       ? null
       : new ComputerOutcome.Failure(
@@ -570,6 +598,10 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     if (primary.ElementIndex is { } index)
     {
       map["element"] = index;
+      if (primary.Box is { Length: > 0 } box)
+      {
+        map["box"] = box;
+      }
     }
     else if (primary.Hit is { } hit)
     {
@@ -766,10 +798,11 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     RegisterScreenshot(capture, region, out ToolResultImage? screenshot, out string? withheld,
         out ComputerFrameRef? frame, out DeliveredScreenshot? delivered);
 
-    string treeText = TreeTextRenderer.Render(capture,
-        new Delivery(delivered?.Width, delivered?.Height, region, previous?.Width, previous?.Height,
-            delivered is not null));
+    Delivery delivery = new(delivered?.Width, delivered?.Height, region, previous?.Width,
+        previous?.Height, delivered is not null);
+    string treeText = TreeTextRenderer.Render(capture, delivery);
     _deliveredSizes.Record(window, delivered);
+    _boxes.Record(window, TreeTextRenderer.BoxSpaceFor(capture, delivery.Width, delivery.Height));
     IReadOnlyList<ComputerElement> elements = [.. capture.Elements.Select(e => new ComputerElement(
         e.Index, e.Role, e.Kind, e.Title, e.Value, e.Bounds, e.Enabled, e.Editable, e.Actions,
         e.Focused, e.Selected, e.Pressable, e.HasMenu, e.ChildrenTotal, e.ChildrenShown, e.ChildrenOffset)

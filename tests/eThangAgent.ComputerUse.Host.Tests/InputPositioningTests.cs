@@ -174,6 +174,7 @@ public class InputPositioningTests
 internal sealed class CountingElementOps : IElementBoundsResolver, IElementActionSink
 {
   public List<int> Invoked { get; } = [];
+  public List<string?> Boxes { get; } = [];
   public List<(int Element, string Direction, int Pages)> Scrolled { get; } = [];
   public List<int> Focused { get; } = [];
   public List<(int Element, string Value)> Selected { get; } = [];
@@ -185,9 +186,10 @@ internal sealed class CountingElementOps : IElementBoundsResolver, IElementActio
     return true;
   }
 
-  public BrokerResponse Invoke(int element)
+  public BrokerResponse Invoke(int element, string? box)
   {
     Invoked.Add(element);
+    Boxes.Add(box);
     return BrokerResponse.Accepted();
   }
 

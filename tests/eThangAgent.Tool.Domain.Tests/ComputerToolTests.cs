@@ -204,6 +204,26 @@ public class ComputerToolTests
         region.Description, StringComparison.Ordinal);
   }
 
+  /// <summary>A click that cannot run has to leave the caller with one followable alternative.
+  ///     The contract names both branches and states that the refusal carries the element's own
+  ///     box, so a caller that reads it knows the coordinate it is being sent to instead of
+  ///     guessing at bounds it was never shown.</summary>
+  [Fact]
+  public void Definition_DescriptionDocumentsTheClickRefusalAndItsTwoAlternatives()
+  {
+    string d = Make(new ScriptedComputerAccess()).Definition.Description;
+
+    Assert.Contains(
+        "When a click on an element fails as ACTION_UNAVAILABLE because the element advertises no invoke/toggle pattern, the refusal names the ONE action that works instead",
+        d, StringComparison.Ordinal);
+    Assert.Contains(
+        "an element that advertises SelectionItem or ExpandCollapse is addressed by select_option, which selects the named option through that pattern and needs no coordinate at all",
+        d, StringComparison.Ordinal);
+    Assert.Contains(
+        "an element that advertises neither is addressed by a coordinate click, and the refusal states that element's own box - the same `box=[x,y,w,h]` its observe row carries, in the same space a coordinate target accepts - so the coordinate to click is named in the refusal rather than left for you to guess.",
+        d, StringComparison.Ordinal);
+  }
+
   /// <summary>select_option's contract is documented verbatim: the action, the resolution
   ///     order, the read-back the receipt states, and the two failure wordings. A model that
   ///     does not read them clicks the dropdown arrow, which lands on whatever is under the

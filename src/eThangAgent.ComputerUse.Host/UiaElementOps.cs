@@ -50,8 +50,15 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
 
   /// <summary>Fix round 5 (F1): the element click - UIA Invoke when the element
   ///     advertises it, Toggle as the honest pressable alternative, else the typed
-  ///     action_unavailable. Never a coordinate click at guessed bounds.</summary>
-  public BrokerResponse Invoke(int element)
+  ///     action_unavailable. Never a coordinate click at guessed bounds.
+  ///     <para>The refusal names the element's own box, which the caller supplies as the
+  ///     already-rendered observe-row token: the host cannot compute it, because the box is
+  ///     stated in the delivered raster's space and only the observation knows that space.
+  ///     </para></summary>
+  /// <param name="element">The element index the refusal names.</param>
+  /// <param name="box">The element's box token exactly as an observe row renders it, or
+  ///     null when the caller has no observation to take it from.</param>
+  public BrokerResponse Invoke(int element, string? box)
   {
     AutomationElement? target = Resolve(element);
     if (target is null)
@@ -73,9 +80,8 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
         return BrokerResponse.Accepted();
       }
 
-      return BrokerResponse.Fail("action_unavailable",
-        $"element {element} advertises no invoke/toggle pattern, so it cannot be clicked; nothing ran. " +
-        "Reach it another way: click a coordinate at its bounds centre, or focus it with Tab and press Return.");
+      return ClickRefusal(element, box,
+        target.Patterns.SelectionItem.IsSupported || target.Patterns.ExpandCollapse.IsSupported);
     }
     catch (ElementNotAvailableException)
     {
@@ -86,6 +92,43 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
       return BrokerResponse.Fail("action_unavailable", $"element {element} rejected the invoke (UIA {ex.HResult}); nothing ran.");
     }
   }
+
+  /// <summary>The refusal for an element that advertises neither Invoke nor Toggle, and so
+  ///     cannot be clicked. It names one followable alternative and nothing else: an element
+  ///     that opens a popup or is itself a selectable item is addressed by select_option,
+  ///     which needs no coordinate at all.
+  ///     <para>An element with neither pattern is addressed by a coordinate click, so the
+  ///     message states the box that coordinate is read from. A message that names a
+  ///     coordinate without stating it is advice the caller cannot follow, because the
+  ///     bounds it refers to were never shown.</para>
+  ///     <para>A caller that holds no box gets the reason rather than a fabricated one: the
+  ///     refusal then says the box is unknown and asks for an observe, which is the step
+  ///     that produces it.</para></summary>
+  /// <param name="element">The element index the refusal names.</param>
+  /// <param name="box">The element's box token as an observe row renders it, or null when
+  ///     the caller has no observation to take it from.</param>
+  /// <param name="hasSelectionPattern">True when the element advertises SelectionItem or
+  ///     ExpandCollapse, so select_option can address it.</param>
+  internal static BrokerResponse ClickRefusal(int element, string? box, bool hasSelectionPattern)
+  {
+    string head = $"element {element} advertises no invoke/toggle pattern, so it cannot be clicked; nothing ran. ";
+    return hasSelectionPattern
+      ? BrokerResponse.Fail("action_unavailable",
+        head + "It does advertise a selection pattern, so select_option is the action that addresses it: "
+        + "select_option selects the named option through that pattern and needs no coordinate.")
+      : BrokerResponse.Fail("action_unavailable", CoordinateAdvice(head, box));
+  }
+
+  /// <summary>The coordinate fallback an element with no selection pattern is left with, stated
+  ///     with the box the coordinate is read from. A caller that supplied no box is told to
+  ///     observe rather than handed a coordinate it was never shown.</summary>
+  /// <param name="head">The refusal's opening sentence, shared with the selection branch.</param>
+  /// <param name="box">The element's box token, or null when the caller holds none.</param>
+  private static string CoordinateAdvice(string head, string? box) => box is { Length: > 0 }
+    ? head + $"It advertises no selection pattern either, so a coordinate click is the way in: click a coordinate inside its {box}, "
+      + "read off the observation that box came from - the box is in the same space a coordinate target accepts, so no conversion is needed."
+    : head + "It advertises no selection pattern either, so a coordinate click is the way in, but this call carried no box for the element: "
+      + "observe the window first, then click a coordinate inside the box its row states.";
 
   /// <summary>Fix round 5 (F3): the element scroll - the UIA ScrollPattern when the
   ///     element supports it (per-page Scroll with the direction's sign), else the
