@@ -242,30 +242,63 @@ internal static class FileDialogDriver
   internal static int SelectFileNameField(IReadOnlyList<FileNameFieldCandidate> candidates)
   {
     ArgumentNullException.ThrowIfNull(candidates);
-    foreach (string automationId in FileNameAutomationIds)
-    {
-      int byId = IndexOf(candidates, c => !IsAddressBar(c) && c.AutomationId.Equals(automationId, StringComparison.Ordinal) && IsEdit(c.ControlTypeName));
-      if (byId < 0)
-      {
-        byId = IndexOf(candidates, c => !IsAddressBar(c) && c.AutomationId.Equals(automationId, StringComparison.Ordinal));
-      }
 
-      if (byId >= 0)
-      {
-        return byId;
-      }
+    // The accessible name decides first, because it is the only fact that survives the shape a
+    // modern open dialog actually has: the file-name Edit is NESTED INSIDE the file-name
+    // ComboBox and the two carry DIFFERENT AutomationIds (1148 for the combo, 1152 for the
+    // edit). Deciding by id alone reaches the ComboBox first and stops there, and the ComboBox
+    // advertises a Value pattern that accepts a write and discards it, so the read-back fails
+    // and the upload is refused. Both controls are named 'File name:', so the name finds them
+    // and the Edit is the one that renders the path.
+    int chosen = IndexOf(candidates, IsNamedFileNameEdit);
+    if (chosen < 0)
+    {
+      // No named Edit: an Edit carrying a known file-name id still beats a ComboBox sharing it.
+      chosen = IndexOfByAutomationId(candidates, static c => IsEdit(c.ControlTypeName));
     }
 
-    int byName = IndexOf(candidates, c => !IsAddressBar(c) && IsFileNameLabel(c.Name));
-    if (byName >= 0)
+    if (chosen < 0)
     {
-      return byName;
+      chosen = IndexOf(candidates, c => !IsAddressBar(c) && IsFileNameLabel(c.Name));
+    }
+
+    if (chosen < 0)
+    {
+      chosen = IndexOfByAutomationId(candidates, static _ => true);
+    }
+
+    if (chosen >= 0)
+    {
+      return chosen;
     }
 
     // A lone editable Edit is the field; two of them is a guess, and a guess here types the
     // path into the wrong control.
     return Count(candidates, IsEditableEdit) == 1 ? IndexOf(candidates, IsEditableEdit) : -1;
   }
+
+  /// <summary>The first candidate carrying a known file-name AutomationId that satisfies the
+  ///     extra condition, or -1.</summary>
+  private static int IndexOfByAutomationId(IReadOnlyList<FileNameFieldCandidate> candidates,
+      Func<FileNameFieldCandidate, bool> extra)
+  {
+    foreach (string automationId in FileNameAutomationIds)
+    {
+      int found = IndexOf(candidates, c => !IsAddressBar(c)
+        && c.AutomationId.Equals(automationId, StringComparison.Ordinal) && extra(c));
+      if (found >= 0)
+      {
+        return found;
+      }
+    }
+
+    return -1;
+  }
+
+  /// <summary>True when the candidate is the Edit the dialog labels as its file-name field.
+  ///     </summary>
+  private static bool IsNamedFileNameEdit(FileNameFieldCandidate candidate) =>
+    !IsAddressBar(candidate) && IsFileNameLabel(candidate.Name) && IsEdit(candidate.ControlTypeName);
 
   private static bool IsEditableEdit(FileNameFieldCandidate candidate) =>
     !IsAddressBar(candidate) && candidate.HasValuePattern && IsEdit(candidate.ControlTypeName);

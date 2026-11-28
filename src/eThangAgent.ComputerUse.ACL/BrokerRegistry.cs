@@ -21,7 +21,13 @@ public sealed class BrokerRegistry(Func<string> hostPath, Func<string, string> p
 
   public static string DefaultHostPath() => Path.Combine(AppContext.BaseDirectory, "eThangAgent.ComputerUse.Host.exe");
 
-  public static string DefaultPipeNameFor(string workspaceRoot) => "ethang-computer-use-" + StableWorkspaceId(workspaceRoot);
+  /// <summary>The pipe name for a workspace: the workspace id scoped to the owning process,
+  ///     so a name identifies exactly one broker — the one this process spawned. A name
+  ///     derived from the workspace alone is shared with any broker a previous run left
+  ///     behind, and a client can then reach a broker that does not hold this process's
+  ///     token.</summary>
+  public static string DefaultPipeNameFor(string workspaceRoot) =>
+    "ethang-computer-use-" + StableWorkspaceId(workspaceRoot) + "-" + Environment.ProcessId;
 
   /// <summary>The workspace id: a stable SHA-256 hash of the full path, uppercase hex.</summary>
   public static string StableWorkspaceId(string workspaceRoot)

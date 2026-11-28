@@ -127,4 +127,78 @@ public class SetValueReadBackTests
         StringComparison.Ordinal);
     Assert.DoesNotContain("retry", response.Error.Value.Message, StringComparison.OrdinalIgnoreCase);
   }
+
+  /// <summary>A browser publishes its new scroll position asynchronously, so the FIRST read
+  ///     after SetScrollPercent still reports the old position. Reading once and calling that
+  ///     a failure turned every scroll that worked into a claimed refusal. The settle loop
+  ///     ends the moment the position reflects the request.</summary>
+  [Fact]
+  public void SettleScroll_EndsTheMomentThePositionMoves()
+  {
+    double[] reads = [10, 10, 40];
+    int readCount = 0;
+    int waitCount = 0;
+
+    BrokerResponse response = UiaElementOps.SettleScroll(7, "down", 30, 10, 40,
+        () => reads[Math.Min(readCount++, reads.Length - 1)],
+        _ => waitCount++);
+
+    Assert.Null(response.Error);
+    Assert.Equal(3, readCount);
+    Assert.Equal(2, waitCount);
+  }
+
+  /// <summary>A region that genuinely cannot move is still the honest refusal, and its
+  ///     message names the position it kept reading.</summary>
+  [Fact]
+  public void SettleScroll_ReportsTheRegionThatNeverMoved()
+  {
+    BrokerResponse response = UiaElementOps.SettleScroll(7, "down", 30, 10, 40, () => 10, _ => { });
+
+    _ = Assert.NotNull(response.Error);
+    Assert.Equal("action_unavailable", response.Error.Value.Code);
+    Assert.Contains("was asked to move 30% down", response.Error.Value.Message, StringComparison.Ordinal);
+    Assert.Contains("still reads 10%", response.Error.Value.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>A request that cannot move the region because it is already where it asked to
+  ///     be is accepted rather than refused: there was nothing to move to.</summary>
+  [Fact]
+  public void SettleScroll_AcceptsARequestThatAsksForThePositionItIsAlreadyAt()
+  {
+    BrokerResponse response = UiaElementOps.SettleScroll(7, "down", 0, 100, 100, () => 100, _ => { });
+
+    Assert.Null(response.Error);
+  }
+
+  /// <summary>The settle loop spends exactly its bound before giving up.</summary>
+  [Fact]
+  public void SettleScroll_SpendsExactlyTheBound_ThenGivesUp()
+  {
+    List<TimeSpan> waits = [];
+    int readCount = 0;
+
+    BrokerResponse response = UiaElementOps.SettleScroll(7, "down", 30, 10, 40,
+        () =>
+        {
+          readCount++;
+          return 10;
+        }, waits.Add);
+
+    _ = Assert.NotNull(response.Error);
+    Assert.Equal(UiaElementOps.ScrollSettleAttempts, waits.Count);
+    Assert.All(waits, w => Assert.Equal(UiaElementOps.ScrollSettlePoll, w));
+    Assert.Equal(UiaElementOps.ScrollSettleAttempts + 1, readCount);
+  }
+
+  /// <summary>An element that disappears mid-settle is unavailable, not a scroll failure.</summary>
+  [Fact]
+  public void SettleScroll_ReportsTheElementUnavailable_WhenAReadFails()
+  {
+    BrokerResponse response = UiaElementOps.SettleScroll(7, "down", 30, 10, 40,
+        () => throw new ElementNotAvailableException(), _ => { });
+
+    _ = Assert.NotNull(response.Error);
+    Assert.Equal("element_unavailable", response.Error.Value.Code);
+  }
 }

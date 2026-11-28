@@ -217,16 +217,8 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver, Func<i
       double delta = direction == "up" ? -percent : percent;
       double requested = Math.Clamp(before + delta, 0, 100);
       scroll.SetScrollPercent(ScrollPatternConstants.NoScroll, requested);
-      double after = scroll.VerticalScrollPercent.ValueOrDefault;
-      if (Math.Abs(after - before) < 0.5 && Math.Abs(requested - before) >= 0.5)
-      {
-        string way = direction == "up" ? "up" : "down";
-        return BrokerResponse.Fail("action_unavailable",
-          $"element {element} was asked to move {percent}% {way} and still reads {before:0.#}%: it did not move, so nothing scrolled. "
-          + "A region already at that end of its content does not move; read its scroll= position first.");
-      }
-
-      return BrokerResponse.Accepted();
+      return SettleScroll(element, direction, percent, before, requested,
+        () => scroll.VerticalScrollPercent.ValueOrDefault, Thread.Sleep);
     }
     catch (ElementNotAvailableException)
     {
@@ -238,6 +230,58 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver, Func<i
     }
   }
 
+  /// <summary>Reads the scroll position back until it reflects the request, or until the
+  ///     settle window is spent. A browser publishes its new scroll position asynchronously,
+  ///     so a single read taken immediately after SetScrollPercent reports the OLD position
+  ///     and turns a scroll that worked into a claimed failure. A region that genuinely
+  ///     cannot move (already at that end of its content) is still the honest refusal.</summary>
+  /// <param name="element">The element index the refusal names.</param>
+  /// <param name="direction">The direction the caller asked for, for the message.</param>
+  /// <param name="percent">The percentage the caller asked for, for the message.</param>
+  /// <param name="before">The position read before the request.</param>
+  /// <param name="requested">The absolute position the request asked for.</param>
+  /// <param name="read">Reads the region's current vertical position.</param>
+  /// <param name="wait">Waits the given span before the next read.</param>
+  internal static BrokerResponse SettleScroll(int element, string direction, int percent,
+      double before, double requested, Func<double> read, Action<TimeSpan> wait)
+  {
+    ArgumentNullException.ThrowIfNull(read);
+    ArgumentNullException.ThrowIfNull(wait);
+    double observed = before;
+    for (int attempt = 0; attempt <= ScrollSettleAttempts; attempt++)
+    {
+      if (attempt > 0)
+      {
+        wait(ScrollSettlePoll);
+      }
+
+      try
+      {
+        observed = read();
+      }
+      catch (ElementNotAvailableException)
+      {
+        return ElementUnavailable(element);
+      }
+
+      if (Math.Abs(observed - before) >= 0.5 || Math.Abs(requested - before) < 0.5)
+      {
+        return BrokerResponse.Accepted();
+      }
+    }
+
+    string way = direction == "up" ? "up" : "down";
+    return BrokerResponse.Fail("action_unavailable",
+      $"element {element} was asked to move {percent}% {way} and still reads {observed:0.#}%: it did not move, so nothing scrolled. "
+      + "A region already at that end of its content does not move; read its scroll= position first.");
+  }
+
+  /// <summary>How many times the scroll read-back follows a request before the region is
+  ///     reported as not moved: the first read plus <see cref="ScrollSettleAttempts"/> retries.</summary>
+  internal const int ScrollSettleAttempts = 10;
+
+  /// <summary>The wait between scroll read-backs.</summary>
+  internal static readonly TimeSpan ScrollSettlePoll = TimeSpan.FromMilliseconds(50);
   public BrokerResponse Focus(int element)
   {
     AutomationElement? target = Resolve(element);

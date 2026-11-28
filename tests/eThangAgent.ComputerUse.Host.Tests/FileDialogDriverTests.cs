@@ -417,17 +417,50 @@ public class FileDialogDriverTests
     _ = Assert.Single(FileDialogDriver.DialogsFor(windows, 4242));
   }
 
-  /// <summary>The file-name field is chosen by AutomationId first, and the address bar is
-  ///     never it - the address bar is an Edit with a Value pattern whose content is a
-  ///     folder, so matching it would type the path into the wrong control.</summary>
+  /// <summary>The address bar is never the file-name field - it is an Edit with a Value
+  ///     pattern whose content is a folder, so matching it would type the path into the wrong
+  ///     control. The named Edit wins over the ComboBox that shares its label.</summary>
   [Fact]
-  public void SelectFileNameField_PrefersTheAutomationIdAndNeverTheAddressBar()
+  public void SelectFileNameField_NeverChoosesTheAddressBar()
   {
     FileNameFieldCandidate[] candidates =
     [
       new(FileDialogDriver.AddressBarAutomationId, "Address", "Edit", true),
       new("1148", "File name:", "ComboBox", false),
       new("1152", "File name:", "Edit", false),
+    ];
+
+    Assert.Equal(2, FileDialogDriver.SelectFileNameField(candidates));
+  }
+
+  /// <summary>The shape a real Chrome open dialog actually has: the file-name Edit is nested
+  ///     inside the file-name ComboBox and the two carry DIFFERENT AutomationIds (1148 for the
+  ///     combo, 1152 for the edit). Deciding by id alone reaches the ComboBox and stops, and
+  ///     the ComboBox accepts a Value write and discards it, so the read-back fails and every
+  ///     browser upload is refused. The named Edit must win.</summary>
+  [Fact]
+  public void SelectFileNameField_PrefersTheNamedEditOverTheComboBoxWithADifferentId()
+  {
+    FileNameFieldCandidate[] candidates =
+    [
+      new(FileDialogDriver.AddressBarAutomationId, "Address", "Edit", true),
+      new("1148", "File name:", "ComboBox", true),
+      new("1152", "File name:", "Edit", true),
+    ];
+
+    Assert.Equal(2, FileDialogDriver.SelectFileNameField(candidates));
+  }
+
+  /// <summary>A dialog that names its ComboBox but gives the Edit no name still resolves to
+  ///     the Edit, because an Edit carrying a known file-name id is the control that renders
+  ///     the path.</summary>
+  [Fact]
+  public void SelectFileNameField_PrefersAnEditCarryingAKnownIdOverTheComboBox()
+  {
+    FileNameFieldCandidate[] candidates =
+    [
+      new("1148", "File name:", "ComboBox", true),
+      new("1152", "", "Edit", true),
     ];
 
     Assert.Equal(1, FileDialogDriver.SelectFileNameField(candidates));
