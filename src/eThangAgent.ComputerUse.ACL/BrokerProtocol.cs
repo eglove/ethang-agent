@@ -495,6 +495,10 @@ public sealed record BrokerActionReceipt(bool ActionSent, string DispatchStatus,
   public const string Accepted = "accepted";
   public const string PossiblySent = "possibly_sent";
 
+  /// <summary>What the control read after the action, when the broker read it back. Null for
+  ///     every action that observes nothing, so an absent read-back is never reported as one.</summary>
+  public string? Reads { get; init; }
+
   internal static BrokerActionReceipt? From(JsonElement el)
   {
     if (el.ValueKind != JsonValueKind.Object || !el.TryGetProperty("action_sent", out JsonElement sentEl)
@@ -506,7 +510,10 @@ public sealed record BrokerActionReceipt(bool ActionSent, string DispatchStatus,
     string? dispatch = Wire.Str(el, "dispatch_status");
     return dispatch is not (Accepted or PossiblySent)
       ? null
-      : new BrokerActionReceipt(sentEl.ValueKind == JsonValueKind.True, dispatch, Wire.StrOr(el, "effect_evidence"));
+      : new BrokerActionReceipt(sentEl.ValueKind == JsonValueKind.True, dispatch, Wire.StrOr(el, "effect_evidence"))
+      {
+        Reads = Wire.StrOr(el, "reads"),
+      };
   }
 
   /// <summary>Parses the reply's result as an action receipt; null when the result is absent

@@ -77,7 +77,7 @@ public sealed record ComputerToolInput(
     => actionEl.ValueKind == JsonValueKind.String ? MapAction(actionEl.GetString()!) : NotAString(actionEl);
 
   private static Result<ComputerAction> MissingAction() => Result.Failure<ComputerAction>(new DomainError("InvalidAction",
-      "'action' is required: exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, key, paste, perform_action, or stop (case-sensitive)."));
+      "'action' is required: exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, or stop (case-sensitive)."));
 
   private static Result<ComputerAction> NotAString(JsonElement actionEl) => Result.Failure<ComputerAction>(
       new DomainError(ToolErrorCodes.InvalidParameterType,
@@ -89,7 +89,7 @@ public sealed record ComputerToolInput(
     ActionMap.TryGetValue(actionText, out ComputerAction action)
         ? Result.Success(action)
         : Result.Failure<ComputerAction>(new DomainError("InvalidAction",
-            $"'action' must be exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, key, paste, perform_action, or stop (case-sensitive; got '{actionText}')."));
+            $"'action' must be exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, or stop (case-sensitive; got '{actionText}')."));
 
   private static readonly FrozenDictionary<string, ComputerAction> ActionMap = new Dictionary<string, ComputerAction>(StringComparer.Ordinal)
   {
@@ -102,6 +102,7 @@ public sealed record ComputerToolInput(
     ["type"] = ComputerAction.Type,
     ["set_value"] = ComputerAction.SetValue,
     ["select_text"] = ComputerAction.SelectText,
+    ["select_option"] = ComputerAction.SelectOption,
     ["key"] = ComputerAction.Key,
     ["paste"] = ComputerAction.Paste,
     ["perform_action"] = ComputerAction.PerformAction,
@@ -126,6 +127,7 @@ public sealed record ComputerToolInput(
     [ComputerAction.Type] = ["action", ToolTimeout.ParameterName, "text", "target", "app_ref", "strategy", "return_state"],
     [ComputerAction.SetValue] = ["action", ToolTimeout.ParameterName, "target", "value", "app_ref", "strategy", "return_state"],
     [ComputerAction.SelectText] = ["action", ToolTimeout.ParameterName, "target", "text", "prefix", "suffix", "selection_type", "app_ref", "return_state"],
+    [ComputerAction.SelectOption] = ["action", ToolTimeout.ParameterName, "target", "value", "app_ref", "return_state"],
     [ComputerAction.Key] = ["action", ToolTimeout.ParameterName, "text", "repeat", "hold_seconds", "app_ref", "strategy", "return_state"],
     [ComputerAction.Paste] = ["action", ToolTimeout.ParameterName, "text", "format", "target", "app_ref", "return_state"],
     [ComputerAction.PerformAction] = ["action", ToolTimeout.ParameterName, "target", "action_name", "app_ref", "return_state"],
@@ -150,6 +152,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.Type] = v => new ComputerCommand.TypeText(v.Text!, v.Target, v.AppRef, v.Strategy ?? "auto", v.ReturnState ?? "none"),
         [ComputerAction.SetValue] = v => new ComputerCommand.SetValue(v.Target!, v.Value!, v.AppRef, v.Strategy ?? "auto", v.ReturnState ?? "none"),
         [ComputerAction.SelectText] = v => new ComputerCommand.SelectText(v.Target!, v.Text!, v.Prefix, v.Suffix, v.SelectionType ?? "text", v.AppRef, v.ReturnState ?? "none"),
+        [ComputerAction.SelectOption] = v => new ComputerCommand.SelectOption(v.Target!, v.Value!, v.AppRef, v.ReturnState ?? "none"),
         [ComputerAction.Key] = v => new ComputerCommand.Key(v.Text!, v.Repeat, v.HoldSeconds, v.AppRef, v.Strategy ?? "auto", v.ReturnState ?? "none"),
         [ComputerAction.Paste] = v => new ComputerCommand.Paste(v.Text!, v.Target, v.AppRef, v.Format ?? "text", v.ReturnState ?? "none"),
         [ComputerAction.PerformAction] = v => new ComputerCommand.PerformAction(v.Target!, v.ActionName!, v.AppRef, v.ReturnState ?? "none"),
@@ -577,6 +580,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.Type] = ValidateType,
         [ComputerAction.SetValue] = ValidateSetValue,
         [ComputerAction.SelectText] = ValidateSelectText,
+        [ComputerAction.SelectOption] = ValidateSelectOption,
         [ComputerAction.Key] = ValidateKey,
         [ComputerAction.Paste] = ValidatePaste,
         [ComputerAction.PerformAction] = ValidatePerformAction,
@@ -645,6 +649,14 @@ public sealed record ComputerToolInput(
           ToolErrorCodes.InvalidParameterValue, "'text' must be non-empty."))
       .Bind(_ => Check(input, input.SelectionType is null or "text" or "cursor_before" or "cursor_after",
           ToolErrorCodes.InvalidParameterValue, $"'selection_type' must be exactly one of text, cursor_before, cursor_after (case-sensitive), but got '{input.SelectionType}'."))
+      .Bind(_ => ReturnStateCheck(input));
+
+  private static Result<ComputerToolInput> ValidateSelectOption(ComputerToolInput input) => Required(input, input.Target is not null, "target",
+      "The 'select_option' action requires target: {type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
+      .Bind(_ => Required(input, input.Value is not null, "value",
+      "The 'select_option' action requires value: the option's name, non-empty."))
+      .Bind(_ => Check(input, input.Value == null || input.Value.Length > 0,
+          ToolErrorCodes.InvalidParameterValue, "'value' must be non-empty."))
       .Bind(_ => ReturnStateCheck(input));
 
   private static Result<ComputerToolInput> ValidateKey(ComputerToolInput input) => Required(input, input.Text is not null, "text",
@@ -1086,6 +1098,7 @@ public enum ComputerAction
   Type,
   SetValue,
   SelectText,
+  SelectOption,
   Key,
   Paste,
   PerformAction,

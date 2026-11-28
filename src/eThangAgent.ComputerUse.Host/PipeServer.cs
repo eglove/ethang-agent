@@ -32,6 +32,12 @@ public readonly record struct BrokerResponse(JsonElement? Result, BrokerWireErro
 
   /// <summary>The accepted receipt for a REAL dispatch that completed.</summary>
   public static BrokerResponse Accepted() => Ok(JsonSerializer.SerializeToElement(new { action_sent = true, dispatch_status = BrokerReceipt.Accepted }));
+
+  /// <summary>The accepted receipt for a dispatch whose effect was READ BACK: the same
+  ///     acceptance plus what the control reads now, so the receipt states an observation
+  ///     rather than only that something was sent.</summary>
+  public static BrokerResponse Selected(string reads) => Ok(JsonSerializer.SerializeToElement(
+    new { action_sent = true, dispatch_status = BrokerReceipt.Accepted, reads }));
 };
 
 /// <summary>The observation surface of the broker (capture side). Task 16 ships the seam;
@@ -81,6 +87,7 @@ public sealed class PipeServer
   private static readonly HashSet<string> InputMethods = [with(comparer: StringComparer.Ordinal),
     "click", "scroll", "drag", "type_text", "press_key", "hold_key", "paste",
     "element_focus", "element_set_value", "element_perform_action", "element_select_text", "element_press",
+    "element_select_option",
   ];
 
   private readonly BrokerConfig _config;

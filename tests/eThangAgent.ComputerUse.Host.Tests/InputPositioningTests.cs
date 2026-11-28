@@ -176,6 +176,7 @@ internal sealed class CountingElementOps : IElementBoundsResolver, IElementActio
   public List<int> Invoked { get; } = [];
   public List<(int Element, string Direction, int Pages)> Scrolled { get; } = [];
   public List<int> Focused { get; } = [];
+  public List<(int Element, string Value)> Selected { get; } = [];
 
   public bool TryResolveBoundsCenter(int element, out int centerX, out int centerY)
   {
@@ -200,5 +201,11 @@ internal sealed class CountingElementOps : IElementBoundsResolver, IElementActio
   {
     Scrolled.Add((element, direction, pages));
     return BrokerResponse.Accepted();
+  }
+
+  public BrokerResponse SelectOption(int element, string value)
+  {
+    Selected.Add((element, value));
+    return BrokerResponse.Selected(value);
   }
 }

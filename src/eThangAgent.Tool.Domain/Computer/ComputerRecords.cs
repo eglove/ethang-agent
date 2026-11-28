@@ -53,6 +53,13 @@ public abstract record ComputerCommand
   public sealed record SetValue(ComputerTarget Target, string Value, ComputerAppRef? App,
       string Strategy = "auto", string ReturnState = "none") : ComputerCommand;
 
+  /// <summary>Selects one option in a combo box, a list, or an option group, addressed by
+  ///     the option's name. Resolution is the accessibility pattern's: a target that is
+  ///     itself a selectable item is selected, and a target that opens a popup has the
+  ///     matching option selected inside it.</summary>
+  public sealed record SelectOption(ComputerTarget Target, string Value, ComputerAppRef? App,
+      string ReturnState = "none") : ComputerCommand;
+
   /// <summary>Selects text inside an editable element.</summary>
   public sealed record SelectText(ComputerTarget Target, string Text, string? Prefix, string? Suffix,
       string SelectionType, ComputerAppRef? App, string ReturnState = "none") : ComputerCommand;
@@ -322,7 +329,12 @@ public abstract record ComputerOutcome
       bool ActionSent,
       string DispatchStatus,
       string? EffectEvidence,
-      string? TreeText) : ComputerOutcome;
+      string? TreeText) : ComputerOutcome
+  {
+    /// <summary>What the control read after the action, when the broker read it back. Null
+    ///     for an action that observes nothing.</summary>
+    public string? Reads { get; init; }
+  }
 
   /// <summary>A vision result: the matches a locate_image found, or the words a
   ///     read_text read. Both carry raster-pixel bounds, so the model can turn a

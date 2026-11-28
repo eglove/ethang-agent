@@ -65,7 +65,7 @@ public class ComputerToolTests
     string d = Make(new ScriptedComputerAccess()).Definition.Description;
     // every action
     foreach (string a in new[] { "list_apps", "list_windows", "observe", "click", "drag",
-             "scroll", "type", "set_value", "select_text", "key", "paste", "perform_action", "stop" })
+             "scroll", "type", "set_value", "select_text", "select_option", "key", "paste", "perform_action", "stop" })
     {
       Assert.Contains(a, d, StringComparison.Ordinal);
     }
@@ -202,6 +202,57 @@ public class ComputerToolTests
         region.Description, StringComparison.Ordinal);
     Assert.Contains("a coordinate read off the zoomed image is resolved against that region as-is, never converted",
         region.Description, StringComparison.Ordinal);
+  }
+
+  /// <summary>select_option's contract is documented verbatim: the action, the resolution
+  ///     order, the read-back the receipt states, and the two failure wordings. A model that
+  ///     does not read them clicks the dropdown arrow, which lands on whatever is under the
+  ///     point because the popup is a separate window.</summary>
+  [Fact]
+  public void Definition_DescriptionDocumentsSelectOptionAndItsResolutionOrder()
+  {
+    string d = Make(new ScriptedComputerAccess()).Definition.Description;
+
+    Assert.Contains("select_option selects ONE option by name in a combo box, a list, or an option group", d, StringComparison.Ordinal);
+    Assert.Contains(
+        "It resolves in one of two ways, in this order: when the target is itself a selectable item, that item is selected; " +
+        "otherwise the target must open a popup, so it is expanded, the descendant whose name matches value is selected, and the popup is collapsed again.",
+        d, StringComparison.Ordinal);
+    Assert.Contains("reads=<what the control now reads>", d, StringComparison.Ordinal);
+    Assert.Contains("quoting both the value you asked for and the value the control reads, never reported as success", d, StringComparison.Ordinal);
+    Assert.Contains("A value matching no option is NOT_SELECTABLE listing the option names that do exist (at most 20, with the remainder counted)", d, StringComparison.Ordinal);
+    Assert.Contains("A target supporting neither the SelectionItem nor the ExpandCollapse pattern is NOT_SELECTABLE naming the patterns it does advertise", d, StringComparison.Ordinal);
+    Assert.Contains("perform_action accepts action_name 'select' when the element advertises SelectionItem", d, StringComparison.Ordinal);
+  }
+
+  /// <summary>The receipt states what the control reads, not only that something was sent:
+  ///     a select_option receipt without the read-back is the claim this action exists to
+  ///     replace.</summary>
+  [Fact]
+  public async Task SelectOption_ReceiptStatesWhatTheControlNowReads()
+  {
+    ScriptedComputerAccess fake = new()
+    {
+      Next = new ComputerOutcome.Receipt(true, "accepted", null, null) { Reads = "Yes" },
+    };
+
+    ToolResult result = await Call(fake,
+        "\"action\":\"select_option\",\"target\":{\"type\":\"element\",\"index\":3},\"value\":\"Yes\"").ConfigureAwait(true);
+
+    Assert.Equal("[computer] ok select_option action_sent=true dispatch=accepted reads=Yes", result.Content);
+  }
+
+  /// <summary>An action that observes nothing carries no read-back, so its ok line is
+  ///     byte-identical to what it was before select_option existed.</summary>
+  [Fact]
+  public async Task ReceiptWithoutAReadBack_RendersNoReadsSuffix()
+  {
+    ScriptedComputerAccess fake = new() { Next = new ComputerOutcome.Receipt(true, "accepted", null, null) };
+
+    ToolResult result = await Call(fake,
+        "\"action\":\"click\",\"target\":{\"type\":\"element\",\"index\":3}").ConfigureAwait(true);
+
+    Assert.Equal("[computer] ok click action_sent=true dispatch=accepted", result.Content);
   }
 
   [Fact]

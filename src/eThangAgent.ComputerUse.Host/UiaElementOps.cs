@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Runtime.InteropServices;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
@@ -225,6 +226,31 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
   ///     <see cref="ValueSettlePoll"/>, and the ceiling on how long a write is observed.</summary>
   internal static readonly TimeSpan ValueSettleBound = ValueSettlePoll * ValueSettleAttempts;
 
+  /// <summary>Selects the named option on a combo box, list, or option group: the target
+  ///     itself when it is a selectable item, otherwise the matching option inside the popup
+  ///     it expands. Every message and the resolution order live in
+  ///     <see cref="SelectOptionCore"/>; this method only adapts a real element onto it.</summary>
+  public BrokerResponse SelectOption(int element, string value)
+  {
+    AutomationElement? target = Resolve(element);
+    if (target is null)
+    {
+      return ElementUnavailable(element);
+    }
+
+    try
+    {
+      return SelectOptionCore.Select(element, value, new UiaSelectableSurface(target));
+    }
+    catch (ElementNotAvailableException)
+    {
+      return ElementUnavailable(element);
+    }
+    catch (Exception ex) when (ex is FlaUIException or COMException)
+    {
+      return BrokerResponse.Fail("not_selectable", $"element {element} rejected the selection (UIA {ex.HResult}); nothing was selected.");
+    }
+  }
   public BrokerResponse PerformAction(int element, string actionName)
   {
     AutomationElement? target = Resolve(element);
@@ -253,25 +279,96 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
 
   /// <summary>The pattern dispatch: only run the pattern the element actually supports
   ///     AND the model requested; an unadvertised action is the typed refusal.</summary>
-  private static BrokerResponse RunAction(AutomationElement target, int element, string actionName)
-  {
-    switch (actionName)
+  private static BrokerResponse RunAction(AutomationElement target, int element, string actionName) =>
+    PatternRunners.TryGetValue(PatternFor(actionName, Advertised(target)), out Func<AutomationElement, string, BrokerResponse>? run)
+      ? run(target, actionName)
+      : BrokerResponse.Fail("action_unavailable",
+        $"element {element} does not support the requested action '{actionName}'; nothing ran.");
+
+  /// <summary>The one call each pattern makes when it runs.</summary>
+  private static readonly FrozenDictionary<ElementPattern, Func<AutomationElement, string, BrokerResponse>> PatternRunners =
+    new Dictionary<ElementPattern, Func<AutomationElement, string, BrokerResponse>>
     {
-      case "press" or "invoke" or "click" when target.Patterns.Invoke.TryGetPattern(out IInvokePattern? invoke):
-        invoke.Invoke();
-        return BrokerResponse.Accepted();
+      [ElementPattern.Invoke] = static (target, _) =>
+        target.Patterns.Invoke.TryGetPattern(out IInvokePattern? invoke) ? Ran(() => invoke.Invoke()) : NotAdvertised(),
+      [ElementPattern.Toggle] = static (target, _) =>
+        target.Patterns.Toggle.TryGetPattern(out ITogglePattern? toggle) ? Ran(toggle.Toggle) : NotAdvertised(),
+      [ElementPattern.ExpandCollapse] = static (target, actionName) =>
+        target.Patterns.ExpandCollapse.TryGetPattern(out IExpandCollapsePattern? expandCollapse)
+          ? RunExpandCollapse(expandCollapse, actionName)
+          : NotAdvertised(),
+      [ElementPattern.Select] = static (target, _) =>
+        target.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selectionItem)
+          ? Ran(selectionItem.Select)
+          : NotAdvertised(),
+    }.ToFrozenDictionary();
 
-      case "toggle" or "press" or "click" when target.Patterns.Toggle.TryGetPattern(out ITogglePattern? toggle):
-        toggle.Toggle();
-        return BrokerResponse.Accepted();
+  /// <summary>Runs one pattern call and answers the accepted receipt.</summary>
+  private static BrokerResponse Ran(Action patternCall)
+  {
+    patternCall();
+    return BrokerResponse.Accepted();
+  }
 
-      case "expand" or "collapse" or "open" when target.Patterns.ExpandCollapse.TryGetPattern(out IExpandCollapsePattern? expandCollapse):
-        return RunExpandCollapse(expandCollapse, actionName);
+  /// <summary>The refusal for a pattern that stopped being advertised between the probe and
+  ///     the call: the element changed under us, so nothing ran.</summary>
+  private static BrokerResponse NotAdvertised() =>
+    BrokerResponse.Fail("action_unavailable", "the element stopped advertising that pattern before it could run; nothing ran.");
 
-      default:
-        return BrokerResponse.Fail("action_unavailable",
-          $"element {element} does not support the requested action '{actionName}'; nothing ran.");
+  /// <summary>The patterns a named action may be carried out through, in the order they are
+  ///     tried: press, invoke and click fall back to Toggle, which is the other honest way to
+  ///     press a control. An action outside the vocabulary, or one whose patterns the element
+  ///     does not advertise, answers <see cref="ElementPattern.None"/> - the typed refusal.</summary>
+  /// <param name="actionName">The action the caller named.</param>
+  /// <param name="advertised">The patterns the element advertises.</param>
+  internal static ElementPattern PatternFor(string actionName, ElementPatterns advertised)
+  {
+    if (!ActionPatterns.TryGetValue(actionName, out ElementPattern[]? candidates))
+    {
+      return ElementPattern.None;
     }
+
+    ElementPattern? first = candidates
+      .Where(candidate => advertised.HasFlag(PatternFlag(candidate)))
+      .Select(candidate => (ElementPattern?)candidate)
+      .FirstOrDefault();
+    return first ?? ElementPattern.None;
+  }
+
+  /// <summary>The flag each pattern is advertised under.</summary>
+  private static ElementPatterns PatternFlag(ElementPattern pattern) => pattern switch
+  {
+    ElementPattern.Invoke => ElementPatterns.Invoke,
+    ElementPattern.Toggle => ElementPatterns.Toggle,
+    ElementPattern.ExpandCollapse => ElementPatterns.ExpandCollapse,
+    ElementPattern.Select => ElementPatterns.SelectionItem,
+    ElementPattern.None => ElementPatterns.None,
+    _ => ElementPatterns.None,
+  };
+
+  /// <summary>The patterns each named action may run, most specific first.</summary>
+  private static readonly FrozenDictionary<string, ElementPattern[]> ActionPatterns =
+    new Dictionary<string, ElementPattern[]>(StringComparer.Ordinal)
+    {
+      ["press"] = [ElementPattern.Invoke, ElementPattern.Toggle],
+      ["invoke"] = [ElementPattern.Invoke, ElementPattern.Toggle],
+      ["click"] = [ElementPattern.Invoke, ElementPattern.Toggle],
+      ["toggle"] = [ElementPattern.Toggle],
+      ["expand"] = [ElementPattern.ExpandCollapse],
+      ["collapse"] = [ElementPattern.ExpandCollapse],
+      ["open"] = [ElementPattern.ExpandCollapse],
+      ["select"] = [ElementPattern.Select],
+    }.ToFrozenDictionary(StringComparer.Ordinal);
+
+  /// <summary>The patterns an element advertises, as the flags the action dispatch reads.</summary>
+  private static ElementPatterns Advertised(AutomationElement target)
+  {
+    ElementPatterns patterns = ElementPatterns.None;
+    patterns |= target.Patterns.Invoke.IsSupported ? ElementPatterns.Invoke : ElementPatterns.None;
+    patterns |= target.Patterns.Toggle.IsSupported ? ElementPatterns.Toggle : ElementPatterns.None;
+    patterns |= target.Patterns.ExpandCollapse.IsSupported ? ElementPatterns.ExpandCollapse : ElementPatterns.None;
+    patterns |= target.Patterns.SelectionItem.IsSupported ? ElementPatterns.SelectionItem : ElementPatterns.None;
+    return patterns;
   }
 
   private static BrokerResponse RunExpandCollapse(IExpandCollapsePattern expandCollapse, string actionName)
@@ -386,6 +483,96 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
     }
   }
 
+  /// <summary>Adapts one real element onto <see cref="ISelectableSurface"/>: the three
+  ///     pattern probes the walker already performs, the popup's named options, and the
+  ///     read-back the receipt reports.</summary>
+  private sealed class UiaSelectableSurface(AutomationElement target) : ISelectableSurface
+  {
+    public bool SupportsSelectionItem => target.Patterns.SelectionItem.IsSupported;
+
+    public bool SupportsExpandCollapse => target.Patterns.ExpandCollapse.IsSupported;
+
+    /// <summary>The advertised pattern names a refusal names; read only when a refusal
+    ///     needs them.</summary>
+    public IReadOnlyList<string> SupportedPatterns =>
+      [.. target.GetSupportedPatterns().Select(static pattern => pattern.Name)];
+
+    public void Select()
+    {
+      if (target.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selection))
+      {
+        selection.Select();
+      }
+    }
+
+    public void Expand()
+    {
+      if (target.Patterns.ExpandCollapse.TryGetPattern(out IExpandCollapsePattern? expandCollapse))
+      {
+        expandCollapse.Expand();
+      }
+    }
+
+    public void Collapse()
+    {
+      if (target.Patterns.ExpandCollapse.TryGetPattern(out IExpandCollapsePattern? expandCollapse))
+      {
+        expandCollapse.Collapse();
+      }
+    }
+
+    /// <summary>The options the popup carries: every descendant advertising SelectionItem,
+    ///     and - for the frameworks that keep their items under a list child rather than
+    ///     exposing them as direct descendants - the list child's own children.</summary>
+    public IReadOnlyList<(string Name, Action Select)> NamedOptions()
+    {
+      AutomationElement[] candidates = OptionsUnder(target);
+      return [.. candidates
+        .Select(static option => (Name: option.Name ?? string.Empty, Option: option))
+        .Where(static pair => pair.Name.Length > 0 && pair.Option.Patterns.SelectionItem.IsSupported)
+        .Select(static pair => (pair.Name, Select: (Action)(() =>
+        {
+          if (pair.Option.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selection))
+          {
+            selection.Select();
+          }
+        })))];
+    }
+
+    private static AutomationElement[] OptionsUnder(AutomationElement target)
+    {
+      AutomationElement[] descendants = target.FindAllDescendants();
+      if (descendants.Length > 0)
+      {
+        return descendants;
+      }
+
+      AutomationElement? list = target.FindFirstChild(target.ConditionFactory.ByControlType(ControlType.List));
+      return list is null ? [] : list.FindAllChildren();
+    }
+
+    /// <summary>What the control reads now: its Value pattern when it has one, otherwise the
+    ///     name of the option that is selected, otherwise null - a control that exposes
+    ///     neither is reported as having no readable value rather than as a success.</summary>
+    public string? ReadValue()
+    {
+      if (target.Patterns.Value.TryGetPattern(out IValuePattern? valuePattern))
+      {
+        return valuePattern.Value.ValueOrDefault;
+      }
+
+      foreach (AutomationElement candidate in OptionsUnder(target))
+      {
+        if (candidate.Patterns.SelectionItem.TryGetPattern(out ISelectionItemPattern? selection)
+            && selection.IsSelected.ValueOrDefault)
+        {
+          return candidate.Name ?? string.Empty;
+        }
+      }
+
+      return null;
+    }
+  }
   /// <summary>Upper bound on the post-focus settle wait.</summary>
   private static readonly TimeSpan FocusSettleBound = TimeSpan.FromMilliseconds(500);
 }

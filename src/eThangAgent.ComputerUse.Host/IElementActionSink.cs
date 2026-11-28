@@ -12,4 +12,7 @@ public interface IElementActionSink
   BrokerResponse Focus(int element);
 
   BrokerResponse Scroll(int element, string direction, int pages);
+
+  /// <summary>Selects the named option in a combo box, list, or option group.</summary>
+  BrokerResponse SelectOption(int element, string value);
 }

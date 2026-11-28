@@ -43,6 +43,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.TypeText)] = static c => ((ComputerCommand.TypeText)c).ReturnState,
       [typeof(ComputerCommand.SetValue)] = static c => ((ComputerCommand.SetValue)c).ReturnState,
       [typeof(ComputerCommand.SelectText)] = static c => ((ComputerCommand.SelectText)c).ReturnState,
+      [typeof(ComputerCommand.SelectOption)] = static c => ((ComputerCommand.SelectOption)c).ReturnState,
       [typeof(ComputerCommand.Key)] = static c => ((ComputerCommand.Key)c).ReturnState,
       [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).ReturnState,
       [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).ReturnState,
@@ -59,6 +60,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.TypeText)] = static c => ((ComputerCommand.TypeText)c).App,
       [typeof(ComputerCommand.SetValue)] = static c => ((ComputerCommand.SetValue)c).App,
       [typeof(ComputerCommand.SelectText)] = static c => ((ComputerCommand.SelectText)c).App,
+      [typeof(ComputerCommand.SelectOption)] = static c => ((ComputerCommand.SelectOption)c).App,
       [typeof(ComputerCommand.Key)] = static c => ((ComputerCommand.Key)c).App,
       [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).App,
       [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).App,
@@ -76,6 +78,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.TypeText)] = static _ => "type_text",
       [typeof(ComputerCommand.SetValue)] = static _ => "element_set_value",
       [typeof(ComputerCommand.SelectText)] = static _ => "element_select_text",
+      [typeof(ComputerCommand.SelectOption)] = static _ => "element_select_option",
       [typeof(ComputerCommand.Key)] = static c => MethodForKey(((ComputerCommand.Key)c).HoldSeconds),
       [typeof(ComputerCommand.Paste)] = static _ => "paste",
       [typeof(ComputerCommand.PerformAction)] = static _ => "element_perform_action",
@@ -93,6 +96,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.TypeText)] = static c => ParameterMapForTypeText((ComputerCommand.TypeText)c),
       [typeof(ComputerCommand.SetValue)] = static c => ParameterMapForSetValue((ComputerCommand.SetValue)c),
       [typeof(ComputerCommand.SelectText)] = static c => ParameterMapForSelectText((ComputerCommand.SelectText)c),
+      [typeof(ComputerCommand.SelectOption)] = static c => ParameterMapForSelectOption((ComputerCommand.SelectOption)c),
       [typeof(ComputerCommand.Key)] = static c => ParameterMapForKey((ComputerCommand.Key)c),
       [typeof(ComputerCommand.Paste)] = static c => ParameterMapForPaste((ComputerCommand.Paste)c),
       [typeof(ComputerCommand.PerformAction)] = static c => ParameterMapForPerformAction((ComputerCommand.PerformAction)c),
@@ -273,18 +277,24 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   private static string? ReturnStateOf(ComputerCommand command) =>
     ReturnStateReaders.TryGetValue(command.GetType(), out Func<ComputerCommand, string?>? reader) ? reader(command) : null;
 
-  private static ComputerTarget? TargetOf(ComputerCommand command) => command switch
-  {
-    ComputerCommand.Click c => c.Target,
-    ComputerCommand.Scroll s => s.Target,
-    ComputerCommand.SetValue v => v.Target,
-    ComputerCommand.SelectText s => s.Target,
-    ComputerCommand.PerformAction a => a.Target,
-    ComputerCommand.Drag d => d.From,
-    ComputerCommand.TypeText t => t.Target,
-    ComputerCommand.Paste p => p.Target,
-    _ => null,
-  };
+  /// <summary>Per-command primary-target readers, keyed by the sealed case's runtime type:
+  ///     the dispatch-table form of the flat switch chain.</summary>
+  private static readonly FrozenDictionary<Type, Func<ComputerCommand, ComputerTarget?>> TargetReaders =
+    new Dictionary<Type, Func<ComputerCommand, ComputerTarget?>>
+    {
+      [typeof(ComputerCommand.Click)] = static c => ((ComputerCommand.Click)c).Target,
+      [typeof(ComputerCommand.Scroll)] = static c => ((ComputerCommand.Scroll)c).Target,
+      [typeof(ComputerCommand.SetValue)] = static c => ((ComputerCommand.SetValue)c).Target,
+      [typeof(ComputerCommand.SelectText)] = static c => ((ComputerCommand.SelectText)c).Target,
+      [typeof(ComputerCommand.SelectOption)] = static c => ((ComputerCommand.SelectOption)c).Target,
+      [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).Target,
+      [typeof(ComputerCommand.Drag)] = static c => ((ComputerCommand.Drag)c).From,
+      [typeof(ComputerCommand.TypeText)] = static c => ((ComputerCommand.TypeText)c).Target,
+      [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).Target,
+    }.ToFrozenDictionary();
+
+  private static ComputerTarget? TargetOf(ComputerCommand command) =>
+    TargetReaders.TryGetValue(command.GetType(), out Func<ComputerCommand, ComputerTarget?>? reader) ? reader(command) : null;
 
   /// <summary>Resolves every target the command carries (drag: from AND to) in ONE pass;
   ///     the resolved targets travel to ParametersFor so an index or a coordinate resolves
@@ -628,6 +638,9 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     ["selection_type"] = s.SelectionType,
   };
 
+  private static Dictionary<string, object?> ParameterMapForSelectOption(ComputerCommand.SelectOption o) =>
+    new() { ["value"] = o.Value };
+
   private static Dictionary<string, object?> ParameterMapForKey(ComputerCommand.Key k) => new()
   {
     ["key"] = k.Text,
@@ -708,7 +721,10 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
 
     if (BrokerActionReceipt.From(reply) is { } receipt)
     {
-      return new ComputerOutcome.Receipt(receipt.ActionSent, receipt.DispatchStatus, receipt.EffectEvidence, null);
+      return new ComputerOutcome.Receipt(receipt.ActionSent, receipt.DispatchStatus, receipt.EffectEvidence, null)
+      {
+        Reads = receipt.Reads,
+      };
     }
 
     if (reply.Result is { } result)

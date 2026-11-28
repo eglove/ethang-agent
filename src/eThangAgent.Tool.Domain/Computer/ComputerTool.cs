@@ -22,7 +22,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
   private static readonly string[] ActionNames =
   [
     "list_apps", "list_windows", "observe", "click", "drag", "scroll", "type",
-    "set_value", "select_text", "key", "paste", "perform_action", "stop",
+    "set_value", "select_text", "select_option", "key", "paste", "perform_action", "stop",
     "locate_image", "read_text",
   ];
 
@@ -33,11 +33,11 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
       [
         new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
         new ToolParameter("action", ToolParameterType.Text,
-            "Exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, key, paste, perform_action, stop (case-sensitive)."),
+            "Exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop (case-sensitive)."),
         new ToolParameter("app_ref", ToolParameterType.ObjectValue,
             "Object selecting the app: exactly one of name (string), pid (integer), or aumid (string), optionally plus window_id (integer). Required for list_windows and observe; optional elsewhere. The bare-string shorthand is not accepted."),
         new ToolParameter("target", ToolParameterType.ObjectValue,
-            "{type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}. Required for click, scroll, set_value, select_text, perform_action; optional for type and paste."),
+            "{type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}. Required for click, scroll, set_value, select_text, select_option, perform_action; optional for type and paste."),
         new ToolParameter("include_screenshot", ToolParameterType.Flag,
             "Optional, observe only (default false): capture a screenshot of the window."),
         new ToolParameter("disable_diffing", ToolParameterType.Flag,
@@ -115,7 +115,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" (case-sensitive).")
         .Append(" app_ref is an object with exactly one of name (string), pid (integer; pid must be positive), or aumid (string), optionally plus window_id (integer; window_id must be positive);")
         .Append(" it is required for list_windows and observe. target is an object: {type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>};")
-        .Append(" it is required for click, scroll, set_value, select_text, and perform_action, optional for type and paste.")
+        .Append(" it is required for click, scroll, set_value, select_text, select_option, and perform_action, optional for type and paste.")
         .Append(" An element target takes EXACTLY ONE of index, handle, or role and name - naming two is an InvalidParameterValue error, because the tool cannot know which one you meant.")
         .Append(" Every element row carries a handle rendered as #<handle> immediately before its role, for example ` [71] #1a2b Button \"Open\"`; the handle is the control's UIA runtime id, so it names the SAME control for the life of its window.")
         .Append(" A handle SURVIVES re-observation while an index does not: the tree is renumbered whenever a container expands, collapses, or a control appears, so index 71 in one observation can be a different control in the next, while #1a2b is still the button it named.")
@@ -127,7 +127,13 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" The selector resolves against the latest observation of the referenced window and travels to the app as an element index - it is the same click, addressed by name.")
         .Append(" No element matching the selector is ELEMENT_UNAVAILABLE naming the role and name searched; more than one match is AMBIGUOUS_ELEMENT listing every candidate's index, role, name, and box, so you pick one by index rather than observing again.")
         .Append(" Observe accepts include_screenshot, disable_diffing, force, offset, limit, and region (force always re-scans and returns the full tree); stop accepts reason; drag takes from_target and to; perform_action takes action_name;")
-        .Append(" select_text takes prefix, suffix, and selection_type; key takes repeat and hold_seconds; paste takes format; click takes mouse_button, click_count, and modifiers.")
+        .Append(" select_text takes prefix, suffix, and selection_type; select_option takes value; key takes repeat and hold_seconds; paste takes format; click takes mouse_button, click_count, and modifiers.")
+        .Append(" select_option selects ONE option by name in a combo box, a list, or an option group, through the accessibility pattern rather than a click: the option is chosen by its name, so it works whether or not the control's popup is a separate window.")
+        .Append(" It resolves in one of two ways, in this order: when the target is itself a selectable item, that item is selected; otherwise the target must open a popup, so it is expanded, the descendant whose name matches value is selected, and the popup is collapsed again.")
+        .Append(" The receipt states what the control READS after the selection: `[computer] ok select_option action_sent=true dispatch=accepted reads=<what the control now reads>`. A read-back that does not reflect the option you named is refused as NOT_SELECTABLE quoting both the value you asked for and the value the control reads, never reported as success.")
+        .Append(" A value matching no option is NOT_SELECTABLE listing the option names that do exist (at most 20, with the remainder counted), so you can name one of them instead of observing again.")
+        .Append(" A target supporting neither the SelectionItem nor the ExpandCollapse pattern is NOT_SELECTABLE naming the patterns it does advertise: a plain text edit carries no option, and set_value or type is the action for it.")
+        .Append(" perform_action accepts action_name 'select' when the element advertises SelectionItem, which selects that one list item or radio button without naming an option.")
         .Append(" locate_image takes template_path (an image file to find inside the window's raster) and min_score (0..1, default 0.8);")
         .Append(" read_text takes an optional region {x, y, width, height} in raster pixels.")
         .Append(" These two are the vision path for surfaces that expose pixels instead of an accessibility tree - a remote desktop, a video frame, a drawing:")
@@ -272,6 +278,11 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
     StringBuilder sb = new();
     _ = sb.Append(CultureInfo.InvariantCulture,
           $"[computer] ok {ActionName(v.Action)} action_sent={(receipt.ActionSent ? "true" : "false")} dispatch={receipt.DispatchStatus}");
+
+    if (receipt.Reads is { } reads)
+    {
+      _ = sb.Append(CultureInfo.InvariantCulture, $" reads={reads}");
+    }
 
     if (receipt.EffectEvidence == "unchanged" && IsPointer(v.Action))
     {

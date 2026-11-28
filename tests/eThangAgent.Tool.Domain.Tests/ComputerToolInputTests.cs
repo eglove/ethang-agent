@@ -162,6 +162,49 @@ public class ComputerToolInputTests
   }
 
   [Fact]
+  public void SelectOption_ParsesTheOptionName()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"select_option\"," + ElementTarget + ",\"value\":\"Yes\""));
+    ComputerCommand.SelectOption command = Assert.IsType<ComputerCommand.SelectOption>(input.ToCommand());
+    Assert.Equal("Yes", command.Value);
+    Assert.Equal(ComputerTarget.Element(3), command.Target);
+    Assert.Equal("none", command.ReturnState);
+  }
+
+  [Fact]
+  public void SelectOption_WithoutAValue_Fails()
+  {
+    string json = WithTimeout("\"action\":\"select_option\"," + ElementTarget);
+    Assert.Equal("MissingParameter", ErrorCode(json));
+    Assert.Contains("'value'", Parse(json).Error!.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void SelectOption_WithoutATarget_Fails()
+  {
+    string json = WithTimeout("\"action\":\"select_option\",\"value\":\"Yes\"");
+    Assert.Equal("MissingParameter", ErrorCode(json));
+    Assert.Contains("'target'", Parse(json).Error!.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void SelectOption_WithAnEmptyValue_Fails()
+  {
+    string json = WithTimeout("\"action\":\"select_option\"," + ElementTarget + ",\"value\":\"\"");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+  }
+
+  /// <summary>select_option addresses an option by name, so the text and action_name keys
+  ///     belong to other actions; passing one is an unknown key rather than a silent ignore.</summary>
+  [Fact]
+  public void SelectOption_RejectsKeysThatBelongToOtherActions()
+  {
+    Assert.Equal("UnknownParameter", ErrorCode(WithTimeout(
+        "\"action\":\"select_option\"," + ElementTarget + ",\"value\":\"Yes\",\"text\":\"Yes\"")));
+  }
+
+  [Fact]
   public void Key_ParsesRepeatAndHold()
   {
     ComputerToolInput input = ParseOk(WithTimeout(
@@ -607,6 +650,7 @@ public class ComputerToolInputTests
       Key("return_state", "some"),
       Paste("return_state", "some"),
       PerformAction("return_state", "some"),
+      SelectOption("return_state", "some"),
     ];
     foreach (string json in jsons)
     {
@@ -682,6 +726,9 @@ public class ComputerToolInputTests
 
   private static string PerformAction(string key, string value) =>
       WithTimeout("\"action\":\"perform_action\"," + ElementTarget + ",\"action_name\":\"Invoke\",\"" + key + "\":\"" + value + "\"");
+
+  private static string SelectOption(string key, string value) =>
+      WithTimeout("\"action\":\"select_option\"," + ElementTarget + ",\"value\":\"Yes\",\"" + key + "\":\"" + value + "\"");
 
   // ---- strict sub-object shapes ----
 

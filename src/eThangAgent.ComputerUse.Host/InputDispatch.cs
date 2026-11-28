@@ -643,7 +643,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     return method switch
     {
       "element_focus" or "element_set_value" or "element_perform_action"
-        or "element_select_text" or "element_press" => ElementPath(method, parameters),
+        or "element_select_text" or "element_press" or "element_select_option" => ElementPath(method, parameters),
       _ => BrokerResponse.Fail("method_not_found", $"unknown input method: {method}."),
     };
   }
@@ -813,11 +813,25 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       "element_focus" => sink.Focus(element),
       "element_press" or "element_perform_action" or "click" => sink.Invoke(element),
       "scroll" => sink.Scroll(element, ScrollDirection(parameters), ScrollPages(parameters)),
+      "element_select_option" => SelectOption(sink, element, parameters),
       "element_set_value" or "element_select_text" => BrokerResponse.Fail("action_unavailable",
         $"{method} is not available over the wired element surface; nothing ran."),
       _ => BrokerResponse.Fail("unimplemented", $"{method} has no element operation."),
     };
   }
+
+  /// <summary>element_select_option over the action-sink seam: the option name is required,
+  ///     and its absence is the typed invalid_request rather than a selection of nothing.</summary>
+  private static BrokerResponse SelectOption(IElementActionSink sink, int element, JsonElement? parameters) =>
+    Str(parameters, "value") is { } option
+      ? sink.SelectOption(element, option)
+      : BrokerResponse.Fail("invalid_request", "element_select_option requires params.value (string).");
+
+  /// <summary>element_select_option over the real UIA ops.</summary>
+  private static BrokerResponse SelectOption(UiaElementOps ops, int element, JsonElement? parameters) =>
+    Str(parameters, "value") is { } option
+      ? ops.SelectOption(element, option)
+      : BrokerResponse.Fail("invalid_request", "element_select_option requires params.value (string).");
 
   private static string ScrollDirection(JsonElement? parameters)
   {
@@ -851,6 +865,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
         ? ops.SetValue(element, value)
         : BrokerResponse.Fail("invalid_request", "element_set_value requires params.value (string)."),
       "element_select_text" => ops.SelectText(element),
+      "element_select_option" => SelectOption(ops, element, parameters),
       _ => BrokerResponse.Fail("unimplemented", $"{method} has no element operation."),
     };
   }
