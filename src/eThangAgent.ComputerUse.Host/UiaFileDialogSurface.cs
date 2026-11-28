@@ -57,24 +57,26 @@ internal sealed class UiaFileDialogSurface : IFileDialogSurface
     }
   }
 
-  public bool TryWritePath(string path)
+  public FileDialogWrite TryWritePath(string path)
   {
     AutomationElement? field = FileNameField();
-    return field is not null
-      && field.Patterns.Value.TryGetPattern(out IValuePattern? value)
-      && Write(value, path);
+    return field is not null && field.Patterns.Value.TryGetPattern(out IValuePattern? value)
+      ? Write(value, path)
+      : FileDialogWrite.NoValuePattern;
   }
 
-  private static bool Write(IValuePattern value, string path)
+  /// <summary>The write itself. A refusal is reported as a refusal, never as a missing
+  ///     pattern: the pattern was obtained to reach this method at all.</summary>
+  private static FileDialogWrite Write(IValuePattern value, string path)
   {
     try
     {
       value.SetValue(path);
-      return true;
+      return FileDialogWrite.Written;
     }
-    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or System.Runtime.InteropServices.COMException)
+    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or TimeoutException or System.Runtime.InteropServices.COMException)
     {
-      return false;
+      return FileDialogWrite.Refused;
     }
   }
 
@@ -90,7 +92,7 @@ internal sealed class UiaFileDialogSurface : IFileDialogSurface
     {
       return value.Value.ValueOrDefault;
     }
-    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or System.Runtime.InteropServices.COMException)
+    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or TimeoutException or System.Runtime.InteropServices.COMException)
     {
       return null;
     }
@@ -114,7 +116,7 @@ internal sealed class UiaFileDialogSurface : IFileDialogSurface
       invoke.Invoke();
       return true;
     }
-    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or System.Runtime.InteropServices.COMException)
+    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or TimeoutException or System.Runtime.InteropServices.COMException)
     {
       return false;
     }
@@ -127,7 +129,7 @@ internal sealed class UiaFileDialogSurface : IFileDialogSurface
     {
       return _dialog.FindFirstDescendant(cf => cf.ByControlType(ControlType.Button).And(condition(cf)));
     }
-    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or System.Runtime.InteropServices.COMException)
+    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or TimeoutException or System.Runtime.InteropServices.COMException)
     {
       return null;
     }
@@ -143,7 +145,7 @@ internal sealed class UiaFileDialogSurface : IFileDialogSurface
     {
       descendants = _dialog.FindAllDescendants();
     }
-    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or System.Runtime.InteropServices.COMException)
+    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or TimeoutException or System.Runtime.InteropServices.COMException)
     {
       return null;
     }
@@ -180,7 +182,7 @@ internal sealed class UiaFileDialogSurface : IFileDialogSurface
       return container.FindAllDescendants()
           .FirstOrDefault(static child => child.Patterns.Value.IsSupported);
     }
-    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or System.Runtime.InteropServices.COMException)
+    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or TimeoutException or System.Runtime.InteropServices.COMException)
     {
       return null;
     }
@@ -198,7 +200,7 @@ internal sealed class UiaFileDialogSurface : IFileDialogSurface
         descendant.ControlType.ToString(),
         descendant.Patterns.Value.IsSupported);
     }
-    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or System.Runtime.InteropServices.COMException)
+    catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or TimeoutException or System.Runtime.InteropServices.COMException)
     {
       return null;
     }

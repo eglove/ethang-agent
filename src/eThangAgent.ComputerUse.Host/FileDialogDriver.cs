@@ -13,9 +13,9 @@ internal interface IFileDialogSurface
   /// <summary>True while the dialog window still exists.</summary>
   bool IsOpen { get; }
 
-  /// <summary>Writes the path into the file-name field through its Value pattern. False
-  ///     when the field exposes no Value pattern.</summary>
-  bool TryWritePath(string path);
+  /// <summary>Writes the path into the file-name field through its Value pattern, and says
+  ///     which of the two ways it failed when it did.</summary>
+  FileDialogWrite TryWritePath(string path);
 
   /// <summary>What the file-name field reads now, or null when it exposes no readable
   ///     value.</summary>
@@ -32,6 +32,22 @@ internal interface IFileDialogSurface
   /// <summary>The title of the window that replaced the dialog, or null when the app now
   ///     shows no other window.</summary>
   string? ReplacementWindowTitle { get; }
+}
+
+/// <summary>The outcome of writing a path into a dialog's file-name field. The two failures
+///     are kept apart because they call for different next moves: a field with no Value
+///     pattern cannot be written by any means, while a field that refused the write has a
+///     pattern and rejected this attempt.</summary>
+internal enum FileDialogWrite
+{
+  /// <summary>The path was written; the driver reads it back before pressing anything.</summary>
+  Written,
+
+  /// <summary>The field exposes no Value pattern at all.</summary>
+  NoValuePattern,
+
+  /// <summary>The field has a Value pattern and refused the write.</summary>
+  Refused,
 }
 
 /// <summary>One candidate window the dialog search considers: its handle, owning pid, title,
@@ -175,6 +191,15 @@ internal static class FileDialogDriver
       + "Observe the dialog and set_value the edit by its element index instead.",
       "action_sent=false");
 
+  /// <summary>The refusal for a field that HAS a Value pattern and did not accept the write:
+  ///     the pattern is present, so saying it is missing would be false. A UIA call that times
+  ///     out arrives here.</summary>
+  internal static BrokerResponse WriteRefused(string title, string path) =>
+    BrokerResponse.Fail("not_settable",
+      $"the file-name field of the dialog '{title}' has a Value pattern and did not accept the write of '{path}', so no button was pressed. "
+      + "The field was busy or the dialog did not answer in time; observe the dialog and set_value the edit by its element index instead.",
+      "action_sent=false");
+
   /// <summary>The refusal for a write the field did not take: it quotes both values and says
   ///     the write WAS sent, because it was.</summary>
   internal static BrokerResponse PathNotTaken(string title, string written, string? observed) =>
@@ -209,13 +234,22 @@ internal static class FileDialogDriver
   ///     none is. An exact AutomationId match wins in <see cref="FileNameAutomationIds"/>
   ///     order, then the accessible name, and only then a lone editable Edit. The address
   ///     bar is excluded at every step: it is an Edit with a Value pattern whose content is a
-  ///     folder, not the file name.</summary>
+  ///     folder, not the file name.
+  ///     <para>Within one matching AutomationId the Edit wins over the ComboBox, because a
+  ///     modern Windows open dialog gives both the same id and the ComboBox advertises a
+  ///     Value pattern that accepts a write and discards it. Only the Edit renders the path,
+  ///     so choosing the ComboBox reports a field that cannot be written.</para></summary>
   internal static int SelectFileNameField(IReadOnlyList<FileNameFieldCandidate> candidates)
   {
     ArgumentNullException.ThrowIfNull(candidates);
     foreach (string automationId in FileNameAutomationIds)
     {
-      int byId = IndexOf(candidates, c => !IsAddressBar(c) && c.AutomationId.Equals(automationId, StringComparison.Ordinal));
+      int byId = IndexOf(candidates, c => !IsAddressBar(c) && c.AutomationId.Equals(automationId, StringComparison.Ordinal) && IsEdit(c.ControlTypeName));
+      if (byId < 0)
+      {
+        byId = IndexOf(candidates, c => !IsAddressBar(c) && c.AutomationId.Equals(automationId, StringComparison.Ordinal));
+      }
+
       if (byId >= 0)
       {
         return byId;
@@ -310,9 +344,15 @@ internal static class FileDialogDriver
       return PathMissing(path);
     }
 
-    if (!surface.TryWritePath(path))
+    FileDialogWrite write = surface.TryWritePath(path);
+    if (write == FileDialogWrite.NoValuePattern)
     {
       return NotWritable(surface.Title);
+    }
+
+    if (write == FileDialogWrite.Refused)
+    {
+      return WriteRefused(surface.Title, path);
     }
 
     string? observed = surface.ReadPath();

@@ -13,9 +13,23 @@ namespace eThangAgent.ComputerUse.Host;
 ///     pattern is an honest typed error - not_settable / not_selectable /
 ///     action_unavailable - never a faked receipt. Resolution failure answers
 ///     element_unavailable.</summary>
-public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IElementBoundsResolver, IElementActionSink
+public sealed class UiaElementOps(Func<int, AutomationElement?> resolver, Func<int, int, int>? scrollableAt = null) : IElementBoundsResolver, IElementActionSink
 {
   private readonly Func<int, AutomationElement?> _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
+
+  /// <summary>The point-to-region lookup, supplied by the observation surface that owns both
+  ///     the UIA session and the element cache; null when this instance was built without
+  ///     one, in which case a coordinate scroll falls back to the wheel.</summary>
+  private readonly Func<int, int, int>? _scrollableAt = scrollableAt;
+
+  /// <summary>The scrollable element behind a screen point, as an observation index: the
+  ///     element at the point or its nearest scrollable ancestor. -1 when the point resolves
+  ///     to no scrollable region.</summary>
+  public bool TryResolveScrollableAt(int screenX, int screenY, out int element)
+  {
+    element = _scrollableAt?.Invoke(screenX, screenY) ?? -1;
+    return element >= 0;
+  }
 
   /// <summary>C3: resolves the element's bounds center through the UIA cache for the drag
   ///     path. False when the element is absent from the cache or its rectangle is empty
@@ -169,6 +183,58 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
     catch (InvalidOperationException ex)
     {
       return BrokerResponse.Fail("action_unavailable", $"element {element} cannot scroll in that direction: {ex.Message}");
+    }
+  }
+
+  /// <summary>Scrolls the element's region by a percentage of its content through
+  ///     SetScrollPercent, which positions the region exactly. The new position is read
+  ///     back, so a region that could not move (already at the end, or a pattern that
+  ///     ignores the request) is a typed refusal rather than a claimed scroll.</summary>
+  public BrokerResponse ScrollPercent(int element, string direction, int percent)
+  {
+    AutomationElement? target = Resolve(element);
+    if (target is null)
+    {
+      return ElementUnavailable(element);
+    }
+
+    if (!target.Patterns.Scroll.TryGetPattern(out IScrollPattern? scroll))
+    {
+      return BrokerResponse.Fail("action_unavailable",
+        $"element {element} exposes no UIA Scroll pattern, so a percentage scroll cannot be positioned; nothing scrolled. "
+        + "Scroll a region that carries the pattern, or use a coordinate target to wheel over it.");
+    }
+
+    try
+    {
+      double before = scroll.VerticalScrollPercent.ValueOrDefault;
+      if (before < 0)
+      {
+        return BrokerResponse.Fail("action_unavailable",
+          $"element {element} reports no vertical scroll position, so a percentage of its content is not known; nothing scrolled.");
+      }
+
+      double delta = direction == "up" ? -percent : percent;
+      double requested = Math.Clamp(before + delta, 0, 100);
+      scroll.SetScrollPercent(ScrollPatternConstants.NoScroll, requested);
+      double after = scroll.VerticalScrollPercent.ValueOrDefault;
+      if (Math.Abs(after - before) < 0.5 && Math.Abs(requested - before) >= 0.5)
+      {
+        string way = direction == "up" ? "up" : "down";
+        return BrokerResponse.Fail("action_unavailable",
+          $"element {element} was asked to move {percent}% {way} and still reads {before:0.#}%: it did not move, so nothing scrolled. "
+          + "A region already at that end of its content does not move; read its scroll= position first.");
+      }
+
+      return BrokerResponse.Accepted();
+    }
+    catch (ElementNotAvailableException)
+    {
+      return ElementUnavailable(element);
+    }
+    catch (Exception ex) when (ex is FlaUIException or COMException)
+    {
+      return BrokerResponse.Fail("action_unavailable", $"element {element} rejected the percentage scroll (UIA {ex.HResult}); nothing scrolled.");
     }
   }
 

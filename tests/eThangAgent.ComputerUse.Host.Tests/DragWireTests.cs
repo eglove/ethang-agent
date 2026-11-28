@@ -79,6 +79,12 @@ public class DragWireTests
     public FixedBoundsResolver(IEnumerable<(int Index, int X, int Y)> entries)
       : this(entries.ToDictionary(e => e.Index, e => (e.X, e.Y))) { }
 
+    public bool TryResolveScrollableAt(int screenX, int screenY, out int element)
+    {
+      element = -1;
+      return false;
+    }
+
     public bool TryResolveBoundsCenter(int element, out int centerX, out int centerY)
     {
       if (centers.TryGetValue(element, out (int X, int Y) center))

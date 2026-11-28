@@ -27,6 +27,10 @@ public class FileDialogDriverTests
 
     public bool Writable { get; set; } = true;
 
+    /// <summary>When true the field HAS a Value pattern and the write is refused by it, which
+    ///     is what a UIA timeout looks like from the driver's side.</summary>
+    public bool WriteFails { get; set; }
+
     public bool Invokable { get; set; } = true;
 
     public bool NamedInvokable { get; set; } = true;
@@ -59,16 +63,21 @@ public class FileDialogDriverTests
       }
     }
 
-    public bool TryWritePath(string path)
+    public FileDialogWrite TryWritePath(string path)
     {
       _calls.Add("write");
       if (!Writable)
       {
-        return false;
+        return FileDialogWrite.NoValuePattern;
+      }
+
+      if (WriteFails)
+      {
+        return FileDialogWrite.Refused;
       }
 
       Written = path;
-      return true;
+      return FileDialogWrite.Written;
     }
 
     public string? ReadPath()
@@ -275,6 +284,23 @@ public class FileDialogDriverTests
     Assert.Equal(0, dialog.InvokeCount);
   }
 
+  /// <summary>A write the field did not accept is NOT the same as a field with no Value
+  ///     pattern, and the refusal must not claim the pattern is missing when it is present.
+  ///     A UIA call that times out (0x80131505) lands here, and the message has to say the
+  ///     write was refused rather than that the control cannot be written at all.</summary>
+  [Fact]
+  public void Drive_FieldWhoseWriteFails_RefusesWithoutClaimingNoValuePattern()
+  {
+    FakeDialog dialog = new() { WriteFails = true };
+
+    BrokerResponse response = Drive(dialog, new RecordingWait());
+
+    Assert.Equal("not_settable", Code(response));
+    Assert.DoesNotContain("no Value pattern", Message(response), StringComparison.Ordinal);
+    Assert.Contains("did not accept", Message(response), StringComparison.Ordinal);
+    Assert.Equal(0, dialog.InvokeCount);
+  }
+
   /// <summary>A default button that advertises no Invoke falls back to the button named for
   ///     the dialog_button value, and the fallback is recorded rather than silent.</summary>
   [Fact]
@@ -443,5 +469,22 @@ public class FileDialogDriverTests
     FileNameFieldCandidate[] candidates = [new("9999", "Name", "Edit", true)];
 
     Assert.Equal(0, FileDialogDriver.SelectFileNameField(candidates));
+  }
+
+  /// <summary>A modern Windows open dialog gives the file-name ComboBox and its editable
+  ///     child Edit the SAME AutomationId, and the ComboBox advertises a Value pattern that
+  ///     accepts the write and discards it. Choosing the ComboBox therefore reports a field
+  ///     that cannot be written, which is what refused every browser upload. The Edit wins.
+  ///     </summary>
+  [Fact]
+  public void SelectFileNameField_PrefersTheEditOverTheComboBoxThatSharesItsId()
+  {
+    FileNameFieldCandidate[] candidates =
+    [
+      new("1148", "File name:", "ComboBox", true),
+      new("1148", "File name:", "Edit", true),
+    ];
+
+    Assert.Equal(1, FileDialogDriver.SelectFileNameField(candidates));
   }
 }

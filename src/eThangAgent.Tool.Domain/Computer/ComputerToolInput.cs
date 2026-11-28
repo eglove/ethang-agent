@@ -750,7 +750,7 @@ public sealed record ComputerToolInput(
       .Bind(_ => Check(input, input.ScrollDirection is null or "up" or "down" or "left" or "right",
           ToolErrorCodes.InvalidParameterValue, $"'scroll_direction' must be exactly one of up, down, left, right (case-sensitive), but got '{input.ScrollDirection}'."))
       .Bind(_ => Required(input, input.ScrollAmount is not null, "scroll_amount",
-      "The 'scroll' action requires scroll_amount: an integer 0..100 (scroll pages)."))
+      "The 'scroll' action requires scroll_amount: an integer 0..100, a PERCENTAGE of the scrolled region's content (50 moves half a page)."))
       .Bind(_ => Check(input, input.ScrollAmount is null or (>= 0 and <= 100),
           ToolErrorCodes.InvalidParameterValue, $"'scroll_amount' must be 0..100 (got {input.ScrollAmount}); values are never clamped."))
       .Bind(_ => DispatchChecks(input));

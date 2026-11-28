@@ -20,8 +20,59 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
   private readonly List<AutomationElement?> _elementCache = [];
 
   /// <summary>The element-op seam for InputDispatch (R1): resolves a model index into
-  ///     the walk's cached runtime element.</summary>
-  public UiaElementOps CreateElementOps() => new(ResolveElement);
+  ///     the walk's cached runtime element, and a screen point into the scrollable region
+  ///     behind it so a coordinate scroll can be positioned by percentage.</summary>
+  public UiaElementOps CreateElementOps() => new(ResolveElement, ScrollableIndexAt);
+
+  /// <summary>The observation index of the scrollable element behind a screen point: the
+  ///     element at the point, or its nearest ancestor carrying a Scroll pattern, matched
+  ///     against the walk's cache so the caller can address it like any other element. -1
+  ///     when the point resolves to no scrollable region, or to one the cache does not hold.
+  ///     </summary>
+  private int ScrollableIndexAt(int screenX, int screenY)
+  {
+    AutomationElement? at = _session.Automation.FromPoint(new Point(screenX, screenY));
+    for (int depth = 0; depth < MaxScrollAncestorDepth && at is not null; depth++)
+    {
+      if (at.Patterns.Scroll.IsSupported)
+      {
+        return IndexOfCached(at);
+      }
+
+      at = at.Parent;
+    }
+
+    return -1;
+  }
+
+  /// <summary>How far above the element at a point the walk looks for a scrollable ancestor.
+  ///     </summary>
+  private const int MaxScrollAncestorDepth = 12;
+
+  /// <summary>The cache index of a runtime element, matched by its UIA runtime id; -1 when
+  ///     the walk did not record it.</summary>
+  private int IndexOfCached(AutomationElement element)
+  {
+    int[]? runtimeId = element.Properties.RuntimeId.ValueOrDefault;
+    lock (_gate)
+    {
+      for (int i = 0; i < _elementCache.Count; i++)
+      {
+        if (_elementCache[i] is not { } cached)
+        {
+          continue;
+        }
+
+        int[]? cachedId = cached.Properties.RuntimeId.ValueOrDefault;
+        if (runtimeId is not null && cachedId is not null && runtimeId.SequenceEqual(cachedId))
+        {
+          return i;
+        }
+      }
+    }
+
+    return -1;
+  }
 
   private AutomationElement? ResolveElement(int index)
   {

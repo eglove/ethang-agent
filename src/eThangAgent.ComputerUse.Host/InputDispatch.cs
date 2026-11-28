@@ -501,7 +501,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
 
     return parameters is { } pe && pe.TryGetProperty("element", out JsonElement el)
       && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int element)
-      ? ScrollElement(element, direction, ScrollPages(parameters))
+      ? ScrollElement(element, direction, ScrollPercent(parameters))
       : ScrollCoordinate(parameters, direction);
   }
 
@@ -519,11 +519,11 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   }
 
   /// <summary>Element target: the UIA scroll pattern through the element sink.</summary>
-  private BrokerResponse ScrollElement(int element, string direction, int pages)
+  private BrokerResponse ScrollElement(int element, string direction, int percent)
   {
     if (_elementOps is IElementActionSink sink)
     {
-      BrokerResponse routed = sink.Scroll(element, direction, pages);
+      BrokerResponse routed = sink.ScrollPercent(element, direction, percent);
       if (routed.Error is null)
       {
         _ = Interlocked.Increment(ref _dispatchCount);
@@ -537,7 +537,12 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       "action_sent=false");
   }
 
-  /// <summary>Coordinate target: position the cursor, then wheel.</summary>
+  /// <summary>Coordinate target: the scrollable region under the point is positioned by
+  ///     percentage through its own Scroll pattern, which is the only thing that expresses a
+  ///     percentage exactly. A wheel notch moves a content-dependent amount (measured at
+  ///     1.3%-2.2% of a page on a live Chrome document, and 0% once the page is at its end),
+  ///     so a wheel is the fallback for a point with no scrollable region behind it, and it
+  ///     is then driven by a notch count derived from the measured notch size.</summary>
   private BrokerResponse ScrollCoordinate(JsonElement? parameters, string direction)
   {
     if (!TryReadPoint(parameters, "x", "y", "element", out int x, out int y))
@@ -547,12 +552,27 @@ public sealed partial class InputDispatch(InputDispatchServices services)
         "action_sent=false");
     }
 
-    int pages = ScrollPages(parameters);
-    bool sent = WheelAtTarget(direction, pages, x, y);
+    int percent = ScrollPercent(parameters);
+    if (_elementOps is { } ops && ops.TryResolveScrollableAt(x, y, out int region))
+    {
+      BrokerResponse routed = ScrollRegion(region, direction, percent);
+      if (routed.Error is null)
+      {
+        _ = Interlocked.Increment(ref _dispatchCount);
+        LastScrollPoint = (x, y);
+        LastScrollRequest = (direction, percent);
+        _pointerTrail?.Invoke(new PointerEventRecord("scroll", x, y, Direction: direction));
+      }
+
+      return routed;
+    }
+
+    int notches = NotchesFor(percent);
+    bool sent = WheelAtTarget(direction, notches, x, y);
     _ = Interlocked.Increment(ref _dispatchCount);
     _ = Interlocked.Increment(ref _scrollCalls);
     LastScrollPoint = (x, y);
-    LastScrollRequest = (direction, pages);
+    LastScrollRequest = (direction, percent);
     _pointerTrail?.Invoke(new PointerEventRecord("scroll", x, y, Direction: direction));
     return sent
       ? BrokerResponse.Accepted()
@@ -869,7 +889,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     {
       "element_focus" => sink.Focus(element),
       "element_press" or "element_perform_action" or "click" => sink.Invoke(element, Str(parameters, "box")),
-      "scroll" => sink.Scroll(element, ScrollDirection(parameters), ScrollPages(parameters)),
+      "scroll" => sink.ScrollPercent(element, ScrollDirection(parameters), ScrollPercent(parameters)),
       "element_select_option" => SelectOption(sink, element, parameters),
       "element_set_value" or "element_select_text" => BrokerResponse.Fail("action_unavailable",
         $"{method} is not available over the wired element surface; nothing ran."),
@@ -897,9 +917,32 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       : throw new KeyChordException("scroll requires params.scroll_direction (one of up, down, left, right).");
   }
 
-  private static int ScrollPages(JsonElement? parameters) =>
+  /// <summary>params.scroll_amount as a percentage of the region's content, 0..100.
+  ///     </summary>
+  private static int ScrollPercent(JsonElement? parameters) =>
     parameters is { } p && p.TryGetProperty("scroll_amount", out JsonElement el)
-      && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int pages) ? pages : 1;
+      && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int percent) ? percent : DefaultScrollPercent;
+
+  /// <summary>The percentage a scroll moves when scroll_amount is absent.</summary>
+  internal const int DefaultScrollPercent = 10;
+
+  /// <summary>How many wheel notches approximate a percentage: a notch moves about
+  ///     <see cref="MeasuredNotchPercent"/> of a page's content, measured on a live Chrome
+  ///     document. A wheel is the fallback for a point with no scrollable region behind it,
+  ///     so this conversion is an approximation and says so.</summary>
+  internal static int NotchesFor(int percent) =>
+    Math.Max(1, (int)Math.Round(percent / MeasuredNotchPercent, MidpointRounding.AwayFromZero));
+
+  /// <summary>The share of a page one wheel notch moves, measured on a live Chrome document
+  ///     (1.34%, 1.79%, and 2.21% across three runs).</summary>
+  internal const double MeasuredNotchPercent = 1.8;
+
+  private BrokerResponse ScrollRegion(int region, string direction, int percent) =>
+    _elementOps is IElementActionSink sink
+      ? sink.ScrollPercent(region, direction, percent)
+      : BrokerResponse.Fail("invalid_request",
+        $"the region under the point is element {region}, which has no element surface wired; nothing was dispatched.",
+        "action_sent=false");
 
   private static BrokerResponse DispatchElementOps(UiaElementOps ops, string method, JsonElement? parameters)
   {

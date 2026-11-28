@@ -153,6 +153,12 @@ public class BrokerComputerAccessProviderTests
 ///     IElementActionSink, so focus-capable type_text must refuse honestly.</summary>
 internal sealed class BoundsOnlyResolver : IElementBoundsResolver
 {
+  public bool TryResolveScrollableAt(int screenX, int screenY, out int element)
+  {
+    element = -1;
+    return false;
+  }
+
   public bool TryResolveBoundsCenter(int element, out int centerX, out int centerY)
   {
     centerX = 10;

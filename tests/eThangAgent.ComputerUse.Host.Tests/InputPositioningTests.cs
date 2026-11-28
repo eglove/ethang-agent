@@ -111,19 +111,53 @@ public class InputPositioningTests
 
   // ---- F3 wire: scroll ----
 
+  /// <summary>A coordinate scroll over a region that carries a Scroll pattern is POSITIONED
+  ///     by percentage through that pattern, so scroll_amount means the same thing whatever
+  ///     the content: the wheel is never used, because a notch moves a content-dependent
+  ///     amount (measured at 1.3%-2.2% of a live Chrome page) and nothing at all once the
+  ///     region is at its end.</summary>
   [Fact]
-  public void Scroll_Vertical_CoordinateTarget_PositionsCursorThenWheels_NoRealInput()
+  public void Scroll_Vertical_CoordinateTarget_PositionsTheRegionByPercent_NotTheWheel()
   {
     PipeServer server = FakeConnectionFactory.WithRecordingClick(foreground: 4242);
+    CountingElementOps ops = new() { ScrollableAtPoint = 9 };
+    server.InputDispatch.SetElementOps(ops);
     _ = server.Dispatch(0, "authenticate", JsonElement.Parse("{\"token\":\"t\"}"), connectionId: 1);
     _ = server.Dispatch(2, "controller_takeover", null, connectionId: 1);
     BrokerResponse reply = server.Dispatch(3, "scroll",
-        JsonElement.Parse("{\"x\":12,\"y\":34,\"scroll_direction\":\"down\",\"scroll_amount\":2}"), connectionId: 1);
+        JsonElement.Parse("{\"x\":12,\"y\":34,\"scroll_direction\":\"down\",\"scroll_amount\":40}"), connectionId: 1);
+    Assert.Null(reply.Error);
+    Assert.Equal([(9, "down", 40)], ops.Scrolled);
+    Assert.Equal(0, server.InputDispatch.ScrollCalls);
+    Assert.Equal(("down", 40), server.InputDispatch.LastScrollRequest);
+  }
+
+  /// <summary>A point with no scrollable region behind it falls back to the wheel, driven by a
+  ///     notch count derived from the measured notch size rather than by the percentage
+  ///     itself.</summary>
+  [Fact]
+  public void Scroll_CoordinateTargetWithNoRegionBehindIt_FallsBackToTheWheel()
+  {
+    PipeServer server = FakeConnectionFactory.WithRecordingClick(foreground: 4242);
+    server.InputDispatch.SetElementOps(new CountingElementOps());
+    _ = server.Dispatch(0, "authenticate", JsonElement.Parse("{\"token\":\"t\"}"), connectionId: 1);
+    _ = server.Dispatch(2, "controller_takeover", null, connectionId: 1);
+    BrokerResponse reply = server.Dispatch(3, "scroll",
+        JsonElement.Parse("{\"x\":12,\"y\":34,\"scroll_direction\":\"down\",\"scroll_amount\":50}"), connectionId: 1);
     Assert.Null(reply.Error);
     Assert.Equal(1, server.InputDispatch.ScrollCalls);
     Assert.Equal((12, 34), server.InputDispatch.LastScrollPoint);
-    Assert.Equal(("down", 2), server.InputDispatch.LastScrollRequest);
+    Assert.Equal(("down", 50), server.InputDispatch.LastScrollRequest);
   }
+
+  /// <summary>The notch conversion is measured, not invented: one notch moves about 1.8% of a
+  ///     page, so a percentage becomes a notch count by that measured size.</summary>
+  [Theory]
+  [InlineData(1, 1)]
+  [InlineData(18, 10)]
+  [InlineData(50, 28)]
+  public void NotchesFor_ConvertsAPercentageByTheMeasuredNotchSize(int percent, int expected) =>
+    Assert.Equal(expected, InputDispatch.NotchesFor(percent));
 
   [Fact]
   public void Scroll_ElementTarget_RoutesThroughTheElementPath_ScrollPattern()
@@ -175,15 +209,25 @@ internal sealed class CountingElementOps : IElementBoundsResolver, IElementActio
 {
   public List<int> Invoked { get; } = [];
   public List<string?> Boxes { get; } = [];
-  public List<(int Element, string Direction, int Pages)> Scrolled { get; } = [];
+  public List<(int Element, string Direction, int Percent)> Scrolled { get; } = [];
   public List<int> Focused { get; } = [];
   public List<(int Element, string Value)> Selected { get; } = [];
+
+  /// <summary>The element a coordinate scroll lands on, or -1 for a point with no
+  ///     scrollable region behind it (the wheel fallback).</summary>
+  public int ScrollableAtPoint { get; set; } = -1;
 
   public bool TryResolveBoundsCenter(int element, out int centerX, out int centerY)
   {
     centerX = 100;
     centerY = 90;
     return true;
+  }
+
+  public bool TryResolveScrollableAt(int screenX, int screenY, out int element)
+  {
+    element = ScrollableAtPoint;
+    return element >= 0;
   }
 
   public BrokerResponse Invoke(int element, string? box)
@@ -199,9 +243,9 @@ internal sealed class CountingElementOps : IElementBoundsResolver, IElementActio
     return BrokerResponse.Accepted();
   }
 
-  public BrokerResponse Scroll(int element, string direction, int pages)
+  public BrokerResponse ScrollPercent(int element, string direction, int percent)
   {
-    Scrolled.Add((element, direction, pages));
+    Scrolled.Add((element, direction, percent));
     return BrokerResponse.Accepted();
   }
 

@@ -307,6 +307,25 @@ public class ComputerToolTests
     Assert.StartsWith("Error [MissingParameter]:", result.Content, StringComparison.Ordinal);
   }
 
+  /// <summary>scroll_amount is a percentage of the region's content, and the contract says so
+  ///     in the parameter and in the description: a page count or a wheel notch moves a
+  ///     content-dependent amount, so a caller told 'pages' cannot ask for half a page.
+  ///     </summary>
+  [Fact]
+  public void Definition_ScrollAmountIsAPercentageOfTheRegionsContent()
+  {
+    ToolDefinition definition = Make(new ScriptedComputerAccess()).Definition;
+    ToolParameter amount = Assert.Single(definition.Parameters, p => p.Name == "scroll_amount");
+
+    Assert.Contains("as a PERCENTAGE", amount.Description, StringComparison.Ordinal);
+    Assert.Contains(
+        "scroll_amount is a PERCENTAGE of the scrolled region's own content, not a page count and not a wheel notch: 50 moves half of it.",
+        definition.Description, StringComparison.Ordinal);
+    Assert.Contains(
+        "a wheel is only the fallback where no scrollable region is behind the point.",
+        definition.Description, StringComparison.Ordinal);
+  }
+
   [Fact]
   public async Task OutOfRangeScrollAmount_SurfacesInvalidParameterValue()
   {

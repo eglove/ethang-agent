@@ -16,7 +16,13 @@ public interface IElementActionSink
 
   BrokerResponse Focus(int element);
 
-  BrokerResponse Scroll(int element, string direction, int pages);
+  /// <summary>Scrolls the element's own region by a percentage of its content, through
+  ///     the UIA Scroll pattern's SetScrollPercent. A percentage is what the pattern
+  ///     expresses exactly; a page or a wheel notch is not.</summary>
+  /// <param name="element">The element index.</param>
+  /// <param name="direction">up | down.</param>
+  /// <param name="percent">How much of the content to move, 0..100.</param>
+  BrokerResponse ScrollPercent(int element, string direction, int percent);
 
   /// <summary>Selects the named option in a combo box, list, or option group.</summary>
   BrokerResponse SelectOption(int element, string value);

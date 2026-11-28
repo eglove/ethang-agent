@@ -66,7 +66,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         new ToolParameter("scroll_direction", ToolParameterType.Text,
             "Required, scroll only: up | down | left | right (case-sensitive)."),
         new ToolParameter("scroll_amount", ToolParameterType.WholeNumber,
-            "Required, scroll only: integer 0..100 (scroll pages). Never clamped."),
+            "Required, scroll only: integer 0..100 - how much of the region's content to move, as a PERCENTAGE (50 moves half a page). Never clamped."),
         new ToolParameter("text", ToolParameterType.Text,
             "Required for type, select_text, key, and paste: the characters to type, the text to select, a key name or X-keysym chord, or the paste content. Non-empty. " +
             "Key names (case-insensitive): a-z, 0-9, F1-F24, Return, Enter, Tab, Escape, Esc, Backspace, Delete, Del, Insert, Home, End, PageUp, Prior, PageDown, Next, Up, Down, Left, Right, Space. " +
@@ -167,9 +167,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
          .Append(" When a click on an element fails as ACTION_UNAVAILABLE because the element advertises no invoke/toggle pattern, the refusal names the ONE action that works instead: ")
          .Append("an element that advertises SelectionItem or ExpandCollapse is addressed by select_option, which selects the named option through that pattern and needs no coordinate at all; ")
          .Append("an element that advertises neither is addressed by a coordinate click, and the refusal states that element's own box - the same `box=[x,y,w,h]` its observe row carries, in the same space a coordinate target accepts - so the coordinate to click is named in the refusal rather than left for you to guess.")
-        .Append(" A scrollable region states its position on its own row as `scroll=<position>%/<view>%` - how far down it is scrolled and how much of its content is visible - plus `horizontal=<position>%` when it also scrolls sideways, and the tree header carries one `scroll:` line per scrollable element saying whether that region is at the top, at the end, or partway down with more below.")
-        .Append(" Read that line before scrolling again: a region already at the end will not move, and a region partway down is the evidence that the content continues below what you were shown.")
-        .Append(" Ranges, never clamped: scroll_amount 0..100, click_count >= 1, repeat 1..100, hold_seconds 0..30.")
+        .Append(ScrollContract())
         .Append(" Membership: mouse_button left|right|middle; modifiers plus-joined ctrl|alt|shift|win; strategy auto|a11y|event;")
         .Append(" return_state compact|full|none; selection_type text|cursor_before|cursor_after; paste format text|md|html; scroll_direction up|down|left|right.")
         .Append(" Key names are case-insensitive: a-z, 0-9, F1-F24, punctuation, Return, Enter, Tab, Escape, Esc, Backspace, Delete, Del, Insert, Home, End, PageUp, Prior, PageDown, Next, Up, Down, Left, Right, Space;")
@@ -192,6 +190,14 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" CONTROLLER_BUSY, CONTROL_STOPPED, HELPER_UNAVAILABLE, VERSION_MISMATCH, TIMEOUT, INVALID_APP, LAUNCH_FAILED, INTERNAL. Parser errors use Error [Code]: too.");
     return d.ToString();
   }
+
+  /// <summary>The scroll contract: what scroll_amount measures, where a region's position is
+  ///     reported, and the ranges that are never clamped.</summary>
+  private static string ScrollContract() =>
+      " A scrollable region states its position on its own row as `scroll=<position>%/<view>%` - how far down it is scrolled and how much of its content is visible - plus `horizontal=<position>%` when it also scrolls sideways, and the tree header carries one `scroll:` line per scrollable element saying whether that region is at the top, at the end, or partway down with more below."
+    + " Read that line before scrolling again: a region already at the end will not move, and a region partway down is the evidence that the content continues below what you were shown."
+    + " Ranges, never clamped: scroll_amount 0..100, click_count >= 1, repeat 1..100, hold_seconds 0..30."
+    + " scroll_amount is a PERCENTAGE of the scrolled region's own content, not a page count and not a wheel notch: 50 moves half of it. The region under a coordinate target is positioned through its accessibility scroll pattern, so the amount means the same in every app; a wheel is only the fallback where no scrollable region is behind the point.";
 
   /// <summary>The fill_form contract: the field shape, the failure isolation, the closing
   ///     scan, and the fact that the form is never submitted.</summary>
