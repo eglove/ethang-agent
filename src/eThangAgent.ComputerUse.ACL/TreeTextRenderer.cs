@@ -26,28 +26,29 @@ public static class TreeTextRenderer
       int? deliveredWidth = null, int? deliveredHeight = null, VisionRect? region = null)
   {
     ArgumentNullException.ThrowIfNull(capture);
+    BoxSpace boxes = BoxSpaceFor(capture, deliveredWidth, deliveredHeight);
     return capture.SnapshotMode switch
     {
-      "delta" => RenderDelta(capture, deliveredWidth, deliveredHeight, region),
-      "no_change" => RenderNoChange(capture, deliveredWidth, deliveredHeight, region),
-      "full" => RenderFull(capture, maxElements, deliveredWidth, deliveredHeight, region),
+      "delta" => RenderDelta(capture, deliveredWidth, deliveredHeight, region, boxes),
+      "no_change" => RenderNoChange(capture, deliveredWidth, deliveredHeight, region, boxes),
+      "full" => RenderFull(capture, maxElements, deliveredWidth, deliveredHeight, region, boxes),
       _ => throw new InvalidOperationException(
           $"unknown snapshot_mode '{capture.SnapshotMode}': BrokerProtocol.CaptureAppResult.From fails closed on modes outside {{full, delta, no_change}}, so this is a programmer error"),
     };
   }
 
   private static string RenderFull(CaptureAppResult capture, int maxElements,
-      int? deliveredWidth, int? deliveredHeight, VisionRect? region)
+      int? deliveredWidth, int? deliveredHeight, VisionRect? region, BoxSpace boxes)
   {
     int shown;
     IReadOnlyList<int> order;
     (shown, order) = Trim(capture.Elements, maxElements);
     StringBuilder sb = new();
-    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region);
+    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region, boxes);
     _ = sb.Append(CultureInfo.InvariantCulture, $"elements ({shown}):\n");
     foreach (int index in order)
     {
-      AppendRow(sb, capture.Elements[index], indent: Depth(capture.Elements, index));
+      AppendRow(sb, capture.Elements[index], indent: Depth(capture.Elements, index), boxes: boxes);
     }
 
     if (shown < capture.Elements.Count)
@@ -103,16 +104,16 @@ public static class TreeTextRenderer
   }
 
   private static string RenderDelta(CaptureAppResult capture,
-      int? deliveredWidth, int? deliveredHeight, VisionRect? region)
+      int? deliveredWidth, int? deliveredHeight, VisionRect? region, BoxSpace boxes)
   {
     StringBuilder sb = new();
-    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region);
+    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region, boxes);
     _ = sb.Append(CultureInfo.InvariantCulture,
         $"ax_snapshot: mode=delta base_state_id={capture.BaseStateId} elements={capture.Elements.Count}\n");
     _ = sb.Append(CultureInfo.InvariantCulture, $"elements ({capture.Elements.Count}):\n");
     foreach (CaptureAppElement element in capture.Elements)
     {
-      AppendRow(sb, element, indent: Depth(capture.Elements, element.Index), changed: true);
+      AppendRow(sb, element, indent: Depth(capture.Elements, element.Index), boxes: boxes, changed: true);
     }
 
     _ = sb.Append(CultureInfo.InvariantCulture,
@@ -121,10 +122,10 @@ public static class TreeTextRenderer
   }
 
   private static string RenderNoChange(CaptureAppResult capture,
-      int? deliveredWidth, int? deliveredHeight, VisionRect? region)
+      int? deliveredWidth, int? deliveredHeight, VisionRect? region, BoxSpace boxes)
   {
     StringBuilder sb = new();
-    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region);
+    AppendHeader(sb, capture, deliveredWidth, deliveredHeight, region, boxes);
     _ = sb.Append("No material accessibility change since ")
         .Append(capture.BaseStateId)
         .Append(": the accessibility element list, its order, and every index are identical. ")
@@ -134,7 +135,7 @@ public static class TreeTextRenderer
   }
 
   private static void AppendHeader(StringBuilder sb, CaptureAppResult capture,
-      int? deliveredWidth, int? deliveredHeight, VisionRect? region = null)
+      int? deliveredWidth, int? deliveredHeight, VisionRect? region, BoxSpace boxes)
   {
     _ = sb.Append("state_id ").Append(capture.StateId).Append('\n');
     // The brief pins the app line to aumid|exe only; when neither is known the
@@ -146,6 +147,7 @@ public static class TreeTextRenderer
     _ = sb.Append("window: ").Append(Quote(w.Title)).Append(" id=")
         .Append(CultureInfo.InvariantCulture, $"{w.WindowId} bounds=[{w.Bounds[0]},{w.Bounds[1]},{w.Bounds[2]},{w.Bounds[3]}]\n");
     AppendScreenshotScale(sb, capture, w, deliveredWidth, deliveredHeight, region);
+    _ = sb.Append(BoxSpaceSentence(boxes)).Append('\n');
     if (w.SurfaceKind != "window" || w.SurfaceLifecycle != "stable")
     {
       _ = sb.Append("surface: kind=").Append(w.SurfaceKind).Append(" lifecycle=").Append(w.SurfaceLifecycle).Append('\n');
@@ -185,7 +187,95 @@ public static class TreeTextRenderer
         $"coordinates: x and y are DELIVERED-RASTER pixels, 0..{width - 1} across and 0..{height - 1} down - exactly what you read off the image. Do NOT multiply by {factor:0.###}; a coordinate target takes the raster pixel as-is.\n");
   }
 
-  private static void AppendRow(StringBuilder sb, CaptureAppElement e, int indent, bool changed = false)
+  /// <summary>The space every row's box is stated in: the window's screen origin and size,
+  ///     plus the delivered raster's size when a screenshot accompanied the observation.
+  ///     The raster size is 0 when no raster was delivered, which makes the boxes
+  ///     window-relative.</summary>
+  /// <param name="capture">The capture being rendered.</param>
+  /// <param name="deliveredWidth">The delivered raster's width, or null to take the
+  ///     broker's own, matching the screenshot line.</param>
+  /// <param name="deliveredHeight">The delivered raster's height, or null to take the
+  ///     broker's own, matching the screenshot line.</param>
+  internal static BoxSpace BoxSpaceFor(CaptureAppResult capture, int? deliveredWidth,
+      int? deliveredHeight)
+  {
+    ArgumentNullException.ThrowIfNull(capture);
+    int[] bounds = capture.Window.Bounds;
+    if (bounds.Length < 4)
+    {
+      return new BoxSpace(0, 0, 0, 0, 0, 0);
+    }
+
+    if (capture.Screenshot is not { } shot)
+    {
+      return new BoxSpace(bounds[0], bounds[1], bounds[2], bounds[3], 0, 0);
+    }
+
+    int width = deliveredWidth ?? shot.Width;
+    int height = deliveredHeight ?? shot.Height;
+    return width > 0 && height > 0 && bounds[2] > 0 && bounds[3] > 0
+      ? new BoxSpace(bounds[0], bounds[1], bounds[2], bounds[3], width, height)
+      : new BoxSpace(bounds[0], bounds[1], bounds[2], bounds[3], 0, 0);
+  }
+
+  /// <summary>One sentence naming the space this observation's boxes are in.</summary>
+  /// <param name="boxes">The space the rows are rendered in.</param>
+  internal static string BoxSpaceSentence(BoxSpace boxes) => boxes.RasterWidth > 0
+    ? "boxes: every row ends with box=[x,y,w,h] in DELIVERED-RASTER pixels - the same space a coordinate target accepts, so an element's box is usable as-is."
+    : "boxes: every row ends with box=[x,y,w,h] in WINDOW-RELATIVE pixels - the window's own top-left corner is 0,0, and no screenshot accompanied this observation.";
+
+  /// <summary>The row's box token in the space <paramref name="boxes"/> names. The origin is
+  ///     floored and a width or height is floored to at least 1, so a sub-pixel element still
+  ///     renders a box that can be addressed. A zero-area element renders box=[0,0,0,0].
+  ///     <para>A box is not clamped to the window: an element hanging off an edge renders its
+  ///     real negative or past-the-edge coordinate, because a clamped box would name a
+  ///     different element's position.</para></summary>
+  /// <param name="screenBounds">The element's screen bounds as {x,y,w,h}.</param>
+  /// <param name="boxes">The space the rows are rendered in.</param>
+  internal static string BoxToken(int[] screenBounds, BoxSpace boxes)
+  {
+    ArgumentNullException.ThrowIfNull(screenBounds);
+    if (screenBounds.Length < 4 || screenBounds[2] <= 0 || screenBounds[3] <= 0)
+    {
+      return "box=[0,0,0,0]";
+    }
+
+    (int x, int y) = BoxPoint(screenBounds[0], screenBounds[1], boxes);
+    int w = BoxLength(screenBounds[2], boxes.RasterWidth, boxes.WindowWidth);
+    int h = BoxLength(screenBounds[3], boxes.RasterHeight, boxes.WindowHeight);
+    return string.Create(CultureInfo.InvariantCulture, $"box=[{x},{y},{w},{h}]");
+  }
+
+  /// <summary>Maps a screen point into the space <paramref name="boxes"/> names.</summary>
+  /// <param name="screenX">The point's screen x.</param>
+  /// <param name="screenY">The point's screen y.</param>
+  /// <param name="boxes">The space the rows are rendered in.</param>
+  internal static (int X, int Y) BoxPoint(int screenX, int screenY, BoxSpace boxes)
+  {
+    int x = screenX - boxes.WindowX;
+    int y = screenY - boxes.WindowY;
+    return boxes.RasterWidth > 0
+      ? (Scale(x, boxes.RasterWidth, boxes.WindowWidth), Scale(y, boxes.RasterHeight, boxes.WindowHeight))
+      : (x, y);
+  }
+
+  /// <summary>The box length for one axis: the window-relative length when no raster was
+  ///     delivered, and otherwise that length in raster pixels, floored to at least 1 so a thin
+  ///     element still renders a box that can be addressed.</summary>
+  /// <param name="value">The window-relative length.</param>
+  /// <param name="target">The raster's length along the same axis, or 0 when no raster was
+  ///     delivered.</param>
+  /// <param name="source">The window's length along the same axis.</param>
+  private static int BoxLength(int value, int target, int source) =>
+    target <= 0 || source <= 0 ? value : Math.Max(1, Scale(value, target, source));
+
+  /// <summary>Maps one window-relative length onto the delivered raster, floored.</summary>
+  /// <param name="value">The window-relative length.</param>
+  /// <param name="target">The raster's length along the same axis.</param>
+  /// <param name="source">The window's length along the same axis.</param>
+  private static int Scale(int value, int target, int source) =>
+    source <= 0 ? value : (int)Math.Floor(value * (double)target / source);
+  private static void AppendRow(StringBuilder sb, CaptureAppElement e, int indent, BoxSpace boxes, bool changed = false)
   {
     if (changed)
     {
@@ -217,6 +307,7 @@ public static class TreeTextRenderer
       _ = sb.Append(" actions=[").Append(string.Join(",", actions)).Append(']');
     }
 
+    _ = sb.Append(' ').Append(BoxToken(e.Bounds, boxes));
     _ = sb.Append('\n');
   }
 

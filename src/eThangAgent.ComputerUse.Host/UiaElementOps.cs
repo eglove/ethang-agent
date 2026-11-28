@@ -137,8 +137,10 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
   /// <summary>Sets the element's value and then READS IT BACK: the Value pattern accepts
   ///     a write without applying it for controls that render their own text (native
   ///     spinners, segmented date fields, some combo boxes), so a receipt that only
-  ///     reports the write was sent claims an effect nobody observed. A value that did
-  ///     not take is the honest not_settable refusal naming what the element holds.</summary>
+  ///     reports the write was sent claims an effect nobody observed. The read-back is
+  ///     retried for a bounded window, because a control that does apply the write may
+  ///     publish it asynchronously. A value that never took is the honest not_settable
+  ///     refusal naming what was written and what the element holds.</summary>
   public BrokerResponse SetValue(int element, string text)
   {
     AutomationElement? target = Resolve(element);
@@ -155,7 +157,6 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
     try
     {
       valuePattern.SetValue(text);
-      return VerifyValue(element, valuePattern, text);
     }
     catch (ElementNotAvailableException)
     {
@@ -169,30 +170,60 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver) : IEle
     {
       return BrokerResponse.Fail("not_settable", $"element {element} rejected the value (UIA {ex.HResult}).");
     }
+
+    return SettleValue(element, text, () => valuePattern.Value.ValueOrDefault, Thread.Sleep);
   }
 
-  /// <summary>Reads the value back after a write. A value the element did not take is a
-  ///     typed refusal naming what it holds instead of a receipt for an effect that did
-  ///     not happen; an element that vanished mid-write is the honest unavailable.</summary>
-  private static BrokerResponse VerifyValue(int element, IValuePattern valuePattern, string written)
+  /// <summary>Reads the value back until it matches what was written, or until the settle
+  ///     window is spent. A pure function over the read and the wait, so the loop's bound and
+  ///     its ending are observable without a live element and without a wall clock.</summary>
+  /// <param name="element">The element index the refusal names.</param>
+  /// <param name="written">The value the write carried.</param>
+  /// <param name="read">Reads the element's current value, or null when it has none.</param>
+  /// <param name="wait">Waits the given span before the next read.</param>
+  internal static BrokerResponse SettleValue(int element, string written, Func<string?> read,
+      Action<TimeSpan> wait)
   {
-    string? actual;
-    try
+    ArgumentNullException.ThrowIfNull(read);
+    ArgumentNullException.ThrowIfNull(wait);
+    string? observed = null;
+    for (int attempt = 0; attempt <= ValueSettleAttempts; attempt++)
     {
-      actual = valuePattern.Value.ValueOrDefault;
-    }
-    catch (ElementNotAvailableException)
-    {
-      return ElementUnavailable(element);
+      if (attempt > 0)
+      {
+        wait(ValueSettlePoll);
+      }
+
+      try
+      {
+        observed = read();
+      }
+      catch (ElementNotAvailableException)
+      {
+        return ElementUnavailable(element);
+      }
+
+      if (string.Equals(observed, written, StringComparison.Ordinal))
+      {
+        return BrokerResponse.Accepted();
+      }
     }
 
-    return string.Equals(actual, written, StringComparison.Ordinal)
-      ? BrokerResponse.Accepted()
-      : BrokerResponse.Fail("not_settable",
-        $"element {element} accepted the write but still reads '{actual ?? "(no value)"}': the control does not apply a Value write (native spinners and segmented fields render their own text). " +
-        "Nothing was changed; focus the field and type into it instead.",
-        "action_sent=false");
+    return BrokerResponse.Fail("not_settable",
+      $"element {element} was sent the value '{written}' and still reads '{observed ?? "(no value)"}': the control does not apply a Value write (native spinners and segmented fields render their own text). "
+      + "Focus the field and type into it instead.");
   }
+
+  /// <summary>How many times the read-back follows a write before the value is reported as
+  ///     not taken: the first read plus <see cref="ValueSettleAttempts"/> retries.</summary>
+  internal const int ValueSettleAttempts = 10;
+
+  /// <summary>The wait between read-back attempts.</summary>
+  internal static readonly TimeSpan ValueSettlePoll = TimeSpan.FromMilliseconds(50);
+
+  /// <summary>The whole settle window: <see cref="ValueSettleAttempts"/> waits of
+  ///     <see cref="ValueSettlePoll"/>, and the ceiling on how long a write is observed.</summary>
+  internal static readonly TimeSpan ValueSettleBound = ValueSettlePoll * ValueSettleAttempts;
 
   public BrokerResponse PerformAction(int element, string actionName)
   {

@@ -124,6 +124,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" Every input action naming an app_ref brings that window to the foreground first, automatically: injection reaches whatever window holds focus, so the tool focuses the target rather than requiring the caller to ask.")
         .Append(" Uploading a file through a native Open dialog: observe the dialog, set_value the 'File name:' edit to the absolute path (the receipt is verified against what the element reads back),")
         .Append(" then click the Open button by element index. Both steps are UIA operations on the dialog itself, so neither depends on which window holds focus; type and Return do, and are the fallback only when the edit exposes no Value pattern.")
+         .Append(" A set_value receipt is verified against the element's read-back over a short settle window; a write the element never took is refused as NOT_SETTABLE naming BOTH the value written and the value the element reads now, so a write that did nothing is never reported as success.")
         .Append(" Ranges, never clamped: scroll_amount 0..100, click_count >= 1, repeat 1..100, hold_seconds 0..30.")
         .Append(" Membership: mouse_button left|right|middle; modifiers plus-joined ctrl|alt|shift|win; strategy auto|a11y|event;")
         .Append(" return_state compact|full|none; selection_type text|cursor_before|cursor_after; paste format text|md|html; scroll_direction up|down|left|right.")

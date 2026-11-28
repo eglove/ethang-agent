@@ -26,6 +26,16 @@ public class TreeTextRendererTests
 
   private static string Lines(params string[] lines) => string.Join("\n", lines);
 
+  /// <summary>The header sentence an observation with no screenshot carries: its boxes are
+  ///     window-relative, and the header says so.</summary>
+  private const string WindowRelativeBoxes =
+      "boxes: every row ends with box=[x,y,w,h] in WINDOW-RELATIVE pixels - the window's own top-left corner is 0,0, and no screenshot accompanied this observation.";
+
+  /// <summary>The header sentence an observation that delivered a raster carries: its boxes are
+  ///     delivered-raster pixels, the space a coordinate target accepts.</summary>
+  private const string RasterBoxes =
+      "boxes: every row ends with box=[x,y,w,h] in DELIVERED-RASTER pixels - the same space a coordinate target accepts, so an element's box is usable as-is.";
+
   [Fact]
   public void Full_RendersHeaderRowsFlagsAndActions_InCanonicalShape()
   {
@@ -47,14 +57,15 @@ public class TreeTextRendererTests
         "state_id s-1",
         "app: Microsoft.WindowsNotepad_8wekyb3d8bbwe!App pid=1234 \"Notepad\"",
         "window: \"Untitled - Notepad\" id=77 bounds=[10,20,800,600]",
+        WindowRelativeBoxes,
         "elements (7):",
-        " [0] window \"Untitled - Notepad\" (has_menu)",
-        "  [1] pane",
-        "   [2] button \"OK\" (pressable default_action)",
-        "   [3] edit \"Name\" = \"Ada\" (editable focused)",
-        "   [4] edit \"Log\" = \"012345678901234567890123456789012345678901234567890123456789…\" (editable)",
-        "   [5] button \"Multi line\" (pressable default_action) actions=[custom]",
-        "   [6] listitem \"Leaf\" (selected) actions=[expand,collapse]");
+        " [0] window \"Untitled - Notepad\" (has_menu) box=[0,0,800,600]",
+        "  [1] pane box=[2,2,796,560]",
+        "   [2] button \"OK\" (pressable default_action) box=[5,10,60,24]",
+        "   [3] edit \"Name\" = \"Ada\" (editable focused) box=[5,40,120,24]",
+        "   [4] edit \"Log\" = \"012345678901234567890123456789012345678901234567890123456789…\" (editable) box=[5,70,120,24]",
+        "   [5] button \"Multi line\" (pressable default_action) actions=[custom] box=[5,100,60,24]",
+        "   [6] listitem \"Leaf\" (selected) actions=[expand,collapse] box=[6,130,80,24]");
     Assert.Equal(expected, text);
   }
 
@@ -72,10 +83,11 @@ public class TreeTextRendererTests
         "state_id s-2",
         "app: Microsoft.WindowsNotepad_8wekyb3d8bbwe!App pid=1234 \"Notepad\"",
         "window: \"Untitled - Notepad\" id=77 bounds=[10,20,800,600]",
+        WindowRelativeBoxes,
         "ax_snapshot: mode=delta base_state_id=s-1 elements=2",
         "elements (2):",
-        "~ [3] edit \"Name\" = \"Ada Lovelace\" (editable focused)",
-        "~ [6] listitem \"Leaf\" (selected) actions=[expand,collapse]",
+        "~ [3] edit \"Name\" = \"Ada Lovelace\" (editable focused) box=[5,40,120,24]",
+        "~ [6] listitem \"Leaf\" (selected) actions=[expand,collapse] box=[6,130,80,24]",
         "Unchanged rows are omitted: no element was added or removed, so element order and every index are identical to s-1 and remain valid under state_id s-2.");
     Assert.Equal(expected, text);
   }
@@ -91,6 +103,7 @@ public class TreeTextRendererTests
         "state_id s-4",
         "app: Microsoft.WindowsNotepad_8wekyb3d8bbwe!App pid=1234 \"Notepad\"",
         "window: \"Untitled - Notepad\" id=77 bounds=[10,20,800,600]",
+        WindowRelativeBoxes,
         "No material accessibility change since s-3: the accessibility element list, its order, and every index are identical. " +
         "A page that visibly changed while its accessibility tree did not (a canvas, a cross-origin frame, a dialog that closed without a tree event) looks exactly like this - " +
         "re-observe with force=true to re-scan and get the full tree, or take the next action if the tree is what you needed.");
@@ -220,6 +233,210 @@ public class TreeTextRendererTests
     Assert.Contains("[0] button \"A\"", text, StringComparison.Ordinal);
     Assert.Contains("[1] button \"B\"", text, StringComparison.Ordinal);
     Assert.DoesNotContain("[2]", text, StringComparison.Ordinal);
+  }
+
+
+  [Fact]
+  public void BoxToken_IsTheElementScreenBoundsMinusTheWindowOrigin_WhenNoScreenshotWasDelivered()
+  {
+    // window bounds [100,50,1280,698], no screenshot, element screen bounds [200,150,80,24]
+    BoxSpace boxes = TreeTextRenderer.BoxSpaceFor(
+        Capture("s-1", "full", null, new CaptureAppWindow("W", 9, [100, 50, 1280, 698], "window", "stable")),
+        deliveredWidth: null, deliveredHeight: null);
+
+    Assert.Equal("box=[100,100,80,24]", TreeTextRenderer.BoxToken([200, 150, 80, 24], boxes));
+  }
+
+  [Fact]
+  public void BoxToken_IsDeliveredRasterPixels_WhenTheRasterMatchesTheWindow()
+  {
+    // window bounds [100,50,1280,698], delivered raster 1280x698, element [200,150,80,24]
+    CaptureAppResult capture = new("s-1", "full", null, Notepad,
+        new CaptureAppWindow("W", 9, [100, 50, 1280, 698], "window", "stable"), [],
+        new CaptureAppScreenshot(string.Empty, 1280, 698, null, Blank: false), null);
+    BoxSpace boxes = TreeTextRenderer.BoxSpaceFor(capture, 1280, 698);
+
+    Assert.Equal("box=[100,100,80,24]", TreeTextRenderer.BoxToken([200, 150, 80, 24], boxes));
+  }
+
+  [Fact]
+  public void BoxToken_ScalesIntoTheDeliveredRaster_WhenTheRasterIsDownscaled()
+  {
+    // same window, delivered raster 640x349, same element -> half the raster, so half the box
+    CaptureAppResult capture = new("s-1", "full", null, Notepad,
+        new CaptureAppWindow("W", 9, [100, 50, 1280, 698], "window", "stable"), [],
+        new CaptureAppScreenshot(string.Empty, 1280, 698, null, Blank: false), null);
+    BoxSpace boxes = TreeTextRenderer.BoxSpaceFor(capture, 640, 349);
+
+    Assert.Equal("box=[50,50,40,12]", TreeTextRenderer.BoxToken([200, 150, 80, 24], boxes));
+  }
+
+  [Fact]
+  public void BoxToken_ScalesTheAxesIndependently_BecauseADownscaleNeedNotBeUniform()
+  {
+    CaptureAppResult capture = new("s-1", "full", null, Notepad,
+        new CaptureAppWindow("W", 9, [100, 50, 1280, 698], "window", "stable"), [],
+        new CaptureAppScreenshot(string.Empty, 1280, 698, null, Blank: false), null);
+    BoxSpace boxes = TreeTextRenderer.BoxSpaceFor(capture, 640, 698);
+
+    // x and w halve; y and h do not.
+    Assert.Equal("box=[50,100,40,24]", TreeTextRenderer.BoxToken([200, 150, 80, 24], boxes));
+  }
+
+  [Fact]
+  public void BoxToken_RendersAZeroAreaElementAsAllZeroes()
+  {
+    BoxSpace boxes = new(100, 50, 1280, 698, 0, 0);
+
+    Assert.Equal("box=[0,0,0,0]", TreeTextRenderer.BoxToken([0, 0, 0, 0], boxes));
+  }
+
+  [Fact]
+  public void BoxToken_NeverRendersAZeroSize_ForAThinElement()
+  {
+    // A 1-pixel element in a 4x downscale floors to 0 and is lifted to 1.
+    BoxSpace boxes = new(0, 0, 1280, 698, 320, 174);
+
+    Assert.Equal("box=[0,0,1,1]", TreeTextRenderer.BoxToken([1, 1, 1, 1], boxes));
+  }
+
+  [Fact]
+  public void BoxToken_FloorsTheOrigin_RatherThanRounding()
+  {
+    // 3/4 of 3 is 2.25, which floors to 2.
+    BoxSpace boxes = new(0, 0, 4, 4, 3, 3);
+
+    Assert.Equal("box=[2,2,1,1]", TreeTextRenderer.BoxToken([3, 3, 1, 1], boxes));
+  }
+
+  [Fact]
+  public void BoxToken_KeepsAnElementThatHangsOffTheWindow_InsteadOfClampingIt()
+  {
+    BoxSpace boxes = new(100, 50, 1280, 698, 0, 0);
+
+    Assert.Equal("box=[-20,-10,40,20]", TreeTextRenderer.BoxToken([80, 40, 40, 20], boxes));
+  }
+
+  [Fact]
+  public void BoxSpaceFor_FallsBackToTheBrokersRaster_WhenNoDeliveredSizeIsGiven()
+  {
+    CaptureAppResult capture = new("s-1", "full", null, Notepad,
+        new CaptureAppWindow("W", 9, [100, 50, 1280, 698], "window", "stable"), [],
+        new CaptureAppScreenshot(string.Empty, 640, 349, null, Blank: false), null);
+
+    BoxSpace boxes = TreeTextRenderer.BoxSpaceFor(capture, null, null);
+
+    Assert.Equal(640, boxes.RasterWidth);
+    Assert.Equal(349, boxes.RasterHeight);
+  }
+
+  [Fact]
+  public void BoxSpaceFor_IsWindowRelative_WhenTheCaptureCarriesNoScreenshot()
+  {
+    BoxSpace boxes = TreeTextRenderer.BoxSpaceFor(
+        Capture("s-1", "full", null, new CaptureAppWindow("W", 9, [100, 50, 1280, 698], "window", "stable")),
+        deliveredWidth: 640, deliveredHeight: 349);
+
+    Assert.Equal(0, boxes.RasterWidth);
+    Assert.Equal(0, boxes.RasterHeight);
+    Assert.Equal(100, boxes.WindowX);
+  }
+
+  [Fact]
+  public void BoxSpaceSentence_NamesTheSpace_AndDiffersBetweenTheTwoCases()
+  {
+    string raster = TreeTextRenderer.BoxSpaceSentence(new BoxSpace(100, 50, 1280, 698, 640, 349));
+    string window = TreeTextRenderer.BoxSpaceSentence(new BoxSpace(100, 50, 1280, 698, 0, 0));
+
+    Assert.Equal(RasterBoxes, raster);
+    Assert.Equal(WindowRelativeBoxes, window);
+    Assert.NotEqual(raster, window);
+  }
+
+  [Fact]
+  public void Full_StatesTheRasterSpaceAndRendersBoxesInIt_WhenAScreenshotWasDelivered()
+  {
+    CaptureAppResult capture = new("s-1", "full", null, Notepad,
+        new CaptureAppWindow("W", 9, [100, 50, 1280, 698], "window", "stable"),
+        [El(0, "button", "button", "OK", bounds: [200, 150, 80, 24], actions: ["press"], pressable: true)],
+        new CaptureAppScreenshot(string.Empty, 1280, 698, null, Blank: false), null);
+
+    string text = TreeTextRenderer.Render(capture, deliveredWidth: 640, deliveredHeight: 349);
+
+    Assert.Contains(RasterBoxes, text, StringComparison.Ordinal);
+    Assert.Contains(" [0] button \"OK\" (pressable default_action) box=[50,50,40,12]", text,
+        StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Full_RendersTheBoxAfterTheActionsList_AndBeforeTheLineBreak()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "listitem", "item", "Leaf", bounds: [16, 150, 80, 24],
+            actions: ["expand", "collapse"], selected: true));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.EndsWith(" [0] listitem \"Leaf\" (selected) actions=[expand,collapse] box=[6,130,80,24]",
+        text, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Full_ListsAZeroAreaElement_WithAnAllZeroBox()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "pane", "pane", "Zero", bounds: [0, 0, 0, 0]));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains(" [0] pane \"Zero\" box=[0,0,0,0]", text, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Delta_StatesTheBoxSpaceAndRendersBoxesOnEveryChangedRow()
+  {
+    CaptureAppResult capture = Capture("s-2", "delta", "s-1", MainWindow,
+        El(3, "edit", "edit", "Name", "Ada", [15, 60, 120, 24], editable: true));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains(WindowRelativeBoxes, text, StringComparison.Ordinal);
+    Assert.Contains("~ [3] edit \"Name\" = \"Ada\" (editable) box=[5,40,120,24]", text,
+        StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void NoChange_StatesTheBoxSpace_EvenThoughItRendersNoRows()
+  {
+    string text = TreeTextRenderer.Render(Capture("s-4", "no_change", "s-3", MainWindow));
+
+    Assert.Contains(WindowRelativeBoxes, text, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Full_APageOfFourHundredRows_StaysWithinTheStatedCeiling()
+  {
+    List<CaptureAppElement> elements = [];
+    for (int i = 0; i < 400; i++)
+    {
+      elements.Add(El(i, "button", "button", "Button " + i,
+          bounds: [i % 40 * 30, i / 40 * 30, 28, 28], actions: ["press"], pressable: true));
+    }
+
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow, [.. elements]);
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.True(text.Length <= 120_000,
+        $"a 400-row page rendered {text.Length} characters, over the 120,000 ceiling");
+    // Every one of the 400 rows carries its box, so the token is unconditional.
+    string[] rows = [.. text.Split('\n')
+        .Where(line => line.TrimStart().StartsWith('[', StringComparison.Ordinal))];
+    Assert.Equal(400, rows.Length);
+    Assert.All(rows, row => Assert.Contains(" box=[", row, StringComparison.Ordinal));
+    // The window origin is [10,20], so the first element's screen [0,0] reads as [-10,-20].
+    Assert.Contains("box=[-10,-20,28,28]", text, StringComparison.Ordinal);
+    Assert.Contains("box=[1160,250,28,28]", text, StringComparison.Ordinal);
   }
 
   [Fact]
