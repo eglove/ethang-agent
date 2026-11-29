@@ -19,10 +19,6 @@ public sealed record AgentOptions
   ///     wiring) means the loop runs without accounting: no reports, no updates.</summary>
   public IContextMonitor? ContextMonitor { get; init; }
 
-  /// <summary>Runs compaction at the policy-derived ceiling. Null means the trigger
-  ///     never fires.</summary>
-  public IContextCompactor? ContextCompactor { get; init; }
-
   /// <summary>Receives liveness beats at loop safe points (iteration top, tool-call
   ///     boundaries). Null (legacy wiring) means the loop never beats: byte-identical
   ///     legacy behavior.</summary>

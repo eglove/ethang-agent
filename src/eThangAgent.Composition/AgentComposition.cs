@@ -97,7 +97,7 @@ public static class AgentComposition
     // identical to the one-chain form this replaced.
     IServiceCollection wired = AddPlatformServices(services, settings, providerName, defaultModel, conversationSeed);
     wired = AddAgentTools(wired, settings);
-    wired = AddPersistenceServices(wired, host, database, providerName);
+    wired = AddPersistenceServices(wired, host, database);
     wired = AddSkillServices(wired, settings);
     wired = AddMailboxServices(wired);
     wired = AddModelServices(wired, providerName);
@@ -438,10 +438,10 @@ public static class AgentComposition
   ];
 
   /// <summary>Host-supplied workspace identity, the app database, the storage-backed stores, the
-  ///     context-window and compaction plumbing, and the shell and user-command surface.
+  ///     context-window plumbing, and the shell and user-command surface.
   /// </summary>
   private static IServiceCollection AddPersistenceServices(IServiceCollection wired, AgentHostOptions host,
-      AppDatabase? database, string providerName)
+      AppDatabase? database)
   {
     return wired
         .AddSingleton(host.WorkspaceContext)
@@ -481,24 +481,6 @@ public static class AgentComposition
         // writes, on the read-only connection. A session's spend is the rows carrying its
         // own agent id; cross-session attribution belongs to the chain's step session.
         .AddSingleton<IUsageQueries, SqliteUsageQueries>()
-        .AddSingleton(sp =>
-        {
-          // Summarizer model resolved per compaction (never pinned at startup).
-          CompactionModelResolver summarizer = new(
-              sp.GetRequiredService<IAppPreferenceStore>(),
-              sp.GetRequiredService<IModelCatalog>(),
-              providerName,
-              sp.GetRequiredService<IWorkspaceContext>().WorkspaceId);
-          // The compaction handoff (issue #234) reads its enablement LIVE at compaction
-          // time: a preference saved mid-session applies to the next compaction. The
-          // strict parser throws on a stored value it cannot bind (nothing coerced).
-          return new DefaultContextCompactor(
-              sp.GetRequiredService<IModelProviderFactory>(),
-              () => summarizer.ResolveAsync(AgentRunLoop.ChildMaxTokens, AgentRunLoop.ChildTemperature).GetAwaiter().GetResult(),
-              handoffEnabled: () => SessionHandoffPreferences.TryParse(
-                  sp.GetRequiredService<IAppPreferenceStore>()
-                      .GetAsync(SessionHandoffPreferences.Key, ct: default).GetAwaiter().GetResult()));
-        })
         .AddSingleton<ICommitStyleProvider, AppPreferenceCommitStyleProvider>()
         // Content-true workspace snapshots (issue #283): the exec change report and the
         // completion gate's freshness check both ask 'is the tree the same as it was'.
@@ -1232,7 +1214,6 @@ public static class AgentComposition
             sp.GetRequiredService<AgentRunServices>(),
             sp.GetRequiredService<SessionModelPreferences>(),
             sp.GetRequiredService<IContextWindowSource>(),
-            sp.GetRequiredService<DefaultContextCompactor>(),
             sp.GetRequiredService<IModelProviderResolver>()));
   }
 
@@ -1506,7 +1487,6 @@ public static class AgentComposition
             sp.GetRequiredService<IToolRegistry>(),
             dependencies: new RootDependencies(
                 SystemPrompt: sp.GetRequiredService<ISystemPromptProvider>(),
-                ContextCompactor: sp.GetRequiredService<DefaultContextCompactor>(),
                 TranscriptSink: sp.GetRequiredService<RootTranscriptSink>(),
                 // The session's one image store: a server-side image tool's artifact is
                 // persisted and NAMED by its absolute path, so the user sees the picture and

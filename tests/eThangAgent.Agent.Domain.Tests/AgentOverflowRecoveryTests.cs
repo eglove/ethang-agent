@@ -7,8 +7,8 @@ namespace eThangAgent.AgentDomain.Tests;
 
 /// <summary>In-loop context-window overflow recovery: when the provider call fails with
 ///     ContextWindowExceeded and no overflow recovery has run this turn, the loop runs a
-///     FORCED compaction (bypassing the utilization threshold) and re-sends the same
-///     request ONCE. A second overflow, or a compaction failure, fails the turn.
+///     FORCED prune (bypassing the utilization threshold) and re-sends the same request
+///     ONCE. A second overflow, or a prune that cannot change anything, fails the turn.
 ///     Everything here uses fakes only — the domain never knows HTTP or OpenRouter exist.</summary>
 public class AgentOverflowRecoveryTests
 {
@@ -48,122 +48,39 @@ public class AgentOverflowRecoveryTests
     }
   }
 
-  /// <summary>Recording fake compactor: succeeds (performing the aggregate replacement
-  ///     the real one does) or fails with a chosen error; counts calls.</summary>
-  private sealed class RecordingCompactor(DomainError? failure = null) : IContextCompactor
+  /// <summary>Ten exchange groups of 500 characters behind the protected head: against the
+  ///     1,000-token window (4,000-character budget, 40% target) the pruner keeps the last
+  ///     four groups and evicts the rest, so a forced recovery has something to remove.</summary>
+  private static Conversation Evictable()
   {
-    public int Calls { get; private set; }
-    public ModelConfig? LastServingModel { get; private set; }
-
-    public Task<Result<CompactionOutcome>> CompactAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
+    Conversation conversation = new();
+    conversation.Seed([new Message(Role.User, "task", DateTimeOffset.UtcNow)]);
+    for (int i = 0; i < 10; i++)
     {
-      Calls++;
-      LastServingModel = servingModel;
-      if (failure is not null)
-      {
-        return Task.FromResult(Result.Failure<CompactionOutcome>(failure));
-      }
-
-      Result<bool> replaced = conversation.Compact(
+      conversation.Seed(
       [
-        new Message(Role.System, "[Conversation summary — earlier messages were compacted.]\nhandoff",
-            DateTimeOffset.UtcNow, IsSummary: true),
-        ..conversation.Messages,
+          new Message(Role.User, new string((char)('a' + i), 400), DateTimeOffset.UtcNow),
+          new Message(Role.Assistant, new string((char)('a' + i), 100), DateTimeOffset.UtcNow),
       ]);
-      return Task.FromResult(replaced.IsSuccess
-          ? Result.Success(new CompactionOutcome(1, conversation.Messages.Count - 1, new TokenUsage(50, 100)))
-          : Result.Failure<CompactionOutcome>(replaced.Error));
     }
 
-    public Task<Result<CompactionOutcome>> CompactInPlaceAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-        => CompactAsync(conversation, servingModel, ct);
+    return conversation;
   }
 
-  /// <summary>Monitor that always reports the given utilization — the 80% backstop's
-  ///     decision input. High utilization must NOT be what triggers the forced path's
-  ///     assertions; the fake providers here never report usage, so the monitor is the
-  ///     only compaction trigger candidate and the tests prove the forced path runs
-  ///     without it firing.</summary>
-  private sealed class FixedMonitor(double utilization) : IContextMonitor
-  {
-    public ContextStatus Status { get; } = new(null, 0, 0, 1000, utilization);
-    public ContextBreakdown? Breakdown => null;
-    public void OnRequestUsage(TokenUsage usage, ContextComposition composition)
-    {
-    }
-  }
-
-  /// <summary>OVERFLOW RECOVERY IS ALWAYS IN PLACE (issue #234 fix round): the handoff
-  /// is a ceiling-path decision only. The forced compaction after a ContextWindowExceeded
-  /// failure must use the IN-PLACE shape (CompactInPlaceAsync) even when the compactor's
-  /// handoff delegate is enabled, so the re-send can succeed.</summary>
   [Fact]
-  public async Task Overflow_HandoffEnabled_RecoversInPlace()
+  public async Task Overflow_PrunesOnce_AndRetriesOnce_Succeeds()
   {
     OverflowThenOkProvider provider = new(failStart: 1);
-    EntryRecordingCompactor compactor = new();
-    Conversation conversation = new();
-    conversation.AddUserMessage(new string('x', 8000));
-    conversation.AddAssistantMessage(new string('y', 8000));
-    Agent agent = new(provider, conversation, Config, new ToolRegistry([]),
-        new AgentOptions { ContextCompactor = compactor });
+    Conversation conversation = Evictable();
+    int before = conversation.Messages.Count;
+    Agent agent = new(provider, conversation, Config, new ToolRegistry([]));
 
     Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
 
     Assert.True(result.IsSuccess, result.Error?.Code + " " + result.Error?.Message);
-    Assert.Equal(1, compactor.Calls);
-    Assert.Equal("in-place", compactor.LastEntryPoint); // the IN-PLACE shape, not the deciding one
-    Assert.Contains(conversation.Messages, m => m.IsSummary); // compacted IN PLACE
-    Assert.False(agent.HandoffPending); // no handoff rides overflow recovery
-  }
-
-  /// <summary>Records WHICH compaction entry point the loop used: the overflow recovery
-  /// must call the in-place shape, never the handoff-deciding one.</summary>
-  private sealed class EntryRecordingCompactor : IContextCompactor
-  {
-    public int Calls { get; private set; }
-    public string? LastEntryPoint { get; private set; }
-
-    public Task<Result<CompactionOutcome>> CompactAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-    {
-      Calls++;
-      LastEntryPoint = "deciding";
-      return Task.FromResult(Result.Success(new CompactionOutcome(1, conversation.Messages.Count - 1, new TokenUsage(50, 100))));
-    }
-
-    public Task<Result<CompactionOutcome>> CompactInPlaceAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-    {
-      Calls++;
-      LastEntryPoint = "in-place";
-      Result<bool> replaced = conversation.Compact(
-      [
-        new Message(Role.System, "[Conversation summary — earlier messages were compacted.]\nhandoff",
-            DateTimeOffset.UtcNow, IsSummary: true),
-        ..conversation.Messages,
-      ]);
-      return Task.FromResult(replaced.IsSuccess
-          ? Result.Success(new CompactionOutcome(1, conversation.Messages.Count - 1, new TokenUsage(50, 100)))
-          : Result.Failure<CompactionOutcome>(replaced.Error));
-    }
-  }
-
-  [Fact]
-  public async Task Overflow_CompactsOnce_AndRetriesOnce_Succeeds()
-  {
-    OverflowThenOkProvider provider = new(failStart: 1);
-    RecordingCompactor compactor = new();
-    Conversation conversation = new();
-    conversation.AddUserMessage(new string('x', 8000));
-    conversation.AddAssistantMessage(new string('y', 8000));
-    Agent agent = new(provider, conversation, Config, new ToolRegistry([]),
-        new AgentOptions { ContextCompactor = compactor });
-
-    Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
-
-    Assert.True(result.IsSuccess);
     Assert.Equal(2, provider.RequestMessageCounts.Count); // exactly one retry
-    Assert.Equal(1, compactor.Calls);
-    Assert.Equal(Config, compactor.LastServingModel);
+    Assert.True(provider.RequestMessageCounts[1] < provider.RequestMessageCounts[0]);
+    Assert.True(conversation.Messages.Count < before); // the conversation really shrank
     Assert.DoesNotContain(conversation.Messages,
         m => m.Content.Contains(Agent.TurnFailedPrefix, StringComparison.Ordinal));
   }
@@ -172,100 +89,26 @@ public class AgentOverflowRecoveryTests
   public async Task OverflowRetry_AlsoOverflows_TurnFailsWithOriginalError()
   {
     AlwaysOverflowProvider provider = new();
-    RecordingCompactor compactor = new();
-    Conversation conversation = new();
-    conversation.AddUserMessage(new string('x', 8000));
-    conversation.AddAssistantMessage(new string('y', 8000));
-    Agent agent = new(provider, conversation, Config, new ToolRegistry([]),
-        new AgentOptions { ContextCompactor = compactor });
-    List<string> surfaced = [];
+    Conversation conversation = Evictable();
+    Agent agent = new(provider, conversation, Config, new ToolRegistry([]));
 
-    Result<string> result = await agent.SendMessage("go",
-        new TurnCallbacks(OnSystemMessage: surfaced.Add), ct: TestContext.Current.CancellationToken);
+    Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
 
     Assert.False(result.IsSuccess);
     Assert.Equal("ContextWindowExceeded", result.Error.Code);
     Assert.Equal(2, provider.Calls); // one retry, no more
-    Assert.Equal(1, compactor.Calls); // compaction ran exactly once
     Message failure = agent.Conversation.Messages[^1];
     Assert.Equal(Role.System, failure.Role);
     Assert.StartsWith(Agent.TurnFailedPrefix, failure.Content, StringComparison.Ordinal);
     Assert.Contains("Error [ContextWindowExceeded]:", failure.Content, StringComparison.Ordinal);
-    // Surfaced live: first the forced compaction's summary, then the turn-failure line.
-    Assert.Equal(2, surfaced.Count);
-    Assert.Contains("Conversation summary", surfaced[0], StringComparison.Ordinal);
-    Assert.StartsWith(Agent.TurnFailedPrefix, surfaced[1], StringComparison.Ordinal);
-    Assert.Contains("Error [ContextWindowExceeded]:", surfaced[1], StringComparison.Ordinal);
   }
 
   [Fact]
-  public async Task Overflow_CompactionFails_TurnFailsWithoutRetry()
+  public async Task Overflow_PruneImpossible_TurnFailsWithoutRetry()
   {
+    // One user message and one assistant reply: nothing sits outside the kept tail, so the
+    // forced prune cannot change anything and the turn ends on the prune's own code.
     OverflowThenOkProvider provider = new(failStart: 1);
-    RecordingCompactor compactor = new(new DomainError("CompactionImpossible", "Nothing outside the kept tail to evict."));
-    Conversation conversation = new();
-    conversation.AddUserMessage(new string('x', 8000));
-    Agent agent = new(provider, conversation, Config, new ToolRegistry([]),
-        new AgentOptions { ContextCompactor = compactor });
-
-    Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
-
-    Assert.False(result.IsSuccess);
-    // The compaction failure is the actionable cause: both the returned error and the
-    // transcript line carry ITS code, never the overflow that triggered recovery.
-    Assert.Equal("CompactionImpossible", result.Error.Code);
-    _ = Assert.Single(provider.RequestMessageCounts); // no retry
-    Assert.Equal(1, compactor.Calls);
-    Message failure = Assert.Single(agent.Conversation.Messages, m => m.Role is Role.System);
-    Assert.StartsWith(Agent.TurnFailedPrefix, failure.Content, StringComparison.Ordinal);
-    Assert.Contains("Error [CompactionImpossible]:", failure.Content, StringComparison.Ordinal);
-  }
-
-  [Fact]
-  public async Task NoOverflow_BehaviorUnchanged_NoForcedCompaction()
-  {
-    OverflowThenOkProvider provider = new(); // never fails
-    RecordingCompactor compactor = new();
-    Conversation conversation = new();
-    conversation.AddUserMessage(new string('x', 8000));
-    Agent agent = new(provider, conversation, Config, new ToolRegistry([]),
-        new AgentOptions { ContextCompactor = compactor });
-
-    Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
-
-    Assert.True(result.IsSuccess);
-    _ = Assert.Single(provider.RequestMessageCounts);
-    Assert.Equal(0, compactor.Calls); // no monitor wired: the threshold trigger cannot fire
-  }
-
-  [Fact]
-  public async Task ForcedRecovery_DoesNotConsumeTheThresholdBackstop()
-  {
-    // The forced path must bypass the utilization check, not disable it: a turn that
-    // overflow-recovers still compacts through the threshold later in the same turn.
-    OverflowThenOkProvider provider = new(failStart: 1);
-    RecordingCompactor compactor = new();
-    Conversation conversation = new();
-    conversation.AddUserMessage(new string('x', 8000));
-    Agent agent = new(provider, conversation, Config, new ToolRegistry([]),
-        new AgentOptions
-        {
-          ContextMonitor = new FixedMonitor(95.0),
-          ContextCompactor = compactor,
-        });
-
-    Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
-
-    Assert.True(result.IsSuccess);
-    // iteration 1: threshold compaction; iteration 2: forced recovery compaction.
-    Assert.Equal(2, compactor.Calls);
-    Assert.Equal(2, provider.RequestMessageCounts.Count);
-  }
-
-  [Fact]
-  public async Task Overflow_WithNoCompactorWired_TurnFailsWithoutRetry()
-  {
-    AlwaysOverflowProvider provider = new();
     Conversation conversation = new();
     conversation.AddUserMessage(new string('x', 8000));
     Agent agent = new(provider, conversation, Config, new ToolRegistry([]));
@@ -273,10 +116,46 @@ public class AgentOverflowRecoveryTests
     Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
 
     Assert.False(result.IsSuccess);
-    // Recovery cannot even be attempted without a compactor: the distinct
-    // CompactionUnavailable code says so; the underlying overflow rides the message.
-    Assert.Equal("CompactionUnavailable", result.Error.Code);
+    // The prune failure is the actionable cause: both the returned error and the
+    // transcript line carry ITS code, never the overflow that triggered recovery.
+    Assert.Equal("PruneImpossible", result.Error.Code);
+    _ = Assert.Single(provider.RequestMessageCounts); // no retry
+    Message failure = Assert.Single(agent.Conversation.Messages, m => m.Role is Role.System);
+    Assert.StartsWith(Agent.TurnFailedPrefix, failure.Content, StringComparison.Ordinal);
+    Assert.Contains("Error [PruneImpossible]:", failure.Content, StringComparison.Ordinal);
+    Assert.Contains("Error [ContextWindowExceeded]:", failure.Content, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Overflow_UnresolvedWindow_TurnFailsWithoutRetry()
+  {
+    // A serving model whose window is not yet catalog-resolved cannot plan a prune:
+    // re-sending would fail identically, so recovery refuses with its own code.
+    ModelConfig unresolved = ModelConfig.Create("test-model", 100, 0.5f, null).Value!;
+    AlwaysOverflowProvider provider = new();
+    Conversation conversation = Evictable();
+    Agent agent = new(provider, conversation, unresolved, new ToolRegistry([]));
+
+    Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
+
+    Assert.False(result.IsSuccess);
+    Assert.Equal("PruneUnavailable", result.Error.Code);
     Assert.Contains("maximum context length", result.Error.Message, StringComparison.Ordinal);
-    Assert.Equal(1, provider.Calls); // nothing to compact with: no retry
+    Assert.Equal(1, provider.Calls); // nothing to prune against: no retry
+  }
+
+  [Fact]
+  public async Task NoOverflow_BehaviorUnchanged_NoForcedPrune()
+  {
+    OverflowThenOkProvider provider = new(); // never fails
+    Conversation conversation = Evictable();
+    int before = conversation.Messages.Count;
+    Agent agent = new(provider, conversation, Config, new ToolRegistry([]));
+
+    Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
+
+    Assert.True(result.IsSuccess);
+    _ = Assert.Single(provider.RequestMessageCounts);
+    Assert.Equal(before + 2, conversation.Messages.Count); // the answer, and nothing removed
   }
 }

@@ -10,7 +10,7 @@ namespace eThangAgent.Desktop.Views;
 ///     Skills (registry default target plus the two lists that apply to EVERY workspace:
 ///     session files and skill directories), Language servers (this machine's install state,
 ///     with install / update / remove), Tools (which command-line tools agents are told
-///     about), Models (compaction model), Agents (sub-agent and watchdog knobs), Advanced
+///     about), Agents (sub-agent and watchdog knobs), Advanced
 ///     (provider base URL), Git (commit style) - with a shared validation-error + Save/Cancel
 ///     footer outside the tabs.
 ///     <para>NO WORKSPACE-SCOPED LIST IS HERE. This dialog is reachable with no workspace open,

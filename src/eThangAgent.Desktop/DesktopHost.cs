@@ -426,8 +426,6 @@ internal static class DesktopHost
       CloudflareGatewayId = gatewayId,
       OpenRouterBaseUrlText = settings.OpenRouter.BaseUrl.ToString(),
       CommitStyle = boot.CommitStyle,
-      CompactionModels = [CompactionModelOption.Automatic],
-      SelectedCompactionModel = CompactionModelOption.Automatic,
       MaxConcurrentAgentsText =
           settings.SubAgents.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture),
       DefaultModelText = settings.SubAgents.DefaultModel,

@@ -7,7 +7,7 @@ namespace eThangAgent.AgentDomain.Tests;
 
 /// <summary>T4 loop wiring: the Agent owns one turn-local freshness ledger per agent,
 ///     binds it to ledger-capable tools at dispatch, and resets it at turn start and
-///     wherever history is replaced (compaction, context shrink) — eliding content
+///     wherever history is replaced (prune, context shrink) — eliding content
 ///     the model no longer holds would be a correctness bug. All assertions run
 ///     end-to-end through the conversation's tool messages.</summary>
 public class AgentReadFreshnessTests
@@ -71,20 +71,19 @@ public class AgentReadFreshnessTests
 
   // ---- history replacement resets the ledger ----
 
+  /// <summary>A prune replaces history mid-turn: the ledger must reset, because the
+  ///     model no longer holds the content an elision would claim it holds. The seeded
+  ///     exchange groups are what the pruner evicts; the turn's own reads stay in the
+  ///     kept tail, so read 3 is the one that observes the reset.</summary>
   [Fact]
-  public async Task Compaction_ResetsLedger()
+  public async Task Prune_ResetsLedger()
   {
     FreshTool tool = new(new FileRead(["alpha"], 1, 1, V1));
     Conversation conversation = new();
-    conversation.AddUserMessage(new string('x', 8000)); // believable usage reports
-    ScriptedCompactingCompactor compactor = new();
+    SeedEvictableExchanges(conversation);
     Agent agent = new(new RepeatingReadProvider(readsPerTurn: 3), conversation, Config,
         new ToolRegistry([tool]),
-        new AgentOptions
-        {
-          ContextMonitor = new DelayedThresholdMonitor(fullAtCall: 2),
-          ContextCompactor = compactor,
-        });
+        new AgentOptions { ContextMonitor = new DelayedThresholdMonitor(fullAtCall: 2) });
 
     Result<string> go = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
 
@@ -94,8 +93,24 @@ public class AgentReadFreshnessTests
     Assert.DoesNotContain("elided", toolMessages[0].Content, StringComparison.Ordinal);
     // Read 2 hits the ledger recorded by read 1...
     Assert.Contains("unchanged since your last read", toolMessages[1].Content, StringComparison.Ordinal);
-    // ...and read 3 runs AFTER the compaction reset the ledger: full content.
+    // ...and read 3 runs AFTER the prune reset the ledger: full content.
     Assert.DoesNotContain("elided", toolMessages[2].Content, StringComparison.Ordinal);
+  }
+
+  /// <summary>Six exchange groups of 500 characters each, behind the protected head. Against
+  ///     the monitor's 1,000-token window (4,000-character budget, 40% target) the pruner
+  ///     keeps the last four groups and evicts the rest.</summary>
+  private static void SeedEvictableExchanges(Conversation conversation)
+  {
+    conversation.Seed([new Message(Role.User, "task", DateTimeOffset.UtcNow)]);
+    for (int i = 0; i < 6; i++)
+    {
+      conversation.Seed(
+      [
+          new Message(Role.User, new string((char)('a' + i), 400), DateTimeOffset.UtcNow),
+          new Message(Role.Assistant, new string((char)('a' + i), 100), DateTimeOffset.UtcNow),
+      ]);
+    }
   }
 
   [Fact]
@@ -160,8 +175,8 @@ public class AgentReadFreshnessTests
     }
   }
 
-  /// <summary>Reports 0% utilization for the first <paramref name="fullAtCall"/> - 1
-  ///     requests, then 80% — so the compaction backstop fires mid-turn, after the
+  /// <summary>Reports 80% utilization on exactly the <paramref name="fullAtCall"/>-th
+  ///     request and 0% otherwise — so the prune backstop fires once, mid-turn, after the
   ///     early reads have recorded coverage.</summary>
   private sealed class DelayedThresholdMonitor(int fullAtCall) : IContextMonitor
   {
@@ -174,30 +189,9 @@ public class AgentReadFreshnessTests
     public void OnRequestUsage(TokenUsage usage, ContextComposition composition)
     {
       _calls++;
-      Status = _calls >= fullAtCall
+      Status = _calls == fullAtCall
           ? new ContextStatus(800, 800, 0, 1000, 80.0)
           : new ContextStatus(0, 0, 0, 1000, 0.0);
     }
-  }
-
-  private sealed class ScriptedCompactingCompactor : IContextCompactor
-  {
-    public int Calls { get; private set; }
-
-    public Task<Result<CompactionOutcome>> CompactAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-    {
-      Calls++;
-      Result<bool> replaced = conversation.Compact(
-          [
-              new Message(Role.System, "[Conversation summary - earlier messages were compacted.]\nhandoff", DateTimeOffset.UtcNow, IsSummary: true),
-              ..conversation.Messages,
-          ]);
-      return Task.FromResult(replaced.IsSuccess
-          ? Result.Success(new CompactionOutcome(1, conversation.Messages.Count - 1, new TokenUsage(50, 100)))
-          : Result.Failure<CompactionOutcome>(replaced.Error));
-    }
-
-    public Task<Result<CompactionOutcome>> CompactInPlaceAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-        => CompactAsync(conversation, servingModel, ct);
   }
 }

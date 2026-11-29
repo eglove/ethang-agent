@@ -24,13 +24,6 @@ internal sealed record CommitStyleOption(CommitStyle Style, string Display)
 ///     style. Null keys mean "cleared" — the provider stops being configured.
 ///     (A cancelled dialog closes with no result at all, so unchanged-vs-cleared never
 ///     collides.)</summary>
-/// <summary>One choosable compaction summarizer: the Automatic row (persisted as
-///     unset — cheapest capable resolves at compaction time) or a concrete model id.</summary>
-internal sealed record CompactionModelOption(string? ModelId, string Display)
-{
-  internal static readonly CompactionModelOption Automatic = new(null, "Automatic (cheapest capable)");
-}
-
 /// <summary>The values the settings modal opens with: the API keys and every
 ///     persisted knob the view-model seeds itself from. Grouped so the view-model
 ///     constructor keeps a readable parameter list; every member is optional and its
@@ -52,8 +45,6 @@ internal sealed record SettingsValues
   public string? CloudflareGatewayId { get; init; }
 
   public CommitStyle CommitStyle { get; init; } = CommitStyle.Conventional;
-  public IReadOnlyList<CompactionModelOption>? CompactionModels { get; init; }
-  public CompactionModelOption? SelectedCompactionModel { get; init; }
   public string? WorkspaceRoot { get; init; }
   public string? MaxConcurrentAgentsText { get; init; }
   public string? DefaultModelText { get; init; }
@@ -112,7 +103,6 @@ internal sealed record SettingsValues
 }
 
 internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle CommitStyle,
-    string? CompactionModelId = null, string? CompactionWorkspaceKey = null,
     string? MaxConcurrentAgentsText = null, string? DefaultModelText = null,
     string? WatchdogTickText = null, string? WatchdogIdleText = null, string? WatchdogWrapUpText = null,
     string? OpenRouterBaseUrlText = null,
@@ -163,10 +153,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
   public IReadOnlyList<CommitStyleOption> CommitStyles { get; } =
       [CommitStyleOption.Conventional, CommitStyleOption.Gitmoji, CommitStyleOption.None];
 
-  /// <summary>The compaction summarizer choices: Automatic plus the session provider's
-  ///     catalog model ids.</summary>
-  public IReadOnlyList<CompactionModelOption> CompactionModels { get; }
-
   /// <summary>The Tools tab's page, built per open so its scan reflects this machine now. Null
   ///     when the host wired no app preference store: the tab then says the selection cannot be
   ///     saved instead of offering ticks that would go nowhere.</summary>
@@ -208,9 +194,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     only when the Tools tab was actually loaded: an unread page has no rows, and its empty
   ///     answer must never delete a selection the user did not look at.</summary>
   private readonly string? _openingPathTools;
-
-  [ObservableProperty]
-  public partial CompactionModelOption SelectedCompactionModel { get; set; }
 
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(ValidationError))]
@@ -486,9 +469,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
   public bool CanTestCloudflare =>
       ProviderProbe is not null && HasCloudflareCredential && !IsTestingCloudflare;
 
-  /// <summary>Whether a workspace is open; kept for the compaction model's
-  ///     per-workspace capture (the dialog opened from a tab edits that
-  ///     workspace's summarizer).</summary>
+  /// <summary>Whether a workspace is open.</summary>
   public bool HasWorkspace => WorkspaceRoot is not null;
 
   /// <summary>The mask the settings window applies to both key fields; null-mask char
@@ -538,7 +519,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
           {
             SaveRequested?.Invoke(this, new SettingsUpdate(
                 Normalize(OpenRouterKey), SelectedCommitStyle.Style,
-                SelectedCompactionModel.ModelId, null,
                 Normalize(MaxConcurrentAgentsText), Normalize(DefaultModelText),
                 Normalize(WatchdogTickText), Normalize(WatchdogIdleText), Normalize(WatchdogWrapUpText),
                 Normalize(OpenRouterBaseUrlText), ComputerUse,
@@ -559,7 +539,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
         },
         () => CanSave);
     // Read-only properties: they must be assigned in the constructor body.
-    CompactionModels = values.CompactionModels ?? [CompactionModelOption.Automatic];
     WorkspaceRoot = values.WorkspaceRoot;
     ProviderSignInFactory = values.ProviderSignInFactory;
     ProviderProbe = values.ProviderProbe;
@@ -699,7 +678,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
   {
     SeedKeys(values);
     SeedAgentKnobs(values);
-    SelectedCompactionModel = values.SelectedCompactionModel ?? CompactionModelOption.Automatic;
     SelectedCommitStyle = StyleFor(values.CommitStyle);
   }
 

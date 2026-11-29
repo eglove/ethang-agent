@@ -2,15 +2,15 @@ using eThangAgent.ConversationDomain;
 
 namespace eThangAgent.AgentDomain;
 
-/// <summary>The deterministic compaction plan: how many head messages are protected,
+/// <summary>The deterministic eviction plan: how many head messages are protected,
 /// how many of the oldest unprotected messages to evict, and how many remain.</summary>
 public sealed record ContextEvictionPlan(int ProtectedCount, int EvictCount, int KeptCount);
 
 /// <summary>Deterministic eviction planner (no LLM). Character budgets use the documented
 /// 4-characters-per-token estimate; the next provider usage report is the truth.
 /// Rules: everything through and including the first user message is a protected head
-/// (system messages, prior compaction summaries, and the original task statement are
-/// never evicted; no user message at all means nothing is evictable); a user message
+/// (system messages and the original task statement are never evicted; no user message at
+/// all means nothing is evictable); a user message
 /// starts an exchange group that runs to just before the next user message, so
 /// assistant tool-call batches never split from their results; the kept tail is the
 /// longest group-suffix (never fewer than the last 3 groups) fitting the policy's
@@ -63,8 +63,8 @@ public static class ContextEvictionPolicy
   }
 
   /// <summary>Everything through and including the first user message: system
-  /// messages, compaction summaries, and the original task statement are never
-  /// evicted. No user message at all means nothing is evictable.</summary>
+  /// messages and the original task statement are never evicted. No user message at
+  /// all means nothing is evictable.</summary>
   private static int ProtectedHeadCount(IReadOnlyList<Message> messages)
   {
     for (int i = 0; i < messages.Count; i++)
@@ -109,7 +109,7 @@ public static class ContextEvictionPolicy
 
   private static long GroupSize(List<Message> group) => SizeOf(group);
 
-  /// <summary>The per-message size estimate shared with the compactor (one size shape
+  /// <summary>The per-message size estimate shared with the pruner (one size shape
   ///     across the eviction plan and the tail compression): content length plus each
   ///     tool call's name and arguments lengths.</summary>
   public static long SizeOf(IEnumerable<Message> messages)

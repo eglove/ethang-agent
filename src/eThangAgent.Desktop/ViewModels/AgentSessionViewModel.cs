@@ -1796,7 +1796,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       return;
     }
 
-    await PersistTurnAsync(messageCountBefore, result, facts.Compacted || facts.Shrunk);
+    await PersistTurnAsync(messageCountBefore, result, facts.Pruned || facts.Shrunk);
     RenderTurnOutcome(result, facts.SawStream);
   }
 
@@ -1898,7 +1898,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
           ? SendTurnToHostAsync(channel, facts, bridge,
               StreamObserver(facts), facts.Ct)
           : RunTurnInProcessAsync(facts.Input, facts.ImageParts, bridge, StreamObserver(facts),
-              () => facts.Compacted = true, () => facts.Shrunk = true, facts.Ct);
+              () => facts.Pruned = true, () => facts.Shrunk = true, facts.Ct);
 
   /// <summary>The attempt's stream observer: it records that this turn streamed text and beats the
   ///     root activity clock, which must advance while the model produces text or the session
@@ -1952,7 +1952,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     public bool SawStream { get; set; }
 
     /// <summary>True once an attempt compacted the conversation.</summary>
-    public bool Compacted { get; set; }
+    public bool Pruned { get; set; }
 
     /// <summary>True once an attempt shrank the conversation.</summary>
     public bool Shrunk { get; set; }
@@ -1993,7 +1993,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   ///     and the user must read 'stopped' rather than a fault.</para></summary>
   private async Task<Result<string>> RunTurnInProcessAsync(string input,
       IReadOnlyList<MessagePart>? imageParts, StreamBridge bridge,
-      Action onStreamed, Action onCompacted, Action onShrunk, CancellationToken ct)
+      Action onStreamed, Action onPruned, Action onShrunk, CancellationToken ct)
   {
     try
     {
@@ -2010,7 +2010,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
               OnIterationEnd: bridge.OnIterationEnd,
               OnContextUpdate: snapshot => Status.SetContext(snapshot),
               OnUsageRecorded: row => Status.AddUsage(row),
-              OnCompacted: _ => onCompacted(),
+              OnPruned: _ => onPruned(),
               OnContextShrunk: onShrunk,
               OnToolCall: (name, args, index, count) => bridge.OnToolCall(name, args),
               OnToolResult: (name, summary, full, isError, rich) =>

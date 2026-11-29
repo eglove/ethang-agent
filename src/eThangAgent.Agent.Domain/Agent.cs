@@ -13,11 +13,11 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     <see cref="FinishReason.Length"/>.</summary>
   public const int DefaultMaxAutoContinuations = 8;
 
-  /// <summary>Default utilization percent that trips the compactor. The compaction
-  ///     policy's small-window ceiling: <see cref="CompactionPolicy.For"/> derives every
+  /// <summary>Default utilization percent that trips the prune. The pressure
+  ///     policy's small-window ceiling: <see cref="ContextPressurePolicy.For"/> derives every
   ///     pressure from the context window, and windows at or below
-  ///     <see cref="CompactionPolicy.SmallWindowMax"/> keep this ceiling.</summary>
-  public const double DefaultCompactionThreshold = 80.0;
+  ///     <see cref="ContextPressurePolicy.SmallWindowMax"/> keep this ceiling.</summary>
+  public const double DefaultPressureCeiling = 80.0;
 
   /// <summary>Verbatim prefix of the one-time soft reminder the loop appends when
   ///     utilization first reaches the policy's soft level: names the pressure, names the
@@ -28,7 +28,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     provider-reported input-token count may sit and still be believed. Server-side
   ///     tool calls (OpenRouter web_search) ride the provider's token accounting with
   ///     their search pages but never enter the message history, so a report far beyond
-  ///     estimate x this factor is inflation, not context — compaction must not fire on
+  ///     estimate x this factor is inflation, not context — a prune must not fire on
   ///     it. 4 is beyond any legitimate ratio: a real request's system prompt and tool
   ///     definitions are a fraction of a genuinely full context, never 4x it.</summary>
   public const double MaxTrustedUsageOverEstimate = 4.0;
@@ -92,27 +92,26 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
   /// <summary>Verbatim prefix a tool result carries when the conversation shrank
   ///     during this turn (the context_edit tool's contract). The loop rests
-  ///     auto-compaction for the rest of the turn; persistence replaces the
+  ///     auto-pruning for the rest of the turn; persistence replaces the
   ///     transcript instead of appending the turn's slice.</summary>
   public const string ContextShrinkSentinel = "[context: shrank";
 
   /// <summary>Provider error code for a context-window overflow. The provider ACL maps
   ///     the wire-level fact (an HTTP 400 body naming the context-length fault) to this
   ///     domain code; the domain reacts to the code and never knows HTTP exists. On it,
-  ///     the loop runs one FORCED compaction (bypassing the utilization threshold) and
+  ///     the loop runs one FORCED prune (bypassing the utilization threshold) and
   ///     re-sends the same request once.</summary>
   public const string ContextWindowExceededCode = "ContextWindowExceeded";
 
-  /// <summary>Failure code returned when an overflow recovery cannot run because no
-  ///     compactor is wired: retrying without compaction would fail identically.</summary>
-  public const string CompactionUnavailableCode = "CompactionUnavailable";
+  /// <summary>Failure code returned when an overflow recovery cannot run because the serving
+  ///     model's context window is unresolved: retrying without a prune would fail identically.</summary>
+  public const string PruneUnavailableCode = "PruneUnavailable";
 
   private readonly IModelProvider _provider = provider ?? throw new ArgumentNullException(nameof(provider));
   private readonly IToolRegistry _tools = tools ?? throw new ArgumentNullException(nameof(tools));
   private readonly ISystemPromptProvider? _systemPrompt = options?.SystemPrompt;
   private readonly IContextMonitor? _contextMonitor = options?.ContextMonitor;
   private readonly IImageStore? _images = options?.Images;
-  private readonly IContextCompactor? _contextCompactor = options?.ContextCompactor;
   private readonly IAgentHeartbeat? _heartbeat = options?.Heartbeat;
   private readonly IAgentEvents? _events = options?.Events;
   private readonly int _maxAutoContinuations = options?.MaxAutoContinuations ?? DefaultMaxAutoContinuations;
@@ -235,19 +234,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   private bool _budgetNudgeShown;
 
   /// <summary>One-time soft reminder state: true from the iteration the reminder was
-  ///     appended until the pressure cycle resets (a successful compaction or an
-  ///     observed context shrink). A failed compaction does NOT reset it.</summary>
+  ///     appended until the pressure cycle resets (a successful prune or an
+  ///     observed context shrink). A failed prune does NOT reset it.</summary>
   private bool _softReminderShown;
-
-  /// <summary>ONE HANDOFF DECISION PER TURN (issue #234 fix round): set when a
-  ///     compaction outcome IS a handoff, read by ManageContextAsync to block the
-  ///     auto-compact backstop for the remainder of the turn. A handoff does NOT shrink
-  ///     the conversation, so utilization stays above the ceiling — without this flag
-  ///     every subsequent iteration would re-enter the compactor (a fresh summarizer
-  ///     LLM call per iteration). Same shape as <c>_shrankThisTurnObserved</c>: a
-  ///     turn-local fact set deep in the loop, consumed at the iteration boundary,
-  ///     reset at the turn's start.</summary>
-  private bool _handoffDecidedThisTurn;
 
   /// <summary>The model the provider named as serving the most recent call, or the
   ///     configured model when it named none. Tools that attribute their work read it
@@ -355,7 +344,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     public Guid TurnId { get; init; } = Guid.NewGuid();
     // 0-based provider call within this turn: the other half of a trace's identity.
     public int Iteration { get; set; }
-    // Overflow recovery is turn-local: one forced compaction and one re-send per
+    // Overflow recovery is turn-local: one forced prune and one re-send per
     // turn — a second overflow fails the turn, bounded.
     public bool OverflowRecovered { get; set; }
     public bool AutoCompactBlocked { get; set; }
@@ -395,7 +384,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     ShrankThisTurn = false;
     _shrankThisTurnObserved = false;
     _budgetNudgeShown = false;
-    _handoffDecidedThisTurn = false;
     _repeatGuard.Reset();
     _readLedger.Reset();
     TurnState state = new();
@@ -452,7 +440,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       ct.ThrowIfCancellationRequested();
       Beat();
       _ = DrainInbox(inbox);
-      await ManageContextAsync(state, callbacks, ct).ConfigureAwait(false);
+      ManageContext(state, callbacks);
       // Snapshot, not view: Conversation.Messages is a live wrapper over the growing
       // list, so handing it out directly would let every consumer of this request
       // (retries, logging, tests) read messages added by later iterations.
@@ -467,8 +455,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
           .ConfigureAwait(false);
       if (!result.IsSuccess)
       {
-        Result<string>? failure = await HandleProviderFailureAsync(result.Error, state, callbacks, ct)
-            .ConfigureAwait(false);
+        Result<string>? failure = HandleProviderFailure(result.Error, state, callbacks, ct);
         if (failure is { } failureOutcome)
         {
           return failureOutcome;
@@ -520,8 +507,8 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   }
 
   /// <summary>The per-iteration context-pressure phase: the shrink observation, the
-  ///     threshold compaction, and the turn-local auto-compact backstop.</summary>
-  private async Task ManageContextAsync(TurnState state, TurnCallbacks? callbacks, CancellationToken ct)
+  ///     threshold prune, and the turn-local auto-prune backstop.</summary>
+  private void ManageContext(TurnState state, TurnCallbacks? callbacks)
   {
     if (state.AutoCompactBlocked)
     {
@@ -534,16 +521,16 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       callbacks?.OnContextShrunk?.Invoke();
     }
 
-    bool compacted = !shrinkObserved && await TryCompactIfNeededAsync(state, callbacks, ct).ConfigureAwait(false);
-    // A handoff decision blocks the backstop too (one decision per turn): the
+    bool pruned = !shrinkObserved && TryPruneIfNeeded(callbacks);
+    // A prune that failed blocks the backstop for the rest of the turn: the
     // conversation did not shrink, so utilization would re-fire every iteration.
-    state.AutoCompactBlocked = compacted || shrinkObserved || _handoffDecidedThisTurn;
+    state.AutoCompactBlocked = pruned || shrinkObserved;
   }
 
   /// <summary>A failed provider call: the caller-stop check, the one-shot overflow
   ///     recovery, or the transcript turn-failure line. Returns the turn's terminal
   ///     Result, or null when the loop may re-send (overflow recovery ran).</summary>
-  private async Task<Result<string>?> HandleProviderFailureAsync(DomainError error, TurnState state,
+  private Result<string>? HandleProviderFailure(DomainError error, TurnState state,
       TurnCallbacks? callbacks, CancellationToken ct)
   {
     // A caller stop that landed DURING the provider call arrives here as a provider
@@ -558,18 +545,18 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     }
 
     // Context-window overflow recovery: the provider ACL's distinct code is the
-    // seam — the domain knows nothing about HTTP. One forced compaction (the
+    // seam — the domain knows nothing about HTTP. One forced prune (the
     // utilization check cannot see the drift that just overflowed) and one
     // re-send of the SAME request; a second overflow fails the turn.
     if (error.Code is ContextWindowExceededCode && !state.OverflowRecovered)
     {
-      Result<string>? recovered = await RecoverFromContextOverflowAsync(error, state, callbacks, ct).ConfigureAwait(false);
+      Result<string>? recovered = RecoverFromContextOverflow(error, callbacks);
       if (recovered is null)
       {
         state.OverflowRecovered = true;
         // The monitor's utilization report predates the overflow — re-running the
-        // threshold check on it would compact again on stale state. The turn rests
-        // the backstop here exactly as a successful threshold compaction does.
+        // threshold check on it would prune again on stale state. The turn rests
+        // the backstop here exactly as a successful threshold prune does.
         state.AutoCompactBlocked = true;
         return null;
       }
@@ -632,69 +619,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       // Swallowed deliberately: telemetry is best-effort, never turn-failing. The DROP is
       // still counted and surfaced once per turn, so a persistently failing store is
       // visible instead of silently losing every row.
-      CountUsageDrop(state, callbacks, ex.Message);
-    }
-  }
-
-  /// <summary>Records the summarizer call a successful compaction made, as its own
-  ///     <see cref="UsageCallClass.Compaction"/> row (issue #23, B3) — including a HANDOFF
-  ///     outcome, because the summarizer was called and billed whether or not the
-  ///     conversation was compacted. Before this, <see cref="CompactionOutcome.SummarizerUsage"/>
-  ///     was produced and read by nothing in production: summarizer spend was measured and
-  ///     thrown away.
-  ///     <para>The row names the SUMMARIZER's model and provider (the resolved writer, the
-  ///     serving model on fallback), never the serving model unconditionally — the price
-  ///     stamped must be the price of the model that actually ran.</para>
-  ///     <para>IDENTITY: the iteration is the iteration the compaction preceded, so a
-  ///     compaction row and that iteration's main-loop row share (turn, iteration) and are
-  ///     told apart by <see cref="AgentUsageRecorded.CallClass"/>. Totals are unaffected —
-  ///     both calls genuinely happened and both are genuinely billed.</para>
-  ///     <para>An outcome carrying no summarizer usage or no summarizer model id records
-  ///     nothing: the tail-compression fallback makes no summarizer call at all, so there
-  ///     is no call to attribute. A rejected record or a store fault is counted exactly as
-  ///     a main-loop drop is.</para></summary>
-  private async Task RecordCompactionUsageAsync(CompactionOutcome outcome, TurnState state,
-      TurnCallbacks? callbacks)
-  {
-    if (_eventLog is null || outcome.SummarizerUsage is not { } usage
-        || outcome.SummarizerModelId is not { } modelId)
-    {
-      return;
-    }
-
-    try
-    {
-      // The SERVED summarizer model prices the row when the provider named one (issue #290):
-      // the same requested-versus-served rule the main loop applies, because a summarizer
-      // resolved through a router is served by whatever the router picked.
-      string pricingModelId = outcome.SummarizerServedModelId ?? modelId;
-      // The summarizer's own prompt size selects its price tier (issue #293): a compaction
-      // prompt that crossed a ladder rung is billed at the upper price, and stamping the base
-      // price would understate exactly the calls that cost most.
-      UsagePrices prices = _usagePrices is null
-          ? UsagePrices.Unknown
-          : await _usagePrices.PricesForAsync(pricingModelId, usage.InputTokens,
-              state.AttemptVendor, CancellationToken.None).ConfigureAwait(false);
-      Result<AgentUsageRecorded> record = AgentUsageRecorded.Create(Id, DateTimeOffset.UtcNow,
-          state.TurnId, state.Iteration, usage,
-          new UsageAttribution(UsageCallClass.Compaction, _workspaceId, outcome.SummarizerProvider, prices,
-              modelId, outcome.SummarizerServedModelId, outcome.SummarizerTiming,
-              outcome.SummarizerServedProvider));
-      if (!record.IsSuccess)
-      {
-        CountUsageDrop(state, callbacks, record.Error.Message);
-        return;
-      }
-
-      _ = await _eventLog.AppendEventAsync(record.Value, CancellationToken.None).ConfigureAwait(false);
-      // A compaction call is billed spend like any other, so it advances the session total
-      // on the same signal (issue #24).
-      callbacks?.OnUsageRecorded?.Invoke(record.Value.ToUsageRow());
-    }
-    catch (Exception ex) when (ex is not OperationCanceledException)
-    {
-      // Swallowed deliberately, exactly as the main-loop recorder does: telemetry is
-      // never turn-failing, but the drop is counted and surfaced once per turn.
       CountUsageDrop(state, callbacks, ex.Message);
     }
   }
@@ -793,24 +717,23 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   private void PublishProgress(AgentPhase phase, string label)
       => _events?.Publish(new AgentProgressEvent(Id, DateTimeOffset.UtcNow, phase, label));
 
-  /// <summary>Pressure phase of an iteration: when a compactor and monitor are wired,
-  ///     derives the compaction policy from the monitor's context window (per iteration,
-  ///     so a mid-session window change re-derives automatically) and acts on the
-  ///     utilization report. At or above the policy's soft level (and below its ceiling)
-  ///     the ONE-TIME soft reminder is appended — a System message naming the pressure,
-  ///     the context_trim tool, and the ceiling; it never repeats until the pressure
-  ///     cycle resets. At the ceiling the compactor runs: success fires
-  ///     <see cref="TurnCallbacks.OnCompacted"/> and re-fires the context snapshot;
-  ///     failure appends a System notice telling the model why nothing changed and
-  ///     returns true so a broken compactor stops being retried this turn.</summary>
-  private async Task<bool> TryCompactIfNeededAsync(TurnState state, TurnCallbacks? callbacks, CancellationToken ct)
+  /// <summary>Pressure phase of an iteration: when a monitor is wired, derives the
+  ///     pressure policy from the monitor's context window (per iteration, so a mid-session
+  ///     window change re-derives automatically) and acts on the utilization report. At or
+  ///     above the policy's soft level (and below its ceiling) the ONE-TIME soft reminder is
+  ///     appended — a System message naming the pressure, the context_edit tool, and the
+  ///     ceiling; it never repeats until the pressure cycle resets. At the ceiling the
+  ///     deterministic prune runs: success fires <see cref="TurnCallbacks.OnPruned"/> and
+  ///     re-fires the context snapshot; failure appends a System notice telling the model why
+  ///     nothing changed and returns true so a failed prune stops being retried this turn.</summary>
+  private bool TryPruneIfNeeded(TurnCallbacks? callbacks)
   {
-    if (_contextCompactor is null || _contextMonitor is not { } monitor)
+    if (_contextMonitor is not { } monitor)
     {
       return false;
     }
 
-    // Null utilization (nothing reported yet) fires neither reminder nor compaction —
+    // Null utilization (nothing reported yet) fires neither reminder nor prune —
     // lifted >= semantics: the original guard read utilization >= threshold, under
     // which null fell through.
     if (monitor.Status.UtilizationPercent is not { } utilization)
@@ -820,9 +743,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
     // Inflation guard FIRST: a provider-reported input-token count far beyond what the
     // conversation itself could hold is server-tool accounting, not context. It fires
-    // NEITHER the reminder NOR the compactor — running the compactor on it fails
-    // spuriously (CompactionImpossible on a tiny
-    // conversation); skipping quietly is correct — the next honest report compacts.
+    // NEITHER the reminder NOR the prune — running the prune on it fails spuriously
+    // (PruneImpossible on a tiny conversation); skipping quietly is correct — the next
+    // honest report prunes.
     if (UsageInflated(monitor))
     {
       return false;
@@ -830,46 +753,28 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
     // The policy is derived per iteration from the monitor's window: a mid-session
     // model change (root rebuild) re-derives automatically.
-    CompactionPolicy policy = CompactionPolicy.For(monitor.Status.ContextWindow);
+    ContextPressurePolicy policy = ContextPressurePolicy.For(monitor.Status.ContextWindow);
     ShowSoftReminderIfPressured(policy, utilization, callbacks);
-    if (utilization < policy.CeilingPercent)
+    if (utilization < policy.CeilingPercent || monitor.Status.ContextWindow is not { } window)
     {
       return false;
     }
 
-    Result<CompactionOutcome> compacted =
-        await _contextCompactor.CompactAsync(Conversation, Config, ct).ConfigureAwait(false);
-    if (compacted.IsSuccess)
+    Result<PruneOutcome> pruned = ContextPruner.Apply(Conversation, window, policy.TargetPercent);
+    if (pruned.IsSuccess)
     {
-      // History was replaced: nothing held before is held now; a successful
-      // compaction also starts a new pressure cycle.
+      // History was replaced: nothing held before is held now; a successful prune also
+      // starts a new pressure cycle.
       _readLedger.Reset();
       _softReminderShown = false;
-      await RecordCompactionUsageAsync(compacted.Value, state, callbacks).ConfigureAwait(false);
-      NotifyCompacted(callbacks, compacted.Value);
-      // The handoff decision rides the OUTCOME (issue #234): a handoff outcome means the
-      // conversation was NOT compacted and the summary seeds a new session. Set the
-      // pending flag and let the turn continue normally - the handoff acts at the turn's
-      // END, where the composition reads the flag and launches the new session. An
-      // ordinary outcome leaves the flag untouched.
-      if (compacted.Value.IsHandoff)
-      {
-        HandoffPending = true;
-        HandoffSummary = compacted.Value.HandoffSummary;
-        // One decision per turn: the conversation did NOT shrink, so utilization stays
-        // above the ceiling and the backstop would re-enter the compactor on every
-        // remaining iteration (a fresh summarizer call each time). Block it for the
-        // remainder of the turn — the handoff acts at the turn's END.
-        _handoffDecidedThisTurn = true;
-      }
-
+      NotifyPruned(callbacks, pruned.Value);
       return false;
     }
 
-    // Graceful degradation: a System notice tells the model why nothing changed;
-    // the turn-local flag (this return value) keeps a broken compactor from spamming.
+    // Graceful degradation: a System notice tells the model why nothing changed; the
+    // turn-local flag (this return value) keeps a failed prune from spamming.
     string notice =
-        $"[Context compaction failed: {compacted.Error.Code} {compacted.Error.Message}; continuing without compaction.]";
+        $"[Context prune failed: {pruned.Error.Code} {pruned.Error.Message}; continuing without pruning.]";
     Conversation.AddSystemMessage(notice);
     callbacks?.OnSystemMessage?.Invoke(notice);
     return true;
@@ -877,9 +782,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
   /// <summary>Inflation guard: a provider-reported input-token count far beyond what
   ///     the conversation itself could hold is server-tool accounting, not context. It
-  ///     fires NEITHER the reminder NOR the compactor — running the compactor on it
-  ///     fails spuriously (CompactionImpossible on a tiny conversation); skipping
-  ///     quietly is correct — the next honest report compacts.</summary>
+  ///     fires NEITHER the reminder NOR the prune — running the prune on it fails
+  ///     spuriously (PruneImpossible on a tiny conversation); skipping quietly is
+  ///     correct — the next honest report prunes.</summary>
   private bool UsageInflated(IContextMonitor monitor)
   {
     long estimateChars = _turnPrefix.SystemPrompt?.Length ?? 0;
@@ -905,7 +810,8 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
           + $"Tools.context_edit inside exec (action List, then action Trim); a forced cleanup "
           + $"runs at {ceilingPercent:0}%].";
 
-  private void ShowSoftReminderIfPressured(CompactionPolicy policy, double utilization, TurnCallbacks? callbacks)
+  private void ShowSoftReminderIfPressured(ContextPressurePolicy policy, double utilization,
+      TurnCallbacks? callbacks)
   {
     if (utilization < policy.SoftReminderPercent || utilization >= policy.CeilingPercent || _softReminderShown)
     {
@@ -918,72 +824,53 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     callbacks?.OnSystemMessage?.Invoke(reminder);
   }
 
-  /// <summary>The observer surface every successful compaction fires — identical for
-  ///     the threshold backstop and the forced overflow recovery: ledger reset,
-  ///     pressure-cycle reset, the OnCompacted callback, the summary line the
-  ///     compaction left in the conversation surfaced verbatim, and the re-fired
-  ///     context snapshot.</summary>
-  private void NotifyCompacted(TurnCallbacks? callbacks, CompactionOutcome outcome)
+  /// <summary>The observer surface every successful prune fires — identical for the
+  ///     threshold backstop and the forced overflow recovery: the OnPruned callback and the
+  ///     re-fired context snapshot. A prune leaves no summary message in the conversation,
+  ///     so nothing is surfaced verbatim beyond the outcome itself.</summary>
+  private void NotifyPruned(TurnCallbacks? callbacks, PruneOutcome outcome)
   {
-    // The summary message the compaction left in the conversation is surfaced
-    // verbatim: nothing the agent receives stays hidden from the host surface
-    // (live parity with the resume replay, which restores it as a system
-    // entry). A HANDOFF outcome did NOT compact the conversation - there is no
-    // summary message in it to surface, and none was received, so none is fired
-    // (the summary travels on the outcome, to the host's handoff emit).
-    if (!outcome.IsHandoff && Conversation.Messages.FirstOrDefault(m => m.IsSummary) is { } summary)
-    {
-      callbacks?.OnSystemMessage?.Invoke(summary.Content);
-    }
-
-    callbacks?.OnCompacted?.Invoke(outcome);
+    callbacks?.OnPruned?.Invoke(outcome);
     ReportUsageFromMonitor(callbacks);
   }
 
-  /// <summary>Forced compaction after a ContextWindowExceeded provider failure, bypassing
-  ///     the utilization threshold: the threshold reads the LAST request's usage report —
-  ///     a snapshot that cannot see the tool-result drift that just overflowed the window.
-  ///     The eviction plan is built from the current messages directly, against the serving
-  ///     model's context window, through the same <see cref="IContextCompactor"/> seam the
-  ///     80% backstop uses. Null means recovery ran (compaction succeeded or no compactor
-  ///     is wired) and the caller may re-send the SAME request once; a non-null result is
-  ///     the turn's terminal failure — the compaction error is the actionable cause, so it
-  ///     surfaces in both the returned Result and the transcript's turn-failure line.</summary>
-  private async Task<Result<string>?> RecoverFromContextOverflowAsync(DomainError overflowError,
-      TurnState state, TurnCallbacks? callbacks, CancellationToken ct)
+  /// <summary>Forced prune after a ContextWindowExceeded provider failure, bypassing the
+  ///     utilization threshold: the threshold reads the LAST request's usage report — a
+  ///     snapshot that cannot see the tool-result drift that just overflowed the window. The
+  ///     eviction plan is built from the current messages directly, against the serving
+  ///     model's context window, through the same <see cref="ContextPruner"/> the ceiling
+  ///     backstop uses. Null means recovery ran and the caller may re-send the SAME request
+  ///     once; a non-null result is the turn's terminal failure — the prune error is the
+  ///     actionable cause, so it surfaces in both the returned Result and the transcript's
+  ///     turn-failure line.</summary>
+  private Result<string>? RecoverFromContextOverflow(DomainError overflowError, TurnCallbacks? callbacks)
   {
-    if (_contextCompactor is null)
+    // A serving model whose window is not resolved cannot plan a prune: re-sending would
+    // fail identically, so the turn ends on the overflow itself.
+    if (Config.ContextWindow is not { } window)
     {
-      // Nothing to compact with: re-sending would fail identically. The transcript
-      // still records the overflow (the model and any resumed session read this line).
-      string line = $"{TurnFailedPrefix}Error [{CompactionUnavailableCode}]: no compactor is wired; cannot recover from a context-window overflow. (underlying: Error [{overflowError.Code}]: {overflowError.Message})";
+      string line = $"{TurnFailedPrefix}Error [{PruneUnavailableCode}]: the serving model has no resolved context window; cannot recover from a context-window overflow. (underlying: Error [{overflowError.Code}]: {overflowError.Message})";
       Conversation.AddSystemMessage(line);
       callbacks?.OnSystemMessage?.Invoke(line);
-      return Result.Failure<string>(new DomainError(CompactionUnavailableCode,
-          overflowError.Message));
+      return Result.Failure<string>(new DomainError(PruneUnavailableCode, overflowError.Message));
     }
 
     Beat();
     PublishProgress(AgentPhase.ModelCall, "overflow-recovery");
-    // ALWAYS IN PLACE (issue #234 fix round): the handoff is a ceiling-path decision
-    // only. A handoff here would skip the compaction and re-send the identical
-    // oversized request into the same overflow — the turn would fail with no handoff
-    // offered. The in-place shape is the recovery's contract.
-    Result<CompactionOutcome> compacted =
-        await _contextCompactor.CompactInPlaceAsync(Conversation, Config, ct).ConfigureAwait(false);
-    if (!compacted.IsSuccess)
+    Result<PruneOutcome> pruned = ContextPruner.Apply(Conversation, window,
+        ContextPressurePolicy.For(window).TargetPercent);
+    if (!pruned.IsSuccess)
     {
-      string line = $"{TurnFailedPrefix}Error [{compacted.Error.Code}]: {compacted.Error.Message} (underlying: Error [{overflowError.Code}]: {overflowError.Message})";
+      string line = $"{TurnFailedPrefix}Error [{pruned.Error.Code}]: {pruned.Error.Message} (underlying: Error [{overflowError.Code}]: {overflowError.Message})";
       Conversation.AddSystemMessage(line);
       callbacks?.OnSystemMessage?.Invoke(line);
-      return Result.Failure<string>(compacted.Error);
+      return Result.Failure<string>(pruned.Error);
     }
 
     // Same observer surface as the threshold backstop.
     _readLedger.Reset();  // history was replaced: nothing held before is held now
-    _softReminderShown = false;  // a successful compaction starts a new pressure cycle
-    await RecordCompactionUsageAsync(compacted.Value, state, callbacks).ConfigureAwait(false);
-    NotifyCompacted(callbacks, compacted.Value);
+    _softReminderShown = false;  // a successful prune starts a new pressure cycle
+    NotifyPruned(callbacks, pruned.Value);
     return null;
   }
 
@@ -1012,7 +899,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     {
       return string.IsNullOrWhiteSpace(content)
           ? ContinueAfterEmptyAnswer(state, callbacks)
-          : CompleteAnswer(content, callbacks, inbox);
+          : CompleteAnswer(content, inbox);
     }
 
     if (state.Continuations >= _maxAutoContinuations)
@@ -1055,29 +942,12 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   }
 
   /// <summary>Lands a COMPLETE answer: the assistant message first, then the mid-stream
-  ///     safe point, then the handoff line when a compaction decided one. Null continues
-  ///     the turn (a steer arrived); otherwise the answer is the turn's terminal result.</summary>
-  private Result<string>? CompleteAnswer(string content, TurnCallbacks? callbacks, IAgentInbox? inbox)
+  ///     safe point. Null continues the turn (a steer arrived); otherwise the answer is the
+  ///     turn's terminal result.</summary>
+  private Result<string>? CompleteAnswer(string content, IAgentInbox? inbox)
   {
     Conversation.AddAssistantMessage(content);
-    if (SteerArrivedMidStream(inbox))
-    {
-      return null;
-    }
-
-    if (HandoffPending)
-    {
-      // The turn ends here: surface the handoff decision as a system line (the
-      // transcript records WHY the conversation continues elsewhere) and end the
-      // turn with the normal terminal Result. The actual session launch is NOT
-      // here - the Agent Domain cannot reference the port; the composition reads
-      // HandoffPending after the turn ends and acts on it.
-      string handoffLine = "[context handoff: the conversation continues in a new session.]";
-      Conversation.AddSystemMessage(handoffLine);
-      callbacks?.OnSystemMessage?.Invoke(handoffLine);
-    }
-
-    return Result.Success(content);
+    return SteerArrivedMidStream(inbox) ? null : Result.Success(content);
   }
 
   /// <summary>THE MID-STREAM SAFE POINT (issue #253 B2): drains the inbox once, after the
@@ -1090,7 +960,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     the drained User message can never land between a tool call and its result.</para></summary>
   private bool SteerArrivedMidStream(IAgentInbox? inbox) => DrainInbox(inbox) > 0;
 
-  /// <summary>Re-fires the context snapshot after a compaction shrank the conversation:
+  /// <summary>Re-fires the context snapshot after a prune shrank the conversation:
   ///     utilization dropped, so the next threshold decision reads fresh state.</summary>
   private void ReportUsageFromMonitor(TurnCallbacks? callbacks)
   {

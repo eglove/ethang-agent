@@ -20,8 +20,7 @@ public sealed record AgentRunOutcome(
 ///     Model resolution and the initial Running save happen before the persisted record is
 ///     handed here.</summary>
 public sealed class AgentRunLoop(AgentRunServices services, SessionModelPreferences? preferences = null,
-    IContextWindowSource? windowSource = null, IContextCompactor? contextCompactor = null,
-    IModelProviderResolver? resolver = null)
+    IContextWindowSource? windowSource = null, IModelProviderResolver? resolver = null)
     : IAgentRunner
 {
 
@@ -33,7 +32,7 @@ public sealed class AgentRunLoop(AgentRunServices services, SessionModelPreferen
   ///     child runs unaccounted. Composition always wires a source, so production children
   ///     always carry a real catalog window. A positive sentinel, not zero — ModelConfig
   ///     validation rejects non-positive windows — and utilization against it computes ~0,
-  ///     so even an accidentally attached monitor never trips compaction.</summary>
+  ///     so even an accidentally attached monitor never trips a prune.</summary>
   public const int ChildLegacyWindowFallback = int.MaxValue;
 
   /// <summary>Prefix of the wrap-up prompt a resumed run receives instead of its original
@@ -79,7 +78,6 @@ public sealed class AgentRunLoop(AgentRunServices services, SessionModelPreferen
   private readonly ISystemPromptProvider _systemPrompt = services.SystemPrompt ?? throw new ArgumentNullException(nameof(services), "SystemPrompt must not be null.");
   private readonly SessionModelPreferences? _preferences = preferences;
   private readonly IContextWindowSource? _windowSource = windowSource;
-  private readonly IContextCompactor? _contextCompactor = contextCompactor;
 
   // The vendor-keyed provider resolution a child's model walk uses. Null (legacy wiring,
   // tests) leaves the child on the single provider its factory built.
@@ -281,7 +279,6 @@ public sealed class AgentRunLoop(AgentRunServices services, SessionModelPreferen
             SystemPrompt = _systemPrompt,
             Id = child.Id,
             ContextMonitor = new ContextAccountant(window),
-            ContextCompactor = _contextCompactor,
             Heartbeat = _heartbeat,
             Events = _events,
             TranscriptSink = transcriptSink,

@@ -1,16 +1,17 @@
 using eThangAgent.ConversationDomain;
+using eThangAgent.ToolDomain;
 
 namespace eThangAgent.AgentDomain.Tests;
 
-/// <summary>The compaction handoff render is the SECOND of the three consumers of the resend
-///     decision (<see cref="ImageResendPlan"/>); the wire encoder and the context list are the
-///     other two. Each check here pins the same two facts the wire suite pins: an image from an
-///     earlier turn renders as the marker rather than as a picture, and an image from the current
-///     turn still renders as one.
-///     <para>WHY BOTH RENDERERS NEED THIS. Compaction is not the request path: the summarizer is a
-///     different model reading a different render, so a rule that lived only in the wire encoder
-///     would leave this one describing pictures the request no longer carries. The two agree
-///     because they consult one plan, not because two implementations were kept in step.</para></summary>
+/// <summary>The resend decision (<see cref="ImageResendPlan"/>) has three consumers: the wire
+///     encoder, the context_edit listing, and every renderer that describes a message list as
+///     text. Each check here pins the two facts the wire suite pins: an image from an earlier
+///     turn renders as the marker rather than as a picture, and an image from the current turn
+///     still renders as one.
+///     <para>WHY THE RENDERERS NEED THIS. A render is not the request path, so a rule that lived
+///     only in the wire encoder would leave every text render describing pictures the request no
+///     longer carries. They agree because they consult one plan, not because two implementations
+///     were kept in step.</para></summary>
 public class ImageResendRenderTests
 {
   private static readonly DateTimeOffset T = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -26,99 +27,75 @@ public class ImageResendRenderTests
   // --- An earlier turn's image: the marker, not the picture ---
 
   [Fact]
-  public void CompactorRender_ImageFromAnEarlierTurn_BecomesTheNotResentMarker()
+  public void PartRenders_ImageFromAnEarlierTurn_BecomesTheNotResentMarker()
   {
-    string rendered = DefaultContextCompactor.Render(
-    [
-      Tool("computer: observe", new MessagePart.ImagePart("image/png", "b2xkZXI=")),
-      User("carry on"),
-    ],
-    []);
+    Message older = Tool("computer: observe", new MessagePart.ImagePart("image/png", "b2xkZXI="));
+    Message current = User("carry on");
 
-    Assert.Contains("[image not re-sent: image/png, 5 bytes", rendered, StringComparison.Ordinal);
-    Assert.DoesNotContain("aGVsbG8=", rendered, StringComparison.Ordinal);
-    Assert.DoesNotContain("[image: image/png, 5 bytes]", rendered, StringComparison.Ordinal);
+    IReadOnlyList<PartRender> renders = PartRenders.Of(older.Parts!,
+        ImageResendPlan.For([older, current]), 0);
+
+    // Withheld projects as TEXT, never as an image carrying a payload: the render vocabulary
+    // has no way to carry a picture the wire is not sending.
+    Assert.Null(renders[0].ImageBase64);
+    Assert.Null(renders[0].ImageMediaType);
+    Assert.Contains("[image not re-sent: image/png, 5 bytes", renders[0].Text, StringComparison.Ordinal);
   }
 
   // --- The current turn's image: still a picture ---
 
   [Fact]
-  public void CompactorRender_ImageFromTheCurrentTurn_KeepsItsPictureMarker()
+  public void PartRenders_ImageFromTheCurrentTurn_KeepsItsPictureMarker()
   {
-    string rendered = DefaultContextCompactor.Render(
-    [
-      User("take a screenshot"),
-      Tool("computer: observe", new MessagePart.ImagePart("image/png", "aGVsbG8=")),
-    ],
-    []);
+    Message ask = User("take a screenshot");
+    Message shot = Tool("computer: observe", new MessagePart.ImagePart("image/png", "aGVsbG8="));
 
-    Assert.Contains("[image: image/png, 5 bytes]", rendered, StringComparison.Ordinal);
-    Assert.DoesNotContain("not re-sent", rendered, StringComparison.Ordinal);
-  }
+    IReadOnlyList<PartRender> renders = PartRenders.Of(shot.Parts!,
+        ImageResendPlan.For([ask, shot]), 1);
 
-  /// <summary>The KEPT TAIL is offset into the same plan as the evicted prefix: a kept message's
-  ///     index is its index in the concatenation the plan was built over, so an image that moved
-  ///     from the prefix to the tail cannot change its answer depending on which list it is
-  ///     rendered from.</summary>
-  [Fact]
-  public void CompactorRender_JudgesTheKeptTailAtItsOwnIndex_NotFromZero()
-  {
-    // The kept tail is what remains AFTER the last user message, so its image is current.
-    string rendered = DefaultContextCompactor.Render(
-    [User("older")],
-    [
-      User("take a screenshot"),
-      Tool("computer: observe", new MessagePart.ImagePart("image/png", "aGVsbG8=")),
-    ]);
-
-    Assert.Contains("[image: image/png, 5 bytes]", rendered, StringComparison.Ordinal);
+    // Sent: the render keeps the payload, and the shared renderer spells the marker.
+    PartRender render = Assert.Single(renders);
+    Assert.Equal("image/png", render.ImageMediaType);
+    Assert.Equal("aGVsbG8=", render.ImageBase64);
+    Assert.Null(render.Text);
   }
 
   /// <summary>THE DISCRIMINATING CASE: an image sits BETWEEN two user messages, so the answer
   ///     depends on WHICH user message begins the turn. The last one does, so the picture is from
   ///     an earlier turn and is withheld; a renderer that picked any other boundary would send it.
-  ///     <para>Without a case shaped like this the compactor's checks would pass under a wrong
-  ///     boundary too - they would be describing the marker, not the decision.</para></summary>
+  ///     <para>Without a case shaped like this the checks would pass under a wrong boundary too -
+  ///     they would be describing the marker, not the decision.</para></summary>
   [Fact]
-  public void CompactorRender_ImageBetweenTwoUserMessages_IsWithheld()
+  public void PartRenders_ImageBetweenTwoUserMessages_IsWithheld()
   {
-    string rendered = DefaultContextCompactor.Render(
-    [
-      User("first turn"),
-      Tool("computer: observe", new MessagePart.ImagePart("image/png", "aGVsbG8=")),
-    ],
-    [User("second turn")]);
+    Message first = User("first turn");
+    Message shot = Tool("computer: observe", new MessagePart.ImagePart("image/png", "aGVsbG8="));
+    Message second = User("second turn");
 
-    Assert.Contains("[image not re-sent: image/png, 5 bytes", rendered, StringComparison.Ordinal);
-    Assert.DoesNotContain("[image: image/png, 5 bytes]", rendered, StringComparison.Ordinal);
+    IReadOnlyList<PartRender> renders = PartRenders.Of(shot.Parts!,
+        ImageResendPlan.For([first, shot, second]), 1);
+
+    Assert.Contains("[image not re-sent: image/png, 5 bytes", renders[0].Text, StringComparison.Ordinal);
+    Assert.Null(renders[0].ImageBase64);
   }
 
   // --- A stored reference is a pointer at every renderer ---
 
   [Fact]
-  public void CompactorRender_StoredReferenceOnTheCurrentTurn_StillNamesItsPath()
+  public void PartRenders_StoredReferenceOnTheCurrentTurn_StillNamesItsPath()
   {
-    string rendered = DefaultContextCompactor.Render(
-    [
-      User("carry on"),
-      Tool("computer: observe", new MessagePart.ImageReferencePart(StoredPath, "image/png")),
-    ],
-    []);
+    Message ask = User("carry on");
+    Message shot = Tool("computer: observe", new MessagePart.ImageReferencePart(StoredPath, "image/png"));
 
-    Assert.Contains("[image: image/png, " + StoredPath + "]", rendered, StringComparison.Ordinal);
-  }
+    IReadOnlyList<PartRender> renders = PartRenders.Of(shot.Parts!,
+        ImageResendPlan.For([ask, shot]), 1);
 
-  // --- A transcript with no images renders exactly as it did ---
-
-  [Fact]
-  public void CompactorRender_TextOnlyMessages_AreUnchanged()
-  {
-    string rendered = DefaultContextCompactor.Render(
-    [User("do the thing"), Tool("file contents")],
-    [User("next")]);
-
-    Assert.Contains("[User] do the thing", rendered, StringComparison.Ordinal);
-    Assert.Contains("[Tool] file contents [answers c1]", rendered, StringComparison.Ordinal);
-    Assert.DoesNotContain("[image", rendered, StringComparison.Ordinal);
+    // A stored image carries its PATH, not a payload: the shared renderer turns that into
+    // '[image: mediaType, path]', which is what lets the model re-fetch it with read_image.
+    PartRender render = Assert.Single(renders);
+    Assert.Equal(StoredPath, render.ImagePath);
+    Assert.Null(render.ImageBase64);
+    Assert.Equal(ImagePartMarker.MarkerForStored("image/png", StoredPath),
+        ImagePartMarker.MarkerForStored(render.ImageMediaType!, render.ImagePath!));
   }
 }

@@ -774,29 +774,6 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     settings modal and calls <see cref="ApplySettingsAsync"/> with the result.</summary>
   public void RequestOpenSettings() => SettingsRequested?.Invoke(this, EventArgs.Empty);
 
-  /// <summary>The selected tab's workspace key, captured when the settings modal opens
-  ///     so the confirmed compaction choice lands on the right (provider, workspace).</summary>
-  private string? _compactionWorkspaceKey;
-
-  /// <summary>Builds the compaction-model picker rows for the selected tab: Automatic
-  ///     plus the session provider's catalog ids. Empty catalog → Automatic only.</summary>
-  public async Task<IReadOnlyList<CompactionModelOption>> GetCompactionOptionsAsync()
-  {
-    List<CompactionModelOption> options = [CompactionModelOption.Automatic];
-    _compactionWorkspaceKey = SelectedTab?.Container.WorkspaceRoot;
-    if (_settings is not null && _compactionWorkspaceKey is not null && AppPreferences is not null)
-    {
-      string? preferred = await AppPreferences.GetAsync(
-          CompactionModelResolver.PreferenceKey(PreferredProviderId, _compactionWorkspaceKey));
-      if (!string.IsNullOrWhiteSpace(preferred))
-      {
-        options.Add(new CompactionModelOption(preferred, preferred));
-      }
-    }
-
-    return options;
-  }
-
   /// <summary>Loads the global session-file rows for the settings modal's prefill.
   ///     Unset preference renders as an empty list, never an error.</summary>
   public async Task<IReadOnlyList<SessionFileEntry>> GetGlobalSessionFilesAsync()
@@ -913,15 +890,6 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     selection, so a stored name the PATH no longer holds still opens ticked.</summary>
   public async Task<string?> GetPathToolsTextAsync() =>
       AppPreferences is null ? null : await AppPreferences.GetAsync(PathToolPreferences.Key);
-
-  /// <summary>The currently-selected compaction model row for the modal's prefill.</summary>
-  public Task<CompactionModelOption?> GetSelectedCompactionModelAsync()
-  {
-    string? preferred = _compactionWorkspaceKey is null || AppPreferences is null
-        ? null
-        : AppPreferences.GetAsync(CompactionModelResolver.PreferenceKey(PreferredProviderId, _compactionWorkspaceKey)).GetAwaiter().GetResult();
-    return Task.FromResult(preferred is null ? null : new CompactionModelOption(preferred, preferred));
-  }
 
   /// <summary>Menu-bar entry point: raises the Model Settings request. The view
   ///     shows the settings window and calls <see cref="ApplySamplingSettingsAsync"/>

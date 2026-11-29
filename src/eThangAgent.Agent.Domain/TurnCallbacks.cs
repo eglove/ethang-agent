@@ -21,20 +21,20 @@ namespace eThangAgent.AgentDomain;
 ///     conversation as the tool message; the rich result carries the tool's optional
 ///     display metadata (title, display body), null for tools without any.</param>
 /// <param name="OnContextUpdate">Invoked after each provider response (and after any
-///     compaction) with the current context snapshot. May fire on arbitrary threads;
+///     prune) with the current context snapshot. May fire on arbitrary threads;
 ///     observers must marshal to their own context.</param>
 /// <param name="OnContextShrunk">Invoked once per turn when a tool result carried the shrink
 ///     sentinel: the conversation shrank mid-turn and persistence must replace the
 ///     transcript instead of appending the turn's slice.</param>
-/// <param name="OnCompacted">Invoked after a successful automatic compaction with what
-///     the compactor did.</param>
+/// <param name="OnPruned">Invoked after a successful automatic prune with what the
+///     pruner did.</param>
 /// <param name="OnUsageRecorded">Invoked with the row a completed provider call recorded
 ///     (issue #24), so a host can forward the session's live spend to the status bar. It
 ///     fires only after the row is PERSISTED, so the displayed total never counts a call the
 ///     ledger dropped. May fire on arbitrary threads.</param>
 /// <param name="OnSystemMessage">Invoked verbatim whenever the loop itself appends a
 ///     System message to the conversation mid-turn (length-truncation continuation
-///     prompt, compaction-failure notice), so hosts can surface loop-voice decisions
+///     prompt, prune-failure notice), so hosts can surface loop-voice decisions
 ///     live. Also used by the application handler for post-turn nudge lines.</param>
 /// <param name="OnStreamRewind">Invoked when a transient failure follows at least
 ///     one content or reasoning delta of the CURRENT provider request: the text that
@@ -58,7 +58,7 @@ public sealed record TurnCallbacks(
     Action<string, string, int, int>? OnToolCall = null,
     Action<string, string, string, bool, ToolResult?>? OnToolResult = null,
     Action<ContextSnapshot>? OnContextUpdate = null,
-    Action<CompactionOutcome>? OnCompacted = null,
+    Action<PruneOutcome>? OnPruned = null,
     Action? OnContextShrunk = null,
     Action<string>? OnSystemMessage = null,
     Action<UsageRow>? OnUsageRecorded = null,

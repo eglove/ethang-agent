@@ -59,43 +59,29 @@ public class AgentContextShrinkTests
     public void OnRequestUsage(TokenUsage usage, ContextComposition composition) => Utilization = 80.0;
   }
 
-  private sealed class RecordingCompactor : IContextCompactor
-  {
-    public int Calls { get; private set; }
-
-    public Task<Result<CompactionOutcome>> CompactAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-    {
-      Calls++;
-      return Task.FromResult(Result.Success(new CompactionOutcome(0, conversation.Messages.Count, null)));
-    }
-
-    public Task<Result<CompactionOutcome>> CompactInPlaceAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-        => CompactAsync(conversation, servingModel, ct);
-  }
-
   [Fact]
   public async Task ShrinkSentinel_SuppressesAutoCompaction_RestOfTurn()
   {
     Conversation conversation = Seeded();
     ShrinkingTool tool = new();
     SteppedMonitor monitor = new();
-    RecordingCompactor compactor = new();
     ScriptedProvider provider = new(
     [
       CallResponse("c1", "context_edit"),
       new ModelResponse("final", []),
     ]);
     Agent agent = new(provider, conversation, Config, new ToolRegistry([tool]),
-        new AgentOptions { ContextMonitor = monitor, ContextCompactor = compactor });
+        new AgentOptions { ContextMonitor = monitor });
 
     Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
 
     Assert.True(result.IsSuccess);
     Assert.True(tool.Called);
     // Usage reported after the shrink call lifted utilization to the threshold,
-    // but the sentinel keeps the auto-compactor silent for the rest of the turn.
+    // but the sentinel keeps the auto-prune silent for the rest of the turn.
     Assert.Equal(80.0, monitor.Utilization);
-    Assert.Equal(0, compactor.Calls);
+    Assert.DoesNotContain(conversation.Messages, m => m.Role is Role.System
+        && m.Content.StartsWith("[Context prune", StringComparison.Ordinal));
   }
 
   [Fact]

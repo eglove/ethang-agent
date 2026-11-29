@@ -36,7 +36,7 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
   ///     applies to its live settings, so one normalization serves both the write and the
   ///     rebind.</summary>
   /// <param name="update">The confirmed update.</param>
-  /// <param name="preferredProviderId">The provider the scoped compaction choice belongs to.</param>
+  /// <param name="preferredProviderId">The provider the scoped settings belong to.</param>
   public async Task<PersistedSettings> ApplyAsync(SettingsUpdate update, string preferredProviderId)
   {
     ArgumentNullException.ThrowIfNull(update);
@@ -153,21 +153,11 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
         update.GlobalSkillDirectories ?? [], SkillDirectoryPreferences.Serialize).ConfigureAwait(false);
   }
 
-  /// <summary>Persists the two scoped settings of an update: the compaction summarizer (per
-  ///     provider and workspace) and the skill-registry default target. Absent values delete
-  ///     their key.</summary>
+  /// <summary>Persists the scoped setting of an update: the skill-registry default target.
+  ///     Absent values delete their key.</summary>
   private void PersistScoped(SettingsUpdate update, string preferredProviderId)
   {
-    // Compaction summarizer is per (provider, workspace): unset means Automatic - the cheapest
-    // capable catalog entry resolves at compaction time.
-    if (update.CompactionWorkspaceKey is { } workspaceKey)
-    {
-      string compactionKey = CompactionModelResolver.PreferenceKey(preferredProviderId, workspaceKey);
-      _ = update.CompactionModelId is null
-          ? _preferences?.DeleteAsync(compactionKey)
-          : _preferences?.SetAsync(compactionKey, update.CompactionModelId);
-    }
-
+    ArgumentNullException.ThrowIfNull(preferredProviderId);
     // Skill-registry default target (plan #29 T12): absent text deletes the key (unset),
     // 'global'/'workspace' store verbatim; the loader strict-parses on read.
     if (update.SkillRegistryDefaultTarget is { } registryTarget)

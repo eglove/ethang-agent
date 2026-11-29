@@ -2,7 +2,7 @@ using eThangAgent.ModelDomain;
 
 namespace eThangAgent.Composition;
 
-/// <summary>Static, always-present context-hygiene guidance (zero-config compaction
+/// <summary>Static, always-present context-hygiene guidance (zero-config pressure
 /// design): the model is the primary janitor - it trims served tool results as it
 /// works, and the harness's deep clean is only the backstop. A few dozen tokens on
 /// every request, root and children alike.</summary>

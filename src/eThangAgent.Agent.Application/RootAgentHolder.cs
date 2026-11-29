@@ -7,13 +7,12 @@ using Ag = eThangAgent.AgentDomain.Agent;
 namespace eThangAgent.Agent.Application;
 
 /// <summary>The optional root-agent shaping collaborators, grouped: the system-prompt
-///     provider, the auto-continuation budget, the context compactor, and the continuous
-///     transcript sink. Null (legacy wiring) means every member falls back to the agent's
-///     own defaults - including "persist nothing during the run".</summary>
+///     provider, the auto-continuation budget, and the continuous transcript sink. Null
+///     (legacy wiring) means every member falls back to the agent's own defaults -
+///     including "persist nothing during the run".</summary>
 public sealed record RootDependencies(
     ISystemPromptProvider? SystemPrompt = null,
     int? MaxAutoContinuations = null,
-    IContextCompactor? ContextCompactor = null,
     IAgentTranscriptStore? TranscriptSink = null,
     IImageStore? Images = null, IAgentEventLog? EventLog = null,
     // The session's event stream (issue #253 B3). The root loop publishes its mailbox
@@ -116,7 +115,6 @@ public sealed class RootAgentHolder(
       SystemPrompt = _dependencies?.SystemPrompt,
       MaxAutoContinuations = _dependencies?.MaxAutoContinuations ?? Ag.DefaultMaxAutoContinuations,
       ContextMonitor = Accountant,
-      ContextCompactor = _dependencies?.ContextCompactor,
       TranscriptSink = _dependencies?.TranscriptSink,
       Images = _dependencies?.Images,
       EventLog = _dependencies?.EventLog,

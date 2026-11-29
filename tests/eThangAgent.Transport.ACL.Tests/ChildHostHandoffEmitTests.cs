@@ -86,106 +86,6 @@ public class ChildHostHandoffEmitTests
     }
   }
 
-  [Fact]
-  public async Task TurnEndingWithHandoffPending_EmitsSeedOnlySessionRequestBeforeTheSettle()
-  {
-    Conversation conversation = ConversationWithEvictableMiddle();
-    int countBefore = conversation.Messages.Count;
-    // Call 1: the turn's first response — a tool call whose usage report (800 input at
-    // window 1000) puts iteration 2 at the 80% ceiling. Call 2: the summarizer.
-    // Call 3: the turn's final answer.
-    QueueProvider provider = new(
-        Result.Success(new ModelResponse(null, [new ToolCallRequest("c1", "missing", "{}")],
-            Usage: new TokenUsage(800, 10))),
-        Result.Success(new ModelResponse("the handoff summary", [])),
-        Result.Success(new ModelResponse("final", [])));
-    DefaultContextCompactor compactor = new(
-        new RecordingFactory(provider), () => null, handoffEnabled: () => Result.Success(true));
-    (ServiceProvider services, RootRunHost runner, Ag agent, Conversation _) =
-        BuildRig(compactor, provider, conversation);
-
-    try
-    {
-      List<RootTurnEvent> events = [];
-      Task<Result<string>> turn = runner.RunTurnAsync(
-          new RootTurnRequest("turn-handoff", "go", []), events.Add,
-          TestContext.Current.CancellationToken);
-
-      // The handoff emit pends on the app's answer; the session-request event proves it
-      // fired BEFORE the settle.
-      await WaitUntilAsync(() => events.Any(e => e.Kind == "session-request"),
-          "the session-request never arrived; events: " + string.Join(" | ", events.Select(e => e.Kind + "=" + e.Payload)))
-          .ConfigureAwait(true);
-      int requestIndex = events.FindIndex(e => e.Kind == "session-request");
-      RootTurnEvent request = events[requestIndex];
-      SessionRequestPayload payload = JsonSerializer.Deserialize<SessionRequestPayload>(request.Payload)!;
-
-      Assert.Equal("", payload.Prompt); // seed-only launch: no auto first turn
-      Assert.Equal("the handoff summary", payload.HandoffSummary);
-
-      // The app's answer: the new session's id.
-      runner.CompleteSessionRequest(payload.RequestId, Result.Success("new-session-id"));
-
-      Result<string> result = await turn.WaitAsync(Limit, TestContext.Current.CancellationToken)
-          .ConfigureAwait(true);
-      Assert.True(result.IsSuccess, result.Error?.Message);
-
-      // The session-request came BEFORE the settle: the app holds the id before the
-      // tab replacement drains the turn.
-      int settledIndex = events.FindIndex(e => e.Kind == "settled");
-      Assert.True(settledIndex > requestIndex,
-          "events: " + string.Join(" | ", events.Select(e => e.Kind)));
-
-      // The pending flag was consumed: the host acted on it.
-      Assert.False(agent.HandoffPending);
-
-      // The old conversation was NOT compacted in place: no summary message landed in
-      // it (the handoff outcome left the transcript intact).
-      Assert.DoesNotContain(conversation.Messages, m => m.IsSummary);
-      // user + assistant(tool call) + tool result + assistant(final) + handoff line
-      Assert.Equal(countBefore + 5, conversation.Messages.Count);
-    }
-    finally
-    {
-      await services.DisposeAsync().ConfigureAwait(true);
-      runner.Dispose();
-    }
-  }
-
-  [Fact]
-  public async Task TurnWithoutHandoff_CompactsInPlace_AndEmitsNoSessionRequest()
-  {
-    Conversation conversation = ConversationWithEvictableMiddle();
-    QueueProvider provider = new(
-        Result.Success(new ModelResponse(null, [new ToolCallRequest("c1", "missing", "{}")],
-            Usage: new TokenUsage(800, 10))),
-        Result.Success(new ModelResponse("the handoff summary", [])),
-        Result.Success(new ModelResponse("final", [])));
-    DefaultContextCompactor compactor = new(
-        new RecordingFactory(provider), () => null, handoffEnabled: () => Result.Success(false));
-    (ServiceProvider services, RootRunHost runner, Ag agent, Conversation _) =
-        BuildRig(compactor, provider, conversation);
-
-    try
-    {
-      List<RootTurnEvent> events = [];
-      Result<string> result = await runner.RunTurnAsync(
-          new RootTurnRequest("turn-plain", "go", []), events.Add,
-          TestContext.Current.CancellationToken).WaitAsync(Limit, TestContext.Current.CancellationToken)
-          .ConfigureAwait(true);
-
-      Assert.True(result.IsSuccess, result.Error?.Message);
-      Assert.DoesNotContain(events, e => e.Kind == "session-request");
-      Assert.False(agent.HandoffPending);
-      Assert.Contains(conversation.Messages, m => m.IsSummary); // compacted in place
-    }
-    finally
-    {
-      await services.DisposeAsync().ConfigureAwait(true);
-      runner.Dispose();
-    }
-  }
-
   /// <summary>FINDING 5: a pending handoff whose summary is null must NOT emit a
   /// seedless launch — the emit is skipped (the anomaly is surfaced as a notice) and the
   /// flag is still consumed.</summary>
@@ -344,26 +244,6 @@ public class ChildHostHandoffEmitTests
         => throw new InvalidOperationException("the provider exploded");
   }
 
-  /// <summary>The rig: holder-built agent (compactor in the dependencies), the handler
-  ///     resolving holder.Current lazily, and the channel in the container.</summary>
-  private static (ServiceProvider Services, RootRunHost Runner, Ag Agent, Conversation Conversation)
-      BuildRig(DefaultContextCompactor compactor, IModelProvider provider, Conversation conversation)
-  {
-    RootDependencies dependencies = new(ContextCompactor: compactor);
-    RootAgentHolder holder = new(provider, conversation, new EmptyToolRegistry(), dependencies: dependencies);
-    Ag agent = holder.Build(null, Config); // the way the first turn builds the root
-    ServiceProvider services = new ServiceCollection()
-        .AddSingleton<SessionRequestChannel>()
-        .AddSingleton(conversation)
-        .AddSingleton(holder)
-        .AddSingleton(sp => new SendMessageCommandHandler(
-            agent: sp.GetRequiredService<RootAgentHolder>().Current,
-            conversation: conversation))
-        .BuildServiceProvider();
-    RootRunHost runner = new(services, AgentId.NewId(), conversation);
-    return (services, runner, agent, conversation);
-  }
-
   /// <summary>The rig for the emit-path tests: the holder builds the root agent (the
   ///     way the first turn does), the test stages the pending handoff on THAT agent
   ///     (the one holder.Current and the handler resolve), and the channel is in the
@@ -386,11 +266,5 @@ public class ChildHostHandoffEmitTests
         .BuildServiceProvider();
     RootRunHost runner = new(services, AgentId.NewId(), conversation);
     return (services, runner, agent, conversation);
-  }
-
-  /// <summary>The provider factory the real compactor resolves its summarizer through.</summary>
-  private sealed class RecordingFactory(IModelProvider provider) : IModelProviderFactory
-  {
-    public IModelProvider Create(ModelConfig config) => provider;
   }
 }

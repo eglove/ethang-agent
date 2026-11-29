@@ -5,8 +5,8 @@ namespace eThangAgent.ConversationDomain;
 /// <summary>Projects a message's parts into the render vocabulary the shared parts renderer
 ///     consumes (<see cref="ImagePartMarker"/>): an inline image carrying its payload, a STORED
 ///     image naming its file, or text. One projection for every secondary parts consumer - the
-///     compactor's LLM handoff render and the context list the context_edit tool shows - so the
-///     two cannot render the same part two different ways.
+///     context list the context_edit tool shows and the transcript renders - so they cannot
+///     render the same part two different ways.
 ///     <para>AN IMAGE THE REQUEST DOES NOT RE-SEND PROJECTS AS TEXT, not as an image with a
 ///     payload: <see cref="ImageResendPlan"/> decides, and the answer it gives is the marker
 ///     <see cref="ImagePartMarker.MarkerForNotResent"/> spells. That is what makes the withheld

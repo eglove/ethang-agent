@@ -139,8 +139,6 @@ internal partial class MainWindow : Window
       CloudflareApiToken = _vm.ConfiguredCloudflareApiToken,
       CloudflareGatewayId = _vm.ConfiguredCloudflareGatewayId,
       CommitStyle = _vm.ConfiguredCommitStyle,
-      CompactionModels = await _vm.GetCompactionOptionsAsync(),
-      SelectedCompactionModel = await _vm.GetSelectedCompactionModelAsync(),
       WorkspaceRoot = _vm.SelectedTab?.Container.WorkspaceRoot,
       MaxConcurrentAgentsText = _vm.ConfiguredMaxConcurrentAgents,
       DefaultModelText = _vm.ConfiguredDefaultModel,

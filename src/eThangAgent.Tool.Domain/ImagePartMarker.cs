@@ -19,8 +19,8 @@ public sealed record PartRender(string? ImageMediaType, string? ImageBase64, str
 }
 
 /// <summary>The one image-parts renderer shared by every secondary parts consumer:
-///     the compactor's LLM handoff render (Agent Domain) and the context list the
-///     context_edit tool shows (Conversation Domain, through its port). An image part
+///     the context list the context_edit tool shows (Conversation Domain, through its port)
+///     and the transcript renders. An image part
 ///     becomes the text marker '[image: mediaType, N bytes]' - N is the DECODED byte
 ///     length, computed from the base64 payload length without allocating the decoded
 ///     buffer; a STORED image part becomes '[image: mediaType, path]', because a stored
@@ -28,7 +28,7 @@ public sealed record PartRender(string? ImageMediaType, string? ImageBase64, str
 ///     verbatim, space-separated. Consumers project their own part types into
 ///     <see cref="PartRender"/>, so this class needs no dependency on any conversation type
 ///     and every consumer renders identically. The byte rule and the marker shape are pinned
-///     by tests in the Agent Domain suite (DefaultContextCompactorImageMarkerTests).</summary>
+///     by tests in the Agent Domain suite (ImageResendRenderTests).</summary>
 public static class ImagePartMarker
 {
   /// <summary>Appends the parts render to <paramref name="sb"/>: images as

@@ -6,7 +6,7 @@ using eThangAgent.ToolDomain;
 namespace eThangAgent.AgentDomain.Tests;
 
 /// <summary>TurnCallbacks.OnSystemMessage: every System message the agent loop appends
-///     mid-turn (length-truncation continuation prompt, compaction-failure notice) is
+///     mid-turn (length-truncation continuation prompt, prune-failure notice) is
 ///     reported verbatim, so hosts can surface loop-voice decisions live. Legacy callers
 ///     without the callback see byte-identical behavior.</summary>
 public class SystemMessageCallbackTests
@@ -43,16 +43,14 @@ public class SystemMessageCallbackTests
   }
 
   [Fact]
-  public async Task CompactionFailureNotice_FiresOnSystemMessage()
+  public async Task PruneFailureNotice_FiresOnSystemMessage()
   {
+    // One user message and one assistant reply: nothing sits outside the kept tail, so the
+    // prune is impossible and the loop says so instead of retrying it.
     Conversation conversation = new();
     conversation.AddUserMessage(new string('x', 1000)); // believable report: >= 950 tokens at 4 chars/token
     Agent agent = new(new ScriptedModelProvider(), conversation, Config, new ToolRegistry([]),
-        new AgentOptions
-        {
-          ContextMonitor = new ThresholdMonitor(95.0),
-          ContextCompactor = new FailingCompactor(),
-        });
+        new AgentOptions { ContextMonitor = new ThresholdMonitor(95.0) });
 
     List<string> reported = [];
     Result<string> result = await agent.SendMessage("go",
@@ -60,7 +58,7 @@ public class SystemMessageCallbackTests
 
     Assert.True(result.IsSuccess);
     string line = Assert.Single(reported);
-    Assert.StartsWith("[Context compaction failed:", line, StringComparison.Ordinal);
+    Assert.StartsWith("[Context prune failed: PruneImpossible", line, StringComparison.Ordinal);
   }
 
   private sealed class ThresholdMonitor(double utilization) : IContextMonitor
@@ -72,14 +70,5 @@ public class SystemMessageCallbackTests
     public void OnRequestUsage(TokenUsage usage, ContextComposition composition)
     {
     }
-  }
-
-  private sealed class FailingCompactor : IContextCompactor
-  {
-    public Task<Result<CompactionOutcome>> CompactAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-        => Task.FromResult(Result.Failure<CompactionOutcome>(new DomainError("SummaryUnavailable", "model down")));
-
-    public Task<Result<CompactionOutcome>> CompactInPlaceAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-        => CompactAsync(conversation, servingModel, ct);
   }
 }

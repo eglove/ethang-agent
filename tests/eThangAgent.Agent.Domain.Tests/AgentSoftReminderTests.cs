@@ -7,9 +7,9 @@ namespace eThangAgent.AgentDomain.Tests;
 
 /// <summary>The one-time soft reminder: when utilization first reaches the derived
 ///     policy's soft level (below the ceiling), the loop appends exactly one System
-///     reminder naming the pressure, the context_trim tool, and the ceiling. It never
-///     repeats until the pressure cycle resets — a successful compaction or an observed
-///     context shrink starts a new cycle; a FAILED compaction does not.</summary>
+///     reminder naming the pressure, the context_edit tool, and the ceiling. It never
+///     repeats until the pressure cycle resets — a successful prune or an observed
+///     context shrink starts a new cycle; a FAILED prune does not.</summary>
 public class AgentSoftReminderTests
 {
   private static readonly ModelConfig Config = ModelConfig.Create("test-model", 100, 0.5f, 1000).Value!;
@@ -28,32 +28,24 @@ public class AgentSoftReminderTests
     }
   }
 
-  private sealed class CountingCompactor : IContextCompactor
+  /// <summary>A conversation carrying enough evictable exchange groups that a ceiling prune
+  ///     succeeds: six groups of 300,000 characters behind a small protected head, against the
+  ///     1,000,000-token window whose 30% target (1.2M characters) keeps only the last three
+  ///     groups. The head is deliberately small so the turnover estimate stays believable.</summary>
+  private static Conversation Evictable()
   {
-    public int Calls { get; private set; }
-
-    public Task<Result<CompactionOutcome>> CompactAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
+    Conversation conversation = new();
+    conversation.Seed([new Message(Role.User, "task", DateTimeOffset.UtcNow)]);
+    for (int i = 0; i < 6; i++)
     {
-      Calls++;
-      return Task.FromResult(Result.Success(new CompactionOutcome(1, 1, new TokenUsage(1, 1))));
+      conversation.Seed(
+      [
+          new Message(Role.User, new string((char)('a' + i), 300_000), DateTimeOffset.UtcNow),
+          new Message(Role.Assistant, "done " + (char)('a' + i), DateTimeOffset.UtcNow),
+      ]);
     }
 
-    public Task<Result<CompactionOutcome>> CompactInPlaceAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-        => CompactAsync(conversation, servingModel, ct);
-  }
-
-  private sealed class FailingCompactor : IContextCompactor
-  {
-    public int Calls { get; private set; }
-
-    public Task<Result<CompactionOutcome>> CompactAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-    {
-      Calls++;
-      return Task.FromResult(Result.Failure<CompactionOutcome>(new DomainError("SummaryUnavailable", "model down")));
-    }
-
-    public Task<Result<CompactionOutcome>> CompactInPlaceAsync(Conversation conversation, ModelConfig servingModel, CancellationToken ct = default)
-        => CompactAsync(conversation, servingModel, ct);
+    return conversation;
   }
 
   private sealed class StubProvider : IModelProvider
@@ -85,17 +77,12 @@ public class AgentSoftReminderTests
         => SendAsync(config, request, ct);
   }
 
-  private static Agent NewAgent(IContextMonitor monitor, IContextCompactor? compactor, IModelProvider provider,
+  private static Agent NewAgent(IContextMonitor monitor, IModelProvider provider,
       Conversation? conversation = null)
   {
-    conversation ??= new Conversation();
-    conversation.AddUserMessage(new string('x', 4000)); // believable: ~1000 estimated tokens at 4 chars/token
+    conversation ??= Evictable();
     return new Agent(provider, conversation, Config, new ToolRegistry([]),
-        new AgentOptions
-        {
-          ContextMonitor = monitor,
-          ContextCompactor = compactor ?? new CountingCompactor(),
-        });
+        new AgentOptions { ContextMonitor = monitor });
   }
 
   private static int ReminderCount(Conversation conversation)
@@ -108,10 +95,10 @@ public class AgentSoftReminderTests
   {
     // Window 1_000_000 -> Large policy: soft 50, ceiling 60. 55% sits between them.
     PressureMonitor monitor = new(1_000_000, 55.0, 550);
-    CountingCompactor compactor = new();
     List<string> systemMessages = [];
-    Agent agent = NewAgent(monitor, compactor, new StubProvider());
+    Agent agent = NewAgent(monitor, new StubProvider());
     Conversation conversation = agent.Conversation;
+    int before = conversation.Messages.Count;
 
     Result<string> result = await agent.SendMessage("go",
         new TurnCallbacks(OnSystemMessage: systemMessages.Add), ct: TestContext.Current.CancellationToken);
@@ -122,7 +109,9 @@ public class AgentSoftReminderTests
     Assert.Contains("55% full", reminder, StringComparison.Ordinal);
     Assert.Contains("context_edit", reminder, StringComparison.Ordinal);
     Assert.Contains("60%", reminder, StringComparison.Ordinal);
-    Assert.Equal(0, compactor.Calls); // below the ceiling: no compaction ran
+    // Below the ceiling nothing was evicted: the reminder, the user message, and the
+    // answer are the only additions.
+    Assert.Equal(before + 3, conversation.Messages.Count);
   }
 
   [Fact]
@@ -136,7 +125,7 @@ public class AgentSoftReminderTests
             new ModelResponse(null, [new ToolCallRequest("call_1", "echo", "{}")]),
             new ModelResponse("done", [])),
         conversation, Config, new ToolRegistry([new FakeTool("echo", "ok")]),
-        new AgentOptions { ContextMonitor = monitor, ContextCompactor = new CountingCompactor() });
+        new AgentOptions { ContextMonitor = monitor });
 
     Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
 
@@ -145,21 +134,21 @@ public class AgentSoftReminderTests
   }
 
   [Fact]
-  public async Task Reminder_Resets_AfterCompaction()
+  public async Task Reminder_Resets_AfterPrune()
   {
-    // 55% (reminder fires) -> 65% (compaction runs) -> back to 55%: a SECOND reminder
-    // appears, because the successful compaction started a new pressure cycle.
+    // 55% (reminder fires) -> 65% (prune runs) -> back to 55%: a SECOND reminder
+    // appears, because the successful prune started a new pressure cycle.
     PressureMonitor monitor = new(1_000_000, 55.0, 550);
-    CountingCompactor compactor = new();
-    Agent agent = NewAgent(monitor, compactor, new StubProvider());
+    Agent agent = NewAgent(monitor, new StubProvider());
     Conversation conversation = agent.Conversation;
+    int before = conversation.Messages.Count;
 
     _ = await agent.SendMessage("first", ct: TestContext.Current.CancellationToken);
     Assert.Equal(1, ReminderCount(conversation));
 
     monitor.Status = new ContextStatus(650, 650, 0, 1_000_000, 65.0);
     _ = await agent.SendMessage("second", ct: TestContext.Current.CancellationToken);
-    Assert.Equal(1, compactor.Calls); // 65% is at the ceiling: compaction ran
+    Assert.True(conversation.Messages.Count < before); // 65% is at the ceiling: the prune ran
     Assert.Equal(1, ReminderCount(conversation)); // at the ceiling no reminder fires
 
     monitor.Status = new ContextStatus(550, 550, 0, 1_000_000, 55.0);
@@ -168,21 +157,24 @@ public class AgentSoftReminderTests
   }
 
   [Fact]
-  public async Task Reminder_DoesNotReset_OnFailedCompaction()
+  public async Task Reminder_DoesNotReset_OnFailedPrune()
   {
-    // A FAILED compaction is not a pressure-cycle reset: back at 55% the reminder
-    // must NOT fire again.
+    // A FAILED prune is not a pressure-cycle reset: back at 55% the reminder must NOT
+    // fire again. One user message is the whole protected head, so nothing is evictable and
+    // the ceiling prune fails with PruneImpossible.
     PressureMonitor monitor = new(1_000_000, 55.0, 550);
-    FailingCompactor compactor = new();
-    Agent agent = NewAgent(monitor, compactor, new StubProvider());
-    Conversation conversation = agent.Conversation;
+    Conversation conversation = new();
+    conversation.AddUserMessage(new string('x', 4000)); // believable: ~1000 estimated tokens
+    Agent agent = new(new StubProvider(), conversation, Config, new ToolRegistry([]),
+        new AgentOptions { ContextMonitor = monitor });
 
     _ = await agent.SendMessage("first", ct: TestContext.Current.CancellationToken);
     Assert.Equal(1, ReminderCount(conversation));
 
     monitor.Status = new ContextStatus(650, 650, 0, 1_000_000, 65.0);
     _ = await agent.SendMessage("second", ct: TestContext.Current.CancellationToken);
-    Assert.Equal(1, compactor.Calls);
+    Assert.Contains(conversation.Messages, m => m.Content.StartsWith("[Context prune failed:",
+        StringComparison.Ordinal));
 
     monitor.Status = new ContextStatus(550, 550, 0, 1_000_000, 55.0);
     _ = await agent.SendMessage("third", ct: TestContext.Current.CancellationToken);
@@ -193,15 +185,18 @@ public class AgentSoftReminderTests
   public async Task Reminder_DoesNotFire_WhenInflationGuardTrips()
   {
     // Reported input tokens far beyond the conversation's own estimate: the report
-    // is server-tool accounting, not context — neither reminder nor compaction fires.
+    // is server-tool accounting, not context — neither reminder nor prune fires. The
+    // conversation holds ~1000 estimated tokens, so a 500,000-token report is inflation.
     PressureMonitor monitor = new(1_000_000, 55.0, 500_000);
-    CountingCompactor compactor = new();
-    Agent agent = NewAgent(monitor, compactor, new StubProvider());
-    Conversation conversation = agent.Conversation;
+    Conversation conversation = new();
+    conversation.AddUserMessage(new string('x', 4000));
+    Agent agent = new(new StubProvider(), conversation, Config, new ToolRegistry([]),
+        new AgentOptions { ContextMonitor = monitor });
+    int before = conversation.Messages.Count;
 
     _ = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
 
-    Assert.Equal(0, compactor.Calls);
+    Assert.Equal(before + 2, conversation.Messages.Count); // the user message and the answer
     Assert.Equal(0, ReminderCount(conversation));
   }
 }
