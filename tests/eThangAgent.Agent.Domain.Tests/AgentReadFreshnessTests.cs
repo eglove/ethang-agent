@@ -74,14 +74,17 @@ public class AgentReadFreshnessTests
   /// <summary>A prune replaces history mid-turn: the ledger must reset, because the
   ///     model no longer holds the content an elision would claim it holds. The seeded
   ///     exchange groups are what the pruner evicts; the turn's own reads stay in the
-  ///     kept tail, so read 3 is the one that observes the reset.</summary>
+  ///     kept tail, so the read after the prune is the one that observes the reset.
+  ///     <para>THE PRUNE IS THE HANDOFF FALLBACK, so it lands at the ANSWER that follows the
+  ///     ceiling instruction rather than at the ceiling itself. The turn continues after it,
+  ///     which is what lets read 3 observe the reset.</para></summary>
   [Fact]
-  public async Task Prune_ResetsLedger()
+  public async Task HandoffFallbackPrune_ResetsLedger()
   {
     FreshTool tool = new(new FileRead(["alpha"], 1, 1, V1));
     Conversation conversation = new();
     SeedEvictableExchanges(conversation);
-    Agent agent = new(new RepeatingReadProvider(readsPerTurn: 3), conversation, Config,
+    Agent agent = new(new ReadAnswerReadProvider(), conversation, Config,
         new ToolRegistry([tool]),
         new AgentOptions { ContextMonitor = new DelayedThresholdMonitor(fullAtCall: 2) });
 
@@ -93,21 +96,44 @@ public class AgentReadFreshnessTests
     Assert.DoesNotContain("elided", toolMessages[0].Content, StringComparison.Ordinal);
     // Read 2 hits the ledger recorded by read 1...
     Assert.Contains("unchanged since your last read", toolMessages[1].Content, StringComparison.Ordinal);
-    // ...and read 3 runs AFTER the prune reset the ledger: full content.
+    // ...and read 3 runs AFTER the fallback prune reset the ledger: full content.
     Assert.DoesNotContain("elided", toolMessages[2].Content, StringComparison.Ordinal);
   }
 
-  /// <summary>Six exchange groups of 500 characters each, behind the protected head. Against
-  ///     the monitor's 1,000-token window (4,000-character budget, 40% target) the pruner
-  ///     keeps the last four groups and evicts the rest.</summary>
+  /// <summary>Read, read, answer, read, answer. The answer is what the handoff fallback prunes
+  ///     on, and the read after it is the one that sees the ledger reset.</summary>
+  private sealed class ReadAnswerReadProvider : IModelProvider
+  {
+    private int _calls;
+
+    public Task<Result<ModelResponse>> SendAsync(ModelConfig config, ModelRequest request,
+        CancellationToken ct = default)
+    {
+      _calls++;
+      ModelResponse response = _calls switch
+      {
+        1 or 2 or 4 => new ModelResponse(null, [new ToolCallRequest("c" + _calls, "read", "{}")],
+            Usage: new TokenUsage(10, 5)),
+        _ => new ModelResponse("done", [], Usage: new TokenUsage(10, 5)),
+      };
+      return Task.FromResult(Result.Success(response));
+    }
+  }
+
+  /// <summary>Ten exchange groups of 20,000 characters each, behind the protected head. Against
+  ///     the monitor's 100,000-token window (400,000-character budget, 40% target) the kept tail
+  ///     is the three-group floor and evicting older groups frees more than the 15% floor - so
+  ///     the fallback prune, which runs at the turn's answer, really replaces history. A
+  ///     fixture whose evictable groups cannot cover max(the 15% floor, the excess) evicts
+  ///     NOTHING, which is the shape that makes this test pass for the wrong reason.</summary>
   private static void SeedEvictableExchanges(Conversation conversation)
   {
     conversation.Seed([new Message(Role.User, "task", DateTimeOffset.UtcNow)]);
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 10; i++)
     {
       conversation.Seed(
       [
-          new Message(Role.User, new string((char)('a' + i), 400), DateTimeOffset.UtcNow),
+          new Message(Role.User, new string((char)('a' + i), 20_000), DateTimeOffset.UtcNow),
           new Message(Role.Assistant, new string((char)('a' + i), 100), DateTimeOffset.UtcNow),
       ]);
     }
@@ -175,14 +201,16 @@ public class AgentReadFreshnessTests
     }
   }
 
-  /// <summary>Reports 80% utilization on exactly the <paramref name="fullAtCall"/>-th
-  ///     request and 0% otherwise — so the prune backstop fires once, mid-turn, after the
-  ///     early reads have recorded coverage.</summary>
+  /// <summary>Reports 85% utilization on exactly the <paramref name="fullAtCall"/>-th
+  ///     request and 0% otherwise — so the handoff is requested once, mid-turn, after the
+  ///     early reads have recorded coverage, and the answer that follows is what prunes.</summary>
   private sealed class DelayedThresholdMonitor(int fullAtCall) : IContextMonitor
   {
+    private const int Window = 100_000;
+
     private int _calls;
 
-    public ContextStatus Status { get; private set; } = new(0, 0, 0, 1000, 0.0);
+    public ContextStatus Status { get; private set; } = new(0, 0, 0, Window, 0.0);
 
     public ContextBreakdown? Breakdown => null;
 
@@ -190,8 +218,8 @@ public class AgentReadFreshnessTests
     {
       _calls++;
       Status = _calls == fullAtCall
-          ? new ContextStatus(800, 800, 0, 1000, 80.0)
-          : new ContextStatus(0, 0, 0, 1000, 0.0);
+          ? new ContextStatus(85_000, 85_000, 0, Window, 85.0)
+          : new ContextStatus(0, 0, 0, Window, 0.0);
     }
   }
 }

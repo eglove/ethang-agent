@@ -15,7 +15,8 @@ namespace eThangAgent.Roslyn.ACL;
 
 public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     Func<string>? workspaceRoot = null, Func<IVerificationLedger>? verificationSink = null,
-    IWorkspaceSnapshotAccess? snapshots = null, Func<ChainFloorLedger?>? floor = null) : IExecEngine
+    IWorkspaceSnapshotAccess? snapshots = null, Func<ChainFloorLedger?>? floor = null,
+    Func<bool>? handoffTurn = null) : IExecEngine
 {
   private readonly Func<ICapabilityRegistry> _registry = registry ?? throw new ArgumentNullException(nameof(registry));
   private readonly Func<string> _workspaceRoot = workspaceRoot ?? ThrowMissingWorkspace;
@@ -31,6 +32,11 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   // Optional: a host that wires none refuses nothing, which is the pre-#304 behaviour and
   // the honest one for a session outside any chain.
   private readonly Func<ChainFloorLedger?>? _floor = floor;
+
+  // The context-handoff refusal (a handoff turn spawns nothing). Resolved per EXECUTION like
+  // the workspace and the floor, so concurrent sessions in one process each see their own
+  // turn. Optional: a host that wires none refuses nothing.
+  private readonly Func<bool>? _handoffTurn = handoffTurn;
 
   private static readonly ScriptOptions ScriptOpts = ScriptOptions.Default
       .AddImports("System", "System.IO", "System.Linq",
@@ -199,7 +205,8 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
           execBudget: program.Budget,
           floor: _floor?.Invoke(),
           progress: program.Progress,
-          shellToken: cts.Token);
+          shellToken: cts.Token,
+          handoffTurn: _handoffTurn);
 
   /// <summary>Compile-diagnostic failure result, or null when the compilation is
   ///     clean. Validation reads GetDiagnostics only — pure analysis, never

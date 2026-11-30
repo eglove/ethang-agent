@@ -13,7 +13,7 @@ using TextBlock = Avalonia.Controls.TextBlock;
 namespace eThangAgent.Desktop.Tests;
 
 /// <summary>Settings chrome: the flat settings list is a categorized TabControl
-///     (API Keys / Skills / Language servers / Tools / Models / Agents / Advanced / Git)
+///     (API Keys / Skills / Language servers / Tools / Agents / Advanced / Git)
 ///     with the validation error and Save/Cancel footer shared outside the tabs. The two lists
 ///     that apply to every workspace - session files and skill directories - live here; the
 ///     workspace-scoped ones live in the workspace settings window.</summary>
@@ -21,18 +21,17 @@ namespace eThangAgent.Desktop.Tests;
 public class SettingsWindowTabsTests
 {
   [AvaloniaFact]
-  public void Settings_Renders_As_Eight_Categorized_Tabs()
+  public void Settings_Renders_As_Seven_Categorized_Tabs()
   {
     SettingsWindow window = new();
     window.Show();
     TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
-    Assert.Equal(8, tabs.Items.Count);
+    Assert.Equal(7, tabs.Items.Count);
     Assert.Collection(tabs.Items,
         item => Assert.Equal("API Keys", Assert.IsType<TabItem>(item).Header),
         item => Assert.Equal("Skills", Assert.IsType<TabItem>(item).Header),
         item => Assert.Equal("Language servers", Assert.IsType<TabItem>(item).Header),
         item => Assert.Equal("Tools", Assert.IsType<TabItem>(item).Header),
-        item => Assert.Equal("Models", Assert.IsType<TabItem>(item).Header),
         item => Assert.Equal("Agents", Assert.IsType<TabItem>(item).Header),
         item => Assert.Equal("Advanced", Assert.IsType<TabItem>(item).Header),
         item => Assert.Equal("Git", Assert.IsType<TabItem>(item).Header));
@@ -132,17 +131,17 @@ public class SettingsWindowTabsTests
     Assert.Equal("Not signed in", signedOut.GetControl<TextBlock>("SignInStatusText").Text);
   }
 
+  /// <summary>No compaction picker exists anywhere in the window: the summarizer model it
+  ///     chose is gone, and a settings row that selected one would offer a choice nothing
+  ///     reads.</summary>
   [AvaloniaFact]
-  public void Compaction_Models_Live_In_The_Models_Tab()
+  public void No_Compaction_Model_Picker_Exists()
   {
     SettingsWindow window = new();
     window.Show();
-    TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
-
-    tabs.SelectedIndex = 4;
-    Dispatcher.UIThread.RunJobs();
-    _ = window.GetControl<ComboBox>("CompactionModelBox");
-    Assert.Equal(4, tabs.SelectedIndex);
+    Assert.DoesNotContain(window.GetVisualDescendants().OfType<ComboBox>(),
+        box => box.Name is not null
+            && box.Name.Contains("Compaction", StringComparison.Ordinal));
   }
 
   [AvaloniaFact]
@@ -152,10 +151,10 @@ public class SettingsWindowTabsTests
     window.Show();
     TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
 
-    tabs.SelectedIndex = 7;
+    tabs.SelectedIndex = 6;
     Dispatcher.UIThread.RunJobs();
     _ = window.GetControl<ComboBox>("CommitStyleBox");
-    Assert.Equal(7, tabs.SelectedIndex);
+    Assert.Equal(6, tabs.SelectedIndex);
   }
 
   [AvaloniaFact]

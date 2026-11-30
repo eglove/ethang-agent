@@ -1315,6 +1315,19 @@ public static class AgentComposition
           // Filtered(Anchored(session)), the loop registry's documented order.
           ICapabilityRegistry ResolveSurface()
           {
+            ICapabilityRegistry resolved = ResolveGrantedSurface();
+            // A HANDOFF TURN EXPOSES ONE ACT, read HERE and not when the registry was
+            // built: an ambient value captured at construction would narrow the surface for
+            // the rest of the session, and the turn that asked for it would be the only one
+            // that ever got it back.
+            return HandoffLedger.Current is { IsHandoffTurn: true }
+                ? new SingleActionCapabilityRegistry(resolved,
+                    AgentCapabilityProvider.ProviderId, AgentCapabilityProvider.LaunchActionName)
+                : resolved;
+          }
+
+          ICapabilityRegistry ResolveGrantedSurface()
+          {
             AgentRecord? running = AgentRunLoop.RunningChild;
             if (running is null)
             {
@@ -1370,7 +1383,11 @@ public static class AgentComposition
             // The universal floor (issue #304): resolved per execution like the workspace and
             // the verification sink, so concurrent sessions in one process each refuse against
             // their own ledger and park their own chain.
-            () => sp.GetRequiredService<ChainFloorLedger>()))
+            () => sp.GetRequiredService<ChainFloorLedger>(),
+            // The context-handoff spawn refusal (plan #249): Shell is a script global, so the
+            // narrowed capability registry does not reach it. Resolved per execution like the
+            // floor, so concurrent sessions in one process each see their own turn.
+            () => HandoffLedger.Current is { IsHandoffTurn: true }))
         .AddSingleton<ITool>(sp => new ExecTool(
             sp.GetRequiredService<IExecEngine>(),
             sp.GetRequiredService<ExecOptions>(),

@@ -16,15 +16,13 @@ public sealed class ContextHygienePromptProvider : ISystemPromptProvider
   ///     just asked it to use, then guessed at parameters instead of trimming. The wording is
   ///     pinned by <c>ContextHygienePromptTests.Guidance_PointsAtADoorTheModelActuallyHas</c>.</summary>
   public const string Guidance =
-      "Context hygiene: keep your working context lean. When a large tool result " +
-      "(a long file read, a web fetch, big command output) has served its purpose, " +
-      "trim it with Tools.context_edit inside an exec program - action List shows what " +
-      "can be trimmed, action Trim replaces the chosen results with a one-line marker " +
-      "preserving what produced them and how to re-fetch them. Clean as you go at task " +
-      "milestones; do not wait for the context to fill. Keep concrete identifiers " +
-      "(paths, ids, numbers) before trimming anything you still need. At the ceiling the " +
-      "harness hands this work to a new agent, so the handoff prompt you write is the only " +
-      "context that agent inherits.";
+      "Context hygiene: keep your working context lean. When a large tool result (a long " +
+      "read, a web fetch, big output) has served its purpose, trim it with Tools.context_edit " +
+      "inside exec - action List shows what can be trimmed, action Trim replaces the chosen " +
+      "results with a one-line marker preserving what produced them and how to re-fetch. " +
+      "Clean as you go; do not wait for the context to fill. Keep identifiers (paths, ids, " +
+      "numbers) before trimming what you still need. At the ceiling the harness hands this " +
+      "work to a new agent, so the handoff prompt you write is all that agent inherits.";
 
   public string Build() => Guidance;
 }

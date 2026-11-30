@@ -41,11 +41,16 @@ public sealed class ScriptGlobals
   ///     honor this token directly.</summary>
   private readonly CancellationToken _ct;
 
+  /// <summary>Whether the turn this execution belongs to is a context-handoff turn, resolved
+  ///     per execution like the workspace and the verification sink. Null (legacy wiring,
+  ///     tests) refuses nothing: byte-identical behavior.</summary>
+  private readonly Func<bool>? _handoffTurn;
+
   public ScriptGlobals(ICapabilityRegistry registry, string workspace, string temp,
       bool captureStdout = true, IVerificationLedger? verificationSink = null,
       TimeSpan? execBudget = null, ScriptCeilings? ceilings = null,
       ChainFloorLedger? floor = null, ExecOutputProgress? progress = null,
-      CancellationToken shellToken = default)
+      Func<bool>? handoffTurn = null, CancellationToken shellToken = default)
   {
     Progress = progress;
     Workspace = workspace;
@@ -55,6 +60,7 @@ public sealed class ScriptGlobals
     Temp = temp;
     _captureStdout = captureStdout;
     _ct = shellToken;
+    _handoffTurn = handoffTurn;
     VerificationSink = verificationSink;
     ExecBudget = execBudget;
     Ceilings = ceilings ?? ScriptCeilings.Default;
@@ -185,6 +191,23 @@ public sealed class ScriptGlobals
   /// <summary>Collected output lines from Output() calls and captured Console.Out.</summary>
   public IReadOnlyList<string> OutputLines => [.. _outputLines];
 
+  /// <summary>The refusals that land before anything spawns: a missing executable, and a
+  ///     context-handoff turn. A HANDOFF TURN SPAWNS NOTHING - Shell is a script global rather
+  ///     than a capability, so narrowing the capability registry does not touch it, and
+  ///     without this guard the model keeps working through Shell while being told to hand
+  ///     the work off. Each refusal is an ordinary <see cref="ShellResult"/> with a non-zero
+  ///     exit and the sentence on stderr, so the program keeps running and reads why; a throw
+  ///     here would kill it mid-way and lose what it had already done.</summary>
+  private ShellResult? ShellRefusal(string exe) =>
+      string.IsNullOrWhiteSpace(exe) ? new ShellResult(-1, "", "Shell() requires an executable.")
+      : HandoffRefusal();
+
+  /// <summary>The handoff turn's refusal, or null when this turn may spawn. The predicate is
+  ///     resolved per execution by the engine, so a turn that was told to hand the work off
+  ///     refuses to spawn and every other turn is untouched.</summary>
+  private ShellResult? HandoffRefusal()
+      => _handoffTurn?.Invoke() == true ? new ShellResult(-1, "", HandoffTurn.Refusal) : null;
+
   /// <summary>Run an external command line and return stdout, stderr, and exit code.
   ///     Every argument after <paramref name="exe"/> is ONE native argument, passed
   ///     to the process verbatim through <see cref="ProcessStartInfo.ArgumentList"/>
@@ -195,9 +218,9 @@ public sealed class ScriptGlobals
   ///     code propagates verbatim.</summary>
   public ShellResult Shell(string exe, params string[] args)
   {
-    if (string.IsNullOrWhiteSpace(exe))
+    if (ShellRefusal(exe) is { } refusal)
     {
-      return new ShellResult(-1, "", "Shell() requires an executable.");
+      return refusal;
     }
 
     args ??= [];

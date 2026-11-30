@@ -354,6 +354,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     // turn — a second overflow fails the turn, bounded.
     public bool OverflowRecovered { get; set; }
     public bool AutoPruneBlocked { get; set; }
+    // The handoff fallback ran this turn: a second answer ends the turn rather than pruning
+    // again, and the handoff is never requested again.
+    public bool HandoffResolved { get; set; }
     // Usage rows this turn could not persist (issue #23 B8). The FIRST drop is surfaced
     // as a notice; later ones only increment, so a persistently failing store is visible
     // without spamming the transcript once per provider call.
@@ -392,6 +395,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       IAgentInbox? inbox, IReadOnlyList<MessagePart>? imageParts, string? userMessageId,
       CancellationToken ct)
   {
+    // THE HANDOFF AMBIENT IS PER TURN: pushed here and disposed with the turn, so a nested
+    // or resumed run cannot inherit a handoff turn's narrowed surface or its spawned id.
+    using IDisposable handoffScope = HandoffLedger.Push();
     LastTurnToolCalls = 0;
     ShrankThisTurn = false;
     _shrankThisTurnObserved = false;
@@ -509,13 +515,14 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     await SurfaceServerToolCallsAsync(response, callbacks, ct).ConfigureAwait(false);
     if (response.ToolCalls.Count == 0)
     {
-      return FinishWithoutToolCalls(response, state, callbacks, inbox);
+      return await FinishWithoutToolCallsAsync(response, state, callbacks, inbox, ct)
+          .ConfigureAwait(false);
     }
 
     Conversation.AddAssistantMessage(response.Content ?? "",
         [.. response.ToolCalls.Select(tc => new ToolCall(tc.Id, tc.Name, tc.Arguments))]);
     return await ExecuteToolCallsAsync(response.ToolCalls, callbacks, ct).ConfigureAwait(false)
-        ? null
+        ? HandoffCompleted(callbacks)
         : Result.Failure<string>(new DomainError(RepeatGuardStopCode, RuntimeErrors.RepeatGuardStop));
   }
 
@@ -536,7 +543,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     }
 
     bool pruned = !shrinkObserved
-        && await TryPruneIfNeededAsync(callbacks, state, ct).ConfigureAwait(false);
+        && await TryHandlePressureAsync(callbacks, state, ct).ConfigureAwait(false);
     // A prune that failed blocks the backstop for the rest of the turn: the
     // conversation did not shrink, so utilization would re-fire every iteration.
     state.AutoPruneBlocked = pruned || shrinkObserved;
@@ -766,13 +773,13 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     backup model re-derives automatically) and acts on the utilization report. At or
   ///     above the policy's soft level (and below its ceiling) the ONE-TIME soft reminder is
   ///     appended — a System message naming the pressure, the context_edit tool, and the
-  ///     ceiling; it never repeats until the pressure cycle resets. At the ceiling the
-  ///     deterministic prune runs: success appends the prune line, fires
-  ///     <see cref="TurnCallbacks.OnPruned"/>, and re-fires the context snapshot; failure
-  ///     appends a System notice telling the model why nothing changed and returns true so a
-  ///     failed prune stops being retried this turn. A window that does not resolve does
-  ///     nothing at all: neither a reminder nor a prune can be planned against one.</summary>
-  private async Task<bool> TryPruneIfNeededAsync(TurnCallbacks? callbacks, TurnState state,
+  ///     ceiling; it never repeats until the pressure cycle resets. At the ceiling the turn is
+  ///     told to hand the work to a successor, once, and the phase reports itself spent so the
+  ///     instruction is never repeated on a later iteration. The deterministic prune is the
+  ///     FALLBACK from that instruction (<see cref="PruneInsteadOfEndingAsync"/>) and the
+  ///     recovery from a provider overflow. A window that does not resolve does nothing at
+  ///     all: neither a reminder nor a handoff can be planned against one.</summary>
+  private async Task<bool> TryHandlePressureAsync(TurnCallbacks? callbacks, TurnState state,
       CancellationToken ct)
   {
     if (_contextMonitor is not { } monitor)
@@ -817,24 +824,24 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       return false;
     }
 
-    Result<PruneOutcome> pruned = ContextPruner.Apply(Conversation, window, policy.TargetPercent);
-    if (pruned.IsSuccess)
+    RequestHandoffIfNeeded(callbacks, state);
+    return true;
+  }
+
+  /// <summary>The ONE-TIME handoff request at the policy's ceiling: appends
+  ///     <see cref="HandoffInstruction.Text"/> and marks the turn, which narrows the capability
+  ///     surface to agent.launch and refuses Shell. The ledger's own flag is the guard, so the
+  ///     model is never re-instructed after every provider call, and a turn whose fallback
+  ///     prune already ran is never re-instructed at all.</summary>
+  private void RequestHandoffIfNeeded(TurnCallbacks? callbacks, TurnState state)
+  {
+    if (state.HandoffResolved || HandoffLedger.Current is not { IsHandoffTurn: false } ledger)
     {
-      // History was replaced: nothing held before is held now; a successful prune also
-      // starts a new pressure cycle.
-      _readLedger.Reset();
-      _softReminderShown = false;
-      NotifyPruned(callbacks, pruned.Value);
-      return false;
+      return;
     }
 
-    // Graceful degradation: a System notice tells the model why nothing changed; the
-    // turn-local flag (this return value) keeps a failed prune from spamming.
-    string notice =
-        $"[Context prune failed: {pruned.Error.Code} {pruned.Error.Message}; continuing without pruning.]";
-    Conversation.AddSystemMessage(notice);
-    callbacks?.OnSystemMessage?.Invoke(notice);
-    return true;
+    ledger.RequestHandoff();
+    InjectSystemLine(HandoffInstruction.Text, callbacks);
   }
 
   /// <summary>Inflation guard: a provider-reported input-token count far beyond what
@@ -974,8 +981,8 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     conversation ending here would never open. The drain is AFTER the assistant
   ///     message on purpose: draining before it would put the user's message ahead of the
   ///     answer the model already produced, rewriting the exchange out of order.</para></summary>
-  private Result<string>? FinishWithoutToolCalls(ModelResponse response, TurnState state,
-      TurnCallbacks? callbacks, IAgentInbox? inbox)
+  private async Task<Result<string>?> FinishWithoutToolCallsAsync(ModelResponse response,
+      TurnState state, TurnCallbacks? callbacks, IAgentInbox? inbox, CancellationToken ct)
   {
     string content = response.Content ?? "";
     // AN EMPTY ANSWER IS NOT A FINISHED TURN (2026-11-16). With no text and no tool call the
@@ -984,8 +991,19 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     // answer's budget because it is the same fact: the provider gave nothing to act on.
     if (response.FinishReason is not FinishReason.Length)
     {
-      return string.IsNullOrWhiteSpace(content)
-          ? ContinueAfterEmptyAnswer(state, callbacks)
+      if (string.IsNullOrWhiteSpace(content))
+      {
+        return ContinueAfterEmptyAnswer(state, callbacks);
+      }
+
+      // AN ANSWER DURING A HANDOFF TURN IS NOT THE END OF THE WORK: the model was told to hand
+      // the work to a successor and answered instead, so the harness prunes the middle of the
+      // conversation and the turn continues here. The answer is appended first, so the
+      // transcript keeps what the model said before the prune moved the history under it.
+      // The fallback runs ONCE per turn (state.HandoffResolved): a second answer ends the turn,
+      // which is what stops a model that keeps answering from pruning forever.
+      return HandoffLedger.Current is { IsHandoffTurn: true, Launched: null } && !state.HandoffResolved
+          ? await PruneInsteadOfEndingAsync(content, state, callbacks, ct).ConfigureAwait(false)
           : CompleteAnswer(content, inbox);
     }
 
@@ -1027,6 +1045,67 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     callbacks?.OnSystemMessage?.Invoke(EmptyAnswerNudge);
     return null;
   }
+
+  /// <summary>The handoff fallback: the model answered without launching, so the middle of
+  ///     the conversation is pruned and the turn continues instead of ending. The answer is
+  ///     appended first (it is what the model said, and the prune must not move history out
+  ///     from under a message the model has already produced), then the deterministic prune
+  ///     runs against the serving model's window and states one System line. A prune that
+  ///     cannot run states why and the turn still continues: an answer is never the end of a
+  ///     handoff turn, and the handoff is not requested again in it.
+  ///     <para>THE FLAG IS SET BEFORE THE PRUNE, so a prune that cannot run cannot re-fire the
+  ///     instruction on the next iteration.</para></summary>
+  private async Task<Result<string>?> PruneInsteadOfEndingAsync(string content, TurnState state,
+      TurnCallbacks? callbacks, CancellationToken ct)
+  {
+    state.HandoffResolved = true;
+    Conversation.AddAssistantMessage(content);
+    if (await ServingWindowAsync(state, ct).ConfigureAwait(false) is not { } window)
+    {
+      InjectSystemLine(HandoffPruneUnavailableText, callbacks);
+      return null;
+    }
+
+    Result<PruneOutcome> pruned = ContextPruner.Apply(Conversation, window,
+        ContextPressurePolicy.For(window).TargetPercent);
+    if (pruned.IsSuccess)
+    {
+      _readLedger.Reset();
+      _softReminderShown = false;
+      NotifyPruned(callbacks, pruned.Value);
+    }
+    else
+    {
+      InjectSystemLine($"[Context prune failed: {pruned.Error.Code} {pruned.Error.Message}; continuing without pruning.]", callbacks);
+    }
+
+    return null;
+  }
+
+  /// <summary>The line a handoff turn's fallback prune states when the serving model's window
+  ///     does not resolve: nothing could be planned, and the turn continues on the history it
+  ///     already holds.</summary>
+  public const string HandoffPruneUnavailableText =
+      "[context: the middle of the conversation could not be pruned - the serving model has no"
+      + " resolved context window. The work continues on the history already held.]";
+
+  /// <summary>Ends the turn after a tool batch in which a launch completed the handoff:
+  ///     the successor is started and the transcript states so in one line. Null (no launch
+  ///     this turn) leaves the loop running exactly as before.</summary>
+  private Result<string>? HandoffCompleted(TurnCallbacks? callbacks)
+  {
+    if (HandoffLedger.Current is not { IsHandoffTurn: true, Launched: { } launched })
+    {
+      return null;
+    }
+
+    InjectSystemLine(HandoffLaunchedText, callbacks);
+    return Result.Success($"context handoff: the work continues in a new agent ({launched}).");
+  }
+
+  /// <summary>The System line a completed handoff appends: the successor exists and the work
+  ///     continues in it.</summary>
+  public const string HandoffLaunchedText = "[context handoff: the work continues in a new agent.]";
 
   /// <summary>Lands a COMPLETE answer: the assistant message first, then the mid-stream
   ///     safe point. Null continues the turn (a steer arrived); otherwise the answer is the

@@ -43,10 +43,12 @@ public class SystemMessageCallbackTests
   }
 
   [Fact]
-  public async Task PruneFailureNotice_FiresOnSystemMessage()
+  public async Task HandoffInstructionAndPruneFailureNotice_FireOnSystemMessage()
   {
     // One user message and one assistant reply: nothing sits outside the kept tail, so the
-    // prune is impossible and the loop says so instead of retrying it.
+    // fallback prune is impossible and the loop says so instead of retrying it. The ceiling
+    // itself now instructs a handoff rather than pruning, so the turn reports two lines: the
+    // instruction, and the fallback's refusal to prune.
     Conversation conversation = new();
     conversation.AddUserMessage(new string('x', 1000)); // believable report: >= 950 tokens at 4 chars/token
     Agent agent = new(new ScriptedModelProvider(), conversation, Config, new ToolRegistry([]),
@@ -57,7 +59,8 @@ public class SystemMessageCallbackTests
         new TurnCallbacks(OnSystemMessage: reported.Add), ct: TestContext.Current.CancellationToken);
 
     Assert.True(result.IsSuccess);
-    string line = Assert.Single(reported);
+    _ = Assert.Single(reported, m => m == HandoffInstruction.Text);
+    string line = Assert.Single(reported, m => m.StartsWith("[Context prune failed:", StringComparison.Ordinal));
     Assert.StartsWith("[Context prune failed: PruneImpossible", line, StringComparison.Ordinal);
   }
 

@@ -35,13 +35,19 @@ public sealed class HostContainmentTests
       .Invoke(null, [job])!;
 
   /// <summary>A long-lived child to contain: the test host's own runtime runs a child
-  ///     process, so containment is proven against a REAL process, not a mock.</summary>
+  ///     process, so containment is proven against a REAL process, not a mock.
+  ///     <para>The ping binary is named by its ABSOLUTE system path. A bare 'ping' resolves
+  ///     through PATH, and a host whose PATH omits System32 gets "'ping' is not recognized"
+  ///     - the child exits at once and the containment assertions describe a process that
+  ///     never ran.</para></summary>
   private static Process StartLongLivedChild()
   {
-    ProcessStartInfo psi = new("cmd.exe", "/c ping -n 120 127.0.0.1 > nul")
+    string ping = Path.Combine(Environment.SystemDirectory, "ping.exe");
+    ProcessStartInfo psi = new(ping, "-n 120 127.0.0.1")
     {
       UseShellExecute = false,
       CreateNoWindow = true,
+      RedirectStandardOutput = true,
     };
     return Process.Start(psi) ?? throw new InvalidOperationException("could not start the child process");
   }

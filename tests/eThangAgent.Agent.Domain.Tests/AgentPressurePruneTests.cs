@@ -148,11 +148,14 @@ public class AgentPressurePruneTests
           && m.Content.Contains("full", StringComparison.Ordinal))];
 
   [Fact]
-  public async Task Ceiling_PrunesOnce_StatesOneLine_AndTheNextRequestCarriesThePrunedList()
+  public async Task Ceiling_InstructsAHandoffOnce_AndTheAnswerThatFollowsPrunes()
   {
-    // 61% sits above the Large policy's 60% ceiling.
+    // 61% sits above the Large policy's 60% ceiling. The ceiling instructs a handoff; the
+    // answer that follows without a launch is what prunes, and the turn continues past it.
     PressureMonitor monitor = new(LargeWindow, 61.0, 610_000);
-    ScriptedProvider provider = new(Result.Success(new ModelResponse("done", [])));
+    ScriptedProvider provider = new(
+        Result.Success(new ModelResponse("done", [])),
+        Result.Success(new ModelResponse("done again", [])));
     Conversation conversation = Evictable();
     int before = conversation.Messages.Count;
     List<string> systemMessages = [];
@@ -164,16 +167,17 @@ public class AgentPressurePruneTests
         ct: TestContext.Current.CancellationToken);
 
     Assert.True(result.IsSuccess);
+    _ = Assert.Single(systemMessages, m => m == HandoffInstruction.Text);
     Message line = Assert.Single(PruneLines(conversation));
     Assert.Contains("the middle of the conversation was pruned", line.Content, StringComparison.Ordinal);
     Assert.Contains(line.Content, systemMessages);
     Assert.True(conversation.Messages.Count < before, "the conversation really shrank");
-    // The request the single iteration sent already carried the pruned list.
-    Assert.True(provider.RequestMessageCounts[0] < before);
+    // The second iteration is the one that carried the pruned list.
+    Assert.True(provider.RequestMessageCounts[1] < before);
   }
 
   [Fact]
-  public async Task Ceiling_PruneImpossible_StatesTheFailure_LeavesTheConversation_AndTheTurnContinues()
+  public async Task Ceiling_FallbackPruneImpossible_StatesTheFailure_AndTheTurnContinues()
   {
     // The turn's own tool produces a 400,000-character result: against the 200,000-token
     // window (800,000-character budget, 40% target) the kept list is over target, and the only
@@ -182,7 +186,8 @@ public class AgentPressurePruneTests
     ScriptedProvider provider = new(
         Result.Success(new ModelResponse(null, [new ToolCallRequest("c1", "read", "{}")],
             Usage: new TokenUsage(170_000, 10))),
-        Result.Success(new ModelResponse("done", [])));
+        Result.Success(new ModelResponse("done", [])),
+        Result.Success(new ModelResponse("done again", [])));
     Conversation conversation = new();
     conversation.Seed([new Message(Role.User, "task", DateTimeOffset.UtcNow)]);
     IReadOnlyList<Message> before = [.. conversation.Messages];
@@ -196,6 +201,7 @@ public class AgentPressurePruneTests
         ct: TestContext.Current.CancellationToken);
 
     Assert.True(result.IsSuccess);
+    _ = Assert.Single(systemMessages, m => m == HandoffInstruction.Text);
     string failure = Assert.Single(systemMessages,
         m => m.StartsWith("[Context prune failed:", StringComparison.Ordinal));
     Assert.Contains(ContextPruner.PruneImpossibleCode, failure, StringComparison.Ordinal);
@@ -204,7 +210,7 @@ public class AgentPressurePruneTests
     // The conversation is unchanged apart from what the turn itself appended.
     Assert.Equal(before, [.. conversation.Messages.Take(before.Count)]);
     // The turn went on to its next iteration rather than ending on the failed prune.
-    Assert.Equal(2, provider.Calls);
+    Assert.Equal(3, provider.Calls);
   }
 
   [Fact]
@@ -424,7 +430,7 @@ public class AgentPressurePruneTests
   {
     // A model walk is wired, so a context-management step that wanted a model would have a
     // resolver to ask. The factory serves exactly the turn's own attempt and throws on any
-    // second construction, so a summarizer anywhere in the prune path fails this test.
+    // second construction, so a summarizer anywhere in the handoff or prune path fails this.
     PressureMonitor monitor = new(LargeWindow, 61.0, 610_000);
     Conversation conversation = Evictable();
     int before = conversation.Messages.Count;
@@ -444,12 +450,9 @@ public class AgentPressurePruneTests
 
     Assert.Equal(1, factory.Resolved);
     Assert.Equal(iterations.Calls, agent.LastTurnToolCalls);
-    // The prune really ran, and it evicted: the line names a positive count of removed
-    // messages, which is the fact the turn's own appends cannot mask.
-    Message line = Assert.Single(PruneLines(conversation));
-    int evicted = int.Parse(line.Content.Split("pruned:")[1].TrimStart().Split(' ')[0],
-        System.Globalization.CultureInfo.InvariantCulture);
-    Assert.True(evicted > 0, $"the prune must evict, not merely run: {line.Content}");
+    // The handoff was instructed, so the ceiling path really ran.
+    _ = Assert.Single(conversation.Messages,
+        m => m.Content == HandoffInstruction.Text);
     Assert.True(before > 0);
   }
 

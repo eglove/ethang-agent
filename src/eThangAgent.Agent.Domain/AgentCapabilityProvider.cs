@@ -25,6 +25,10 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
   public static readonly string[] ActionNames =
       ["status", "result", "resume", "cancel", "launch"];
 
+  /// <summary>The one action a handoff turn exposes: the act that starts the successor the
+  ///     turn's prompt becomes.</summary>
+  public const string LaunchActionName = "launch";
+
   /// <summary>Builds the dispatch map eagerly: every handler closes over this
   ///     provider's collaborators, so the map is per provider (one per session).</summary>
   public AgentCapabilityProvider(AgentProviderServices services)
@@ -392,9 +396,22 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
     }
 
     Result<AgentId> launched = await _launcher.StartAsync(request!, ct).ConfigureAwait(false);
-    return launched.IsSuccess
-        ? CapabilityInvocationResult.Ok($"id={launched.Value} status=running")
-        : CapabilityInvocationResult.Fail($"Error [{launched.Error.Code}]: {launched.Error.Message}");
+    if (!launched.IsSuccess)
+    {
+      // The handoff stays requested: the turn's ledger records only a successor that
+      // actually exists, so a failure leaves the model free to try again.
+      return CapabilityInvocationResult.Fail($"Error [{launched.Error.Code}]: {launched.Error.Message}");
+    }
+
+    // A launch during a handoff turn IS the handoff: the id is recorded on the turn's own
+    // ledger so the loop can end the turn, and nowhere else. A launch in an ORDINARY turn is
+    // the pre-existing act - the sibling starts and the turn continues - so nothing is
+    // recorded and the loop's finish path is untouched.
+    if (HandoffLedger.Current is { IsHandoffTurn: true } ledger)
+    {
+      ledger.RecordLaunch(launched.Value);
+    }
+    return CapabilityInvocationResult.Ok($"id={launched.Value} status=running");
   }
 
   /// <summary>Strict launch-argument parsing: a non-empty 'prompt' plus optional 'label'
