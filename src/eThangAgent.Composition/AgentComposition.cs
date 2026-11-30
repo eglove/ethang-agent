@@ -1507,7 +1507,10 @@ public static class AgentComposition
                 ModelWalk: new ModelWalkSource(
                     sp.GetRequiredService<SessionModelPreferences>(),
                     providerName,
-                    sp.GetRequiredService<IModelProviderResolver>())),
+                    sp.GetRequiredService<IModelProviderResolver>()),
+                // The catalog lookup the pressure phase plans a prune against, so a backup
+                // model that serves an attempt is pruned against ITS window.
+                WindowSource: sp.GetRequiredService<IContextWindowSource>()),
             // The persisted root session id keys OpenRouter sticky sessions (prompt
             // caching): read lazily — the factory sets RootSessionIdentity AFTER the
             // container builds, so a raw value here would always be null.

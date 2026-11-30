@@ -22,7 +22,9 @@ public sealed class ContextHygienePromptProvider : ISystemPromptProvider
       "can be trimmed, action Trim replaces the chosen results with a one-line marker " +
       "preserving what produced them and how to re-fetch them. Clean as you go at task " +
       "milestones; do not wait for the context to fill. Keep concrete identifiers " +
-      "(paths, ids, numbers) before trimming anything you still need.";
+      "(paths, ids, numbers) before trimming anything you still need. At the ceiling the " +
+      "harness hands this work to a new agent, so the handoff prompt you write is the only " +
+      "context that agent inherits.";
 
   public string Build() => Guidance;
 }

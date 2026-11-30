@@ -74,6 +74,13 @@ public sealed record AgentOptions
   ///     legacy behavior.</summary>
   public string? WorkspaceId { get; init; }
 
+  /// <summary>Resolves the SERVING model's context window, which is what the pressure
+  ///     policy and the prune are planned against: a model walk can serve an attempt on a
+  ///     backup whose window differs from the configured model's. Null (legacy wiring) reads
+  ///     the configured model's own window instead, and a model that resolves none gets no
+  ///     pressure decision at all.</summary>
+  public IContextWindowSource? WindowSource { get; init; }
+
   /// <summary>The session's ordered model list and the vendor-keyed resolution a turn walks.
   ///     Null (legacy wiring, and every caller that names one model) means the turn sends the
   ///     agent's own provider and config exactly as before: byte-identical legacy behavior.

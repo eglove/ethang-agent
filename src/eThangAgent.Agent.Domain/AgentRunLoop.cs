@@ -279,6 +279,7 @@ public sealed class AgentRunLoop(AgentRunServices services, SessionModelPreferen
             SystemPrompt = _systemPrompt,
             Id = child.Id,
             ContextMonitor = new ContextAccountant(window),
+            WindowSource = _windowSource,
             Heartbeat = _heartbeat,
             Events = _events,
             TranscriptSink = transcriptSink,

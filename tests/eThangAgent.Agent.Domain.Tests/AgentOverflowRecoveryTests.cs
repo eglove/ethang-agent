@@ -83,6 +83,10 @@ public class AgentOverflowRecoveryTests
     Assert.True(conversation.Messages.Count < before); // the conversation really shrank
     Assert.DoesNotContain(conversation.Messages,
         m => m.Content.Contains(Agent.TurnFailedPrefix, StringComparison.Ordinal));
+    // The recovery states what it did in one line, so the model reads a history it knows
+    // lost its middle rather than one it has no record of losing.
+    _ = Assert.Single(conversation.Messages, m => m.Content.StartsWith(Agent.PruneNoticePrefix,
+        StringComparison.Ordinal));
   }
 
   [Fact]
@@ -97,6 +101,9 @@ public class AgentOverflowRecoveryTests
     Assert.False(result.IsSuccess);
     Assert.Equal("ContextWindowExceeded", result.Error.Code);
     Assert.Equal(2, provider.Calls); // one retry, no more
+    // The recovery pruned once and said so; the SECOND overflow is the turn's failure.
+    _ = Assert.Single(conversation.Messages, m => m.Content.StartsWith(Agent.PruneNoticePrefix,
+        StringComparison.Ordinal));
     Message failure = agent.Conversation.Messages[^1];
     Assert.Equal(Role.System, failure.Role);
     Assert.StartsWith(Agent.TurnFailedPrefix, failure.Content, StringComparison.Ordinal);

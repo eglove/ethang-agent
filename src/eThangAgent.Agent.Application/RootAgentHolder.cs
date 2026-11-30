@@ -27,7 +27,10 @@ public sealed record RootDependencies(
     string? WorkspaceId = null,
     // The session's ordered model list and the vendor-keyed resolution a turn walks.
     // Null (legacy wiring, tests) keeps the single provider this holder was built with.
-    ModelWalkSource? ModelWalk = null);
+    ModelWalkSource? ModelWalk = null,
+    // The catalog lookup the pressure phase plans a prune against. Null (legacy wiring,
+    // tests) falls back to the configured model's own window.
+    IContextWindowSource? WindowSource = null);
 
 /// <summary>Holds the root agent for a session and rebuilds it when its model changes.
 ///     The root agent is constructed lazily on the first message (see
@@ -123,6 +126,7 @@ public sealed class RootAgentHolder(
       UsagePrices = prices,
       WorkspaceId = workspace,
       ModelWalk = _dependencies?.ModelWalk,
+      WindowSource = _dependencies?.WindowSource,
     };
   }
 

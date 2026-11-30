@@ -107,10 +107,16 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     model's context window is unresolved: retrying without a prune would fail identically.</summary>
   public const string PruneUnavailableCode = "PruneUnavailable";
 
+  /// <summary>Verbatim prefix of the System line a successful prune appends: the model is
+  ///     told the middle of its conversation is gone, so it does not act on a history it
+  ///     can no longer read.</summary>
+  public const string PruneNoticePrefix = "[context: pruned";
+
   private readonly IModelProvider _provider = provider ?? throw new ArgumentNullException(nameof(provider));
   private readonly IToolRegistry _tools = tools ?? throw new ArgumentNullException(nameof(tools));
   private readonly ISystemPromptProvider? _systemPrompt = options?.SystemPrompt;
   private readonly IContextMonitor? _contextMonitor = options?.ContextMonitor;
+  private readonly IContextWindowSource? _windowSource = options?.WindowSource;
   private readonly IImageStore? _images = options?.Images;
   private readonly IAgentHeartbeat? _heartbeat = options?.Heartbeat;
   private readonly IAgentEvents? _events = options?.Events;
@@ -347,7 +353,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     // Overflow recovery is turn-local: one forced prune and one re-send per
     // turn — a second overflow fails the turn, bounded.
     public bool OverflowRecovered { get; set; }
-    public bool AutoCompactBlocked { get; set; }
+    public bool AutoPruneBlocked { get; set; }
     // Usage rows this turn could not persist (issue #23 B8). The FIRST drop is surfaced
     // as a notice; later ones only increment, so a persistently failing store is visible
     // without spamming the transcript once per provider call.
@@ -371,6 +377,12 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     // provider. It decides which catalog prices the call: a session's list may name a different
     // vendor per entry.
     public string? AttemptVendor { get; set; }
+    // The serving model's resolved context window, with the model and vendor it was resolved
+    // for: a walk can enter a different entry mid-turn, and the pressure phase reads the
+    // window on every iteration.
+    public int? ServingWindow { get; set; }
+    public string? ServingWindowModel { get; set; }
+    public string? ServingWindowVendor { get; set; }
   }
 
   /// <summary>The turn loop proper (everything <see cref="SendMessage"/> advertises in
@@ -440,7 +452,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       ct.ThrowIfCancellationRequested();
       Beat();
       _ = DrainInbox(inbox);
-      ManageContext(state, callbacks);
+      await ManageContextAsync(state, callbacks, ct).ConfigureAwait(false);
       // Snapshot, not view: Conversation.Messages is a live wrapper over the growing
       // list, so handing it out directly would let every consumer of this request
       // (retries, logging, tests) read messages added by later iterations.
@@ -455,7 +467,8 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
           .ConfigureAwait(false);
       if (!result.IsSuccess)
       {
-        Result<string>? failure = HandleProviderFailure(result.Error, state, callbacks, ct);
+        Result<string>? failure = await HandleProviderFailureAsync(result.Error, state, callbacks, ct)
+            .ConfigureAwait(false);
         if (failure is { } failureOutcome)
         {
           return failureOutcome;
@@ -508,9 +521,10 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
   /// <summary>The per-iteration context-pressure phase: the shrink observation, the
   ///     threshold prune, and the turn-local auto-prune backstop.</summary>
-  private void ManageContext(TurnState state, TurnCallbacks? callbacks)
+  private async Task ManageContextAsync(TurnState state, TurnCallbacks? callbacks,
+      CancellationToken ct)
   {
-    if (state.AutoCompactBlocked)
+    if (state.AutoPruneBlocked)
     {
       return;
     }
@@ -521,16 +535,17 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       callbacks?.OnContextShrunk?.Invoke();
     }
 
-    bool pruned = !shrinkObserved && TryPruneIfNeeded(callbacks);
+    bool pruned = !shrinkObserved
+        && await TryPruneIfNeededAsync(callbacks, state, ct).ConfigureAwait(false);
     // A prune that failed blocks the backstop for the rest of the turn: the
     // conversation did not shrink, so utilization would re-fire every iteration.
-    state.AutoCompactBlocked = pruned || shrinkObserved;
+    state.AutoPruneBlocked = pruned || shrinkObserved;
   }
 
   /// <summary>A failed provider call: the caller-stop check, the one-shot overflow
   ///     recovery, or the transcript turn-failure line. Returns the turn's terminal
   ///     Result, or null when the loop may re-send (overflow recovery ran).</summary>
-  private Result<string>? HandleProviderFailure(DomainError error, TurnState state,
+  private async Task<Result<string>?> HandleProviderFailureAsync(DomainError error, TurnState state,
       TurnCallbacks? callbacks, CancellationToken ct)
   {
     // A caller stop that landed DURING the provider call arrives here as a provider
@@ -550,14 +565,15 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     // re-send of the SAME request; a second overflow fails the turn.
     if (error.Code is ContextWindowExceededCode && !state.OverflowRecovered)
     {
-      Result<string>? recovered = RecoverFromContextOverflow(error, callbacks);
+      Result<string>? recovered = await RecoverFromContextOverflowAsync(error, state, callbacks, ct)
+          .ConfigureAwait(false);
       if (recovered is null)
       {
         state.OverflowRecovered = true;
         // The monitor's utilization report predates the overflow — re-running the
         // threshold check on it would prune again on stale state. The turn rests
         // the backstop here exactly as a successful threshold prune does.
-        state.AutoCompactBlocked = true;
+        state.AutoPruneBlocked = true;
         return null;
       }
 
@@ -571,6 +587,34 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     Conversation.AddSystemMessage(failure);
     callbacks?.OnSystemMessage?.Invoke(failure);
     return Result.Failure<string>(error);
+  }
+
+  /// <summary>The context window of the model that is actually serving this turn: the
+  ///     attempt's own model when a walk entered an entry, the configured model otherwise.
+  ///     Null (no window source wired and no monitor, or the catalog does not know the model)
+  ///     means no pressure decision can be planned against it, and every caller skips.
+  ///     <para>THE MONITOR'S WINDOW IS THE FALLBACK, because it is the window the accounting
+  ///     was built with and therefore the one utilization was computed against.</para>
+  ///     <para>ONE LOOKUP PER MODEL PER TURN, cached on the turn: a lookup walks every
+  ///     configured vendor's catalog, and the pressure phase runs on every iteration.</para>
+  ///     </summary>
+  private async Task<int?> ServingWindowAsync(TurnState state, CancellationToken ct)
+  {
+    string modelId = state.AttemptConfig?.ModelId ?? Config.ModelId;
+    string? vendor = state.AttemptVendor;
+    if (state.ServingWindow is { } cached && state.ServingWindowModel == modelId
+        && state.ServingWindowVendor == vendor)
+    {
+      return cached;
+    }
+
+    int? window = _windowSource is null
+        ? _contextMonitor?.Status.ContextWindow ?? Config.ContextWindow
+        : await _windowSource.WindowForAsync(modelId, vendor, ct).ConfigureAwait(false);
+    state.ServingWindow = window;
+    state.ServingWindowModel = modelId;
+    state.ServingWindowVendor = vendor;
+    return window;
   }
 
   /// <summary>Records one provider call's token accounting AND cost as TELEMETRY (issues
@@ -717,16 +761,19 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   private void PublishProgress(AgentPhase phase, string label)
       => _events?.Publish(new AgentProgressEvent(Id, DateTimeOffset.UtcNow, phase, label));
 
-  /// <summary>Pressure phase of an iteration: when a monitor is wired, derives the
-  ///     pressure policy from the monitor's context window (per iteration, so a mid-session
-  ///     window change re-derives automatically) and acts on the utilization report. At or
+  /// <summary>Pressure phase of an iteration: derives the pressure policy from the SERVING
+  ///     model's resolved context window (per iteration, so a mid-session window change or a
+  ///     backup model re-derives automatically) and acts on the utilization report. At or
   ///     above the policy's soft level (and below its ceiling) the ONE-TIME soft reminder is
   ///     appended — a System message naming the pressure, the context_edit tool, and the
   ///     ceiling; it never repeats until the pressure cycle resets. At the ceiling the
-  ///     deterministic prune runs: success fires <see cref="TurnCallbacks.OnPruned"/> and
-  ///     re-fires the context snapshot; failure appends a System notice telling the model why
-  ///     nothing changed and returns true so a failed prune stops being retried this turn.</summary>
-  private bool TryPruneIfNeeded(TurnCallbacks? callbacks)
+  ///     deterministic prune runs: success appends the prune line, fires
+  ///     <see cref="TurnCallbacks.OnPruned"/>, and re-fires the context snapshot; failure
+  ///     appends a System notice telling the model why nothing changed and returns true so a
+  ///     failed prune stops being retried this turn. A window that does not resolve does
+  ///     nothing at all: neither a reminder nor a prune can be planned against one.</summary>
+  private async Task<bool> TryPruneIfNeededAsync(TurnCallbacks? callbacks, TurnState state,
+      CancellationToken ct)
   {
     if (_contextMonitor is not { } monitor)
     {
@@ -751,11 +798,21 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       return false;
     }
 
-    // The policy is derived per iteration from the monitor's window: a mid-session
-    // model change (root rebuild) re-derives automatically.
-    ContextPressurePolicy policy = ContextPressurePolicy.For(monitor.Status.ContextWindow);
+    // The policy and the prune both read the SERVING model's window: a model walk can
+    // serve an attempt on a backup whose window differs from the configured model's.
+    if (await ServingWindowAsync(state, ct).ConfigureAwait(false) is not { } window)
+    {
+      return false;
+    }
+
+    ContextPressurePolicy policy = ContextPressurePolicy.For(window);
+    if (utilization < policy.SoftReminderPercent)
+    {
+      return false;
+    }
+
     ShowSoftReminderIfPressured(policy, utilization, callbacks);
-    if (utilization < policy.CeilingPercent || monitor.Status.ContextWindow is not { } window)
+    if (utilization < policy.CeilingPercent)
     {
       return false;
     }
@@ -803,12 +860,12 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   }
 
   /// <summary>The ONE-TIME soft reminder at or above the policy's soft level (and
-  ///     below its ceiling): a System message naming the pressure, the context_trim
+  ///     below its ceiling): a System message naming the pressure, the context_edit
   ///     tool, and the ceiling; it never repeats until the pressure cycle resets.</summary>
   public static string SoftReminderText(double utilization, double ceilingPercent)
       => $"{SoftReminderPrefix} {utilization:0}% full — trim tool results you no longer need with "
-          + $"Tools.context_edit inside exec (action List, then action Trim); a forced cleanup "
-          + $"runs at {ceilingPercent:0}%].";
+          + $"Tools.context_edit inside exec (action List, then action Trim); at "
+          + $"{ceilingPercent:0}% the harness hands this work to a new agent.]";
 
   private void ShowSoftReminderIfPressured(ContextPressurePolicy policy, double utilization,
       TurnCallbacks? callbacks)
@@ -825,13 +882,42 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   }
 
   /// <summary>The observer surface every successful prune fires — identical for the
-  ///     threshold backstop and the forced overflow recovery: the OnPruned callback and the
-  ///     re-fired context snapshot. A prune leaves no summary message in the conversation,
-  ///     so nothing is surfaced verbatim beyond the outcome itself.</summary>
+  ///     threshold backstop and the forced overflow recovery: one System line stating what
+  ///     the rewrite removed, the OnPruned callback, and the re-fired context snapshot. The
+  ///     line is what tells the model the middle of its conversation is gone; without it the
+  ///     next request carries a history the model has no record of losing.</summary>
   private void NotifyPruned(TurnCallbacks? callbacks, PruneOutcome outcome)
   {
+    AnnouncePrune(outcome, callbacks);
     callbacks?.OnPruned?.Invoke(outcome);
     ReportUsageFromMonitor(callbacks);
+  }
+
+  /// <summary>Appends the one System line a successful prune states, and reports it to the
+  ///     turn's observers. A rewrite that changed nothing states nothing.</summary>
+  private void AnnouncePrune(PruneOutcome outcome, TurnCallbacks? callbacks)
+  {
+    if (!outcome.Changed)
+    {
+      return;
+    }
+
+    string line = PruneNoticeText(outcome);
+    Conversation.AddSystemMessage(line);
+    callbacks?.OnSystemMessage?.Invoke(line);
+  }
+
+  /// <summary>The prune line: how many messages the middle of the conversation lost, and
+  ///     that the work continues from what remains.</summary>
+  public static string PruneNoticeText(PruneOutcome outcome)
+  {
+    ArgumentNullException.ThrowIfNull(outcome);
+    string middle = outcome.MessagesEvicted > 0
+        ? $"the middle of the conversation was pruned: {outcome.MessagesEvicted} older message(s) "
+            + $"removed, {outcome.MessagesKept} kept"
+        : "the middle of the conversation was pruned: oversized older tool results were replaced "
+            + "by their relocation markers";
+    return $"{PruneNoticePrefix} {middle}. The work continues from what remains.]";
   }
 
   /// <summary>Forced prune after a ContextWindowExceeded provider failure, bypassing the
@@ -843,11 +929,12 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     once; a non-null result is the turn's terminal failure — the prune error is the
   ///     actionable cause, so it surfaces in both the returned Result and the transcript's
   ///     turn-failure line.</summary>
-  private Result<string>? RecoverFromContextOverflow(DomainError overflowError, TurnCallbacks? callbacks)
+  private async Task<Result<string>?> RecoverFromContextOverflowAsync(DomainError overflowError,
+      TurnState state, TurnCallbacks? callbacks, CancellationToken ct)
   {
     // A serving model whose window is not resolved cannot plan a prune: re-sending would
     // fail identically, so the turn ends on the overflow itself.
-    if (Config.ContextWindow is not { } window)
+    if (await ServingWindowAsync(state, ct).ConfigureAwait(false) is not { } window)
     {
       string line = $"{TurnFailedPrefix}Error [{PruneUnavailableCode}]: the serving model has no resolved context window; cannot recover from a context-window overflow. (underlying: Error [{overflowError.Code}]: {overflowError.Message})";
       Conversation.AddSystemMessage(line);

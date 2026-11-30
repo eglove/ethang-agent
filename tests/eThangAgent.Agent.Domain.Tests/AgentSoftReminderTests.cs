@@ -31,7 +31,9 @@ public class AgentSoftReminderTests
   /// <summary>A conversation carrying enough evictable exchange groups that a ceiling prune
   ///     succeeds: six groups of 300,000 characters behind a small protected head, against the
   ///     1,000,000-token window whose 30% target (1.2M characters) keeps only the last three
-  ///     groups. The head is deliberately small so the turnover estimate stays believable.</summary>
+  ///     groups. The head is deliberately small so the turnover estimate stays believable.
+  ///     <para>The 65% step below crosses the Large policy's ceiling, so the prune line lands in
+  ///     the conversation beside the reminder the test counts.</para></summary>
   private static Conversation Evictable()
   {
     Conversation conversation = new();
@@ -108,7 +110,8 @@ public class AgentSoftReminderTests
     string reminder = Assert.Single(systemMessages, m => m.StartsWith(Agent.SoftReminderPrefix, StringComparison.Ordinal));
     Assert.Contains("55% full", reminder, StringComparison.Ordinal);
     Assert.Contains("context_edit", reminder, StringComparison.Ordinal);
-    Assert.Contains("60%", reminder, StringComparison.Ordinal);
+    Assert.Contains("at 60% the harness hands this work to a new agent", reminder,
+        StringComparison.Ordinal);
     // Below the ceiling nothing was evicted: the reminder, the user message, and the
     // answer are the only additions.
     Assert.Equal(before + 3, conversation.Messages.Count);
@@ -145,11 +148,16 @@ public class AgentSoftReminderTests
 
     _ = await agent.SendMessage("first", ct: TestContext.Current.CancellationToken);
     Assert.Equal(1, ReminderCount(conversation));
+    int afterFirst = conversation.Messages.Count;
 
     monitor.Status = new ContextStatus(650, 650, 0, 1_000_000, 65.0);
     _ = await agent.SendMessage("second", ct: TestContext.Current.CancellationToken);
-    Assert.True(conversation.Messages.Count < before); // 65% is at the ceiling: the prune ran
+    // 65% is at the ceiling: the prune ran, and it removed more than the turn appended.
+    Assert.True(conversation.Messages.Count < afterFirst);
+    Assert.True(conversation.Messages.Count < before + 3);
     Assert.Equal(1, ReminderCount(conversation)); // at the ceiling no reminder fires
+    _ = Assert.Single(conversation.Messages, m => m.Content.StartsWith(Agent.PruneNoticePrefix,
+        StringComparison.Ordinal));
 
     monitor.Status = new ContextStatus(550, 550, 0, 1_000_000, 55.0);
     _ = await agent.SendMessage("third", ct: TestContext.Current.CancellationToken);
@@ -174,6 +182,8 @@ public class AgentSoftReminderTests
     monitor.Status = new ContextStatus(650, 650, 0, 1_000_000, 65.0);
     _ = await agent.SendMessage("second", ct: TestContext.Current.CancellationToken);
     Assert.Contains(conversation.Messages, m => m.Content.StartsWith("[Context prune failed:",
+        StringComparison.Ordinal));
+    Assert.DoesNotContain(conversation.Messages, m => m.Content.StartsWith(Agent.PruneNoticePrefix,
         StringComparison.Ordinal));
 
     monitor.Status = new ContextStatus(550, 550, 0, 1_000_000, 55.0);
