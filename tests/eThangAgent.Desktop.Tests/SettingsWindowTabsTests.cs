@@ -131,24 +131,43 @@ public class SettingsWindowTabsTests
     Assert.Equal("Not signed in", signedOut.GetControl<TextBlock>("SignInStatusText").Text);
   }
 
-  /// <summary>NO SUMMARIZER CONTROL AND NO HANDOFF CHECKBOX EXISTS ANYWHERE IN THE WINDOW: the
-  ///     model and the preference they carried are gone, and a settings row that offered one
-  ///     would be a choice nothing reads. Both shapes are checked, because either control
-  ///     reappearing is the same defect.</summary>
+  /// <summary>THE WINDOW'S NAMED PICKERS AND TOGGLES ARE EXACTLY THESE. A settings row that selects
+  ///     a model or enables a retired behaviour is one of these two shapes, so the lists below are
+  ///     the whole surface: adding one is a deliberate edit here.
+  ///     <para>NAMED CONTROLS ONLY: an unnamed checkbox inside a list row template is a row's own
+  ///     tick, not a settings choice, and a template part's name is not the window's surface.</para>
+  ///     </summary>
   [AvaloniaFact]
-  public void No_SummarizerOrHandoffControl_Exists()
+  public void TheSettingsWindow_CarriesExactlyTheseNamedPickersAndToggles()
   {
     SettingsWindow window = new();
     window.Show();
-    Assert.DoesNotContain(window.GetVisualDescendants().OfType<ComboBox>(),
-        box => box.Name is not null
-            && (box.Name.Contains("Summarizer", StringComparison.Ordinal)
-                || box.Name.Contains("Compaction", StringComparison.Ordinal)));
-    Assert.DoesNotContain(window.GetVisualDescendants().OfType<CheckBox>(),
-        check => check.Name is not null
-            && (check.Name.Contains("Handoff", StringComparison.Ordinal)
-                || check.Name.Contains("Compaction", StringComparison.Ordinal)));
+    TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
+
+    // EVERY TAB IS VISITED: a tab's content is realized when it is selected, so a surface read
+    // from the opening tab alone would miss every control on the other six.
+    List<string> pickers = [];
+    List<string> toggles = [];
+    for (int index = 0; index < tabs.ItemCount; index++)
+    {
+      tabs.SelectedIndex = index;
+      Dispatcher.UIThread.RunJobs();
+      pickers.AddRange(Named(window, "ComboBox"));
+      toggles.AddRange(Named(window, "CheckBox"));
+    }
+
+    Assert.Equal(["CommitStyleBox", "SkillRegistryTargetBox"], pickers.Distinct().Order(StringComparer.Ordinal));
+    Assert.Equal(["ComputerUseCheck", "ShowKeysCheck"], toggles.Distinct().Order(StringComparer.Ordinal));
   }
+
+  /// <summary>The NAMED descendants of one control type, so a comparison states the window's
+  ///     surface rather than the order a visual tree happens to walk in.</summary>
+  private static string[] Named(Window window, string typeName) =>
+      [.. window.GetVisualDescendants()
+          .OfType<Control>()
+          .Where(control => control.GetType().Name == typeName && control.Name is not null)
+          .Select(control => control.Name!)];
+
 
   [AvaloniaFact]
   public void Commit_Style_Lives_In_The_Git_Tab()

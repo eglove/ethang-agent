@@ -19,18 +19,27 @@ public class SettingsViewModelTests
     Assert.Null(vm.ValidationError);
   }
 
-  /// <summary>NO COMPACTION OR HANDOFF KNOB EXISTS ON EITHER SETTINGS SHAPE. The member list is
-  ///     asserted as a property of the types rather than as a grep over the source, so a knob
-  ///     reappearing under any name fails here.</summary>
+  /// <summary>THE VALUES SHAPE CARRIES EXACTLY THESE MEMBERS. The list is the whole surface a
+  ///     settings dialog opens with, so a knob reappearing under any name is a deliberate edit
+  ///     here rather than a silent addition.</summary>
   [Fact]
-  public void SettingsShapes_CarryNoCompactionOrHandoffMember()
+  public void SettingsValues_CarriesExactlyTheseMembers()
   {
-    string[] members = [.. typeof(SettingsValues).GetProperties().Select(p => p.Name)
-        .Concat(typeof(SettingsUpdate).GetProperties().Select(p => p.Name))];
+    string[] members = [.. typeof(SettingsValues).GetProperties()
+        .Select(p => p.Name)
+        .OrderBy(n => n, StringComparer.Ordinal)];
 
-    Assert.DoesNotContain(members,
-        name => name.Contains("Handoff", StringComparison.Ordinal)
-            || name.Contains("Compaction", StringComparison.Ordinal));
+    Assert.Equal(
+        [
+            "CloudflareAccountId", "CloudflareApiToken", "CloudflareGatewayId", "CommitStyle",
+            "ComputerUse", "DefaultModelText", "GlobalSessionFiles", "GlobalSkillDirectories",
+            "LanguageServersPage", "MaxConcurrentAgentsText", "OpenRouterBaseUrlText",
+            "OpenRouterKey", "OpenRouterManagementKey", "PathToolsText", "ProviderProbe",
+            "ProviderSignInFactory", "RetentionWindowText", "RootTurnIdleText",
+            "SkillRegistryDefaultTarget", "ToolsPage", "WatchdogIdleText", "WatchdogTickText",
+            "WatchdogWrapUpText", "WorkspaceRoot",
+        ],
+        members);
   }
 
   /// <summary>A SAVE WITH NO HANDOFF KNOB STILL SUCCEEDS: saving settings is the same act it was,
