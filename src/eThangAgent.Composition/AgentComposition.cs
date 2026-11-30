@@ -1238,7 +1238,11 @@ public static class AgentComposition
 
                  Clock: TimeProvider.System,
                  Progress: sp.GetRequiredService<AgentProgressLedger>(),
-                 Launcher: sp.GetRequiredService<IAgentLaunchCommand>())))
+                 Launcher: sp.GetRequiredService<IAgentLaunchCommand>(),
+                 // A launch from a session holding a live chain step claim moves the claim
+                 // to the successor: the handoff continues the same attempt.
+                 Chains: sp.GetRequiredService<ChainService>(),
+                 SessionId: () => sp.GetRequiredService<RootSessionIdentity>().Id?.ToString())))
         .AddSingleton(_ => EvidenceOptions.Default)
         .AddSingleton<IEvidenceRunner, CSharpEvidenceRunner>()
         // The state-change publisher (issue #318) is WIRED INSIDE THE SERVICE'S OWN FACTORY,
