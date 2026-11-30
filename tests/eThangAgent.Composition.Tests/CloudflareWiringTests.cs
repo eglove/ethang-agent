@@ -255,7 +255,7 @@ public class CloudflareWiringTests
   [Fact]
   public void TheUnkeyedResolves_AnswerForTheSessionsOwnVendor()
   {
-    // Every vendor-unaware consumer (the root holder, the run loop, the compactor) resolves
+    // Every vendor-unaware consumer (the root holder, the run loop) resolves
     // these unkeyed, so the session's own provider must be what they get.
     using TestAppDatabase dbopenRouter = TestAppDatabase.Create();
     using ServiceProvider openRouter = Build(dbopenRouter, Settings(), Providers.OpenRouter);

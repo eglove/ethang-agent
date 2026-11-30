@@ -249,37 +249,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     through <c>AmbientServingModel</c> for the duration of each call.</summary>
   private string? _servingModelId;
 
-  /// <summary>True when the last successful compaction's outcome WAS a handoff
-  ///     (issue #234): the composition layer reads this after the turn ends and launches
-  ///     the new session with the outcome's summary as its seed. One-shot per
-  ///     compaction: the composition resets it via <see cref="ClearHandoffPending"/>
-  ///     after it acts. The handoff acts at the turn's END, not mid-decision: the
-  ///     turn continues normally after the compaction.</summary>
-  public bool HandoffPending { get; private set; }
-
-  /// <summary>The handoff summary the last handoff outcome carried (issue #234): the
-  ///     seed the new session launches with. Null when no handoff is pending. Cleared
-  ///     with <see cref="ClearHandoffPending"/>.</summary>
-  public string? HandoffSummary { get; private set; }
-
-  /// <summary>Clears <see cref="HandoffPending"/> after the composition has acted on it
-  ///     (launched the new session with the compaction's summary as its seed).</summary>
-  public void ClearHandoffPending()
-  {
-    HandoffPending = false;
-    HandoffSummary = null;
-  }
-
-  /// <summary>TEST SEAM (issue #234 fix round): drives the handoff-pending state
-  ///     directly, so the host's emit tests can stage a pending handoff without running
-  ///     a compaction. Production never calls this — the flag is set only from a
-  ///     compaction outcome.</summary>
-  internal void SetHandoffForTests(bool pending, string? summary)
-  {
-    HandoffPending = pending;
-    HandoffSummary = summary;
-  }
-
   /// <summary>
   /// Runs one user turn through the provider/tool loop. Content deltas stream out through
   /// <see cref="TurnCallbacks.OnContentDelta"/> exactly as the provider emits them — every

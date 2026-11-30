@@ -6,7 +6,7 @@ namespace eThangAgent.Composition;
 
 /// <summary>The composition adapter for <c>IAgentLaunchCommand</c> (issue #338): emits a
 ///     session-request through the live turn's channel and answers with the new session's
-///     id, exactly as a chain launch and a compaction handoff do.
+///     id, exactly as a chain launch does.
 ///     <para>THE THIRD CALLER OF ONE SEAM. The act is the same one every time - start a
 ///     session in this workspace and answer with its id - and only the shell can perform
 ///     it, because a session is a tab cell, a container, and a host process. A second
@@ -48,7 +48,7 @@ public sealed class WireAgentLaunchPort(SessionRequestChannel channel, string wo
     // live root turn, so a launch issued from inside an exec script rides the turn that is
     // already running - no second connection and no second budget.
     SessionRequestPayload payload = new(Guid.NewGuid().ToString("N"),
-        Prompt: request.Prompt, HandoffSummary: null)
+        Prompt: request.Prompt)
     {
       SiblingOfWorkspaceId = _workspaceId,
       Label = request.Label,

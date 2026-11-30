@@ -4,7 +4,7 @@ using eThangAgent.Desktop.ViewModels;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>Live system messages (nudges, continuation prompts, compaction-failure
+/// <summary>Live system messages (nudges, continuation prompts, prune-failure
 ///     notices) surface in the chat as their own entry kind - distinct from ephemeral
 ///     host notices (errors, model-pick announcements). Restored persisted System
 ///     messages land on the same kind so a resumed transcript reads identically.

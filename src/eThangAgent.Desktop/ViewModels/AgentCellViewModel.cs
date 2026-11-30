@@ -499,7 +499,7 @@ internal sealed partial class AgentCellViewModel : ObservableObject
   ///     onto the UI thread and awaited, so a message counted here has been handed to the
   ///     transcript before the next read can skip it. Advancing first would silently DROP
   ///     messages if the marshalled append never ran.</para>
-  ///     <para>AND IT RESYNCS WHEN THE TRANSCRIPT SHRANK: a compaction replaces the rows under
+  ///     <para>AND IT RESYNCS WHEN THE TRANSCRIPT SHRANK: a prune replaces the rows under
   ///     the cursor, so a total below the cursor means the transcript was rewritten rather than
   ///     appended, and the cursor restarts from the store's own count.</para>
   ///     <para>UI-THREAD CONTRACT: the append runs through the view-model's own UI marshal,

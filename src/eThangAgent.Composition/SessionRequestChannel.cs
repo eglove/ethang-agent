@@ -66,23 +66,14 @@ public sealed class SessionRequestChannel
   }
 
   /// <summary>Emits one session-request and returns the Task that completes with the
-  ///     app's answer. The answer is the serialized session id on success, or a failure
-  ///     carrying the app's typed error code. Fails immediately
-  ///     (<c>SessionRequestUnreachable</c>) when no turn is connected, and as
-  ///     <c>SessionRequestCancelled</c> when <paramref name="ct"/> cancels the wait.
-  ///     <paramref name="requestId"/> must be unique per call.</summary>
-  public Task<Result<string>> RequestAsync(string requestId, string prompt, string? handoffSummary,
-      CancellationToken ct = default)
-      => RequestAsync(new SessionRequestPayload(requestId, prompt, handoffSummary), ct);
-
-  /// <summary>Emits one ALREADY-BUILT request and returns the Task that completes with the
-  ///     app's answer (issue #313). The overload exists because a chain launch carries a
-  ///     <see cref="SessionRequestPayload.ChainStep"/> assignment beside the prompt, and
-  ///     positional arguments cannot express an optional member without a second signature
+  ///     app's answer (issue #313). The payload is ALREADY BUILT because a chain launch
+  ///     carries a <see cref="SessionRequestPayload.ChainStep"/> assignment beside the prompt,
+  ///     and positional arguments cannot express an optional member without a second signature
   ///     whose parameters would drift from the payload's.
-  ///     <para>Every contract of the positional overload holds unchanged: fails immediately
-  ///     with <c>SessionRequestUnreachable</c> when no turn is connected, and as
-  ///     <c>SessionRequestCancelled</c> when <paramref name="ct"/> cancels the wait.</para></summary>
+  ///     <para>The answer is the serialized session id on success, or a failure carrying the
+  ///     app's typed error code. Fails immediately with <c>SessionRequestUnreachable</c> when
+  ///     no turn is connected, and as <c>SessionRequestCancelled</c> when <paramref name="ct"/>
+  ///     cancels the wait.</para></summary>
   /// <param name="payload">The request to carry; its RequestId must be unique per call.</param>
   /// <param name="ct">Cancellation.</param>
   public Task<Result<string>> RequestAsync(SessionRequestPayload payload, CancellationToken ct = default)

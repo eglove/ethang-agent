@@ -98,7 +98,7 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   ///     the tab is anchored on, so the pre-#307 surface keeps addressing a LIVE conversation
   ///     even after an earlier cell became a finished card.
   ///     <para>NOT SIMPLY CELL ZERO (issue #332). Every route that starts a session appends a
-  ///     cell - a chain advance, a compaction handoff, and `/new` alike - so the first cell is
+  ///     cell - a chain advance, a model's own launch, and `/new` alike - so the first cell is
   ///     the tab's first agent and nothing more, and it becomes a finished card the moment a
   ///     later agent supersedes it. Resolving 'the tab's session' to it would point the
   ///     statusline, the model controls, and the rail at a session whose container is gone.
@@ -216,7 +216,7 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   /// <summary>Adds a cell for a session this app OWNS (issue #307 D2). The cell is appended,
   ///     so the grid's existing cells keep their positions.
   ///     <para>EVERY SESSION THIS APP STARTS IN A TAB COMES THROUGH HERE (issue #332): a chain
-  ///     step, a compaction handoff, and `/new` all append, because all three start an agent
+  ///     step, a model's own launch, and `/new` all append, because all three start an agent
   ///     beside the one that was there rather than restarting that one in place. The "+"
   ///     control comes through here too (issue #333), superseding nothing.</para>
   ///     <para>NOTHING HERE SELECTS OR SCROLLS (D2): the cell arrives at the end of the row and

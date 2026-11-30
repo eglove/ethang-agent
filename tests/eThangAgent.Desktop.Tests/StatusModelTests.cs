@@ -75,15 +75,16 @@ public class StatusModelTests
     Assert.Equal("alpha/model", turn.ViewModel.Status.ModelId);
   }
 
+  /// <summary>A RETIRED CLASS NAME DOES NOT RENAME THE SESSION MODEL. Rows persisted while the
+  ///     class set had a second member carry <c>compaction</c>; the bar reads it as the loop's own
+  ///     class, so a row naming a different model must not be read as 'a backup answered'.</summary>
   [Fact]
-  public async Task ACompactionCall_DoesNotRenameTheSessionModel()
+  public async Task ARetiredClassRow_DoesNotRenameTheSessionModel()
   {
-    // The summarizer has its own model (the 'Compaction model' setting), which is not the
-    // session's. A compaction row naming it must not be read as 'a backup answered'.
     SessionModelPreferences live = new() { ModelIds = ["alpha/model", "beta/other"] };
     FakeHostTurn turn = await FakeHostTurn.StartAsync(live).ConfigureAwait(true);
     turn.Host.Script.Add(new RootTurnEvent("t", "usage",
-        RootTurnUsagePayload.Serialize(UsageRow("alpha/model", "summarizer/model",
+        RootTurnUsagePayload.Serialize(UsageRow("alpha/model", "other/model",
             callClass: "compaction")), 0));
 
     await turn.ViewModel.SubmitAsync("hi").ConfigureAwait(true);

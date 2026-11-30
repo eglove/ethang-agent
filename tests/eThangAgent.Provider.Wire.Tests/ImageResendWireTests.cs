@@ -179,7 +179,7 @@ public class ImageResendWireTests
   ///     consumers of the resend decision; this runs both over the same transcripts and asserts
   ///     they withhold the same images. A second, independent rule in either consumer would show
   ///     up here as a disagreement rather than as a request that quietly costs more.
-  ///     <para>The compactor is the third consumer and it agrees by construction - it reads the
+  ///     <para>The pruner is the third consumer and it agrees by construction - it reads the
   ///     same plan through the same projection - which its own suite pins in
   ///     Agent.Domain.Tests/ImageResendRenderTests.</para></summary>
   [Fact]

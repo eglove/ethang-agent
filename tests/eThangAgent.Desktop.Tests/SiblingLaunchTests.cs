@@ -65,7 +65,7 @@ public class SiblingLaunchTests
   }
 
   private static SessionRequestPayload Launch(string prompt, string workspace, string? label = null)
-      => new("req-" + Guid.NewGuid().ToString("N"), prompt, HandoffSummary: null)
+      => new("req-" + Guid.NewGuid().ToString("N"), prompt)
       {
         SiblingOfWorkspaceId = workspace,
         Label = label,

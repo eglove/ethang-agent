@@ -189,7 +189,7 @@ internal sealed class TranscriptViewModel(Func<double>? secondsClock = null,
   }
 
   /// <summary>Lands one system message the agent loop appended mid-turn (nudge,
-  ///     continuation prompt, compaction-failure notice). Loop-voice, persisted in the
+  ///     continuation prompt, prune-failure notice). Loop-voice, persisted in the
   ///     conversation — unlike a host notice, which is transient session chatter.</summary>
   public void AddSystemMessage(string text)
   {

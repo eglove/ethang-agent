@@ -8,7 +8,7 @@ namespace eThangAgent.AgentDomain.Tests;
 /// <summary>The context ceiling hands the work to a successor (plan #249). At or above the
 ///     policy's ceiling the loop appends the handoff instruction once, marks the turn, and
 ///     waits: a launch that succeeds ends the turn, and an answer without one prunes the
-///     middle of the conversation and continues. Compaction is gone - nothing here calls a
+///     middle of the conversation and continues. Nothing here calls a
 ///     model to summarize.</summary>
 public class AgentHandoffCeilingTests
 {

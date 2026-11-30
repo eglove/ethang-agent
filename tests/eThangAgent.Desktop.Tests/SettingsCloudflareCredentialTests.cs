@@ -332,7 +332,6 @@ public class SettingsCloudflareCredentialTests
         CommitStyle.Conventional,
         null!,
         null!,
-        false,
         _ => null!,
         null!,
         null!,

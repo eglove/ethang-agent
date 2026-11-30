@@ -9,8 +9,7 @@ namespace eThangAgent.Composition.Tests;
 /// <summary>The context-edit wiring contract: the context_edit tool is on the
 ///     agent tool surface (root and children alike), and the root agent's loop
 ///     carries a conversation-backed context service so milestone shrinks and
-///     fine-grained edits act on the SHARED conversation. Grand-plan: agent-
-///     triggered compaction plus fine-grained context edits.</summary>
+///     fine-grained edits act on the SHARED conversation.</summary>
 [Trait("Category", "Process")]
 public class ContextEditWiringTests
 {

@@ -36,7 +36,7 @@ public class ChainRefineCompletionTests
   {
     string text = ChainContractRenderer.Render(ChainContract.For(Facts()));
 
-    // The contract is the copy that survives compaction, which is the one that mattered: the
+    // The contract is the copy that survives a prune, which is the one that mattered: the
     // refiner had already read its brief and still wrote the plan Done.
     Assert.Contains("complete your step with `chain.refine`", text, StringComparison.Ordinal);
     Assert.Contains("DO NOT MARK A PLAN STEP DONE", text, StringComparison.Ordinal);

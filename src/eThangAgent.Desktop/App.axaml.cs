@@ -120,7 +120,6 @@ internal class App : Application
       Settings = applied,
       Sessions = boot.Sessions.WithSettings(applied),
       CommitStyle = update.CommitStyle,
-      CompactionHandoff = update.CompactionHandoff,
     };
   }
 }

@@ -39,7 +39,6 @@ internal sealed record DesktopBootstrap(
     CommitStyle CommitStyle,
     IWatchdogEventStore WatchdogEvents,
     WatchdogOptions WatchdogOptions,
-    bool CompactionHandoff,
     Func<Uri, IProviderSignIn> OpenRouterSignIn,
     IRetentionService Retention,
     IRecentWorkspaceStore Recents,
@@ -92,7 +91,6 @@ internal static class DesktopHost
             await LoadProtectedKeyAsync(preferences, protector, CloudflareSettings.AccountIdPreferenceKey),
             await LoadProtectedKeyAsync(preferences, protector, CloudflareSettings.ApiTokenPreferenceKey));
     CommitStyle commitStyle = await LoadCommitStyleAsync(preferences);
-    bool compactionHandoff = await LoadCompactionHandoffAsync(preferences);
 
     // The app-side watchdog (loop, policy, RSS monitor) runs the SAME configured knobs
     // the child host receives through the settings JSON — never hardcoded defaults.
@@ -123,7 +121,6 @@ internal static class DesktopHost
         commitStyle,
         new SqliteWatchdogEventStore(database),
         watchdogOptions,
-        compactionHandoff,
         SignInFor,
         new RetentionSweep(database, preferences, TimeProvider.System),
         new SqliteRecentWorkspaceStore(database),
@@ -233,24 +230,6 @@ internal static class DesktopHost
     return resolved.Value;
   }
 
-  /// <summary>Recovers the stored compaction-handoff choice (issue #234): absent means
-  ///     OFF, the shipped default. A stored value the strict parser refuses logs to stderr
-  ///     and prefills OFF — the PREFILL only; the composition still surfaces the typed
-  ///     failure at the next compaction, so corrupt data is never silently obeyed.</summary>
-  private static async Task<bool> LoadCompactionHandoffAsync(SqliteAppPreferenceStore preferences)
-  {
-    string? stored = await preferences.GetAsync(SessionHandoffPreferences.Key);
-    Result<bool> resolved = SessionHandoffPreferences.TryParse(stored);
-    if (!resolved.IsSuccess)
-    {
-      await Console.Error.WriteLineAsync(
-          $"stored '{SessionHandoffPreferences.Key}' value '{stored}' is not a valid handoff choice; using the default (off)");
-      return false;
-    }
-
-    return resolved.Value;
-  }
-
   /// <summary>The provider a new agent opens on: OpenRouter, the only provider.</summary>
   private static string ResolvePreferredProvider() => Providers.OpenRouter;
 
@@ -328,7 +307,6 @@ internal static class DesktopHost
           WorkspaceRoot = workspaceRoot,
           PreferredProviderId = boot.PreferredProviderId,
           CommitStyle = boot.CommitStyle,
-          CompactionHandoff = boot.CompactionHandoff,
           Preferences = boot.Preferences,
           Settings = boot.Settings,
           SessionFactory = boot.Sessions,
@@ -435,7 +413,6 @@ internal static class DesktopHost
       WatchdogWrapUpText =
           settings.Watchdog?.MaxWrapUpAttempts?.ToString(CultureInfo.InvariantCulture),
       ComputerUse = settings.ComputerUse,
-      CompactionHandoff = boot.CompactionHandoff,
       RetentionWindowText = boot.RetentionWindowText,
       PathToolsText = boot.PathToolsText,
       GlobalSessionFiles = boot.GlobalSessionFiles,

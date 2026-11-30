@@ -133,11 +133,6 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
         Normalize(update.OpenRouterBaseUrlText)).ConfigureAwait(false);
     await PersistPreferenceAsync(AgentPreferenceKeys.ComputerUseEnabled,
         update.ComputerUse ? "true" : "false").ConfigureAwait(false);
-    // The compaction handoff is a LIVE preference (issue #234): the composition reads it at every
-    // compaction, so a save applies from the next compaction without a container rebuild. Absent
-    // means off, so 'false' is written as a delete rather than a value.
-    await PersistPreferenceAsync(SessionHandoffPreferences.Key,
-        update.CompactionHandoff ? "true" : null).ConfigureAwait(false);
     // Retention window (issue #246): '0' is stored as the zero-hour window, which the sweep reads
     // as 'delete nothing'; blank deletes the key so the thirty-day default applies.
     await PersistPreferenceAsync(RetentionSweep.WindowHoursKey,

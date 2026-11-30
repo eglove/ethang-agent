@@ -14,12 +14,16 @@ public class SessionRequestChannelTests
 {
   private static readonly DomainError AppRefusal = new("SessionLaunchFailed", "the app refused the session launch.");
 
+  private static SessionRequestPayload Request(string requestId, string prompt)
+      => new(requestId, prompt);
+
   [Fact]
   public async Task RequestAsync_WithNoConnectedTurn_FailsImmediately()
   {
     SessionRequestChannel channel = new();
 
-    Result<string> answered = await channel.RequestAsync("req-1", "hello", null, TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Result<string> answered = await channel.RequestAsync(Request("req-1", "hello"),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     Assert.False(answered.IsSuccess);
     Assert.Equal("SessionRequestUnreachable", answered.Error.Code);
@@ -32,14 +36,14 @@ public class SessionRequestChannelTests
     List<string> emitted = [];
     channel.Connect(emitted.Add);
 
-    Task<Result<string>> pending = channel.RequestAsync("req-1", "hello", "handoff text", TestContext.Current.CancellationToken);
+    Task<Result<string>> pending = channel.RequestAsync(Request("req-1", "hello"),
+        TestContext.Current.CancellationToken);
     Assert.False(pending.IsCompleted, "the request must stay pending until the app answers");
 
     SessionRequestPayload? sent = JsonSerializer.Deserialize<SessionRequestPayload>(emitted.Single());
     Assert.NotNull(sent);
     Assert.Equal("req-1", sent.RequestId);
     Assert.Equal("hello", sent.Prompt);
-    Assert.Equal("handoff text", sent.HandoffSummary);
 
     channel.Complete("req-1", Result.Success("sess-123"));
 
@@ -48,23 +52,25 @@ public class SessionRequestChannelTests
     Assert.Equal("sess-123", answered.Value);
   }
 
+  /// <summary>A SESSION-REQUEST CARRIES A PROMPT AND NOTHING ELSE. The payload has two
+  ///     members, so the serialized form is the prompt and its identity — a summary member
+  ///     reappearing here would be a second thing to seed a session from.</summary>
   [Fact]
-  public async Task RequestAsync_WithNullHandoff_SerializesNullHandoffSummary()
+  public async Task RequestAsync_SerializesExactlyThePromptAndItsIdentity()
   {
     SessionRequestChannel channel = new();
     List<string> emitted = [];
     channel.Connect(emitted.Add);
 
-    Task<Result<string>> pending = channel.RequestAsync("req-2", "just a prompt", null, TestContext.Current.CancellationToken);
+    Task<Result<string>> pending = channel.RequestAsync(Request("req-2", "just a prompt"),
+        TestContext.Current.CancellationToken);
     channel.Complete("req-2", Result.Success("sess-9"));
 
     Result<string> answered = await pending.ConfigureAwait(true);
     Assert.True(answered.IsSuccess, answered.Error?.Message);
-    SessionRequestPayload? sent = JsonSerializer.Deserialize<SessionRequestPayload>(emitted.Single());
-    Assert.NotNull(sent);
-    Assert.Equal("req-2", sent.RequestId);
-    Assert.Equal("just a prompt", sent.Prompt);
-    Assert.Null(sent.HandoffSummary);
+    Assert.Equal(
+        /*lang=json,strict*/ "{\"RequestId\":\"req-2\",\"Prompt\":\"just a prompt\",\"ChainStep\":null}",
+        Assert.Single(emitted));
   }
 
   [Fact]
@@ -73,7 +79,8 @@ public class SessionRequestChannelTests
     SessionRequestChannel channel = new();
     channel.Connect(_ => { });
 
-    Task<Result<string>> pending = channel.RequestAsync("req-3", "hello", null, TestContext.Current.CancellationToken);
+    Task<Result<string>> pending = channel.RequestAsync(Request("req-3", "hello"),
+        TestContext.Current.CancellationToken);
     channel.Complete("req-3", Result.Failure<string>(AppRefusal));
 
     Result<string> answered = await pending.ConfigureAwait(true);
@@ -87,7 +94,8 @@ public class SessionRequestChannelTests
   {
     SessionRequestChannel channel = new();
     channel.Connect(_ => { });
-    Task<Result<string>> pending = channel.RequestAsync("req-4", "hello", null, TestContext.Current.CancellationToken);
+    Task<Result<string>> pending = channel.RequestAsync(Request("req-4", "hello"),
+        TestContext.Current.CancellationToken);
 
     channel.Disconnect();
 
@@ -103,7 +111,8 @@ public class SessionRequestChannelTests
     channel.Connect(_ => { });
 
     channel.Complete("no-such-request", Result.Success("sess-x"));
-    Task<Result<string>> pending = channel.RequestAsync("req-live", "hello", null, TestContext.Current.CancellationToken);
+    Task<Result<string>> pending = channel.RequestAsync(Request("req-live", "hello"),
+        TestContext.Current.CancellationToken);
     Assert.False(pending.IsCompleted, "the unknown id must not touch the live request");
     channel.Complete("req-live", Result.Success("sess-live"));
     Result<string> answered = await pending.ConfigureAwait(true);
@@ -119,7 +128,8 @@ public class SessionRequestChannelTests
     using CancellationTokenSource cancelled = new();
     await cancelled.CancelAsync().ConfigureAwait(true);
 
-    Result<string> answered = await channel.RequestAsync("req-5", "hello", null, cancelled.Token).ConfigureAwait(true);
+    Result<string> answered = await channel.RequestAsync(Request("req-5", "hello"),
+        cancelled.Token).ConfigureAwait(true);
 
     Assert.False(answered.IsSuccess);
     Assert.Equal("SessionRequestCancelled", answered.Error.Code);
@@ -132,7 +142,7 @@ public class SessionRequestChannelTests
     channel.Connect(_ => { });
     using CancellationTokenSource source = new();
 
-    Task<Result<string>> pending = channel.RequestAsync("req-6", "hello", null, source.Token);
+    Task<Result<string>> pending = channel.RequestAsync(Request("req-6", "hello"), source.Token);
     await source.CancelAsync().ConfigureAwait(true);
 
     Result<string> answered = await pending.ConfigureAwait(true);
@@ -166,7 +176,8 @@ public class SessionRequestChannelTests
     channel.Disconnect();
     channel.Connect(secondTurn.Add);
 
-    Task<Result<string>> pending = channel.RequestAsync("req-7", "hello", null, TestContext.Current.CancellationToken);
+    Task<Result<string>> pending = channel.RequestAsync(Request("req-7", "hello"),
+        TestContext.Current.CancellationToken);
     channel.Complete("req-7", Result.Success("sess-7"));
 
     Result<string> answered = await pending.ConfigureAwait(true);
@@ -181,7 +192,8 @@ public class SessionRequestChannelTests
     // The turn is gone; a late response must not resurrect a completed failure.
     SessionRequestChannel channel = new();
     channel.Connect(_ => { });
-    Task<Result<string>> pending = channel.RequestAsync("req-8", "hello", null, TestContext.Current.CancellationToken);
+    Task<Result<string>> pending = channel.RequestAsync(Request("req-8", "hello"),
+        TestContext.Current.CancellationToken);
     channel.Disconnect();
 
     Result<string> failed = await pending.ConfigureAwait(true);

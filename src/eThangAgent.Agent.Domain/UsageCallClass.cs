@@ -4,11 +4,9 @@ using eThangAgent.SharedKernel;
 
 namespace eThangAgent.AgentDomain;
 
-/// <summary>What kind of provider call a usage row records (issue #22): the closed set
-/// <c>main_loop</c> | <c>compaction</c>.
-///     <para>There is no third member: automatic model selection no longer exists (the
-///     selector was deleted with the smart-selection feature), so a <c>model_selection</c>
-///     class would name a call site that cannot occur.</para>
+/// <summary>What kind of provider call a usage row records (issue #22): the closed set has
+///     one member, <c>main_loop</c> — every provider call an agent makes is an iteration of
+///     its own loop.
 ///     <para>A NULL class reads as <see cref="MainLoop"/> — every row written before the
 ///     class existed came from the loop, so null has exactly one correct meaning. That
 ///     rule is applied at the parse boundary (<see cref="FromWire"/>), which is where a
@@ -16,7 +14,10 @@ namespace eThangAgent.AgentDomain;
 ///     <para>Strictness: the type cannot hold an unknown class, and
 ///     <see cref="FromWire"/> answers an unknown one with a domain error rather than
 ///     coercing it — a rejected record is a DROPPED record, which the recording site
-///     counts and surfaces (issue #23) instead of swallowing.</para></summary>
+///     counts and surfaces (issue #23) instead of swallowing.</para>
+///     <para>A RETIRED WIRE NAME STILL READS. Rows persisted while the set had a second
+///     member carry <c>compaction</c>, and a rejected record is a dropped record, so that
+///     name resolves to <see cref="MainLoop"/> — the only class the set still has.</para></summary>
 [JsonConverter(typeof(Converter))]
 public sealed record UsageCallClass
 {
@@ -24,29 +25,27 @@ public sealed record UsageCallClass
   ///     before classes existed, and of every ordinary iteration.</summary>
   public const string MainLoopWire = "main_loop";
 
-  /// <summary>The wire name of a compaction summarizer call.</summary>
-  public const string CompactionWire = "compaction";
+  /// <summary>The wire name a retired second class was persisted under. Read-only: nothing
+  ///     writes it any more, and <see cref="FromWire"/> maps it to <see cref="MainLoop"/>.</summary>
+  private const string RetiredCompactionWire = "compaction";
 
   /// <summary>An ordinary agent-loop provider call.</summary>
   public static UsageCallClass MainLoop { get; } = new(MainLoopWire);
 
-  /// <summary>A compaction summarizer call, made by the compactor on the loop's behalf.</summary>
-  public static UsageCallClass Compaction { get; } = new(CompactionWire);
-
   private UsageCallClass(string wireName) => WireName = wireName;
 
-  /// <summary>The class's persisted name (<c>main_loop</c> or <c>compaction</c>).</summary>
+  /// <summary>The class's persisted name (<c>main_loop</c>).</summary>
   public string WireName { get; }
 
   /// <summary>Resolves a persisted class name: an absent name (a row written before the
-  ///     class existed) reads as <see cref="MainLoop"/>, and anything outside the closed
-  ///     set is a named domain error — never silently coerced to a valid class.</summary>
+  ///     class existed) and the retired <c>compaction</c> name both read as
+  ///     <see cref="MainLoop"/>, and anything else is a named domain error — never
+  ///     silently coerced to a valid class.</summary>
   public static Result<UsageCallClass> FromWire(string? wireName) => wireName switch
   {
-    null or MainLoopWire => Result.Success(MainLoop),
-    CompactionWire => Result.Success(Compaction),
+    null or MainLoopWire or RetiredCompactionWire => Result.Success(MainLoop),
     _ => Result.Failure<UsageCallClass>(new DomainError("InvalidCallClass",
-        $"Unknown usage call class '{wireName}'; expected one of: {MainLoopWire}, {CompactionWire}.")),
+        $"Unknown usage call class '{wireName}'; expected one of: {MainLoopWire}.")),
   };
 
   public override string ToString() => WireName;

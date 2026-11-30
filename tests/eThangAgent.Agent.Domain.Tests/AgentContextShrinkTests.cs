@@ -7,10 +7,9 @@ namespace eThangAgent.AgentDomain.Tests;
 
 /// <summary>The loop's shrink-trigger contract: a tool result carrying the verbatim
 ///     sentinel <c>[context: shrank</c> tells the loop the conversation shrank mid-turn,
-///     so auto-compaction rests for the turn and persistence must replace the
+///     so the pressure check rests for the turn and persistence must replace the
 ///     transcript. The shrink itself is performed by the tool through the shared
-///     ConversationContextService; the loop only observes the sentinel.
-///     Grand-plan: agent-triggered compaction at milestones.</summary>
+///     ConversationContextService; the loop only observes the sentinel.</summary>
 public class AgentContextShrinkTests
 {
   private static readonly ModelConfig Config = ModelConfig.Create("test-model", 100, 0.5f, 1000).Value!;
@@ -60,7 +59,7 @@ public class AgentContextShrinkTests
   }
 
   [Fact]
-  public async Task ShrinkSentinel_SuppressesAutoCompaction_RestOfTurn()
+  public async Task ShrinkSentinel_SuppressesThePressureCheck_RestOfTurn()
   {
     Conversation conversation = Seeded();
     ShrinkingTool tool = new();

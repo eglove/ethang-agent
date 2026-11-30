@@ -12,7 +12,7 @@ namespace eThangAgent.AgentDomain;
 ///     <para><see cref="Messages"/> is ordered by sequence ascending and is empty when nothing
 ///     followed <c>fromSeq</c>. <see cref="TotalCount"/> counts every message the transcript
 ///     holds, so a reader's own cursor can be reconciled against an authoritative number rather
-///     than trusted to match after a compaction replaced the rows under it.</para></summary>
+///     than trusted to match after a prune replaced the rows under it.</para></summary>
 /// <param name="Messages">The messages whose sequence is at or above the requested start.</param>
 /// <param name="TotalCount">How many messages the transcript holds in total.</param>
 public sealed record TranscriptTail(IReadOnlyList<Message> Messages, int TotalCount)

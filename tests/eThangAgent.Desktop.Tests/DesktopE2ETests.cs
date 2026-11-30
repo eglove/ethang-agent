@@ -399,7 +399,6 @@ public class WorkspaceLauncherE2ETests
         CommitStyle.Conventional,
         new SqliteWatchdogEventStore(storage.Database),
         WatchdogOptions.Default,
-        CompactionHandoff: false,
         _ => new StubSignIn(),
         new NoRetention(),
         new SqliteRecentWorkspaceStore(storage.Database),

@@ -145,7 +145,7 @@ public class ModelVerdictClassificationTests
 
     Assert.False(result.IsSuccess);
     // The overflow branch is decided BEFORE the refusal branch: the agent loop's forced
-    // compaction fires on this code, so the 400 that names the fault must never reach
+    // the prune fires on this code, so the 400 that names the fault must never reach
     // ModelRejected.
     Assert.Equal("ContextWindowExceeded", result.Error.Code);
     Assert.Equal(1, rec._calls);

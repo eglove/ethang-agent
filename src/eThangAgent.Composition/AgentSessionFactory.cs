@@ -189,7 +189,7 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
       services.GetRequiredService<RootSessionIdentity>().Id = bootstrapped.Value;
       services.GetRequiredService<LiveSessionCarrier>().Fill(bootstrapped.Value);
 
-      // The seed (the compaction handoff's summary, issue #234) is persisted EXPLICITLY:
+      // The seed (a chain step's rendered brief, issue #234) is persisted EXPLICITLY:
       // the transcript sink's baseline counts the seeded prefix as already-persisted
       // (it seeds its counter from the conversation's length at construction), so
       // without this the seed would never reach the store and a resume would lose it.

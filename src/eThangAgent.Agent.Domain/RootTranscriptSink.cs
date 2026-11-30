@@ -230,7 +230,7 @@ public sealed class RootTranscriptSink : IAgentTranscriptStore, IDisposable, IAs
   /// <inheritdoc />
   Task<bool> IAgentTranscriptStore.TryReplaceAsync(IReadOnlyList<Message> messages) => ReplaceAsync(messages);
 
-  /// <summary>Replaces the whole persisted transcript (compaction/shrink survival) and, ON
+  /// <summary>Replaces the whole persisted transcript (prune/shrink survival) and, ON
   ///     SUCCESS, resets the absolute baseline to the replacement's length. An inert sink
   ///     writes nothing and reports false, so the caller can persist the replacement itself.
   ///     <para>The baseline moves only after the store accepted the replacement: the
@@ -266,7 +266,7 @@ public sealed class RootTranscriptSink : IAgentTranscriptStore, IDisposable, IAs
 
   /// <summary>Corrects the baseline after the CALLER replaced the transcript itself. The
   ///     baseline must describe the conversation's current length whatever wrote the rows:
-  ///     left at the pre-compaction length it would make the next turn's slice start past
+  ///     left at the pre-prune length it would make the next turn's slice start past
   ///     the end of a shrunken conversation, and that turn would persist nothing.</summary>
   public void NoteReplacedByBackstop(IReadOnlyList<Message> messages)
   {

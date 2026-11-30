@@ -1002,7 +1002,7 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   /// <summary>Maps an HTTP status to its error result: 429 is a rate limit, 408 a
   ///     timeout, and a 400 whose body names the context-length fault is its own
   ///     failure — the agent loop, not the wire layer, decides what an overflow
-  ///     means (one forced compaction, one retry). A 400 that names any other fault
+  ///     means (one forced prune, one retry). A 400 that names any other fault
   ///     or a 404 is the model's verdict on the request or on itself, so it carries
   ///     ModelRejected. A 401 or 403 is a REFUSED CREDENTIAL and carries
   ///     ProviderUnauthorized: a configuration fault rather than the model's verdict,

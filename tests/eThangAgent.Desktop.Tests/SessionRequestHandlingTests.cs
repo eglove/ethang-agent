@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace eThangAgent.Desktop.Tests;
 
 /// <summary>The shell's session-request handling (issue #234 task 7): the host's
-///     chain launch and the compaction handoff both emit a <c>session-request</c> and
+///     a chain launch and a model's own launch both emit a <c>session-request</c> and
 ///     then BLOCK awaiting the app's answer, so the shell must answer exactly once — the new
 ///     session's id on success, a typed refusal on every failure — and swap the tab only
 ///     once the requesting turn has gone idle.
@@ -86,8 +86,8 @@ public class SessionRequestHandlingTests
     }
   }
 
-  private static SessionRequestPayload Request(string prompt, string? handoffSummary = null)
-      => new("req-" + Guid.NewGuid().ToString("N"), prompt, handoffSummary);
+  private static SessionRequestPayload Request(string prompt)
+      => new("req-" + Guid.NewGuid().ToString("N"), prompt);
 
   [Fact]
   public async Task SessionRequest_AnswersWithTheNewSessionId_AndAppendsItsCell()
@@ -117,26 +117,26 @@ public class SessionRequestHandlingTests
     Assert.Null(errorMessage);
   }
 
-  /// <summary>A COMPACTION HANDOFF APPENDS A CELL (issue #332): the session that asked for a
-  ///     new one keeps its card and its transcript, and the new session arrives beside it.
-  ///     <para>THE TRANSCRIPT IS THE ASSERTION, not the cell count: a handoff that kept the card
+  /// <summary>A LAUNCH APPENDS A CELL (issue #332): the session that asked for a new one
+  ///     keeps its card and its transcript, and the new session arrives beside it.
+  ///     <para>THE TRANSCRIPT IS THE ASSERTION, not the cell count: a launch that kept the card
   ///     while clearing what it rendered would leave a finished record of nothing, which is the
   ///     'work is unreachable' failure in its subtler form.</para></summary>
   [Fact]
-  public async Task SessionRequest_FromAHandoff_AppendsACell_AndKeepsTheAskingsTranscript()
+  public async Task SessionRequest_FromALaunch_AppendsACell_AndKeepsTheAskingsTranscript()
   {
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha").ConfigureAwait(true);
     AgentCellViewModel asking = Assert.Single(tab.Cells);
-    asking.ViewModel.Transcript.AddUser("the long conversation that got compacted");
+    asking.ViewModel.Transcript.AddUser("the long conversation that got pruned");
 
-    await shell.ViewModel.HandleSessionRequestAsync(tab, Request("", "the dense summary"),
+    await shell.ViewModel.HandleSessionRequestAsync(tab, Request(""),
         asking.RootId).ConfigureAwait(true);
 
     Assert.Equal(2, tab.Cells.Count);
     Assert.Same(asking, tab.Cells[0]);
     Assert.True(asking.IsFinished);
-    Assert.Equal("the long conversation that got compacted",
+    Assert.Equal("the long conversation that got pruned",
         Assert.Single(asking.ViewModel.Transcript.Entries.OfType<UserMessageEntry>()).Text);
     // The new session is the tab's live one, and its cell states no chain step.
     Assert.NotEqual(asking.RootId, tab.Cells[1].RootId);
@@ -144,20 +144,21 @@ public class SessionRequestHandlingTests
     Assert.Null(tab.Cells[1].PlacementLine);
   }
 
+  /// <summary>A SESSION-REQUEST CARRIES A PROMPT AND NOTHING ELSE, so an ordinary launch seeds
+  ///     NO conversation: the summary member is gone and the only thing that seeds a session is
+  ///     a chain step's rendered brief. An empty prompt means no first turn is fired.</summary>
   [Fact]
-  public async Task SessionRequest_WithAHandoffSummary_SeedsTheNewSession()
+  public async Task SessionRequest_WithNoChainStep_SeedsNothing()
   {
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha").ConfigureAwait(true);
 
-    await shell.ViewModel.HandleSessionRequestAsync(tab, Request("", "the dense summary")).ConfigureAwait(true);
+    await shell.ViewModel.HandleSessionRequestAsync(tab, Request("")).ConfigureAwait(true);
 
     (string _, string _, IReadOnlyList<Message>? seed, ChainContract? _) = shell.Created[^1];
-    Message seeded = Assert.Single(seed!);
-    Assert.True(seeded.IsSummary);
-    Assert.Contains("the dense summary", seeded.Content, StringComparison.Ordinal);
-    // Seed-only launch: an empty prompt means NO first turn is fired — a handoff continues
-    // from the summary rather than re-asking.
+    // An empty seed is a plain launch: the creator is told to seed NOTHING.
+    Assert.Null(seed);
+    // Seed-only launch: an empty prompt means NO first turn is fired.
     Assert.False(Assert.Single(shell.ViewModel.Tabs).ViewModel.IsBusy);
   }
 

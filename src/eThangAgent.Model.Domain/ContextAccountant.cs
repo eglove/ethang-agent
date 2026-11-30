@@ -5,7 +5,7 @@ namespace eThangAgent.ModelDomain;
 ///     arrive from provider calls on arbitrary threads. The context size is the LAST
 ///     request's input tokens - what the provider actually scored, covering system prompt,
 ///     tools, and full history. Character-based numbers appear only in the breakdown
-///     estimate and never feed compaction decisions.
+///     estimate and never feed pressure decisions.
 /// <para>The prompt-cache count accumulates beside the token totals and is NULL until a
 ///     report carries one - the provider unreported it, and a fabricated zero would claim
 ///     the cache was measured cold. Once reported, the session total keeps adding only

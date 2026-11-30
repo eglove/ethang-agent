@@ -584,7 +584,7 @@ public sealed class RootContinuousPersistenceTests
     {
       // The sink is built over a conversation that ALREADY holds five messages (a resumed
       // session, or one that has run turns): its absolute baseline is seeded at 5. That
-      // seed is what a compaction must correct - leaving it at 5 against a 2-message
+      // seed is what a prune must correct - leaving it at 5 against a 2-message
       // conversation trips the range guard on every later turn.
       Conversation conversation = new(
       [

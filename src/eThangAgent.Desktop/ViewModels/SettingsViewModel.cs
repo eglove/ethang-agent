@@ -59,9 +59,6 @@ internal sealed record SettingsValues
   public string? OpenRouterBaseUrlText { get; init; }
   public bool ComputerUse { get; init; }
 
-  /// <summary>Whether a compaction HANDS OFF to a new session instead of compacting in
-  ///     place (issue #234). Off by default.</summary>
-  public bool CompactionHandoff { get; init; }
   public string? SkillRegistryDefaultTarget { get; init; }
   public string? OpenRouterManagementKey { get; init; }
 
@@ -110,7 +107,6 @@ internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle Comm
     string? SkillRegistryDefaultTarget = null,
     string? OpenRouterManagementKey = null,
     string? RootTurnIdleText = null,
-    bool CompactionHandoff = false,
     string? RetentionWindowText = null,
     string? PathToolsText = null,
     IReadOnlyList<SessionFileEntry>? GlobalSessionFiles = null,
@@ -275,15 +271,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
   [NotifyPropertyChangedFor(nameof(ValidationError))]
   [NotifyPropertyChangedFor(nameof(CanSave))]
   public partial bool ComputerUse { get; set; }
-
-  /// <summary>True makes a compaction HAND OFF to a new session instead of compacting in
-  ///     place (issue #234): the conversation ends with a named line and continues in a new
-  ///     session seeded with the summary. Off by default — the in-place compaction is the
-  ///     established behavior, and a handoff is a visible change to the user's session.</summary>
-  [ObservableProperty]
-  [NotifyPropertyChangedFor(nameof(ValidationError))]
-  [NotifyPropertyChangedFor(nameof(CanSave))]
-  public partial bool CompactionHandoff { get; set; }
 
   /// <summary>The skill-registry default install target: unset / global / workspace.
   ///     Raw tri-state; strict parsing happens in AgentSettingsLoader at load.</summary>
@@ -528,7 +515,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
                 SkillRegistryDefaultTarget: SkillRegistryTarget,
                 OpenRouterManagementKey: Normalize(OpenRouterManagementKey),
                 RootTurnIdleText: Normalize(RootTurnIdleText),
-                CompactionHandoff: CompactionHandoff,
                 RetentionWindowText: Normalize(RetentionWindowText),
                 PathToolsText: PathToolsTextForSave(),
                 GlobalSessionFiles: [.. GlobalSessionFiles.Select(
@@ -697,7 +683,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
     MaxConcurrentAgentsText = values.MaxConcurrentAgentsText ?? string.Empty;
     DefaultModelText = values.DefaultModelText ?? string.Empty;
     ComputerUse = values.ComputerUse;
-    CompactionHandoff = values.CompactionHandoff;
     WatchdogTickText = values.WatchdogTickText ?? string.Empty;
     RootTurnIdleText = values.RootTurnIdleText ?? string.Empty;
     WatchdogIdleText = values.WatchdogIdleText ?? string.Empty;

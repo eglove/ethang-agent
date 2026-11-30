@@ -456,14 +456,15 @@ public class AgentPressurePruneTests
     Assert.True(before > 0);
   }
 
+  /// <summary>NOTHING IN THE OPTIONS CAN SUMMARIZE. The pruner is static and takes no injection,
+  ///     and no summarizer type exists anywhere in the tree — which is what makes "no model call"
+  ///     structural rather than a promise.</summary>
   [Fact]
-  public void AgentOptions_CarriesNoCompactor_AndNoCompactorTypeExists()
+  public void AgentOptions_CarriesNoSummarizer_AndNoSummarizerTypeExists()
   {
     Assert.DoesNotContain(typeof(AgentOptions).GetProperties(),
-        property => property.PropertyType.Name.Contains("ContextCompactor", StringComparison.Ordinal));
-    // No type by those names exists anywhere in the tree: a summarizer is not a thing the
-    // harness can reach for, which is what makes "no model call" structural.
-    string[] absent = ["IContextCompactor", "DefaultContextCompactor"];
+        property => property.PropertyType.Name.Contains("Summarizer", StringComparison.Ordinal));
+    string[] absent = ["IContextCompactor", "DefaultContextCompactor", "SummarizerModelResolver"];
     string[] found = [.. AppDomain.CurrentDomain.GetAssemblies()
         .Where(assembly => !assembly.IsDynamic)
         .SelectMany(Types)
@@ -473,7 +474,7 @@ public class AgentPressurePruneTests
   }
 
   /// <summary>An assembly's types, or none when it cannot be read: a reflection-only or
-  ///     partially loaded assembly is not evidence of a compactor.</summary>
+  ///     partially loaded assembly is not evidence of a summarizer.</summary>
   private static Type[] Types(System.Reflection.Assembly assembly)
   {
     try

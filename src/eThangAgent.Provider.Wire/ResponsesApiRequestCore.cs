@@ -327,7 +327,7 @@ public static class ResponsesApiRequestCore
   /// <summary>Builds the request's <c>input</c> item array. The system prompt travels
   ///     as the body's top-level <c>instructions</c> (the caller reads
   ///     <see cref="ModelRequest.SystemPrompt"/> itself) and never as an item here;
-  ///     System-role messages inside the history (compaction summaries) ride as
+  ///     System-role messages inside the history (harness context) ride as
   ///     system-role message items. Assistant tool-call blocks translate to flat
   ///     function_call items — the responses wire pairs results by call_id, not by
   ///     adjacency — and tool results carry their image parts natively inside the

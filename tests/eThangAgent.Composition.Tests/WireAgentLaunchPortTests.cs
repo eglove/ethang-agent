@@ -7,7 +7,7 @@ using eThangAgent.Transport.ACL;
 namespace eThangAgent.Composition.Tests;
 
 /// <summary>The launch port over the session-request channel (issue #338): the third caller of
-///     a seam that already carried a chain launch and a compaction handoff.
+///     a seam that already carried a chain launch.
 ///     <para>WHAT THESE PIN: the payload it emits names the caller's WORKSPACE and nothing else
 ///     about the relationship; the answer is parsed strictly as an id; an unreachable launch
 ///     fails with the channel's own code instead of hanging; and the payload grows no parent and
@@ -39,7 +39,6 @@ public class WireAgentLaunchPortTests
     Assert.True(started.IsSuccess, started.Error?.Message);
     Assert.Equal(newSessionId, started.Value.ToString());
     Assert.Equal("audit the retry path", sent.Prompt);
-    Assert.Null(sent.HandoffSummary);
     Assert.Null(sent.ChainStep);
   }
 
@@ -67,25 +66,21 @@ public class WireAgentLaunchPortTests
   }
 
   /// <summary>A LAUNCH ADDS WIRE MEMBERS AND CHANGES NOBODY ELSE'S (issue #338 F6). A chain
-  ///     launch and a handoff must serialize to exactly what they did before the launch members
-  ///     existed: an unset launch member is ABSENT from the JSON, not written as null.
-  ///     <para>MEASURED, NOT EYEBALLED: the two literals below are the text the pre-#338 build
+  ///     launch must serialize to exactly what it did before the launch members existed: an
+  ///     unset launch member is ABSENT from the JSON, not written as null.
+  ///     <para>MEASURED, NOT EYEBALLED: the literal below is the text the pre-#338 build
   ///     produced - every member it had, and none of the three this change adds.</para></summary>
   [Fact]
-  public void SerializingAChainLaunchOrAHandoff_WritesNoLaunchMember()
+  public void SerializingAChainLaunch_WritesNoLaunchMember()
   {
-    SessionRequestPayload chain = new("req-1", "", HandoffSummary: null)
+    SessionRequestPayload chain = new("req-1", "")
     {
       ChainStep = new SessionRequestChainStep(2, 3, 1, "review"),
     };
-    SessionRequestPayload handoff = new("req-2", "", HandoffSummary: "the dense summary");
 
     Assert.Equal(
-        /*lang=json,strict*/ "{\"RequestId\":\"req-1\",\"Prompt\":\"\",\"HandoffSummary\":null,\"ChainStep\":{\"ChainId\":2,\"PlanId\":3,\"Position\":1,\"Role\":\"review\"}}",
+        /*lang=json,strict*/ "{\"RequestId\":\"req-1\",\"Prompt\":\"\",\"ChainStep\":{\"ChainId\":2,\"PlanId\":3,\"Position\":1,\"Role\":\"review\"}}",
         JsonSerializer.Serialize(chain));
-    Assert.Equal(
-        /*lang=json,strict*/ "{\"RequestId\":\"req-2\",\"Prompt\":\"\",\"HandoffSummary\":\"the dense summary\",\"ChainStep\":null}",
-        JsonSerializer.Serialize(handoff));
   }
 
   [Fact]

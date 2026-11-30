@@ -149,7 +149,7 @@ public class ReviewingPlansSkillTests
   public async Task TheSkill_ForbidsFixingWhatItReviews()
   {
     // The review brief (#306) states this too, and the duplication is deliberate: the brief
-    // is a seeded message a compaction can evict, while the skill is loaded on demand.
+    // is a seeded message a prune can evict, while the skill is loaded on demand.
     SkillDefinition skill = await LoadAsync();
 
     Assert.Contains("**Fixing what you review.**", skill.Body, StringComparison.Ordinal);

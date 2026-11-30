@@ -179,7 +179,7 @@ public sealed class SqliteAgentStore(
   ///     and inventing one would be the lie the marker exists to prevent.
   ///     <para>IT REBUILDS TO NO PART rather than to a text part carrying the marker: the part
   ///     vocabulary has no meta representation for text, so a part invented here would make a
-  ///     stripped transcript unpersistable - a compaction or a flush of it would throw. The record
+  ///     stripped transcript unpersistable - a prune or a flush of it would throw. The record
   ///     lives in meta_json, which is where the strip put it and where a reader can find it.</para>
   ///     </summary>
   private static MessagePart? FromMetaPart(MessageMetaPart entry) => entry switch

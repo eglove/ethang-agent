@@ -19,7 +19,7 @@ internal abstract record UiStreamEvent
   internal sealed record Notice(string Text) : UiStreamEvent;
 
   /// <summary>A system message the agent loop appended mid-turn (nudges, continuation
-  ///     prompts, compaction-failure notices). Loop-voice, unlike a transient host
+  ///     prompts, prune-failure notices). Loop-voice, unlike a transient host
   ///     notice — rendered as its own transcript entry kind.</summary>
   internal sealed record SystemMessage(string Text) : UiStreamEvent;
 

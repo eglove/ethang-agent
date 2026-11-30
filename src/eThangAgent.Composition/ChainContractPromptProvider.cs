@@ -8,7 +8,7 @@ namespace eThangAgent.Composition;
 ///     the ledger is shared across the chain, and that the gate must be fresh before any
 ///     done-claim.
 ///     <para>WHY THE PROMPT AND NOT ONLY THE BRIEF: the brief (#302) is a seeded MESSAGE, so it
-///     scrolls out of attention and a compaction can evict it. The prompt is in every request.
+///     scrolls out of attention and a prune can evict it. The prompt is in every request.
 ///     A session that has forgotten it is a chain step is a session that will try to start the
 ///     next step itself, or finish without the gate.</para>
 ///     <para>D2 — IT RENDERS EMPTY WHEN THERE IS NO CHAIN. A session a user started by hand is

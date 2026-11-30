@@ -121,7 +121,7 @@ public sealed class ChainContractRendererTests
   {
     string text = ChainContractRenderer.Render(Contract(role: ChainStepRole.Refine));
 
-    // The standing rule, which is what survives a compaction that evicts the brief.
+    // The standing rule, which is what survives a prune that evicts the brief.
     Assert.Contains("assigned the refine role", text, StringComparison.Ordinal);
     Assert.Contains("EXECUTABLE, not to implement it", text, StringComparison.Ordinal);
     Assert.DoesNotContain("Mark step 2 of plan #104 done when — and only when — the work", text, StringComparison.Ordinal);

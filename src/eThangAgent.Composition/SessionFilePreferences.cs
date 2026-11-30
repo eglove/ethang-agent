@@ -19,7 +19,7 @@ public static class SessionFilePreferences
 
   /// <summary>App-preference key prefix holding one workspace's session file list.
   ///     The full key is <c>session_files:ws:{workspaceRoot}</c> - the same
-  ///     workspace-scoped shape the model picker and compaction resolver use.</summary>
+  ///     workspace-scoped shape the model picker uses.</summary>
   public const string WorkspacePrefix = "session_files:ws:";
 
   /// <summary>The named failure code every parse error carries.</summary>

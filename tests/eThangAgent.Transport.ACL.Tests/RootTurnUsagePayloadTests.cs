@@ -13,7 +13,7 @@ namespace eThangAgent.Transport.ACL.Tests;
 ///     that drifted between the two sides fails here rather than in production.</summary>
 public class RootTurnUsagePayloadTests
 {
-  private static UsageRow PricedRow() => new("compaction", "test/model", "openrouter", "ws-1",
+  private static UsageRow PricedRow() => new("main_loop", "test/model", "openrouter", "ws-1",
       1000, 100, 900, 42, 0.000002m, 0.0000002m, 0.000004m);
 
   [Fact]

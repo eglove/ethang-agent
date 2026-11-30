@@ -9,20 +9,20 @@ namespace eThangAgent.Desktop.Tests;
 /// <summary>The app-side session-request event handling seam (issue #234): a
 ///     session-request root-turn event parses on the pump thread and its forward
 ///     marshals onto the UI thread through the options record's UiMarshal seam —
-///     the handler receives (prompt, handoffSummary) verbatim; an unreadable
+///     the handler receives (requestId, prompt) verbatim; an unreadable
 ///     payload surfaces a notice and invokes nothing; an unwired handler refuses
 ///     with a typed notice; a faulting handler surfaces a SessionRequestFault
-///     notice instead of crashing; and the seed-only launch shape (empty prompt +
+///     notice instead of crashing; and the launch shape (empty prompt +
 ///     handoff summary) reaches the handler intact.</summary>
 public class SessionRequestEventTests
 {
   private sealed class RecordingHandler
   {
-    public List<(string RequestId, string Prompt, string? HandoffSummary)> Calls { get; } = [];
+    public List<(string RequestId, string Prompt)> Calls { get; } = [];
 
     public Task Handle(SessionRequestPayload request)
     {
-      Calls.Add((request.RequestId, request.Prompt, request.HandoffSummary));
+      Calls.Add((request.RequestId, request.Prompt));
       return Task.CompletedTask;
     }
   }
@@ -54,23 +54,22 @@ public class SessionRequestEventTests
     return (vm, recording, host);
   }
 
-  private static string Payload(string prompt, string? handoffSummary)
-      => System.Text.Json.JsonSerializer.Serialize(new SessionRequestPayload("req-1", prompt, handoffSummary));
+  private static string Payload(string prompt)
+      => System.Text.Json.JsonSerializer.Serialize(new SessionRequestPayload("req-1", prompt));
 
   [Fact]
   public async Task SessionRequest_WithWiredHandler_HandlerReceivesPromptAndHandoff()
   {
     (AgentSessionViewModel vm, RecordingHandler handler, FakeRootTurnChannel _) = Build(script:
     [
-        new RootTurnEvent("t", "session-request", Payload("explore the auth module", null), 0),
+        new RootTurnEvent("t", "session-request", Payload("explore the auth module"), 0),
     ]);
 
     await vm.SubmitAsync("hi").ConfigureAwait(true);
 
-    (string requestId, string prompt, string? handoff) = Assert.Single(handler.Calls);
+    (string requestId, string prompt) = Assert.Single(handler.Calls);
     Assert.Equal("req-1", requestId, StringComparer.Ordinal);
     Assert.Equal("explore the auth module", prompt, StringComparer.Ordinal);
-    Assert.Null(handoff);
   }
 
   [Fact]
@@ -92,7 +91,7 @@ public class SessionRequestEventTests
   public async Task SessionRequest_NoHandlerWired_RefusedNotice_NothingThrown()
   {
     FakeRootTurnChannel host = new([], holdOpen: false);
-    host.Script.Add(new RootTurnEvent("t", "session-request", Payload("explore", null), 0));
+    host.Script.Add(new RootTurnEvent("t", "session-request", Payload("explore"), 0));
     AgentSessionViewModel vm = new(
         (cmd, _, _, _) => Task.FromResult(Result.Success("ok")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
@@ -114,7 +113,7 @@ public class SessionRequestEventTests
   public async Task SessionRequest_HandlerThrows_FaultNotice_NoCrash()
   {
     FakeRootTurnChannel host = new([], holdOpen: false);
-    host.Script.Add(new RootTurnEvent("t", "session-request", Payload("explore", null), 0));
+    host.Script.Add(new RootTurnEvent("t", "session-request", Payload("explore"), 0));
     AgentSessionViewModel vm = new(
         (cmd, _, _, _) => Task.FromResult(Result.Success("ok")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
@@ -133,18 +132,20 @@ public class SessionRequestEventTests
         n => n.Contains("Error [SessionRequestFault]", StringComparison.Ordinal));
   }
 
+  /// <summary>A SESSION-REQUEST CARRIES A PROMPT AND NOTHING ELSE: an empty prompt reaches
+  ///     the handler as an empty prompt, which is the seed-only launch shape a chain step's
+  ///     session uses — there is no second member to carry a summary.</summary>
   [Fact]
-  public async Task SessionRequest_SeedOnlyLaunch_HandlerReceivesEmptyPromptAndSummary()
+  public async Task SessionRequest_EmptyPrompt_ReachesTheHandlerVerbatim()
   {
     (AgentSessionViewModel vm, RecordingHandler handler, FakeRootTurnChannel _) = Build(script:
     [
-        new RootTurnEvent("t", "session-request", Payload("", "the handoff summary"), 0),
+        new RootTurnEvent("t", "session-request", Payload(""), 0),
     ]);
 
     await vm.SubmitAsync("hi").ConfigureAwait(true);
 
-    (string _, string prompt, string? handoff) = Assert.Single(handler.Calls);
+    (string _, string prompt) = Assert.Single(handler.Calls);
     Assert.Equal("", prompt, StringComparer.Ordinal);
-    Assert.Equal("the handoff summary", handoff, StringComparer.Ordinal);
   }
 }

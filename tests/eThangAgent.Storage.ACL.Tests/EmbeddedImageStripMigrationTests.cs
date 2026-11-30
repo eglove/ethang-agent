@@ -292,7 +292,7 @@ public sealed class EmbeddedImageStripMigrationTests : IDisposable
     Assert.Equal("no picture", transcript.Value[2].Content);
   }
 
-  /// <summary>A stripped transcript can still be PERSISTED again - what a compaction or a flush
+  /// <summary>A stripped transcript can still be PERSISTED again - what a prune or a flush
   ///     does - because the removal rebuilds to no part rather than to a part the meta vocabulary
   ///     cannot represent. Without that, the first flush after the strip would throw.</summary>
   [Fact]

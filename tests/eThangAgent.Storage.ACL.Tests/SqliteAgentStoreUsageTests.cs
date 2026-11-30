@@ -96,7 +96,7 @@ public sealed class SqliteAgentStoreUsageTests : IDisposable
     // table, no migration - so a cost report is computable from agent_events alone.
     AgentId id = AgentId.NewId();
     AgentUsageRecorded recorded = new(id, DateTimeOffset.UtcNow, Guid.NewGuid(), 2, 100, 20, 64, 7,
-        UsageCallClass.Compaction, "ws-root", "openrouter", 0.000003m, 0.0000003m, 0.000015m,
+        UsageCallClass.MainLoop, "ws-root", "openrouter", 0.000003m, 0.0000003m, 0.000015m,
         ModelId: "cohere/north-mini-code:free", RequestedModelId: "openrouter/free",
         ServedModelId: "cohere/north-mini-code:free");
 
@@ -108,7 +108,7 @@ public sealed class SqliteAgentStoreUsageTests : IDisposable
     Assert.True(events.IsSuccess);
     AgentUsageRecorded reloaded = Assert.IsType<AgentUsageRecorded>(Assert.Single(events.Value));
     Assert.Equal(recorded, reloaded);
-    Assert.Same(UsageCallClass.Compaction, reloaded.CallClass);
+    Assert.Same(UsageCallClass.MainLoop, reloaded.CallClass);
     Assert.Equal("ws-root", reloaded.WorkspaceId);
     Assert.Equal("openrouter", reloaded.PricingProvider);
     Assert.Equal(0.000003m, reloaded.PromptPricePerToken);

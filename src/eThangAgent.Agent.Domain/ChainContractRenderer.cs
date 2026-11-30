@@ -48,7 +48,7 @@ public static class ChainContractRenderer
     ];
     AddCompletionEvidence(lines);
     // THE COMPLETION RULE DIFFERS BY ROLE, and this is where the STANDING rule lives - the
-    // brief states it once and a compaction can evict it, so a session that read the right
+    // brief states it once and a prune can evict it, so a session that read the right
     // instruction only in its first message would drift back to finishing the work.
     if (contract.IsRefine)
     {
@@ -118,7 +118,7 @@ public static class ChainContractRenderer
   ///     the step done so the harness can act on it.
   ///     <para>THE VERDICT IS THE WORK. A reviewer told only 'mark your step done' would leave the
   ///     record with no verdict, and the cursor refuses to advance past a review step that
-  ///     recorded none - so this states the standing fact a compaction must not evict.</para>
+  ///     recorded none - so this states the standing fact a prune must not evict.</para>
   ///     <para>IT CANNOT FIX WHAT IT REVIEWS, stated here as well as in the brief, because this is
   ///     the copy that survives a long session.</para></summary>
   private static void AddReview(List<string> lines, ChainContract contract)

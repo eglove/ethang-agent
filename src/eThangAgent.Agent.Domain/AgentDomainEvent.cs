@@ -118,7 +118,7 @@ public sealed record AgentUsageRecorded(AgentId AgentId, DateTimeOffset Occurred
 ///     the call class, the workspace, the provider whose price applied, and the three
 ///     prices resolved at write time. Grouped because they always travel together and the
 ///     record factory would otherwise carry a parameter per column.</summary>
-/// <param name="CallClass">The class of the call: main loop or compaction.</param>
+/// <param name="CallClass">The class of the call, which is always the main loop.</param>
 /// <param name="WorkspaceId">The workspace the work belongs to; null when unwired.</param>
 /// <param name="Provider">The provider whose price was stamped; null when unnamed.</param>
 /// <param name="Prices">The three per-token prices, each null when unknown.</param>

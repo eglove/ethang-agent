@@ -9,7 +9,7 @@ namespace eThangAgent.ModelDomain;
 ///     it; the loop maps a live call onto it for the status bar's in-turn increment.
 ///     One shape, one cost formula.</para>
 ///     <para><see cref="CallClass"/> is the persisted wire name (<c>main_loop</c> or
-///     <c>compaction</c>) and is OPAQUE here: the closed set is owned by the Agent Domain,
+///     only) and is OPAQUE here: the closed set is owned by the Agent Domain,
 ///     and the legacy rule (a null class reads as <c>main_loop</c>) is applied where the
 ///     domain type is available, never re-derived here.</para>
 ///     <para>Every price is nullable and a null price means UNKNOWN — never free. A row
@@ -103,7 +103,7 @@ public sealed record UsageTotal(
   public int Calls => PricedCalls + UnpricedCalls;
 }
 
-/// <summary>One call class's totals (<c>main_loop</c>, <c>compaction</c>).</summary>
+/// <summary>One call class's totals (<c>main_loop</c>).</summary>
 public sealed record UsageClassTotal(string CallClass, UsageTotal Totals);
 
 /// <summary>One model's totals. <see cref="ModelId"/> is null for rows whose model could

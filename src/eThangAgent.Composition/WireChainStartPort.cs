@@ -7,7 +7,7 @@ namespace eThangAgent.Composition;
 /// <summary>The composition adapter for <c>IChainStartPort</c> (issue #313): emits a
 ///     session-request carrying a chain step assignment through the live turn's channel and
 ///     awaits the app's answer.
-///     <para>WHY THE SAME CHANNEL AS THE COMPACTION HANDOFF: the act is identical — start a
+///     <para>WHY THE SAME CHANNEL AS A MODEL'S OWN LAUNCH: the act is identical — start a
 ///     session in this workspace and answer with its id — and the app is the only place a
 ///     session can be started, because a session is a tab cell, a container, and a host
 ///     process. A second envelope kind would be a second codec and a second handler for one
@@ -41,7 +41,7 @@ public sealed class WireChainStartPort(SessionRequestChannel channel) : IChainSt
     // is an implementer step, which is the same default the record itself applies.
     ChainStepRole role = assignment.Role ?? ChainStepRole.Implement;
     SessionRequestPayload payload = new(Guid.NewGuid().ToString("N"),
-        Prompt: ChainKickoff.Line, HandoffSummary: null)
+        Prompt: ChainKickoff.Line)
     {
       ChainStep = new SessionRequestChainStep(assignment.ChainId, assignment.PlanId,
           assignment.Position, role.Encoded),

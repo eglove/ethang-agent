@@ -23,7 +23,7 @@ namespace eThangAgent.AgentDomain;
 ///     something different from the launch.</para></summary>
 public static class ChainBriefRenderer
 {
-  /// <summary>The verbatim first line of a chain brief. Distinct from the compaction
+  /// <summary>The verbatim first line of a chain brief. Distinct from a launch
   ///     handoff's prefix (<c>SessionHandoffSeed.Prefix</c>): a chain step is not continuing
   ///     an earlier conversation, it is executing an assigned step, and a prefix that
   ///     misstated its own provenance is a lie the model would reason from.</summary>

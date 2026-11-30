@@ -14,7 +14,7 @@ namespace eThangAgent.AgentDomain;
 ///     is stated by the brief and the contract, which already branch on role (#306). A second
 ///     role-aware sentence here would be a third place the role is described.</para>
 ///     <para>IT IS NOT A GENERAL AUTO-FIRE. A session launched with no prompt - the ordinary
-///     'open a workspace' launch, and the compaction handoff, which continues from its summary
+///     'open a workspace' launch, and a model's own launch, which continues from its prompt
 ///     rather than re-asking - still fires no turn. Only a chain step, which is launched FOR a
 ///     piece of work, is kicked off.</para></summary>
 public static class ChainKickoff

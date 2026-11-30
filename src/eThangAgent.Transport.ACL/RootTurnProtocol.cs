@@ -27,10 +27,9 @@ public sealed record RootTurnPreTurnMessage(string Role, string Text)
 }
 
 /// <summary>One host→app request to start a NEW session in the workspace (issue #234).
-///     Emitted as a <c>session-request</c> root-turn event by the host's compaction handoff
-///     (or a chain launch); the app creates the session, opens it in the requesting tab, and answers
-///     over the <c>session-response</c> envelope kind. HandoffSummary is the compaction
-///     handoff's summary text — null for a plain launch.
+///     Emitted as a <c>session-request</c> root-turn event by a chain launch or a model's own
+///     <c>agent.launch</c>; the app creates the session, opens it in the requesting tab, and answers
+///     over the <c>session-response</c> envelope kind.
 ///     <para><see cref="ChainStep"/> carries a CHAIN STEP ASSIGNMENT (issue #313): the
 ///     <c>chain.create</c> action asked the app to start step 1's session. It rides THIS
 ///     payload rather than a second envelope kind because the act is the same one — start a
@@ -40,7 +39,7 @@ public sealed record RootTurnPreTurnMessage(string Role, string Text)
 ///     <para>THE ASSIGNMENT IS A SEED INSTRUCTION, NOT A PROMPT. The app renders the brief
 ///     from the records and starts the session SEED-ONLY, exactly as the #301 advance does;
 ///     <see cref="Prompt"/> stays empty for a chain launch.</para></summary>
-public sealed record SessionRequestPayload(string RequestId, string Prompt, string? HandoffSummary)
+public sealed record SessionRequestPayload(string RequestId, string Prompt)
 {
   /// <summary>The chain step this launch is for (issue #313), or null for an ordinary
   ///     launch. Present means: seed the new session with the rendered brief for this
@@ -249,7 +248,7 @@ public sealed record RootTurnRequest(string TurnId, string Input, IReadOnlyList<
 ///     (2026-10-22): the host emits it when a turn has been quiet, so the app can tell
 ///     "the host is busy" from "the host stopped answering" instead of failing a healthy
 ///     long turn; `session-request` is the host's app-ward request to start a NEW session
-///     in the workspace (issue #234), emitted by a compaction handoff or a chain launch;
+///     in the workspace (issue #234), emitted by a chain launch or a model's own launch;
 ///     `context` carries the session's context accounting (issue #255) as a
 ///     <see cref="RootTurnContextPayload"/> JSON object, so the status bar's CTX line
 ///     advances for a host-run turn exactly as it did in-process; `usage` carries one

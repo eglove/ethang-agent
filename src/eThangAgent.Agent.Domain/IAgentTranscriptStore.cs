@@ -20,7 +20,7 @@ public interface IAgentTranscriptStore
   ///     the terminal path uses to avoid re-appending).</summary>
   Task<int> FlushedCount();
 
-  /// <summary>Replaces the whole persisted transcript (compaction/shrink survival) and
+  /// <summary>Replaces the whole persisted transcript (prune/shrink survival) and
   ///     resets the flushed baseline to the replacement's length.</summary>
   Task ReplaceAsync(IReadOnlyList<Message> messages);
 
@@ -48,7 +48,7 @@ public interface IAgentTranscriptStore
   ///     sink's baseline must agree with the replacement's length. The end-of-turn path
   ///     falls through to writing the replacement when the sink cannot (an inert sink, or a
   ///     failed write); without this hand-off the sink's baseline would keep describing the
-  ///     PRE-compaction conversation and the next turn would skip its whole slice.
+  ///     PRE-prune conversation and the next turn would skip its whole slice.
   ///     <para>Default: no-op — a sink with no baseline has nothing to correct.</para></summary>
   void NoteReplacedByBackstop(IReadOnlyList<Message> messages)
   {

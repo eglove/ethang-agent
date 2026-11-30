@@ -1,7 +1,7 @@
 namespace eThangAgent.ConversationDomain.Tests;
 
 /// <summary>The ONE resend decision, and the context list that consults it. The wire encoder and
-///     the compaction render are the other two consumers; they agree with this one because they
+///     the transcript render are the other two consumers; they agree with this one because they
 ///     hold the same <see cref="ImageResendPlan"/>, not because three implementations were kept in
 ///     step by hand.
 ///     <para>THE TURN BOUNDARY IS THE LAST USER MESSAGE, which is where every turn begins

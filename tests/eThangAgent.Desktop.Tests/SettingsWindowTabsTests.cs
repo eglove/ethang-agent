@@ -131,17 +131,23 @@ public class SettingsWindowTabsTests
     Assert.Equal("Not signed in", signedOut.GetControl<TextBlock>("SignInStatusText").Text);
   }
 
-  /// <summary>No compaction picker exists anywhere in the window: the summarizer model it
-  ///     chose is gone, and a settings row that selected one would offer a choice nothing
-  ///     reads.</summary>
+  /// <summary>NO SUMMARIZER CONTROL AND NO HANDOFF CHECKBOX EXISTS ANYWHERE IN THE WINDOW: the
+  ///     model and the preference they carried are gone, and a settings row that offered one
+  ///     would be a choice nothing reads. Both shapes are checked, because either control
+  ///     reappearing is the same defect.</summary>
   [AvaloniaFact]
-  public void No_Compaction_Model_Picker_Exists()
+  public void No_SummarizerOrHandoffControl_Exists()
   {
     SettingsWindow window = new();
     window.Show();
     Assert.DoesNotContain(window.GetVisualDescendants().OfType<ComboBox>(),
         box => box.Name is not null
-            && box.Name.Contains("Compaction", StringComparison.Ordinal));
+            && (box.Name.Contains("Summarizer", StringComparison.Ordinal)
+                || box.Name.Contains("Compaction", StringComparison.Ordinal)));
+    Assert.DoesNotContain(window.GetVisualDescendants().OfType<CheckBox>(),
+        check => check.Name is not null
+            && (check.Name.Contains("Handoff", StringComparison.Ordinal)
+                || check.Name.Contains("Compaction", StringComparison.Ordinal)));
   }
 
   [AvaloniaFact]

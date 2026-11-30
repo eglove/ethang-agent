@@ -26,7 +26,7 @@ namespace eThangAgent.ChildHost;
 ///     <c>settled</c> event carrying either the answer or
 ///     <c>Error [&lt;code&gt;]: &lt;message&gt;</c>; <c>OnContextUpdate</c> becomes
 ///     <c>context</c> (a <see cref="RootTurnContextPayload"/> JSON object - issue #255,
-///     the status bar's CTX line). Iteration ends and compaction outcomes have no wire
+///     the status bar's CTX line). Iteration ends and prune outcomes have no wire
 ///     kind and are not forwarded.</para>
 ///     <para>PROTOCOL REQUIREMENT: every emitted event echoes the request's
 ///     <see cref="RootTurnRequest.Generation"/> VERBATIM. The app mints a fresh generation
@@ -278,7 +278,7 @@ public sealed class RootRunHost : IDisposable
             RootTurnToolResultPayload.Serialize(name, isError ? "error" : "ok",
                 rich?.Title, summary, content, ToWireImages(rich?.Images))),
         // The context snapshot (issue #255): the loop fires this after every provider
-        // response and after a compaction, and the accountant lives HERE - so a
+        // response and after a prune, and the accountant lives HERE - so a
         // snapshot that did not travel left the app's CTX line frozen for every
         // host-run turn (only the in-process path ever reached Status.SetContext).
         OnContextUpdate: snapshot => emitter.Emit("context", RootTurnContextPayload.Serialize(snapshot)),
@@ -311,24 +311,9 @@ public sealed class RootRunHost : IDisposable
     }
     catch (Exception ex) when (ex is not OperationCanceledException)
     {
-      // CLEAR ON THE FAULT EXIT (issue #234 fix round, finding 4): a handler FAULT (an
-      // escaping exception) must not leave HandoffPending set — the flag would fire one
-      // turn late, on the next turn's end. The emit itself runs on the returned-Result
-      // path below; a CANCELLED turn drops the handoff by design (the session stays
-      // resumable; the next turn may hand off again).
-      if (Services.GetService(typeof(RootAgentHolder)) is RootAgentHolder faultHolder
-          && faultHolder.Current is { HandoffPending: true } faultAgent)
-      {
-        faultAgent.ClearHandoffPending();
-      }
-
       throw;
     }
 
-    // The handoff emit (issue #234) happens BEFORE the settle: the app's tab
-    // replacement runs after the settle drains, so the request must reach it while the
-    // turn is still live — and the await gives the app the new session's id first.
-    await EmitHandoffIfPendingAsync(emitter, ct).ConfigureAwait(false);
     // THE UNIVERSAL FLOOR'S CONSEQUENCE (issue #323, wiring #304 D4). The ledger is
     // PER-CONTAINER and the acts are refused HERE - an exec script's Shell runs in this
     // process - so the reader must live here too. Wiring it app-side would read a ledger
@@ -346,17 +331,6 @@ public sealed class RootRunHost : IDisposable
     return result;
   }
 
-  /// <summary>The compaction handoff's emit (issue #234): when the resolved root agent
-  ///     reports <c>HandoffPending</c>, emit a session-request through the
-  ///     SAME channel a chain launch uses — an EMPTY prompt means seed-only launch
-  ///     (no auto first turn) — and await the app's answer BEFORE the settle, so the app
-  ///     holds the new session's id before the tab replacement. A failure is swallowed
-  ///     (the turn's own outcome is unaffected; the app surfaces launch failures itself).
-  ///     The pending flag is consumed after acting. The channel is an optional capability:
-  ///     a container without it (a test rig) skips silently.
-  ///     <para>THE SUMMARY TRAVELS ON THE AGENT (issue #234): the handoff outcome did NOT
-  ///     compact the conversation, so there is no summary message in it to mine — the
-  ///     summary rides <c>HandoffSummary</c> from the outcome.</para></summary>
   /// <summary>Parks the chain this session is executing when its turn attempted an act on the
   ///     universal floor (issue #304 D4, wired by #323).
   ///     <para>WHY THE HOST AND NOT THE APP: <see cref="ChainFloorLedger"/> is resolved per
@@ -396,49 +370,6 @@ public sealed class RootRunHost : IDisposable
       emitter.Emit("notice", "[chain] floor enactment faulted: " + ex.Message);
     }
 #pragma warning restore CA1031
-  }
-
-  internal async Task EmitHandoffIfPendingAsync(TurnEmitter emitter, CancellationToken ct)
-  {
-    if (Services.GetService(typeof(RootAgentHolder)) is not RootAgentHolder holder
-        || holder.Current is not { HandoffPending: true } agent)
-    {
-      return;
-    }
-
-    string? summary = agent.HandoffSummary;
-    try
-    {
-      // A pending handoff with NO summary must not emit a seedless launch (issue #234
-      // fix round, finding 5): the summary IS the new session's seed, so a null one is
-      // an anomaly — skip the emit, surface the anomaly as a notice, and still consume
-      // the flag.
-      if (summary is null)
-      {
-        emitter.Emit("notice",
-            "[context handoff anomaly: a handoff was pending but carried no summary; no new session was launched.]");
-        return;
-      }
-
-      if (Services.GetService(typeof(SessionRequestChannel)) is SessionRequestChannel channel)
-      {
-        // Awaited (bounded by the turn's own token) BEFORE the settle: the app has the
-        // id before the tab replacement. A failure is swallowed — the turn's own
-        // outcome is unaffected; the app surfaces launch failures itself.
-        _ = await channel.RequestAsync(Guid.NewGuid().ToString("N"), prompt: "",
-            handoffSummary: summary, ct).ConfigureAwait(false);
-      }
-    }
-#pragma warning disable CA1031 // Named decision: the handoff emit is best-effort — a failed launch never fails the completed turn.
-    catch (Exception)
-    {
-      // Swallowed deliberately: see the named decision above.
-    }
-#pragma warning restore CA1031
-    finally
-    {
-      agent.ClearHandoffPending();
-    }
   }
 
   /// <summary>Appends the app-supplied messages that must precede this turn's user input

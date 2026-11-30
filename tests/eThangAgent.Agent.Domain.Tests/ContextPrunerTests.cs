@@ -5,7 +5,7 @@ using eThangAgent.SharedKernel;
 
 namespace eThangAgent.AgentDomain.Tests;
 
-/// <summary>The deterministic pruner that replaces the compactor: it evicts the oldest
+/// <summary>The deterministic pruner: it evicts the oldest
 ///     exchange groups per <see cref="ContextEvictionPolicy"/>, compresses oversized old tool
 ///     results to relocation markers when nothing is evictable, and refuses with
 ///     <c>PruneImpossible</c> when neither changes anything. Every case here is model-free by

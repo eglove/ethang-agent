@@ -35,7 +35,7 @@ public sealed class WireChainResumeLaunch(SessionRequestChannel channel) : IChai
 
     ChainStepRole role = assignment.Role ?? ChainStepRole.Implement;
     SessionRequestPayload payload = new(Guid.NewGuid().ToString("N"),
-        Prompt: ChainKickoff.Line, HandoffSummary: null)
+        Prompt: ChainKickoff.Line)
     {
       ChainStep = new SessionRequestChainStep(assignment.ChainId, assignment.PlanId,
           assignment.Position, role.Encoded),

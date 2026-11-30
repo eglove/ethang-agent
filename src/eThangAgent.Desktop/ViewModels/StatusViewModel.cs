@@ -38,8 +38,8 @@ internal sealed class StatusViewModel(string provider, string modelId, string ef
   private int _frame;
 
   /// <summary>The wire name of an ordinary agent-loop provider call. Repeated here so the bar
-  ///     can tell the session's own call from a compaction summarizer call without the wire
-  ///     vocabulary travelling any further than this reader.</summary>
+  ///     reads the class without the wire vocabulary travelling any further than this
+  ///     reader.</summary>
   private const string MainLoopCallClass = "main_loop";
 
   /// <summary>The AI provider this session is wired for; fixed for the session's lifetime.</summary>
@@ -285,9 +285,8 @@ internal sealed class StatusViewModel(string provider, string modelId, string ef
   ///     so polling for it would be the only alternative.
   ///     <para>A main-loop row whose provider named a serving model ALSO sets
   ///     <see cref="ModelId"/>: on an ordered model list the provider may answer on a backup, so
-  ///     the row is the only statement of which entry ran. A row that names no serving model, and
-  ///     a compaction row (which belongs to the summarizer's own model), leave the name alone.
-  ///     </para>
+  ///     the row is the only statement of which entry ran. A row that names no serving model
+  ///     leaves the name alone.</para>
   ///     <para>THE VENDOR TRAVELS WITH THE NAME, through the same callback the shell hands the
   ///     session: a bar that moved to another model while keeping the previous model's vendor
   ///     would name a pairing that served nothing.</para></summary>

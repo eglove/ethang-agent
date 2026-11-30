@@ -39,7 +39,7 @@ public class CellAppendRenderingTests
     AgentCellViewModel original = Assert.Single(tab.Cells);
     original.ViewModel.Transcript.AddUser("the question the first agent was asked");
 
-    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go")
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null)
         .ConfigureAwait(true);
     Assert.True(started.IsSuccess, started.Error?.Message);
 
@@ -63,7 +63,7 @@ public class CellAppendRenderingTests
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha").ConfigureAwait(true);
 
-    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go")
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null)
         .ConfigureAwait(true);
     Assert.True(started.IsSuccess, started.Error?.Message);
 

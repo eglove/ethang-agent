@@ -479,7 +479,7 @@ public sealed class ImageReferencePartDurabilityTests : IDisposable
     Assert.Null(Assert.Single(transcript.Value).Parts);
   }
 
-  /// <summary>A restored transcript re-persisted - what a compaction or a flush does after a
+  /// <summary>A restored transcript re-persisted - what a prune or a flush does after a
   ///     restart - is BYTE-IDENTICAL to what it was restored from: the part is already a pointer,
   ///     so nothing is converted on the way back in and neither column can drift. This is the
   ///     property a repeated flush depends on, and it holds whether or not the row's content

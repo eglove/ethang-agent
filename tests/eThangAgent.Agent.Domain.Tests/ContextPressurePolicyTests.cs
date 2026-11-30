@@ -1,7 +1,7 @@
 namespace eThangAgent.AgentDomain.Tests;
 
 /// <summary>The pressure levels are unchanged, value for value: only the type's name moved
-///     from CompactionPolicy to ContextPressurePolicy. The derivation is a pure function of
+///     from the retired policy name to ContextPressurePolicy. The derivation is a pure function of
 ///     the resolved context window - never of a model name, never of configuration.</summary>
 public class ContextPressurePolicyTests
 {

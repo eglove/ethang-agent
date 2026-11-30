@@ -514,7 +514,7 @@ public class ShellViewModelTests
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,
          AgentPreferenceKeys.RootTurnIdle,
-         AgentPreferenceKeys.OpenRouterBaseUrl, SessionHandoffPreferences.Key,
+         AgentPreferenceKeys.OpenRouterBaseUrl,
          RetentionSweep.WindowHoursKey, PathToolPreferences.Key,
          SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey],
         preferences.Deletions);
@@ -543,7 +543,7 @@ public class ShellViewModelTests
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,
          AgentPreferenceKeys.RootTurnIdle,
-         AgentPreferenceKeys.OpenRouterBaseUrl, SessionHandoffPreferences.Key,
+         AgentPreferenceKeys.OpenRouterBaseUrl,
          RetentionSweep.WindowHoursKey, PathToolPreferences.Key,
          SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey],
         preferences.Deletions);
@@ -553,6 +553,10 @@ public class ShellViewModelTests
             (AgentPreferenceKeys.ComputerUseEnabled, "false"),
         ],
         preferences.Writes);
+    // NO HANDOFF PREFERENCE IS WRITTEN OR CLEARED: the knob is gone, so a save touches nothing
+    // that names one. Asserted over the keys rather than a constant, which no longer exists.
+    Assert.DoesNotContain(preferences.Writes, w => w.Key.Contains("handoff", StringComparison.OrdinalIgnoreCase));
+    Assert.DoesNotContain(preferences.Deletions, k => k.Contains("handoff", StringComparison.OrdinalIgnoreCase));
     Assert.Empty(vm.AvailableProviders);
     Assert.False(vm.HasConfiguredProvider);
     // Nothing configured to preselect — the stored preference survives untouched.
@@ -584,7 +588,7 @@ public class ShellViewModelTests
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,
          AgentPreferenceKeys.RootTurnIdle,
-         AgentPreferenceKeys.OpenRouterBaseUrl, SessionHandoffPreferences.Key,
+         AgentPreferenceKeys.OpenRouterBaseUrl,
          RetentionSweep.WindowHoursKey, PathToolPreferences.Key,
          SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey],
         preferences.Deletions);
@@ -818,7 +822,7 @@ public class ShellViewModelTests
     Assert.Equal(["alpha/model", "beta/other"], live.ModelIds);
 
     await vm.HandleSessionRequestAsync(tab,
-        new SessionRequestPayload("req-sibling", "audit the retry path", HandoffSummary: null)
+        new SessionRequestPayload("req-sibling", "audit the retry path")
         {
           SiblingOfWorkspaceId = tab.WorkspaceId,
           Label = "auditor",
@@ -848,7 +852,7 @@ public class ShellViewModelTests
     AgentTabViewModel tab = (await vm.OpenAgentAsync(@"C:\work\alpha", "openrouter").ConfigureAwait(true)).Value!;
 
     await vm.HandleSessionRequestAsync(tab,
-        new SessionRequestPayload("req-sibling", "audit the retry path", HandoffSummary: null)
+        new SessionRequestPayload("req-sibling", "audit the retry path")
         {
           SiblingOfWorkspaceId = tab.WorkspaceId,
         }).ConfigureAwait(true);
@@ -1015,56 +1019,6 @@ public class ShellViewModelTests
     vm.OpenMcpServersCommand.Execute(null);
 
     Assert.True(mcpRaised);
-  }
-
-  [Fact]
-  public async Task ApplySettings_HandoffOff_DeletesThePreference_AndPrefillsOff()
-  {
-    // Off is the shipped default, so it is stored as ABSENT (a delete), never as the
-    // string "false" — the same "blank means absent" rule every other knob follows.
-    FakePreferenceStore preferences = new();
-    MainViewModel vm = CreateSettingsShell(Settings(), preferences, new FakeKeyProtector());
-    Assert.False(vm.ConfiguredCompactionHandoff);
-
-    await vm.ApplySettingsAsync(new SettingsUpdate(null, CommitStyle.Conventional,
-        CompactionHandoff: false));
-
-    Assert.Contains(SessionHandoffPreferences.Key, preferences.Deletions);
-    Assert.DoesNotContain(preferences.Writes, w => w.Key == SessionHandoffPreferences.Key);
-    Assert.False(vm.ConfiguredCompactionHandoff);
-  }
-
-  [Fact]
-  public async Task ApplySettings_HandoffOn_PersistsTrue_AndPrefillsOn()
-  {
-    FakePreferenceStore preferences = new();
-    MainViewModel vm = CreateSettingsShell(Settings(), preferences, new FakeKeyProtector());
-
-    await vm.ApplySettingsAsync(new SettingsUpdate(null, CommitStyle.Conventional,
-        CompactionHandoff: true));
-
-    // The exact lowercase string the strict parser binds — never a coerced form.
-    Assert.Contains((SessionHandoffPreferences.Key, "true"), preferences.Writes);
-    Assert.DoesNotContain(SessionHandoffPreferences.Key, preferences.Deletions);
-    Assert.True(vm.ConfiguredCompactionHandoff);
-    // The round trip closes: what was written parses back to the same choice.
-    Assert.True(SessionHandoffPreferences.TryParse(
-        preferences.Stored[SessionHandoffPreferences.Key]).Value);
-  }
-
-  [Fact]
-  public void ConfiguredCompactionHandoff_PrefillsFromTheHostLoadedValue()
-  {
-    // The host loads the stored preference at startup (DesktopHost) and passes it in; the
-    // modal's checkbox must show what is actually stored, not a hardcoded default.
-    MainViewModel vm = new(null, new MainViewModelOptions
-    {
-      Settings = Settings(),
-      SessionFactory = new AgentSessionFactory(Settings()),
-      CompactionHandoff = true,
-    });
-
-    Assert.True(vm.ConfiguredCompactionHandoff);
   }
 
   [Fact]

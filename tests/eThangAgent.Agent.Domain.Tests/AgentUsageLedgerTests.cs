@@ -6,7 +6,7 @@ using eThangAgent.ToolDomain;
 namespace eThangAgent.AgentDomain.Tests;
 
 // Pins for the usage LEDGER's recording sites (issue #23): the loop's safe point records
-// one priced row per provider call, the compactor's summarizer call is recorded with the
+// one priced row per provider call, and the class it records is the loop's own.
 // SUMMARIZER's identity (a handoff included), and every unwired or failing path stays
 // exactly as forgiving as it was. Behaviors B1, B2, B3, B5, B6, B7, B8, B9, B10.
 public class AgentUsageLedgerTests
@@ -258,11 +258,11 @@ public class AgentUsageLedgerTests
   {
     Result<AgentUsageRecorded> result = AgentUsageRecorded.Create(AgentId.NewId(), DateTimeOffset.UtcNow,
         Guid.NewGuid(), 3, new TokenUsage(100, 20, 64, null, 7),
-        new UsageAttribution(UsageCallClass.Compaction, "ws-1", "openrouter", Known));
+        new UsageAttribution(UsageCallClass.MainLoop, "ws-1", "openrouter", Known));
 
     Assert.True(result.IsSuccess);
     AgentUsageRecorded row = result.Value;
-    Assert.Same(UsageCallClass.Compaction, row.CallClass);
+    Assert.Same(UsageCallClass.MainLoop, row.CallClass);
     Assert.Equal("ws-1", row.WorkspaceId);
     Assert.Equal("openrouter", row.PricingProvider);
     Assert.Equal(0.0000003m, row.PromptCacheReadPricePerToken);

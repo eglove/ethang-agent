@@ -31,11 +31,11 @@ internal delegate Task<Result<string>> TurnRunner(
     TurnCallbacks? callbacks,
     Action<string>? onNotice = null);
 
-/// <summary>Session creation WITH a conversation seed (issue #234): the compaction handoff
-///     seeds the new session with its summary, so the seeded shape needs its own seam — the
-///     plain creation delegate cannot express it. A host that supplies only the plain
-///     delegate keeps every other path working and reports the seeded launch as
-///     unavailable, which is honest: it has no store to seed.
+/// <summary>Session creation WITH a conversation seed (issue #234): a chain step's session
+///     starts from a rendered brief, so the seeded shape needs its own seam — the plain
+///     creation delegate cannot express it. A host that supplies only the plain delegate
+///     keeps every other path working and reports the seeded launch as unavailable, which is
+///     honest: it has no store to seed.
 ///     <para>THE CHAIN CONTRACT RIDES THE SAME SEAM (issue #311) because it is the same
 ///     launch: a chain step's session is seeded with the brief AND told, in its system prompt,
 ///     which step it is. Two delegates would let a caller seed one and forget the other,
@@ -88,12 +88,6 @@ internal sealed record MainViewModelOptions
   ///     nothing) means the Conventional default — the same one the tool side uses.</summary>
   public CommitStyle? CommitStyle { get; init; }
 
-  /// <summary>Whether a compaction hands off to a new session (issue #234), as loaded from
-  ///     the preference store at startup — the settings modal's prefill. Null means unset,
-  ///     which is OFF (the shipped default). The composition reads the LIVE preference at
-  ///     every compaction; this only seeds the checkbox.</summary>
-  public bool? CompactionHandoff { get; init; }
-
   /// <summary>Optional stream-sink override for every opened session (test seam).
   ///     When null, production self-marshaling applies per session view-model.</summary>
   public Func<UiStreamEvent, Task>? UiStreamSink { get; init; }
@@ -136,11 +130,11 @@ internal sealed record MainViewModelOptions
   ///     window's workspace for all of them.</para></summary>
   public SessionCatalogQueryHandler? SessionCatalog { get; init; }
 
-  /// <summary>Session creation that can SEED the new conversation (issue #234): the
-  ///     compaction handoff seeds the new session with its summary. Null falls back to the
-  ///     plain creation delegate with no seed, which serves every non-handoff path; a
-  ///     handoff then reports the seeded launch as unavailable instead of silently
-  ///     dropping the summary it exists to carry.</summary>
+  /// <summary>Session creation that can SEED the new conversation (issue #234): a chain
+  ///     step's session starts from its rendered brief. Null falls back to the plain creation
+  ///     delegate with no seed, which serves every unseeded path; a chain launch then reports
+  ///     the seeded launch as unavailable instead of silently dropping the brief it exists to
+  ///     carry.</summary>
   public SeededSessionCreator? SeededSessionCreator { get; init; }
 
   /// <summary>Reopens a persisted session by id (test seam). Null falls back to the session
@@ -481,13 +475,6 @@ internal sealed partial class MainViewModel : ObservableObject
 
   public bool ConfiguredComputerUse => _settings?.ComputerUse ?? false;
 
-  /// <summary>The compaction-handoff choice the settings modal prefills (issue #234).
-  ///     Read from the STORE, not from <see cref="_settings"/>: the handoff is a live
-  ///     preference the composition reads at every compaction, not a container-build
-  ///     setting, so it has no place in the settings snapshot. Off when unset — the
-  ///     shipped default. Loaded at construction and updated on save.</summary>
-  public bool ConfiguredCompactionHandoff { get; private set; }
-
   /// <summary>The commit style the settings modal prefills; the stored choice, or the
   ///     Conventional default when none is stored (matching the tool-side default).
   ///     Loaded from preferences at construction; updated when settings save.</summary>
@@ -636,13 +623,9 @@ internal sealed partial class MainViewModel : ObservableObject
 
   /// <summary>Seeds the settings modal's prefills the host loaded from the preference store
   ///     at startup: the commit style (Conventional when the host loaded nothing — the same
-  ///     default the tool side uses) and the compaction-handoff choice (off when unset, the
-  ///     shipped default).</summary>
+  ///     default the tool side uses).</summary>
   private void SeedSettingsPrefills(MainViewModelOptions? options)
-  {
-    ConfiguredCommitStyle = options?.CommitStyle ?? CommitStyle.Conventional;
-    ConfiguredCompactionHandoff = options?.CompactionHandoff ?? false;
-  }
+      => ConfiguredCommitStyle = options?.CommitStyle ?? CommitStyle.Conventional;
 
   /// <summary>The session-creation delegate: the host-supplied one, else the factory's
   ///     create. It reads the factory at invocation, so a settings-save rebind reaches
@@ -1119,7 +1102,6 @@ internal sealed partial class MainViewModel : ObservableObject
     PersistedSettings persisted = await new SettingsPersistence(
         AppPreferences, _keyProtector).ApplyAsync(update, PreferredProviderId).ConfigureAwait(true);
     ConfiguredCommitStyle = update.CommitStyle;
-    ConfiguredCompactionHandoff = update.CompactionHandoff;
 
     // Re-hydrate non-secrets from the store they just landed in — the loader's strict
     // binding is the single interpretation of these values (no parallel with-mutators).
@@ -1683,18 +1665,10 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     session mid-turn would dispose the container under the running turn, and the
   ///     transcript the user is reading would be destroyed while the model was still
   ///     producing it.</para>
-  ///     <para><paramref name="handoffSummary"/> seeds the new conversation (the compaction
-  ///     handoff); <paramref name="prompt"/> is its first turn — EMPTY means seed-only, no
-  ///     turn is fired (a handoff continues from the summary, it does not re-ask).</para>
-  ///     <para>Must run on the UI thread: it mutates <see cref="Tabs"/>.</para></summary>
-  public Task<Result<AgentTabViewModel>> StartNewSessionAsync(AgentTabViewModel tab,
-      string? prompt, string? handoffSummary = null)
-    => StartNewSessionAsync(tab, prompt, SessionHandoffSeed.Build(handoffSummary));
-
-  /// <summary>The same start, seeded with an ALREADY-BUILT message list (issue
+  ///     <para>The start is SEEDED with an ALREADY-BUILT message list (issue
   ///     #302). A chain brief is rendered from the records, so it arrives as messages rather
   ///     than as a summary string — flattening it back to text and re-wrapping it would lose
-  ///     the shape the renderer chose and give the caller a second way to state the seed.
+  ///     the shape the renderer chose and give the caller a second way to state the seed.</para>
   ///     <para>An EMPTY or null seed is a plain launch: no seed message, no turn.</para>
   ///     <para>Must run on the UI thread: it mutates <see cref="Tabs"/>.</para></summary>
   /// <param name="tab">The tab the new session lands in.</param>
@@ -1980,8 +1954,8 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     successor is appended beside the agent it supersedes, that agent's card stays where it
   ///     is as a finished record, and — when <paramref name="prompt"/> is non-empty — the new
   ///     session's first turn fires.
-  ///     <para>WHY APPEND AND NOT REPLACE, for EVERY route. A chain advance, a compaction
-  ///     handoff, and `/new` all start a SECOND agent in a workspace that already had one.
+  ///     <para>WHY APPEND AND NOT REPLACE, for EVERY route. A chain advance, a model's own
+  ///     launch, and `/new` all start a SECOND agent in a workspace that already had one.
   ///     Replacing the cell overwrote the earlier agent's conversation with the new one's, so a
   ///     five-step chain rendered as one cell that morphed five times and four steps' work was
   ///     unreachable without the Sessions dialog. Appending keeps the record: a chain with N
@@ -2045,7 +2019,7 @@ internal sealed partial class MainViewModel : ObservableObject
     freshVm.Transcript.Restore(session.Conversation.Messages);
 
     // THE NEW SESSION GETS ITS OWN CELL (issue #332), whichever route started it: a chain step,
-    // a compaction handoff, and `/new` all append. The session that was there keeps its cell and
+    // a model's own launch, and `/new` all append. The session that was there keeps its cell and
     // its transcript, so the grid accumulates the record of what ran instead of morphing one
     // cell through every agent the workspace has ever had.
     _ = tab.AddCell(session, freshVm, options.ChainStep, options.Launch?.Label);
@@ -2472,7 +2446,7 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <summary>Adds a NEW agent cell to <paramref name="tab"/>'s grid (issue #307 D2): an agent
   ///     the user starts beside the ones already there.
   ///     <para>THE TAB'S OTHER ROUTES COME THROUGH <see cref="AppendSessionAsync"/> INSTEAD
-  ///     (issue #332): a chain advance, a compaction handoff, and `/new` all start a session
+  ///     (issue #332): a chain advance, a model's own launch, and `/new` all start a session
   ///     that supersedes one already in the tab, so each of those also retires the card it
   ///     replaced. This path supersedes nothing - the caller simply wants another agent - which
   ///     is why it takes no predecessor.</para>
@@ -2600,15 +2574,15 @@ internal sealed partial class MainViewModel : ObservableObject
 #pragma warning restore CA1031
   }
 
-  /// <summary>Handles one host session-request (issue #234) for a tab: a compaction handoff
-  ///     or a chain launch asked for a session in this tab's workspace. The HOST IS
+  /// <summary>Handles one host session-request (issue #234) for a tab: a chain launch or a
+  ///     model's own launch asked for a session in this tab's workspace. The HOST IS
   ///     BLOCKED awaiting the answer, so the request is answered with the new session's id
   ///     as soon as the container exists — BEFORE its cell is appended, which waits for the
   ///     current turn to go idle (a session cannot be retired mid-turn).
   ///     <para>A CHAIN LAUNCH IS ANSWERED FIRST AND APPENDED LAST (issue #313): the
   ///     <c>chain.create</c> action asked for step 1's session, so the answer is the id the
-  ///     chain must record, and the append waits for the creating turn to go idle exactly as a
-  ///     handoff does. The creating session is NOT the chain's owner (D5) — its card is retired
+  ///     chain must record, and the append waits for the creating turn to go idle exactly as
+  ///     every other launch does. The creating session is NOT the chain's owner (D5) — its card is retired
   ///     like any other superseded launch, which is what makes 'plan, then stop' legitimate.
   ///     </para>
   ///     <para>REFUSALS ARE ANSWERED TOO: every failure path replies with its typed code,
@@ -2949,10 +2923,7 @@ internal sealed partial class MainViewModel : ObservableObject
   }
 
   /// <summary>The seed a session-request's launch carries: a chain step's rendered brief
-  ///     when the request names one, else the compaction handoff's summary, else nothing.
-  ///     <para>THE CHAIN BRANCH WINS when both are present, and the two cannot legitimately
-  ///     both be: a chain step's session continues a CHAIN, not an earlier conversation, and
-  ///     a seed that mixed the two provenances would misstate what the session is.</para>
+  ///     when the request names one, else nothing.
   ///     <para>A container with no brief service refuses rather than launching unseeded: the
   ///     brief IS the step's instructions, so dropping it starts a session with nothing to
   ///     do.</para></summary>
@@ -2961,10 +2932,9 @@ internal sealed partial class MainViewModel : ObservableObject
   {
     if (request.ChainStep is not { } step)
     {
-      // A handoff carries no contract: it continues a CONVERSATION, not a chain step, so its
-      // session is not part of any chain and its prompt must say nothing about one.
-      return Result.Success(new ChainBriefLaunch(
-          SessionHandoffSeed.Build(request.HandoffSummary) ?? [], Contract: null));
+      // An ordinary launch carries no contract: it continues no chain step, so its session is
+      // not part of any chain and its prompt must say nothing about one.
+      return Result.Success(new ChainBriefLaunch([], Contract: null));
     }
 
     ChainBriefService? briefs = tab.Container.Services.GetService<ChainBriefService>();
@@ -3435,7 +3405,7 @@ internal sealed partial class MainViewModel : ObservableObject
           // session in THIS tab's workspace, as a new cell. Both refuse while the tab is
           // unknown (the view-model is built before its tab exists).
           NewSessionCommand = prompt => currentTab() is { } newSessionTab
-              ? StartNewSessionAsync(newSessionTab, prompt)
+              ? StartNewSessionAsync(newSessionTab, prompt, seed: null)
               : Task.CompletedTask,
           // THE REQUESTING SESSION TRAVELS WITH THE REQUEST (issue #329): a chain launch retires
           // the cell of the step that just completed, which is this session - not the tab's

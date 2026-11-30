@@ -72,8 +72,8 @@ public class ChildHostSessionResponseTests
       await WaitUntilAsync(() => host.ProviderCalls > 0,
           "provider never called; turn events so far: " + string.Join(" | ", seen.Select(e => e.Kind + ": " + e.Payload))).ConfigureAwait(true);
 
-      Task<Result<string>> pending = channel.RequestAsync("req-wire", "hello", null,
-          TestContext.Current.CancellationToken);
+      Task<Result<string>> pending = channel.RequestAsync(
+          new SessionRequestPayload("req-wire", "hello"), TestContext.Current.CancellationToken);
       Assert.False(pending.IsCompleted, "the request must stay pending before the response arrives; connected=" + channel.IsConnected);
 
       // The app's answer, over the REAL dispatch switch.
@@ -133,8 +133,8 @@ public class ChildHostSessionResponseTests
       await WaitUntilAsync(() => host.ProviderCalls > 0,
           "provider never called; events seen: " + string.Join(" | ", seen.Select(e => e.Kind + ": " + e.Payload))).ConfigureAwait(true);
 
-      Task<Result<string>> pending = channel.RequestAsync("req-refused", "hello", null,
-          TestContext.Current.CancellationToken);
+      Task<Result<string>> pending = channel.RequestAsync(
+          new SessionRequestPayload("req-refused", "hello"), TestContext.Current.CancellationToken);
 
       await app.SendAsync(new TransportEnvelope("session-response",
           JsonSerializer.Serialize(new SessionResponseCommand("req-refused", null, "SessionLaunchFailed",

@@ -146,7 +146,7 @@ public class Conversation(IEnumerable<Message>? seed = null)
         : parts;
   }
 
-  /// <summary>Replaces the whole message list (compaction). The aggregate enforces its
+  /// <summary>Replaces the whole message list (a context prune). The aggregate enforces its
   ///     protocol invariants before mutating: the replacement is non-empty, every tool
   ///     result answers an earlier assistant tool call, and every assistant tool call
   ///     receives a later result — except the single trailing unanswered call, which is
@@ -159,7 +159,7 @@ public class Conversation(IEnumerable<Message>? seed = null)
     if (updated.Count == 0)
     {
       return Result.Failure<bool>(new DomainError("EmptyConversation",
-          "Compaction cannot empty the conversation."));
+          "A replacement cannot empty the conversation."));
     }
 
     if (ValidateReplacement(updated) is { } error)

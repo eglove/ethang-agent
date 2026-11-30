@@ -140,14 +140,14 @@ public class PartsSerializationWireTests
   {
     ModelRequest request = new(
         [
-          new Message(Role.System, "compaction summary", SentAt),
+          new Message(Role.System, "harness context", SentAt),
           new Message(Role.User, "hello", SentAt),
         ]);
 
     string json = Serialize(ResponsesApiRequestCore.BuildInput(request));
 
     Assert.Equal(
-        /*lang=json,strict*/"""[{"type":"message","role":"system","content":[{"type":"input_text","text":"compaction summary"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]""",
+        /*lang=json,strict*/"""[{"type":"message","role":"system","content":[{"type":"input_text","text":"harness context"}]},{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}]""",
         json);
   }
 

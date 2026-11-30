@@ -12,8 +12,8 @@ namespace eThangAgent.Desktop.Tests;
 ///     own card, the agent it supersedes keeps its card and its transcript, and the old session
 ///     closes gracefully so the Sessions dialog can still resume it.
 /// <para>Two entry points share one core: the user's /new command
-///     (<see cref="MainViewModel.StartNewSessionAsync(AgentTabViewModel, string, string)"/>) and the host's session-request
-///     (a compaction handoff or a chain launch,
+///     (<see cref="MainViewModel.StartNewSessionAsync"/>) and the host's session-request
+///     (a chain launch or a model's own launch,
 ///     <see cref="MainViewModel.HandleSessionRequestAsync"/>). The host BLOCKS on the answer,
 ///     so every request must be answered exactly once — with the new session's id, or with a
 ///     typed refusal.</para>
@@ -110,7 +110,7 @@ public class NewSessionReplacementTests
     AgentId retired = beta.Container.RootId;
     AgentCellViewModel original = Assert.Single(beta.Cells);
 
-    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(beta, "keep going");
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(beta, "keep going", seed: null);
 
     Assert.True(started.IsSuccess, started.Error?.Message);
     // The STRIP is unchanged: two tabs, in the same order, and the SAME tab object.
@@ -137,7 +137,7 @@ public class NewSessionReplacementTests
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
     AgentId before = tab.Container.RootId;
 
-    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go");
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null);
 
     Assert.True(started.IsSuccess, started.Error?.Message);
     Assert.NotEqual(before, started.Value.Container.RootId);
@@ -160,7 +160,7 @@ public class NewSessionReplacementTests
     original.ViewModel.Transcript.AddUser("the question I asked the first agent");
     original.ViewModel.Transcript.AppendAssistantDelta("and the answer it gave");
 
-    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go");
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null);
 
     Assert.True(started.IsSuccess, started.Error?.Message);
     Assert.Equal("the question I asked the first agent",
@@ -176,7 +176,7 @@ public class NewSessionReplacementTests
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
     tab.ViewModel.IsBusy = true;
 
-    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go");
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null);
 
     Assert.False(started.IsSuccess);
     Assert.Equal("TurnBusy", started.Error.Code);
@@ -191,7 +191,7 @@ public class NewSessionReplacementTests
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
     await shell.ViewModel.CloseTabAsync(tab);
 
-    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go");
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null);
 
     Assert.False(started.IsSuccess);
     Assert.Equal("TabClosed", started.Error.Code);
@@ -200,36 +200,36 @@ public class NewSessionReplacementTests
   }
 
   [Fact]
-  public async Task StartNewSession_WithAHandoffSummary_SeedsTheNewConversation()
+  public async Task StartNewSession_WithASeededBrief_SeedsTheNewConversation()
   {
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
+    Message brief = new(Role.System, "[chain brief] step 1: do the work", DateTimeOffset.UtcNow,
+        IsSummary: true);
 
     Result<AgentTabViewModel> started =
-        await shell.ViewModel.StartNewSessionAsync(tab, prompt: null, handoffSummary: "the dense summary");
+        await shell.ViewModel.StartNewSessionAsync(tab, prompt: null, seed: [brief]);
 
     Assert.True(started.IsSuccess, started.Error?.Message);
     (string _, string _, IReadOnlyList<Message>? seed, ChainContract? _) = shell.Created[^1];
     Message seeded = Assert.Single(seed!);
-    // A summary message, not user voice: the model must read it as a summary of earlier
-    // work, and the prefix must not claim a compaction that never happened.
+    // A summary message, not user voice: the model must read it as harness context.
     Assert.True(seeded.IsSummary);
     Assert.Equal(Role.System, seeded.Role);
-    Assert.StartsWith(SessionHandoffSeed.Prefix, seeded.Content, StringComparison.Ordinal);
-    Assert.Contains("the dense summary", seeded.Content, StringComparison.Ordinal);
+    Assert.Equal(brief.Content, seeded.Content);
   }
 
   [Fact]
-  public async Task StartNewSession_WithoutASeededCreator_RefusesAHandoff_RatherThanDroppingIt()
+  public async Task StartNewSession_WithoutASeededCreator_RefusesASeed_RatherThanDroppingIt()
   {
     // A host that supplied only the plain creation delegate has no store to seed. Silently
-    // launching a seedless session would lose the summary the handoff exists to carry.
+    // launching a seedless session would lose the brief the launch exists to carry.
     MainViewModel vm = new((root, provider) =>
         Task.FromResult(Result.Success(FakeSession(root, provider))));
     AgentTabViewModel tab = (await vm.OpenAgentAsync(@"C:\work\alpha", "openrouter")).Value!;
 
-    Result<AgentTabViewModel> started =
-        await vm.StartNewSessionAsync(tab, prompt: null, handoffSummary: "the summary");
+    Result<AgentTabViewModel> started = await vm.StartNewSessionAsync(tab, prompt: null,
+        seed: [new Message(Role.System, "the brief", DateTimeOffset.UtcNow, IsSummary: true)]);
 
     Assert.False(started.IsSuccess);
     Assert.Equal("SeedUnsupported", started.Error.Code);
@@ -242,7 +242,7 @@ public class NewSessionReplacementTests
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
 
-    _ = await shell.ViewModel.StartNewSessionAsync(tab, "a fresh start");
+    _ = await shell.ViewModel.StartNewSessionAsync(tab, "a fresh start", seed: null);
 
     (string _, string _, IReadOnlyList<Message>? seed, ChainContract? _) = shell.Created[^1];
     Assert.Null(seed);
@@ -330,7 +330,7 @@ public class NewSessionReplacementTests
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\ok");
     shell.FailFromCall = 1; // the replacement's creation fails; the original open succeeded
 
-    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go");
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null);
 
     Assert.False(started.IsSuccess);
     Assert.Equal("HostUnavailable", started.Error.Code);

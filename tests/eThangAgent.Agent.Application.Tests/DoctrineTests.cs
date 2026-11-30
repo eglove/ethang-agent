@@ -511,7 +511,7 @@ public sealed partial class DoctrineTests
 
   /// <summary>A data: URL - an image's bytes leaving this process - is built in EXACTLY ONE place,
   ///     and that place consults <c>ImageResendPlan</c>. The rule is about the shape of the decision,
-  ///     not about tidiness: the wire encoder, the context list and the compaction render all have
+  ///     not about tidiness: the wire encoder, the context list and the transcript render all have
   ///     to agree about which pictures the model sees, and they agree because there is one condition
   ///     to consult rather than three to keep in step. A second place that spells <c>data:</c> is a
   ///     second answer waiting to disagree, and the disagreement costs megabytes on every later

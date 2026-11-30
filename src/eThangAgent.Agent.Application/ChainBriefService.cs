@@ -8,7 +8,7 @@ namespace eThangAgent.Agent.Application;
 ///     render the brief, wrap it as a summary message.
 ///     <para>THE SEED SHAPE IS THE HANDOFF'S, deliberately. A chain brief is a System message
 ///     flagged <see cref="Message.IsSummary"/> under its own prefix, exactly as
-///     <c>SessionHandoffSeed</c> does for a compaction handoff — the factory already persists
+///     a launch's seed — the factory already persists
 ///     a seeded prefix explicitly, and every surface that understands a summary message
 ///     understands this one. A different shape would need a different persistence path, and a
 ///     second path is a second thing to get wrong.</para>

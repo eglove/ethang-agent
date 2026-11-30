@@ -93,7 +93,7 @@ public class RootSessionLifecycle(IAgentStore store, IAgentTranscriptStore? tran
     // The sink is tried first through the seam; when it cannot write (an inert sink, or a
     // failed write) this path writes the replacement itself. Either way the sink is TOLD the
     // outcome, because its baseline must describe the conversation's current length - a
-    // baseline left at the pre-compaction length makes the next turn skip its whole slice.
+    // baseline left at the pre-prune length makes the next turn skip its whole slice.
     if (transcriptSink is not null)
     {
       if (await transcriptSink.TryReplaceAsync(conversation.Messages).ConfigureAwait(false))

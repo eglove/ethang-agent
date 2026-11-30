@@ -178,7 +178,7 @@ internal sealed record BootstrapEntry(string WorkspaceRoot, string Provider, str
 }
 
 /// <summary>A system message the agent loop appended to the conversation mid-turn
-///     (nudges, continuation prompts, compaction-failure notices). Loop-voice, unlike
+///     (nudges, continuation prompts, prune-failure notices). Loop-voice, unlike
 ///     a transient host notice: it lives in the persisted conversation, and restore
 ///     maps persisted System messages onto this kind.</summary>
 internal sealed record SystemMessageEntry(string Text) : TranscriptEntry;

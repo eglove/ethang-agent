@@ -13,7 +13,7 @@ namespace eThangAgent.ConversationDomain;
 ///     user message that began the turn the image is not part of.</para>
 ///     <para>WHY IT IS A VALUE AND NOT A PREDICATE WITH THREE ARGUMENTS: a caller that computed
 ///     the boundary itself could compute it differently, and then the wire encoder, the context
-///     list and the compaction render would disagree about which pictures the model sees. They all
+///     list and the transcript render would disagree about which pictures the model sees. They all
 ///     hold one of these instead, so <see cref="Sends"/> is the only answer any of them can
 ///     reach.</para></summary>
 public readonly record struct ImageResendPlan

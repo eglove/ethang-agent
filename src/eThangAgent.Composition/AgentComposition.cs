@@ -691,7 +691,7 @@ public static class AgentComposition
 
         // The plan-to-execution transition (issue #313): the plan port the creation action
         // validates against, and the session-start port it launches step 1 through. The start
-        // port rides the SAME session-request channel the compaction handoff uses - the act is
+        // port rides the SAME session-request channel a model's own launch uses - the act is
         // identical, and a second envelope kind would be a second codec for one behaviour.
         .AddSingleton<IChainPlanSource>(sp => new CompositionChainPlanSource(
             sp.GetRequiredService<PlanService>(),
@@ -1138,7 +1138,7 @@ public static class AgentComposition
             sp.GetRequiredService<IConversationSink>(),
             notice => sp.GetRequiredService<SessionNoticeSink>().Post(notice)))
         // The session-request channel (issue #234): the per-container carrier of the LIVE
-        // root turn's session-request emitter. Two callers ride it - the compaction handoff
+        // root turn's session-request emitter. Two callers ride it - a model's own launch
         // (RootRunHost) and the chain start port - because the act is identical: start a
         // session in this workspace and answer with its id.
         .AddSingleton<SessionRequestChannel>()
@@ -1928,7 +1928,7 @@ public static class AgentComposition
   ///     what a surface can offer rather than present and failing on every call.</para>
   ///     <para>THE NAMED PROVIDER'S REGISTRATIONS COME LAST, so a single resolve of
   ///     <see cref="IModelProvider"/> answers for the session's own vendor - which is what
-  ///     every vendor-unaware consumer (the root holder, the run loop, the compactor) expects.
+  ///     every vendor-unaware consumer (the root holder, the run loop) expects.
   ///     </para></summary>
   private static IServiceCollection AddProviderServices(
       IServiceCollection services, AgentSettings settings, string providerName)

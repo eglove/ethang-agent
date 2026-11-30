@@ -11,15 +11,15 @@ public class SessionRequestPayloadTests
   [Fact]
   public void SessionRequestPayload_SerializesAndRoundTrips()
   {
-    // A plain launch carries no handoff summary; the round trip must preserve the null.
-    SessionRequestPayload payload = new("req-1", "continue the work", null);
+    // A launch carries a prompt and nothing else: no summary travels with it.
+    SessionRequestPayload payload = new("req-1", "continue the work");
 
     string json = JsonSerializer.Serialize(payload);
     SessionRequestPayload? parsed = JsonSerializer.Deserialize<SessionRequestPayload>(json);
 
     Assert.NotNull(parsed);
     Assert.Equal(payload, parsed);
-    Assert.Null(parsed.HandoffSummary);
+    Assert.Equal("continue the work", parsed.Prompt);
   }
 
   /// <summary>THE WIRE PAYLOAD NAMES NO OWNER AND NO DEPTH (issue #338). The issue's acceptance
@@ -36,22 +36,21 @@ public class SessionRequestPayloadTests
         .OrderBy(n => n, StringComparer.Ordinal)];
 
     Assert.Equal(
-        ["ChainStep", "HandoffSummary", "Label", "Model", "Prompt", "RequestId", "Resumed",
+        ["ChainStep", "Label", "Model", "Prompt", "RequestId", "Resumed",
             "SiblingOfWorkspaceId"],
         members);
   }
 
+  /// <summary>A SESSION-REQUEST CARRIES A PROMPT AND NOTHING ELSE: the serialized form is the
+  ///     identity, the prompt, and the chain assignment — there is no summary member to round
+  ///     trip, and a launch that needs a seed renders one from the records instead.</summary>
   [Fact]
-  public void SessionRequestPayload_TheHandoffSummary_RoundTrips()
+  public void SessionRequestPayload_SerializesThePromptAndNoSummary()
   {
-    // A compaction handoff carries its summary text; it must survive the wire verbatim.
-    SessionRequestPayload payload = new("req-2", "continue the work", "handoff summary text");
+    SessionRequestPayload payload = new("req-2", "continue the work");
 
-    string json = JsonSerializer.Serialize(payload);
-    SessionRequestPayload? parsed = JsonSerializer.Deserialize<SessionRequestPayload>(json);
-
-    Assert.NotNull(parsed);
-    Assert.Equal(payload, parsed);
-    Assert.Equal("handoff summary text", parsed.HandoffSummary);
+    Assert.Equal(
+        /*lang=json,strict*/ "{\"RequestId\":\"req-2\",\"Prompt\":\"continue the work\",\"ChainStep\":null}",
+        JsonSerializer.Serialize(payload));
   }
 }

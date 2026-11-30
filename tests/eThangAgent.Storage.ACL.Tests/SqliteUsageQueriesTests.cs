@@ -248,17 +248,15 @@ public sealed class SqliteUsageQueriesTests : IDisposable
         new Prices(0.000001m, null, 0.000002m), ct).ConfigureAwait(true);
     await RecordAsync(root, new Tokens(200, 20, null), UsageCallClass.MainLoop, "model/a",
         new Prices(0.000001m, null, 0.000002m), ct).ConfigureAwait(true);
-    await RecordAsync(root, new Tokens(300, 30, null), UsageCallClass.Compaction, "model/b",
+    await RecordAsync(root, new Tokens(300, 30, null), UsageCallClass.MainLoop, "model/b",
         new Prices(0.000003m, null, 0.000006m), ct).ConfigureAwait(true);
 
     UsageSummary summary = await SummarizeAsync(root, ct).ConfigureAwait(true);
 
+    // The class set has ONE member, so every row groups under it however many models ran.
     UsageClassTotal mainLoop = Assert.Single(summary.ByClass, c => c.CallClass == "main_loop");
-    Assert.Equal(2, mainLoop.Totals.Calls);
-    Assert.Equal(300, mainLoop.Totals.InputTokens);
-    UsageClassTotal compaction = Assert.Single(summary.ByClass, c => c.CallClass == "compaction");
-    Assert.Equal(1, compaction.Totals.Calls);
-    Assert.Equal(300, compaction.Totals.InputTokens);
+    Assert.Equal(3, mainLoop.Totals.Calls);
+    Assert.Equal(600, mainLoop.Totals.InputTokens);
 
     UsageModelTotal modelA = Assert.Single(summary.ByModel, m => m.ModelId == "model/a");
     Assert.Equal(2, modelA.Totals.Calls);

@@ -335,7 +335,6 @@ public sealed class StartupShutdownModeTests
         CommitStyle.Conventional,
         new SilentEvents(),
         WatchdogOptions.Default,
-        CompactionHandoff: false,
         _ => new StubSignIn(),
         new NoRetention(),
         new FakeRecentWorkspaceStore(),

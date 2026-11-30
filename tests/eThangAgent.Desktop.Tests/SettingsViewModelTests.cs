@@ -19,31 +19,33 @@ public class SettingsViewModelTests
     Assert.Null(vm.ValidationError);
   }
 
+  /// <summary>NO COMPACTION OR HANDOFF KNOB EXISTS ON EITHER SETTINGS SHAPE. The member list is
+  ///     asserted as a property of the types rather than as a grep over the source, so a knob
+  ///     reappearing under any name fails here.</summary>
   [Fact]
-  public void CompactionHandoff_PrefillsFromValues_AndRidesTheUpdate()
+  public void SettingsShapes_CarryNoCompactionOrHandoffMember()
   {
-    // Issue #234: the modal's checkbox must show what is stored (the host loads it at
-    // startup) and carry the choice back on save.
-    SettingsViewModel vm = new(new SettingsValues { CompactionHandoff = true });
-    Assert.True(vm.CompactionHandoff);
+    string[] members = [.. typeof(SettingsValues).GetProperties().Select(p => p.Name)
+        .Concat(typeof(SettingsUpdate).GetProperties().Select(p => p.Name))];
 
+    Assert.DoesNotContain(members,
+        name => name.Contains("Handoff", StringComparison.Ordinal)
+            || name.Contains("Compaction", StringComparison.Ordinal));
+  }
+
+  /// <summary>A SAVE WITH NO HANDOFF KNOB STILL SUCCEEDS: saving settings is the same act it was,
+  ///     and the update it raises carries the fields that remain.</summary>
+  [Fact]
+  public void Save_WithNoHandoffKnob_Succeeds()
+  {
+    SettingsViewModel vm = new(new SettingsValues { OpenRouterKey = "sk-or-v1-abc" });
     SettingsUpdate? saved = null;
     vm.SaveRequested += (_, update) => saved = update;
-    vm.CompactionHandoff = false;
+
     vm.SaveCommand.Execute(null);
 
     Assert.NotNull(saved);
-    Assert.False(saved.CompactionHandoff);
-  }
-
-  [Fact]
-  public void CompactionHandoff_DefaultsOff()
-  {
-    // Off is the shipped default: a modal opened with no stored choice must not enable a
-    // behavior change the user never asked for.
-    SettingsViewModel vm = new(new SettingsValues());
-
-    Assert.False(vm.CompactionHandoff);
+    Assert.Equal("sk-or-v1-abc", saved.OpenRouterApiKey);
   }
 
   [Fact]
