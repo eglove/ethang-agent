@@ -6,7 +6,6 @@ using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
-using eThangAgent.StateDomain;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -203,74 +202,6 @@ public class HandoffE2ETests
     AssertNoSummarizerRequest(bodies);
   }
 
-  /// <summary>A CHAIN STEP'S CLAIM FOLLOWS ITS HANDOFF, END TO END. The session holding a live
-  ///     claim reaches the ceiling and launches; the durable record then names the SUCCESSOR on
-  ///     the same position, still Running, with the attempt count untouched - a handoff is the
-  ///     same attempt continuing, so spending one would let a long step exhaust its bound by
-  ///     handing off.
-  ///     <para>THE RECORD IS READ THROUGH A FRESH STORE over the same database, so the assertion
-  ///     describes what was persisted rather than a live object graph. That is the same record
-  ///     <c>chain.show</c> renders.</para></summary>
-  [AvaloniaFact]
-  public async Task AChainStepsAgentHandsOff_TheClaimMovesToTheSuccessor_KeepingTheAttemptCount()
-  {
-#pragma warning disable CA2007 // 'await using' cannot carry ConfigureAwait.
-    await using E2E.HostHarness host = new();
-#pragma warning restore CA2007
-    host.ClaimHostsForCurrentTest();
-    _ = await host.StartAsync().ConfigureAwait(true);
-    _ = host.Mock.ReturnsCatalog(PressureCatalog);
-    _ = await host.Services.GetRequiredService<IModelCatalog>()
-        .RefreshAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
-    string workspace = TestTempRoot.CreateDirectory("ethang-handoff-chain-e2e").FullName;
-    MainViewModel? shell = null;
-    try
-    {
-      shell = await OpenHostedShellAsync(host).ConfigureAwait(true);
-      _ = host.Mock.ReturnsForModel(SmallWindowModel,
-          ToolCallWithUsage("probe_1", "exec", E2E.ExecProgram("return \"ok\";"), CeilingInputTokens),
-          ToolCallWithUsage("launch_1", "exec",
-              E2E.ExecProgram(LaunchProgram("continue the step")), CeilingInputTokens),
-          AnswerWithUsage("continued", CalmInputTokens));
-
-      Result<AgentTabViewModel> opened = await shell.OpenAgentAsync(workspace, Providers.OpenRouter)
-          .ConfigureAwait(true);
-      Assert.True(opened.IsSuccess, opened.Error?.Message);
-      AgentTabViewModel tab = opened.Value;
-      AgentId stepSession = tab.Cells[0].RootId;
-      await shell.ApplyModelChoiceAsync([SmallWindowModel]).ConfigureAwait(true);
-
-      // THE CLAIM, TAKEN THE WAY THE HARNESS TAKES IT: a chain record and a Running step whose
-      // session id is this session's.
-      string workspaceId = tab.Cells[0].Container!.Services
-          .GetRequiredService<IWorkspaceContext>().WorkspaceId;
-      ChainService chains = tab.Cells[0].Container!.Services.GetRequiredService<ChainService>();
-      Result<Chain> created = await chains.CreateAsync(
-          ChainCreation.Implementing(workspaceId, planId: 1, planVersion: 1, "Handoff E2E",
-              stepSession.ToString(), [1]),
-          DateTimeOffset.UtcNow, TestContext.Current.CancellationToken).ConfigureAwait(true);
-      Assert.True(created.IsSuccess, created.Error?.Message);
-      Result<Chain> claimed = await chains.ClaimStepAsync(created.Value.Id, 1, stepSession.ToString(),
-          DateTimeOffset.UtcNow, TestContext.Current.CancellationToken).ConfigureAwait(true);
-      Assert.True(claimed.IsSuccess, claimed.Error?.Message);
-
-      await RunTurnAsync(tab.ViewModel, "begin the step", TestCeiling.Value).ConfigureAwait(true);
-      AgentCellViewModel successor = await WaitForSuccessorAsync(tab, stepSession, TestCeiling.Value)
-          .ConfigureAwait(true);
-
-      Chain after = await ReadChainAsync(host.DatabasePath, workspaceId, created.Value.Id)
-          .ConfigureAwait(true);
-      ChainStep step = Assert.Single(after.Steps);
-      Assert.Equal(ChainStepStatus.Running, step.Status);
-      Assert.Equal(successor.RootId.ToString(), step.SessionId);
-      Assert.Equal(1, step.Attempts);
-    }
-    finally
-    {
-      await ShutdownAsync(shell, workspace).ConfigureAwait(true);
-    }
-  }
-
   /// <summary>The program a handoff turn runs: the one act the narrowed surface exposes.
   ///     </summary>
   private static string LaunchProgram(string prompt) =>
@@ -398,17 +329,6 @@ public class HandoffE2ETests
         .Select(n => n.Text));
     throw new TimeoutException(
         $"the tab never gained a successor cell within {limit}. The transcript said: {said}");
-  }
-
-  /// <summary>The chain record as the SAME workspace store holds it, read over the harness's
-  ///     database - so the assertion describes the durable record, not a live object graph.
-  ///     </summary>
-  private static async Task<Chain> ReadChainAsync(string databasePath, string workspaceId, int chainId)
-  {
-    SqliteChainStore store = new(new AppDatabase(databasePath), workspaceId);
-    Result<Chain> chain = await store.GetAsync(chainId, TestContext.Current.CancellationToken).ConfigureAwait(true);
-    Assert.True(chain.IsSuccess, chain.Error?.Message);
-    return chain.Value;
   }
 
   /// <summary>Closes the shell (which reaps every host process) and the temp workspace.</summary>

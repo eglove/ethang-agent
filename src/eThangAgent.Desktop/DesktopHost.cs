@@ -296,10 +296,6 @@ internal static class DesktopHost
         session.Services.GetService<IAgentEvents>(),
         session.Services.GetService<AgentSupervisorRegistry>());
 
-    // The mechanical advance (issue #301 D1/D2): a completion fact starts the next session.
-    ChainAdvanceService? AdvanceFor(AgentSession session) =>
-        ChainAdvanceFactory.For(session, () => vmRef);
-
     MainViewModel vm = new(
         createSession: null,
         new MainViewModelOptions
@@ -314,13 +310,6 @@ internal static class DesktopHost
           ProviderSignIn = boot.OpenRouterSignIn,
           ProviderProbe = ProbeFrom(boot),
           SessionCatalog = boot.Catalog,
-          ChainAdvance = AdvanceFor,
-          // ROOT SUPERVISION (issue #301 D5, wired by #323). The SAME loop and the SAME policy
-          // the child watchdog uses, so one configured tick interval and one wrap-up budget
-          // govern both. Only a chain step's session attaches - the container's contract says
-          // which those are - so a hand-started session is untouched.
-          WatchdogLoop = watchdogLoop,
-          WatchdogPolicy = policy,
           SessionOpened = session => watchdogLoop.Attach(session.RootId,
               new AgentWatchdog(ServicesFor(session))),
           SessionClosed = rootId => watchdogLoop.Detach(rootId),

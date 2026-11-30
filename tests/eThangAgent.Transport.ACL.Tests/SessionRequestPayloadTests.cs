@@ -36,21 +36,19 @@ public class SessionRequestPayloadTests
         .OrderBy(n => n, StringComparer.Ordinal)];
 
     Assert.Equal(
-        ["ChainStep", "Label", "Model", "Prompt", "RequestId", "Resumed",
-            "SiblingOfWorkspaceId"],
+        ["Label", "Model", "Prompt", "RequestId", "SiblingOfWorkspaceId"],
         members);
   }
 
   /// <summary>A SESSION-REQUEST CARRIES A PROMPT AND NOTHING ELSE: the serialized form is the
-  ///     identity, the prompt, and the chain assignment — there is no summary member to round
-  ///     trip, and a launch that needs a seed renders one from the records instead.</summary>
+  ///     identity and the prompt — there is no summary member to round trip.</summary>
   [Fact]
   public void SessionRequestPayload_SerializesThePromptAndNoSummary()
   {
     SessionRequestPayload payload = new("req-2", "continue the work");
 
     Assert.Equal(
-        /*lang=json,strict*/ "{\"RequestId\":\"req-2\",\"Prompt\":\"continue the work\",\"ChainStep\":null}",
+        /*lang=json,strict*/ "{\"RequestId\":\"req-2\",\"Prompt\":\"continue the work\"}",
         JsonSerializer.Serialize(payload));
   }
 }

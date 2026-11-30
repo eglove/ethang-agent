@@ -69,7 +69,7 @@ public class SessionRequestChannelTests
     Result<string> answered = await pending.ConfigureAwait(true);
     Assert.True(answered.IsSuccess, answered.Error?.Message);
     Assert.Equal(
-        /*lang=json,strict*/ "{\"RequestId\":\"req-2\",\"Prompt\":\"just a prompt\",\"ChainStep\":null}",
+        /*lang=json,strict*/ "{\"RequestId\":\"req-2\",\"Prompt\":\"just a prompt\"}",
         Assert.Single(emitted));
   }
 

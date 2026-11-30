@@ -131,17 +131,16 @@ public class ReviewingPlansSkillTests
   }
 
   [Fact]
-  public async Task TheSkill_StatesWhatEachVerdictDoes_BecauseTheReviewerIsAChainStep()
+  public async Task TheSkill_StatesWhatEachVerdictDoes_BecauseTheVerdictDecidesWhatHappensNext()
   {
     // B7/D7: a reviewer that does not know its verdict has consequences writes a verdict
     // shaped for a human instead of for the harness.
     SkillDefinition skill = await LoadAsync();
 
-    Assert.Contains("The chain advances and the plan is executed as written.", skill.Body,
+    Assert.Contains("The plan is executed as written.", skill.Body, StringComparison.Ordinal);
+    Assert.Contains("The plan is revised against your findings and their citations", skill.Body,
         StringComparison.Ordinal);
-    Assert.Contains("A fix session starts, seeded with your findings and their citations", skill.Body,
-        StringComparison.Ordinal);
-    Assert.Contains("the conditions travel into the next step's brief", skill.Body,
+    Assert.Contains("the conditions travel into the prompts the steps are handed off with", skill.Body,
         StringComparison.Ordinal);
   }
 

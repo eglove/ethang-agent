@@ -31,21 +31,14 @@ internal delegate Task<Result<string>> TurnRunner(
     TurnCallbacks? callbacks,
     Action<string>? onNotice = null);
 
-/// <summary>Session creation WITH a conversation seed (issue #234): a chain step's session
-///     starts from a rendered brief, so the seeded shape needs its own seam — the plain
-///     creation delegate cannot express it. A host that supplies only the plain delegate
-///     keeps every other path working and reports the seeded launch as unavailable, which is
-///     honest: it has no store to seed.
-///     <para>THE CHAIN CONTRACT RIDES THE SAME SEAM (issue #311) because it is the same
-///     launch: a chain step's session is seeded with the brief AND told, in its system prompt,
-///     which step it is. Two delegates would let a caller seed one and forget the other,
-///     producing a session that has the instructions and not the identity. Null means 'not a
-///     chain step', which is the ordinary launch.</para></summary>
+/// <summary>Session creation WITH a conversation seed (issue #234): a session started from
+///     a rendered brief needs its own seam — the plain creation delegate cannot express it. A
+///     host that supplies only the plain delegate keeps every other path working and reports
+///     the seeded launch as unavailable, which is honest: it has no store to seed.</summary>
 internal delegate Task<Result<AgentSession>> SeededSessionCreator(
     string workspaceRoot,
     string providerName,
     IReadOnlyList<Message>? seed,
-    ChainContract? chainContract,
     string? anchorRoot = null);
 
 /// <summary>Optional shell configuration for <see cref="MainViewModel"/>. Every member
@@ -142,24 +135,6 @@ internal sealed record MainViewModelOptions
   ///     itself has no factory and reports resume as unavailable.</summary>
   public Func<AgentId, Task<Result<AgentSession>>>? ResumeSessionCreator { get; init; }
 
-  /// <summary>The mechanical advance (issue #301 D1/D2): answers the advance service for one
-  ///     SESSION, or null when that session's container wired no chain machinery. Null (tests,
-  ///     headless hosts) means no chain is ever advanced and the shell behaves exactly as
-  ///     before.
-  ///     <para>WHY PER SESSION AND NOT PER WORKSPACE PATH: the chain store is bound to a
-  ///     workspace at construction and lives in the session's own container, so the session IS
-  ///     the key. A path-keyed factory would have to re-derive the container it already has.</para></summary>
-  public Func<AgentSession, ChainAdvanceService?>? ChainAdvance { get; init; }
-
-  /// <summary>The process's watchdog loop, so root supervision attaches to the loop the shell
-  ///     already runs rather than starting a second timer (issue #323). Null (tests, headless
-  ///     hosts): a chain step is launched but never supervised, exactly as before.</summary>
-  public WatchdogLoop? WatchdogLoop { get; init; }
-
-  /// <summary>The idle threshold and wrap-up budget root supervision reads (issue #323), from the
-  ///     same configured knobs the child ladder uses.</summary>
-  public WatchdogPolicy? WatchdogPolicy { get; init; }
-
   /// <summary>Replaces the container's language-server installer for every surface this shell
   ///     builds — the session's per-workspace prompt and the language-servers page both read it,
   ///     so one install action drives both. Null (production) uses the container's own
@@ -229,24 +204,6 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     watchdogs as tabs open and close. Null (tests, hosts without one): no-op.</summary>
   private readonly Action<AgentSession>? _sessionOpened;
   private readonly Action<AgentId>? _sessionClosed;
-
-  /// <summary>The per-session advance service (issue #301). Null: no chain is advanced.</summary>
-  private readonly Func<AgentSession, ChainAdvanceService?>? _chainAdvance;
-
-  /// <summary>The process's watchdog loop (issue #323): the same loop that already ticks every
-  ///     session's child watchdog. Root supervision attaches HERE rather than starting a second
-  ///     timer, so one configured tick interval governs both. Null (tests, headless hosts): no
-  ///     root supervision is attached and nothing is nudged or parked.</summary>
-  private readonly WatchdogLoop? _watchdogLoop;
-
-  /// <summary>The idle threshold and wrap-up budget root supervision reads (issue #323). The same
-  ///     policy the child ladder uses, so one configured knob governs both.</summary>
-  private readonly WatchdogPolicy? _watchdogPolicy;
-
-  /// <summary>The root watchdogs attached to this shell's chain-step sessions, by session id,
-  ///     so a closed tab's watchdog can be detached from the loop (issue #323). A detached
-  ///     watchdog is a supervisor holding a session that no longer exists.</summary>
-  private readonly Dictionary<AgentId, RootSessionWatchdog> _rootWatchdogs = [];
 
   /// <summary>Factory rebound via <see cref="AgentSessionFactory.WithSettings"/> when
   ///     saved keys change; the creation delegate always reads the current instance.</summary>
@@ -564,8 +521,7 @@ internal sealed partial class MainViewModel : ObservableObject
     _settings = options?.Settings;
     _sessionOpened = options?.SessionOpened;
     _sessionClosed = options?.SessionClosed;
-    _chainAdvance = options?.ChainAdvance;
-    SeedWatchdogSeams(options, out _watchdogLoop, out _watchdogPolicy);
+
     _sessionFactory = options?.SessionFactory;
     _keyProtector = options?.ApiKeyProtector;
     ProviderProbe = ProbeFrom(options);
@@ -644,8 +600,8 @@ internal sealed partial class MainViewModel : ObservableObject
       => options?.SeededSessionCreator
           ?? (createSession is not null
               ? null
-              : (root, provider, seed, chainContract, anchorRoot) =>
-                  _sessionFactory!.CreateAsync(root, provider, seed, chainContract, anchorRoot, default));
+              : (root, provider, seed, anchorRoot) =>
+                  _sessionFactory!.CreateAsync(root, provider, seed, anchorRoot, default));
 
   /// <summary>The resume delegate: the factory's resume, read at invocation so a
   ///     settings-save rebind reaches future resumes. A host composing sessions itself
@@ -1665,48 +1621,33 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     session mid-turn would dispose the container under the running turn, and the
   ///     transcript the user is reading would be destroyed while the model was still
   ///     producing it.</para>
-  ///     <para>The start is SEEDED with an ALREADY-BUILT message list (issue
-  ///     #302). A chain brief is rendered from the records, so it arrives as messages rather
-  ///     than as a summary string — flattening it back to text and re-wrapping it would lose
-  ///     the shape the renderer chose and give the caller a second way to state the seed.</para>
+  ///     <para>The start is SEEDED with an ALREADY-BUILT message list (issue #302): a brief
+  ///     rendered from the records arrives as messages rather than as a summary string —
+  ///     flattening it back to text and re-wrapping it would lose the shape the renderer chose
+  ///     and give the caller a second way to state the seed.</para>
   ///     <para>An EMPTY or null seed is a plain launch: no seed message, no turn.</para>
   ///     <para>Must run on the UI thread: it mutates <see cref="Tabs"/>.</para></summary>
   /// <param name="tab">The tab the new session lands in.</param>
   /// <param name="prompt">The first turn's text; EMPTY means seed-only.</param>
   /// <param name="seed">The seeded prefix, or null for a plain launch.</param>
-  /// <param name="chainContract">The chain step this session executes, or null when it is not
-  ///     a chain step (issue #311). It travels with the seed because both describe the SAME
-  ///     launch: the seed is the brief the session works from, the contract is the standing
-  ///     rule its system prompt carries.</param>
-  /// <param name="role">The chain step's assigned role, or null when this launch is not a chain
-  ///     step. The role decides what the session is asked to do; its model is the workspace's
-  ///     choice, like every other session's.</param>
   public async Task<Result<AgentTabViewModel>> StartNewSessionAsync(AgentTabViewModel tab,
-      string? prompt, IReadOnlyList<Message>? seed, ChainContract? chainContract = null,
-      ChainStepRole? role = null)
+      string? prompt, IReadOnlyList<Message>? seed)
   {
     Result<StartedSession> started =
-        await StartSessionAsync(tab, prompt, seed, chainContract, role, placement: null)
+        await StartSessionAsync(tab, prompt, seed)
             .ConfigureAwait(true);
     return started.IsSuccess
         ? Result.Success(started.Value.Tab)
         : Result.Failure<AgentTabViewModel>(started.Error);
   }
 
-  /// <summary>The same start, also told which chain step the new session executes (issue #329),
-  ///     so the cell it lands in can state its position.</summary>
-  /// <param name="tab">The tab whose session is started.</param>
+  /// <param name="tab">The tab the new session lands in.</param>
   /// <param name="prompt">The first turn's text; EMPTY means seed-only.</param>
   /// <param name="seed">The seeded prefix, or null for a plain launch.</param>
-  /// <param name="chainContract">The chain step this session executes, or null.</param>
-  /// <param name="role">The chain step's assigned role, or null.</param>
-  /// <param name="placement">Where the new session sits in its chain, or null when it is not a
-  ///     chain step.</param>
-  /// <param name="launch">How this launch sits in its chain: where it retires from, and which
+  /// <param name="launch">How this launch sits in the grid: where it retires from, and which
   ///     checkout it works in.</param>
   private async Task<Result<StartedSession>> StartSessionAsync(AgentTabViewModel tab,
-      string? prompt, IReadOnlyList<Message>? seed, ChainContract? chainContract,
-      ChainStepRole? role, ChainPlacement? placement, LaunchSlot? launch = null)
+      string? prompt, IReadOnlyList<Message>? seed, LaunchSlot? launch = null)
   {
     AgentId? predecessorId = launch?.PredecessorId;
     string? anchorRoot = launch?.AnchorRoot;
@@ -1723,10 +1664,7 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     SeededSessionCreator? creator = _createSeededSession;
-    // A CONTRACT WITHOUT A CREATOR IS REFUSED TOO (issue #311): the contract is prompt text on
-    // a session that would otherwise be created by the plain delegate, so a host that cannot
-    // take it would start a chain step with no idea which step it is.
-    bool seeded = seed is not null || chainContract is not null;
+    bool seeded = seed is not null;
     refusal = RefuseUnseedable(seeded, creator);
     if (refusal is not null)
     {
@@ -1760,7 +1698,7 @@ internal sealed partial class MainViewModel : ObservableObject
         {
           HostProcessLedger.RestoreOwner(owner);
           return creator is not null && seeded
-              ? creator(workspaceRoot, providerName, seed, chainContract, anchorRoot)
+              ? creator(workspaceRoot, providerName, seed, anchorRoot)
               : _createSession(workspaceRoot, providerName);
         });
       }
@@ -1789,7 +1727,7 @@ internal sealed partial class MainViewModel : ObservableObject
       }
 
       return Result.Success(await AppendSessionAsync(tab, created.Value, index, prompt,
-          new AppendOptions(Role: role, ChainStep: placement, PredecessorId: predecessorId)));
+          new AppendOptions(PredecessorId: predecessorId)));
     }
     finally
     {
@@ -1907,15 +1845,12 @@ internal sealed partial class MainViewModel : ObservableObject
     sessionVm.ApplyModelChoice([model], variant: null);
   }
 
-  /// <summary>Everything one append needs beyond the session (issue #338): the role and chain
-  ///     placement a chain step states, the session this launch SUPERSEDES, and the
-  ///     presentation a model's own launch names.
-  ///     <para>ONE VALUE RATHER THAN FOUR OPTIONAL PARAMETERS. The routes differ in which of
-  ///     these they set, and a sibling sets the opposite of every other route on the
-  ///     supersede question - which is a fact about the ROUTE, not four independent switches a
-  ///     caller could combine into a shape no route means.</para></summary>
-  /// <param name="Role">The chain step's assigned role, or null when not a chain step.</param>
-  /// <param name="ChainStep">Where the new session sits in its chain, or null.</param>
+  /// <summary>Everything one append needs beyond the session (issue #338): the session this
+  ///     launch SUPERSEDES and the presentation a model's own launch names.
+  ///     <para>ONE VALUE RATHER THAN OPTIONAL PARAMETERS. The routes differ in which of these
+  ///     they set, and a sibling sets the opposite of every other route on the supersede
+  ///     question - which is a fact about the ROUTE, not independent switches a caller could
+  ///     combine into a shape no route means.</para></summary>
   /// <param name="PredecessorId">The session this launch supersedes, or null when the caller
   ///     names none and the tab's first live cell is the one replaced.</param>
   /// <param name="Launch">The presentation a model's own launch names (issue #338). PRESENT
@@ -1923,8 +1858,8 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="Supersedes">Whether this launch replaces an agent already in the grid. False
   ///     for a resume, which brings a session BACK beside the ones there rather than continuing
   ///     one of them.</param>
-  private sealed record AppendOptions(ChainStepRole? Role = null, ChainPlacement? ChainStep = null,
-      AgentId? PredecessorId = null, AgentLaunchPresentation? Launch = null, bool Supersedes = true);
+  private sealed record AppendOptions(AgentId? PredecessorId = null,
+      AgentLaunchPresentation? Launch = null, bool Supersedes = true);
 
   /// <summary>The cell this launch supersedes, or null when it supersedes nothing (issue
   ///     #338). A sibling retires no cell: it continues no session, so the caller keeps its
@@ -2022,7 +1957,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // a model's own launch, and `/new` all append. The session that was there keeps its cell and
     // its transcript, so the grid accumulates the record of what ran instead of morphing one
     // cell through every agent the workspace has ever had.
-    _ = tab.AddCell(session, freshVm, options.ChainStep, options.Launch?.Label);
+    _ = tab.AddCell(session, freshVm, options.Launch?.Label);
     AttachTabWiring(session, tab, freshVm);
 
     await RetireSupersededAsync(tab, retiredCell);
@@ -2055,287 +1990,6 @@ internal sealed partial class MainViewModel : ObservableObject
 
     tab.RetireCell(cell);
     await CloseSupersededSessionAsync(cell.ViewModel, closing);
-  }
-  /// <summary>Starts the session for a chain step (issue #301 D2, seeded by #302): a SEED-ONLY
-  ///     advance that APPENDS a cell in the tab whose session completed the previous step, so
-  ///     every step keeps its own card in step order (issue #332).
-  ///     <para>SEED-ONLY AND BRIEF-SEEDED. The successor starts with the rendered brief as its
-  ///     first message and no prompt: the brief IS what it works from, and firing a turn with
-  ///     text this harness invents would be a handoff written by a model, which D5 forbids.</para>
-  ///     <para>A BRIEF THAT CANNOT BE RENDERED STARTS NOTHING. A chain step whose plan step is
-  ///     gone is a plan defect (#302 D5); starting a session with no brief would leave it idle
-  ///     until the watchdog parked the chain, which reports the symptom instead of the cause.
-  ///     The caller releases the claim on any failure, so the step stays available.</para>
-  ///     <para>THE TAB IS FOUND BY THE COMPLETING SESSION, which is what makes the advance
-  ///     land in the right workspace: a chain belongs to one workspace, and the session that
-  ///     completed its step is running in that workspace's tab.</para>
-  ///     <para>THE LAUNCH HAPPENS MID-TURN, SO IT WAITS (issue #322). The completion fact is
-  ///     published by the <c>plan.update-step ... status=Done</c> write, which happens INSIDE
-  ///     the step's own exec call - so the session that reported the completion is busy running
-  ///     the very turn that reported it. <see cref="StartSessionAsync"/> refuses a busy retired
-  ///     session with <c>TurnBusy</c>, and the creation path
-  ///     (<see cref="WaitForIdleAndReplaceAsync"/>) already solves exactly this by answering
-  ///     first and waiting. The advance had no such wait, so every advance was refused and
-  ///     nothing retried: the chain sat Running with the next step Pending and no session,
-  ///     forever. Waiting costs nothing here because the claim is already held - the step is
-  ///     owned for the whole window.</para>
-  ///     <para>THE WAIT AND THE RETIREMENT ADDRESS THE SAME SESSION: the predecessor named by
-  ///     <paramref name="predecessorSessionId"/>, whose container this launch disposes. Neither
-  ///     is the tab's primary once a chain step occupies its own cell (issue #329).</para>
-  ///     <para>Returns the new session's id, or a typed failure. The caller (the advance) has
-  ///     already claimed the step, so a failure here releases it rather than leaking it.</para></summary>
-  /// <param name="assignment">The chain step the new session is started for.</param>
-  /// <param name="predecessorSessionId">The session whose completion triggered the advance.</param>
-  public async Task<Result<string>> StartChainStepSessionAsync(ChainStepAssignment assignment,
-      string predecessorSessionId)
-  {
-    ArgumentNullException.ThrowIfNull(assignment);
-    ArgumentException.ThrowIfNullOrWhiteSpace(predecessorSessionId);
-    AgentTabViewModel? tab = Guid.TryParse(predecessorSessionId, out Guid predecessor)
-        ? Tabs.FirstOrDefault(t => t.FindCell(new AgentId(predecessor)) is not null)
-        : null;
-    if (tab is null)
-    {
-      return Result.Failure<string>(new DomainError("TabClosed",
-          "the tab that completed the previous chain step is no longer open; the next step was not started."));
-    }
-
-    // The brief is rendered from the records by the session's own container, so the tab that
-    // is about to be replaced supplies the stores it already holds.
-    ChainBriefService? briefs = tab.Container.Services.GetService<ChainBriefService>();
-    if (briefs is null)
-    {
-      return Result.Failure<string>(new DomainError("BriefUnsupported",
-          "this host cannot render a chain brief; the next step was not started."));
-    }
-
-    // ONE READ, TWO USES (issue #311): the brief facts are what the contract is derived from,
-    // so the ledger key and the gate in the system prompt are the values the brief was rendered
-    // with rather than a second derivation that happens to agree.
-    Result<ChainBriefLaunch> launch = await briefs.BuildLaunchAsync(assignment).ConfigureAwait(true);
-    return !launch.IsSuccess
-      ? Result.Failure<string>(launch.Error)
-      : await StartSessionInTabAsync(tab, launch.Value, predecessorSessionId, ChainKickoff.Line,
-        assignment.Role, await ReadPlacementAsync(tab, assignment).ConfigureAwait(true),
-        assignment.WorktreePath).ConfigureAwait(true);
-  }
-
-  /// <summary>Starts the session for a step a HUMAN unblocked by resuming a parked chain
-  ///     (issue #303's missing exit).
-  ///     <para>NO PREDECESSOR, unlike <see cref="StartChainStepSessionAsync"/>. A resume happens
-  ///     long after the step's session stopped - it may be closed, or it may never have existed
-  ///     - so there is no cell to continue and none to retire. The new session APPENDS, which is
-  ///     the same shape every other chain step takes.</para>
-  ///     <para>THE TAB IS FOUND BY WORKSPACE. The chain belongs to a workspace, and a resume can
-  ///     be asked for from a session that is not in that tab - so the record's own workspace is
-  ///     what decides where the session lands.</para></summary>
-  /// <param name="assignment">The chain step the session is started for.</param>
-  public async Task<Result<string>> StartResumedChainStepSessionAsync(ChainStepAssignment assignment)
-  {
-    ArgumentNullException.ThrowIfNull(assignment);
-    AgentTabViewModel? tab = TabForChain(assignment.ChainId);
-    if (tab is null)
-    {
-      return Result.Failure<string>(new DomainError("TabClosed",
-          "the workspace this chain belongs to has no open tab; the resumed step was not started."));
-    }
-
-    ChainBriefService? briefs = tab.Container.Services.GetService<ChainBriefService>();
-    if (briefs is null)
-    {
-      return Result.Failure<string>(new DomainError("BriefUnsupported",
-          "this host cannot render a chain brief; the resumed step was not started."));
-    }
-
-    Result<ChainBriefLaunch> launch = await briefs.BuildLaunchAsync(assignment).ConfigureAwait(true);
-    if (!launch.IsSuccess)
-    {
-      return Result.Failure<string>(launch.Error);
-    }
-
-    ChainPlacement placement = await ReadPlacementAsync(tab, assignment).ConfigureAwait(true);
-    Result<StartedSession> started = await StartSessionAsync(tab, prompt: ChainKickoff.Line,
-        seed: launch.Value.Seed, chainContract: launch.Value.Contract, role: assignment.Role,
-        placement: placement, launch: new LaunchSlot(null, assignment.WorktreePath))
-        .ConfigureAwait(true);
-    return started.IsSuccess
-        ? Result.Success(started.Value.RootId.ToString())
-        : Result.Failure<string>(started.Error);
-  }
-
-  /// <summary>The tab whose workspace holds chain <paramref name="chainId"/>, or null when no open
-  ///     tab can read it.
-  ///     <para>A RESUME NAMES NO SESSION, so unlike an advance there is no predecessor cell to
-  ///     find the tab by. The chain record IS workspace-scoped, so asking each open tab whether
-  ///     its container can read the chain is the one answer that cannot be wrong - a tab whose
-  ///     store returns the record is the tab the chain belongs to.</para></summary>
-  /// <param name="chainId">The chain being resumed.</param>
-  private AgentTabViewModel? TabForChain(int chainId)
-  {
-    foreach (AgentTabViewModel tab in Tabs)
-    {
-      if (ChainStoreFor(tab) is not { } chains)
-      {
-        continue;
-      }
-
-      Result<Chain> found = chains.GetAsync(chainId).GetAwaiter().GetResult();
-      if (found.IsSuccess)
-      {
-        return tab;
-      }
-    }
-
-    return null;
-  }
-
-  /// <summary>Starts the FINAL agent for a completed chain: a new agent seeded with the final
-  ///     brief (a summary of the work done and the hardening rule), which hands control back
-  ///     to the user. It executes no step, so it carries no contract and no role.</summary>
-  /// <param name="chain">The completed chain.</param>
-  /// <param name="predecessorSessionId">The session whose completion completed the chain.</param>
-  public async Task<Result<string>> StartFinalSessionAsync(Chain chain, string predecessorSessionId)
-  {
-    ArgumentNullException.ThrowIfNull(chain);
-    ArgumentException.ThrowIfNullOrWhiteSpace(predecessorSessionId);
-    AgentTabViewModel? tab = Guid.TryParse(predecessorSessionId, out Guid predecessor)
-        ? Tabs.FirstOrDefault(t => t.FindCell(new AgentId(predecessor)) is not null)
-        : null;
-    if (tab is null)
-    {
-      return Result.Failure<string>(new DomainError("TabClosed",
-          "the tab that completed the chain is no longer open; the final agent was not started."));
-    }
-
-    ChainBriefService? briefs = tab.Container.Services.GetService<ChainBriefService>();
-    if (briefs is null)
-    {
-      return Result.Failure<string>(new DomainError("BriefUnsupported",
-          "this host cannot render a final brief; the final agent was not started."));
-    }
-
-    Result<ChainBriefLaunch> launch = await briefs.BuildFinalLaunchAsync(chain).ConfigureAwait(true);
-    if (!launch.IsSuccess)
-    {
-      return Result.Failure<string>(launch.Error);
-    }
-
-    ChainPlacement placement = await ReadPlacementAsync(tab, chain).ConfigureAwait(true);
-    return await StartSessionInTabAsync(tab, launch.Value, predecessorSessionId, ChainKickoff.Line,
-        null, placement).ConfigureAwait(true);
-  }
-
-  /// <summary>Starts one chain step's session in <paramref name="tab"/>, once the session that
-  ///     completed the previous step has gone idle.
-  ///     <para><paramref name="anchorRoot"/> IS THE CHECKOUT THE STEP WORKS IN, which is the
-  ///     workspace for every sequential step and the member's own worktree for a group member.
-  ///     Null means the workspace, so an ordinary step launches exactly as it always did.</para></summary>
-  /// <param name="tab">The tab the new session lands in.</param>
-  /// <param name="launch">The rendered brief and the contract it implies.</param>
-  /// <param name="predecessorSessionId">The session whose cell this launch retires.</param>
-  /// <param name="prompt">The first turn's text.</param>
-  /// <param name="role">The step's assigned role, or null.</param>
-  /// <param name="placement">Where the new session sits in its chain.</param>
-  /// <param name="anchorRoot">The checkout the step works in, or null for the workspace.</param>
-  private async Task<Result<string>> StartSessionInTabAsync(AgentTabViewModel tab, ChainBriefLaunch launch,
-      string predecessorSessionId, string prompt, ChainStepRole? role, ChainPlacement placement,
-      string? anchorRoot = null)
-  {
-
-    // THE COMPLETING TURN MUST FINISH FIRST (issue #322), for the reason in the summary above:
-    // the fact that requested this advance was published from inside that turn, so the session it
-    // came from is busy by construction and the launch would refuse it with TurnBusy. This is the
-    // same wait the creation path performs, in the place the advance needs it. A faulted turn is
-    // already surfaced in the transcript and must not strand the chain.
-    // THE WAIT ADDRESSES THE PREDECESSOR'S OWN CELL (issue #329): a chain step is its own agent,
-    // so the session that must go idle is the one named by predecessorSessionId - never the tab's
-    // primary, which is the agent that started the chain and is idle throughout.
-    AgentSessionViewModel predecessorVm = SessionViewModelOf(tab,
-        Guid.TryParse(predecessorSessionId, out Guid waiting) ? new AgentId(waiting) : null);
-#pragma warning disable CA1031 // Do not catch general exception types
-    try
-    {
-      await predecessorVm.WaitForTurnAsync().ConfigureAwait(true);
-    }
-    catch (Exception)
-    {
-      // Swallowed deliberately: see the named decision above.
-    }
-#pragma warning restore CA1031
-
-    // The tab may have closed while that turn finished; a replacement for a gone tab must not
-    // resurrect it (the same re-check the creation path performs after its own wait).
-    if (!Tabs.Contains(tab))
-    {
-      return Result.Failure<string>(new DomainError("TabClosed",
-          "the tab that completed the previous chain step was closed while its turn finished; the next step was not started."));
-    }
-
-    // THE KICKOFF LINE IS THE FIRST TURN (issue #323): a chain step is launched FOR work, so
-    // it begins on its own. The brief stays the seeded prefix and the contract stays in the
-    // system prompt - this line adds no instruction, it only says 'begin'.
-    // THE PREDECESSOR IS THE SESSION THAT COMPLETED THE PREVIOUS STEP (issue #329): it is the one
-    // this launch retires, and the agent that started the chain keeps its own cell.
-    AgentId? previousStep = Guid.TryParse(predecessorSessionId, out Guid previousId)
-        ? new AgentId(previousId)
-        : null;
-    Result<StartedSession> started = await StartSessionAsync(tab, prompt: prompt,
-        seed: launch.Seed, chainContract: launch.Contract,
-        role: role, placement: placement, launch: new LaunchSlot(previousStep, anchorRoot))
-        .ConfigureAwait(true);
-    return started.IsSuccess
-        ? Result.Success(started.Value.RootId.ToString())
-        : Result.Failure<string>(started.Error);
-  }
-
-
-  /// <summary>The placement a chain step's cell states (issue #329): the chain's title, the
-  ///     step's 1-based position, and how many steps the chain has.
-  ///     <para>READ FROM THE CHAIN RECORD, not from the assignment: the advance knows the chain
-  ///     and the position, but only the record knows how many steps there are - and 'step 2 of'
-  ///     with no total is the caption this exists to avoid. A record that cannot be read yields
-  ///     the assignment's own facts, so the cell still states its position.</para></summary>
-  /// <param name="tab">The tab whose workspace scopes the chain records.</param>
-  /// <param name="assignment">The chain step being started.</param>
-  private static async Task<ChainPlacement> ReadPlacementAsync(AgentTabViewModel tab,
-      ChainStepAssignment assignment)
-  {
-    ArgumentNullException.ThrowIfNull(tab);
-    ArgumentNullException.ThrowIfNull(assignment);
-    if (ChainStoreFor(tab) is { } chains)
-    {
-      Result<Chain> chain = await chains.GetAsync(assignment.ChainId).ConfigureAwait(false);
-      if (chain.IsSuccess)
-      {
-        return new ChainPlacement(chain.Value.Id, chain.Value.Title, assignment.Position,
-            chain.Value.Steps.Count)
-        {
-          Siblings = ChainPlacement.SiblingsOf(chain.Value, assignment.Position),
-        };
-      }
-    }
-
-    return new ChainPlacement(assignment.ChainId, string.Empty, assignment.Position, null);
-  }
-
-  /// <summary>The placement the final agent's cell states: the chain is complete, so the cell
-  ///     states the chain and its total, with no step position of its own.</summary>
-  /// <param name="tab">The tab whose workspace scopes the chain records.</param>
-  /// <param name="chain">The completed chain.</param>
-  private static async Task<ChainPlacement> ReadPlacementAsync(AgentTabViewModel tab, Chain chain)
-  {
-    ArgumentNullException.ThrowIfNull(tab);
-    ArgumentNullException.ThrowIfNull(chain);
-    if (ChainStoreFor(tab) is { } chains)
-    {
-      Result<Chain> stored = await chains.GetAsync(chain.Id).ConfigureAwait(false);
-      if (stored.IsSuccess)
-      {
-        return new ChainPlacement(stored.Value.Id, stored.Value.Title, 0, stored.Value.Steps.Count);
-      }
-    }
-
-    return new ChainPlacement(chain.Id, chain.Title, 0, chain.Steps.Count);
   }
 
   /// <summary>Closes one agent card, tearing its session down (the card's x).
@@ -2388,60 +2042,6 @@ internal sealed partial class MainViewModel : ObservableObject
     _ = await container.TryDisposeContainerAsync().ConfigureAwait(true);
   }
 
-  /// <summary>Re-enters an IDLE chain step's session with a turn (stakeholder decision,
-  ///     2026-10-31), which is what makes root supervision's nudge rung real.
-  ///     <para>WHY A TURN AND NOT AN INBOX POST: the inbox is drained DURING a turn, and the
-  ///     premise of the nudge is a session that has stopped - so a queued message would wait for
-  ///     a turn that may never come. See <see cref="RootSessionHost"/> for the full reasoning.</para>
-  ///     <para>FALSE WHEN THE CELL IS BUSY OR GONE, and the caller acts on it: a busy session is
-  ///     working (queue the nudge behind its turn), and a gone one spends no attempt.</para>
-  ///     <para>Must run on the UI thread: it touches the cell's view-model.</para></summary>
-  /// <param name="rootId">The session to re-enter.</param>
-  /// <param name="message">The nudge text.</param>
-  public bool NudgeChainStepSession(AgentId rootId, string message)
-  {
-    AgentCellViewModel? cell = Tabs
-        .SelectMany(t => t.Snapshot())
-        .FirstOrDefault(c => c.RootId == rootId);
-    if (cell is null || cell.ViewModel.IsBusy)
-    {
-      return false;
-    }
-
-    // Fire and forget, exactly like the kickoff: the view-model owns the turn task and
-    // surfaces its own faults.
-    _ = cell.ViewModel.SubmitAsync(message);
-    return true;
-  }
-
-  /// <summary>Re-enters a live session with a message, keeping its transcript (issue #303 D1).
-  ///     <para>THIS IS A RETRY, NOT A RESTART: the cell already exists, its conversation is
-  ///     intact, and the message is simply the next thing it reads. A session that is gone
-  ///     answers false, so the caller parks the chain instead of spending an attempt on a
-  ///     resume nobody received.</para>
-  ///     <para>Must run on the UI thread: it touches the cell's view-model.</para></summary>
-  /// <param name="rootId">The session to resume.</param>
-  /// <param name="message">The failure note the session is re-entered with (D7).</param>
-  public bool ResumeChainStepSessionAsync(AgentId rootId, string message)
-  {
-    AgentCellViewModel? cell = Tabs
-        .SelectMany(t => t.Snapshot())
-        .FirstOrDefault(c => c.RootId == rootId);
-    if (cell is null)
-    {
-      return false; // closed, or never open in this shell: nothing to resume
-    }
-
-    // A turn already running means the session is NOT failed - it is working. Resuming it
-    // would queue a second turn behind the first and double-report the step.
-    if (cell.ViewModel.IsBusy)
-    {
-      return false;
-    }
-
-    _ = cell.ViewModel.SubmitAsync(message);
-    return true;
-  }
 
   /// <summary>Adds a NEW agent cell to <paramref name="tab"/>'s grid (issue #307 D2): an agent
   ///     the user starts beside the ones already there.
@@ -2638,7 +2238,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // same moment, so two of them arrive here concurrently and each is a separate cell with its
     // own session. What the guard still protects is the REPLACEMENT slot - a handoff or `/new`
     // that supersedes a cell - so it refuses only when one of those is already in flight.
-    if (_pendingReplacements.ContainsKey(tab) && request.ChainStep is null)
+    if (_pendingReplacements.ContainsKey(tab))
     {
       Answer(channel, request, failure: new DomainError("SessionRequestPending",
           "a previous new-session request for this tab is still being applied."));
@@ -2648,7 +2248,7 @@ internal sealed partial class MainViewModel : ObservableObject
     Result<AgentSession> created;
     try
     {
-      created = await CreateForSessionRequestAsync(tab, request);
+      created = await CreateForSessionRequestAsync(tab);
     }
     // Named decision (CA1031): the requesting tool has a budget, not a stack — a launch
     // fault must be ANSWERED, never thrown into the event pump.
@@ -2666,18 +2266,6 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
-    // A RESUME RETIRES NOTHING (issue #303's exit): the session that would have been replaced is
-    // the one that failed, and it may be closed or never have existed. The new session APPENDS,
-    // beside whatever else the tab holds, exactly as a hand-started agent does.
-    if (request.Resumed)
-    {
-      // ANSWER FIRST: the id is the thing the blocked tool is waiting for, and the append
-      // must not delay it. A resume takes no tab slot, so nothing races this answer.
-      Answer(channel, request, sessionId: created.Value.RootId.ToString());
-      await AppendResumedAsync(tab, created.Value, request).ConfigureAwait(true);
-      return;
-    }
-
     // THE SLOT IS TAKEN BEFORE THE ANSWER IS SENT: the requesting tool resumes as soon as it
     // receives that answer, so a request sent from the turn that follows would otherwise find
     // the slot still free, take it, and then wait for the turn it is itself holding open.
@@ -2692,49 +2280,6 @@ internal sealed partial class MainViewModel : ObservableObject
     // turn is still writing through.
     await WaitForIdleAndReplaceAsync(tab, created.Value, request, requestingSessionId)
         .ConfigureAwait(true);
-  }
-
-  /// <summary>Appends a resumed chain step's session, retiring nothing (issue #303's exit).
-  ///     <para>IT WAITS FOR NOTHING. A resume's request is emitted from inside the model's own
-  ///     turn when a model asks for it, so waiting for that turn would deadlock the request it
-  ///     is answering - the <see cref="AnswerSiblingLaunchAsync"/> rule, for the same reason.
-  ///     </para>
-  ///     <para>A FAILED APPEND IS REPORTED, not thrown: the request is already answered, so
-  ///     there is no tool left to report to and the transcript is where the user will look.
-  ///     </para></summary>
-  /// <param name="tab">The tab the session lands in.</param>
-  /// <param name="session">The session the app just created.</param>
-  /// <param name="request">The resume request it answered.</param>
-  private async Task AppendResumedAsync(AgentTabViewModel tab, AgentSession session,
-      SessionRequestPayload request)
-  {
-    int index = Tabs.IndexOf(tab);
-    if (index < 0)
-    {
-      await DisposeOrphanedSessionAsync(session).ConfigureAwait(true);
-      return;
-    }
-
-    ChainPlacement? placement = request.ChainStep is { } step
-        ? await ReadPlacementAsync(tab,
-            new ChainStepAssignment(step.ChainId, step.PlanId, step.Position, null))
-            .ConfigureAwait(true)
-        : null;
-    try
-    {
-      _ = await AppendSessionAsync(tab, session, index, request.Prompt,
-          new AppendOptions(RoleOf(request), placement)).ConfigureAwait(true);
-    }
-    // Named decision (CA1031): the launch is already answered, so a presentation fault must
-    // surface as a notice - there is no tool left to report to.
-#pragma warning disable CA1031 // Do not catch general exception types
-    catch (Exception ex)
-#pragma warning restore CA1031
-    {
-      SessionViewModelOf(tab, null).AddSystemNotice(
-          "Error [SessionStartFailed]: the resumed chain step's session could not be opened in this tab: " + ex.Message);
-      await DisposeOrphanedSessionAsync(session).ConfigureAwait(true);
-    }
   }
 
   /// <summary>Answers a model's own launch (issue #338): starts a SIBLING agent and appends
@@ -2872,114 +2417,21 @@ internal sealed partial class MainViewModel : ObservableObject
       EndStart();
     }
   }
-  /// <summary>The tab's session-request creation: seeded when the request carries a
-  ///     handoff summary OR a chain step assignment, plain otherwise. Runs off the UI thread
-  ///     through the same suppressed-context schedule every other container build uses.
-  ///     <para>A CHAIN LAUNCH IS BRIEF-SEEDED (issue #313): the request names the chain step,
-  ///     the tab's own container renders the brief from the records, and the new session
-  ///     starts seed-only. A brief that cannot be rendered starts NOTHING — a session with no
-  ///     brief would idle until the watchdog parked the chain, reporting the symptom instead
-  ///     of the cause (the #302 rule, applied at creation).</para></summary>
-  private async Task<Result<AgentSession>> CreateForSessionRequestAsync(AgentTabViewModel tab,
-      SessionRequestPayload request)
+  /// <summary>The tab's session-request creation. Runs off the UI thread through the same
+  ///     suppressed-context schedule every other container build uses.</summary>
+  private async Task<Result<AgentSession>> CreateForSessionRequestAsync(AgentTabViewModel tab)
   {
-    // THE TAB'S WORKSPACE, NOT ITS LIVE CELL'S CHECKOUT. A group member's cell is anchored at
-    // its own worktree, so once one is appended the tab's live container names that directory -
-    // and a launch built from it would put the next session's stores, plan and chain alike,
-    // under the worktree's identity instead of the workspace's. The tab records the workspace
-    // it was opened on, which is the fact a launch into it needs.
+    // THE TAB'S WORKSPACE, NOT ITS LIVE CELL'S CHECKOUT: the tab records the workspace it was
+    // opened on, which is the fact a launch into it needs.
     string workspaceRoot = tab.WorkspaceRoot;
     string providerName = tab.ProviderName;
-    Result<ChainBriefLaunch> launch = await SeedForAsync(tab, request).ConfigureAwait(true);
-    if (!launch.IsSuccess)
-    {
-      return Result.Failure<AgentSession>(launch.Error);
-    }
-
-    IReadOnlyList<Message>? messages = launch.Value.Seed.Count == 0 ? null : launch.Value.Seed;
-    ChainContract? contract = launch.Value.Contract;
-    // THE CHECKOUT THE STEP WORKS IN (D3): a group member's session is anchored at its own
-    // worktree, so every path-rooted tool and the exec workspace name that directory. Null for a
-    // sequential step, which runs in the workspace exactly as it always did.
-    string? anchorRoot = request.ChainStep is { } step
-        ? await WorktreePathAsync(tab, step).ConfigureAwait(true)
-        : null;
-    SeededSessionCreator? creator = _createSeededSession;
-    if ((messages is not null || contract is not null) && creator is null)
-    {
-      return Result.Failure<AgentSession>(new DomainError("SeedUnsupported",
-          "this host cannot seed a new session's conversation; the seed would be lost."));
-    }
-
     Task<Result<AgentSession>> scheduled;
     using (ExecutionContext.SuppressFlow())
     {
-      scheduled = Task.Run(() => creator is not null && (messages is not null || contract is not null)
-          ? creator(workspaceRoot, providerName, messages, contract, anchorRoot)
-          : _createSession(workspaceRoot, providerName));
+      scheduled = Task.Run(() => _createSession(workspaceRoot, providerName));
     }
 
     return await scheduled;
-  }
-
-  /// <summary>The seed a session-request's launch carries: a chain step's rendered brief
-  ///     when the request names one, else nothing.
-  ///     <para>A container with no brief service refuses rather than launching unseeded: the
-  ///     brief IS the step's instructions, so dropping it starts a session with nothing to
-  ///     do.</para></summary>
-  private static async Task<Result<ChainBriefLaunch>> SeedForAsync(AgentTabViewModel tab,
-      SessionRequestPayload request)
-  {
-    if (request.ChainStep is not { } step)
-    {
-      // An ordinary launch carries no contract: it continues no chain step, so its session is
-      // not part of any chain and its prompt must say nothing about one.
-      return Result.Success(new ChainBriefLaunch([], Contract: null));
-    }
-
-    ChainBriefService? briefs = tab.Container.Services.GetService<ChainBriefService>();
-    // THE ROLE SURVIVES THE LAUNCH (issue #306). It crossed the wire on the request and was
-    // discarded here, so every review step's session was seeded as an implementer - which is
-    // the defect this issue exists for. A role that does not parse is an IMPLEMENT step, the
-    // same default the chain record applies, rather than a failed launch.
-    ChainStepRole role = RoleOf(request) ?? ChainStepRole.Implement;
-    if (briefs is null)
-    {
-      return Result.Failure<ChainBriefLaunch>(new DomainError("BriefUnsupported",
-          "this host cannot render a chain brief; the chain step's session was not started."));
-    }
-
-    // THE CHECKOUT TRAVELS WITH THE ASSIGNMENT (D3): a group member's session is anchored at its
-    // own worktree, and the record is the only source that path - it was written when the
-    // checkout was made, before this launch. A sequential step's record names none, so its
-    // session runs in the workspace exactly as it always did.
-    ChainStepAssignment assignment = new ChainStepAssignment(step.ChainId, step.PlanId,
-        step.Position, null).WithRole(role);
-    if (await WorktreePathAsync(tab, step).ConfigureAwait(true) is { } checkout)
-    {
-      assignment = assignment.WithWorktree(checkout);
-    }
-
-    return await briefs.BuildLaunchAsync(assignment).ConfigureAwait(true);
-  }
-
-  /// <summary>The checkout a chain step's session runs in, read from the chain record, or null
-  ///     for a step that runs in the workspace.
-  ///     <para>A RECORD THAT CANNOT BE READ NAMES NO CHECKOUT, which is the workspace default:
-  ///     the alternative is refusing a launch over a read the brief already made, and a step with
-  ///     no worktree is the ordinary case.</para></summary>
-  /// <param name="tab">The tab whose workspace scopes the chain records.</param>
-  /// <param name="step">The chain step the request names.</param>
-  private static async Task<string?> WorktreePathAsync(AgentTabViewModel tab,
-      SessionRequestChainStep step)
-  {
-    if (ChainStoreFor(tab) is not { } chains)
-    {
-      return null;
-    }
-
-    Result<Chain> chain = await chains.GetAsync(step.ChainId).ConfigureAwait(false);
-    return chain.IsSuccess ? chain.Value.StepAt(step.Position)?.WorktreePath : null;
   }
 
   /// <summary>Awaits the requesting tab's turn going idle, then swaps. The wait is the
@@ -3018,12 +2470,6 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
-    // A CHAIN LAUNCH'S CELL STATES THE STEP IT RUNS (issue #329); a handoff's states nothing.
-    ChainPlacement? placement = request.ChainStep is { } step
-        ? await ReadPlacementAsync(tab,
-            new ChainStepAssignment(step.ChainId, step.PlanId, step.Position, null))
-            .ConfigureAwait(true)
-        : null;
     try
     {
       // THE SESSION THAT ASKED IS THE ONE THIS SUPERSEDES (issue #332), on both routes: it is
@@ -3031,7 +2477,7 @@ internal sealed partial class MainViewModel : ObservableObject
       // finished record this launch continues from. A caller that cannot name it falls back to
       // the tab's first live cell inside the append.
       _ = await AppendSessionAsync(tab, session, index, request.Prompt,
-          new AppendOptions(RoleOf(request), placement, requestingSessionId)).ConfigureAwait(true);
+          new AppendOptions(PredecessorId: requestingSessionId)).ConfigureAwait(true);
     }
     // Named decision (CA1031): a failed replacement surfaces as a notice — the turn is
     // already over and there is no tool left to report to.
@@ -3073,15 +2519,6 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 #pragma warning restore CA1031
   }
-
-  /// <summary>The role a session-request's chain step was assigned, or null when the request is
-  ///     not a chain launch. One decode, used by both the seed and the placement, so the brief
-  ///     and the cell cannot disagree about the role.</summary>
-  private static ChainStepRole? RoleOf(SessionRequestPayload request) =>
-      request.ChainStep is { } step
-          && ChainStepRole.TryDecode(step.Role, out ChainStepRole? decoded)
-          ? decoded
-          : null;
 
   /// <summary>Sends one session-request's answer (issue #234): exactly one of a session id
   ///     or a typed failure. Every path funnels here so no request can be left unanswered.</summary>
@@ -3221,7 +2658,7 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     agent's - so it is built per TAB and shared by every cell in it.
   ///     <para>Every view renders its own unavailable state when its seam is null, so a host
   ///     without one of these services gets a working rail rather than a blank pane.</para></summary>
-  private WorkbenchViewModel BuildWorkbench(AgentSession session) => new(
+  private static WorkbenchViewModel BuildWorkbench(AgentSession session) => new(
       new PlansViewViewModel(
           session.Services.GetService<PlanService>(),
           session.Services.GetService<IChangeSignal>(),
@@ -3239,41 +2676,9 @@ internal sealed partial class MainViewModel : ObservableObject
           session.WorkspaceRoot,
           session.Services.GetService<IGitHubAccess>(),
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
-      // The CHAIN view (issue #312): the chain store is workspace-scoped, so the view is the
-      // tab's. Its PRIMARY source is the ChainChangedEvent the host forwards over the wire; the
-      // change signal is the backstop for a write that published no fact.
-      BuildChainsView(session),
-      // The LEDGER view (issue #318): the state keys are workspace-scoped too, and its primary
+      // The LEDGER view (issue #318): the state keys are workspace-scoped, and its primary
       // source is the StateChangedEvent the host forwards over the wire.
       BuildLedgerView(session));
-
-  /// <summary>The tab's chain view (issue #312): the workspace's chains, event-driven off
-  ///     <see cref="ChainChangedEvent"/> with the change signal as a backstop, and the one action
-  ///     opening a chain step's session through the same resume path the Sessions menu uses.
-  ///     <para>EVERY SEAM IS OPTIONAL, so a container that wired no chain machinery renders the
-  ///     view's unavailable state rather than a blank pane - the shape every other rail view
-  ///     follows.</para></summary>
-  private ChainsViewViewModel BuildChainsView(AgentSession session)
-  {
-    ChainsViewViewModel view = new(
-        session.Services.GetService<ChainService>(),
-        session.Services.GetService<IChangeSignal>(),
-        render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
-        events: session.Services.GetService<IAgentEvents>(),
-        // The ONE action (D8): opening a chain step's session is the Sessions menu's own
-        // operation, so the view drives the same resume path rather than a second one.
-        resumeSession: sessionId => Guid.TryParse(sessionId, out Guid id)
-            ? ResumeChainStepSessionAsync(new AgentId(id))
-            : Task.CompletedTask,
-        // THE EXIT FROM A PARKED CHAIN (issue #303): the one action that un-parks a chain, re-arms
-        // the step that stopped it, and starts a fresh session for it. It is the same act the
-        // chain.resume capability performs, through the same service, so the two cannot disagree.
-        resumeChain: chainId => ResumeChainAsync(chainId));
-    // The parked count is needed BEFORE anyone opens the rail (D6), so the read starts with the
-    // tab rather than with the first selection of the view.
-    view.Start();
-    return view;
-  }
 
   /// <summary>The tab's ledger view (issue #318): the workspace's experiment ledgers, event-driven
   ///     off <see cref="StateChangedEvent"/> with the change signal as a backstop.
@@ -3289,49 +2694,6 @@ internal sealed partial class MainViewModel : ObservableObject
         events: session.Services.GetService<IAgentEvents>());
     view.Start();
     return view;
-  }
-
-  /// <summary>Resumes a parked chain from the rail (issue #303's exit): un-park it, re-arm the
-  ///     step that stopped it, and start a fresh session for what is now available.
-  ///     <para>IT GOES THROUGH THE SAME SERVICE THE <c>chain.resume</c> CAPABILITY USES, so a
-  ///     click and a model's request perform one operation and cannot diverge.</para>
-  ///     <para>BEST EFFORT AND REPORTED: the click comes from the UI thread and the resume builds
-  ///     a container and launches a host, so a failure must land as a notice rather than as an
-  ///     escaping exception with no handler.</para></summary>
-  /// <param name="chainId">The chain to resume.</param>
-  private async Task ResumeChainAsync(int chainId)
-  {
-    if (SelectedTab is not { } tab || tab.Container.Services.GetService<ChainService>() is not { } chains)
-    {
-      SelectedTab?.ViewModel.AddSystemNotice(
-          "[chain] that chain cannot be resumed: this tab has no chain machinery.");
-      return;
-    }
-
-    ChainResumeService resume = new(chains, new ChainResumeLaunch(() => this));
-    Result<ChainResumeOutcome> outcome = await resume
-        .ResumeAsync(chainId, ChainActor.User, DateTimeOffset.UtcNow).ConfigureAwait(true);
-    if (!outcome.IsSuccess)
-    {
-      SelectedTab?.ViewModel.AddSystemNotice(
-          $"[chain] chain #{chainId} could not be resumed: {outcome.Error.Message}");
-    }
-  }
-
-  /// <summary>Opens a chain step's session from the rail: the same act the Sessions menu
-  ///     performs, which is what keeps the view read-only except for this one operation.
-  ///     <para>BEST EFFORT AND REPORTED: the click comes from the UI thread and the resume
-  ///     builds a container and launches a host, so a failure must land as a notice rather than
-  ///     as an escaping exception with no handler.</para></summary>
-  /// <param name="sessionId">The session to resume.</param>
-  private async Task ResumeChainStepSessionAsync(AgentId sessionId)
-  {
-    Result<AgentTabViewModel> resumed = await ResumeSessionAsync(sessionId).ConfigureAwait(true);
-    if (!resumed.IsSuccess)
-    {
-      SelectedTab?.ViewModel.AddSystemNotice(
-          "[chain] that chain step's session could not be opened: " + resumed.Error.Message);
-    }
   }
 
   /// <summary>Builds the session view-model with its self-referencing stream sink and
@@ -3455,13 +2817,11 @@ internal sealed partial class MainViewModel : ObservableObject
           // token storage, so a container without the seam renders the view's own unavailable
           // state instead of a blank pane.
           GitHub = session.Services.GetService<IGitHubAccess>(),
-          // Issue #312: the chain view's seams, so a session that builds its OWN rail (a
-          // headless host) renders chains rather than the unavailable state.
-          Chains = session.Services.GetService<ChainService>(),
-          // Issue #318: the ledger view's read-only seam, same reason.
+          // Issue #318: the ledger view's read-only seam, so a session that builds its OWN
+          // rail (a headless host) renders ledgers rather than the unavailable state.
           Ledgers = session.Services.GetService<IExperimentLedgerAccess>(),
           ResumeSession = sessionId => Guid.TryParse(sessionId, out Guid id)
-              ? ResumeChainStepSessionAsync(new AgentId(id))
+              ? ResumeSessionAsync(new AgentId(id))
               : Task.CompletedTask,
           // Issue #307 D6: the tab's own rail, shared by every cell in it.
           Workbench = workbench,
@@ -3597,14 +2957,6 @@ internal sealed partial class MainViewModel : ObservableObject
     AttachAgentCells(session, tab);
     tab.AttachBranchWatcher(session.Services.GetService<IGitQueryAccess>());
     tab.AttachCloseCell(CloseCellAsync);
-    // ROOT SUPERVISION IS THE SESSION'S OWN (issue #329): its clock is the turn facts of the
-    // view-model passed here, which is the cell THIS session occupies - never the tab's primary.
-    if (AttachRootSupervision(session, sessionVm) is { } rootWatchdog)
-    {
-      _rootWatchdogs[session.RootId] = rootWatchdog;
-    }
-
-    AttachChainAdvance(session, tab, sessionVm);
   }
 
   /// <summary>Subscribes one session's stream to the AGENT-CELL feed (issue #329): a started
@@ -3636,7 +2988,6 @@ internal sealed partial class MainViewModel : ObservableObject
         TabForWorkspace,
         () => Tabs,
         () => store,
-        ChainStoreFor,
         BuildAgentCellViewModel,
         _uiMarshal);
     tab.AttachAgentCells(session.RootId, events.Subscribe(subscriber));
@@ -3650,12 +3001,6 @@ internal sealed partial class MainViewModel : ObservableObject
     => string.IsNullOrWhiteSpace(workspaceId)
         ? null
         : Tabs.FirstOrDefault(tab => tab.OwnsWorkspace(workspaceId));
-
-  /// <summary>The chain store of the workspace a tab shows, which is where an agent's chain step
-  ///     is recorded. Null when that container wired no chain machinery.</summary>
-  /// <param name="tab">The tab whose workspace scopes the chain records.</param>
-  private static IChainStore? ChainStoreFor(AgentTabViewModel tab)
-    => tab.Container.Services.GetService<IChainStore>();
 
   /// <summary>Builds the view-model a host agent's cell renders (issue #329).
   ///     <para>IT IS AN AgentSessionViewModel OVER THE AGENT'S OWN ID, because that type owns
@@ -3677,12 +3022,11 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     append unrunnable without a UI loop.
   ///     </para></summary>
   private AgentSessionViewModel BuildAgentCellViewModel(AgentTabViewModel tab,
-      AgentId agentId, string label, ChainPlacement? placement, IAgentStore? store)
+      AgentId agentId, string label, IAgentStore? store)
   {
     ArgumentNullException.ThrowIfNull(tab);
     ArgumentNullException.ThrowIfNull(store);
     _ = label;
-    _ = placement;
     return new AgentSessionViewModel(
         // A host agent's turns belong to its own host: this runner refuses every call rather
         // than pretending to serve one. The cell's submit never arrives here - it steers the
@@ -3721,12 +3065,6 @@ internal sealed partial class MainViewModel : ObservableObject
       ? new HostAgentSteering(channel, runtime)
       : null;
 
-  /// <summary>Subscribes the tab's session stream to the mechanical advance (issue #301 D1).
-  ///     <para>EVERY CELL IS SUBSCRIBED, not just the primary: a chain step's session may be
-  ///     any cell, and the completion fact names its author. The subscriber resolves the
-  ///     advance service per WORKSPACE, so a tab whose host wired none is a no-op.</para>
-  ///     <para>The lease is held by the tab and disposed with it, so a closed tab cannot keep
-  ///     advancing a chain.</para></summary>
   /// <summary>The shell's UI marshal: the injected executor when a host supplied one, else
   ///     the Avalonia dispatcher. Extracted from the constructor because S1541 counts
   ///     branches and this is one coalesce.</summary>
@@ -3740,142 +3078,6 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="options">The shell configuration, or null.</param>
   private static ILanguageServerInstaller? ResolveLanguageInstaller(MainViewModelOptions? options)
     => options?.LanguageInstaller;
-
-  /// <summary>Seeds the root-supervision seams (issue #323). Extracted from the constructor
-  ///     because S1541 counts branches and this is two assignments: a constructor that grew past
-  ///     the limit for two field seeds would be split for the metric's sake, not for clarity.</summary>
-  /// <param name="options">The shell configuration, or null.</param>
-  /// <param name="loop">The process's watchdog loop, or null when the host wired none.</param>
-  /// <param name="policy">The idle threshold and wrap-up budget, or null.</param>
-  private static void SeedWatchdogSeams(MainViewModelOptions? options, out WatchdogLoop? loop,
-      out WatchdogPolicy? policy)
-  {
-    loop = options?.WatchdogLoop;
-    policy = options?.WatchdogPolicy;
-  }
-
-  /// <summary>Detaches a closed session's root watchdog (issue #323). A watchdog left attached
-  ///     keeps a supervisor holding a session that no longer exists, and would keep ticking
-  ///     against it - nudging an inbox nobody reads and parking a chain by a ghost.</summary>
-  /// <param name="rootId">The session that closed.</param>
-  private void DetachRootSupervision(AgentId rootId)
-  {
-    if (_rootWatchdogs.Remove(rootId))
-    {
-      _watchdogLoop?.Detach(rootId);
-    }
-  }
-
-  /// <summary>Attaches ROOT SUPERVISION to a session that is executing a chain step (issue #301
-  ///     D5, wired by #323).
-  ///     <para>ONLY A CHAIN STEP GETS ONE, and the container says which sessions those are:
-  ///     <see cref="ChainContractCarrier"/> is filled at container build for exactly the launches
-  ///     made FOR a chain step, so a session a human started by hand carries no contract and gets
-  ///     no watchdog. That is the honest shape - a session that owes no completion cannot be idle
-  ///     IN THE SENSE THAT MATTERS, and nudging it would be a message about work it never had.</para>
-  ///     <para>THE CLOCK IS THE SESSION'S OWN TURN FACTS (<c>RootTurnActivity</c>): turn started,
-  ///     tool started, streamed, turn settled. Those are facts the view-model already produces.
-  ///     Never <c>AgentProgressEvent</c> (#305/#316 retired that runtime) and never a wall-clock
-  ///     timer (the mechanism <c>ChildTimeout</c> was deleted for).</para>
-  ///     <para>NULL IS A FIRST-CLASS ANSWER: a container without the watchdog store, or a session
-  ///     that is not a chain step, gets no watchdog and the shell behaves exactly as it did before
-  ///     this wiring existed.</para></summary>
-  /// <param name="session">The session whose turn facts to supervise.</param>
-  /// <param name="sessionVm">That session's own view-model, which is where its turn facts are
-  ///     produced - the cell it occupies, which is not the tab's primary once a chain step has
-  ///     its own cell.</param>
-  private RootSessionWatchdog? AttachRootSupervision(AgentSession session,
-      AgentSessionViewModel sessionVm)
-  {
-    ArgumentNullException.ThrowIfNull(sessionVm);
-    if (_watchdogLoop is null || _watchdogPolicy is null)
-    {
-      return null; // no loop to attach to (tests, headless hosts)
-    }
-
-    if (session.Services.GetService<ChainContractCarrier>() is not { Contract: { } contract })
-    {
-      return null; // not a chain step: nothing to complete, so nothing to supervise
-    }
-
-    if (session.Services.GetService<IWatchdogEventStore>() is not { } events)
-    {
-      return null; // no audit sink: a decision nobody can read is not a decision
-    }
-
-    // THE CLOCK STARTS AT THE LAUNCH, not at the first turn fact. A step's kickoff turn is
-    // fired without being awaited, so a kickoff that never reached the model leaves a session
-    // with its brief and no fact at all - and a supervisor that waits for one reads that
-    // session as 'never started' instead of 'idle', which is the one state the ladder cannot
-    // reach. This is the moment the session exists, so it is the moment its clock starts.
-    RootSessionSupervisor supervisor = new(session.RootId, DateTimeOffset.UtcNow);
-    RootSessionWatchdog watchdog = new(
-        session.RootId, supervisor,
-        new ChainStepAssignment(contract.ChainId, contract.PlanId, contract.Position, null),
-        new RootSessionHost(() => this), _watchdogPolicy, events, TimeProvider.System);
-
-    // THE FACTS FLOW FROM THIS SESSION'S OWN VIEW-MODEL, which is the only thing that knows when
-    // its turns actually start and settle; the loop only asks whether it has gone quiet. The tab's
-    // primary view-model is NOT this session's whenever a chain step occupies its own cell, and
-    // each view-model's sink is a single slot, so binding through the tab would both watch the
-    // wrong session and clobber a previous step's clock.
-    sessionVm.AttachRootActivity(supervisor.OnActivity);
-    _watchdogLoop.Attach(session.RootId, watchdog);
-    return watchdog;
-  }
-
-  private void AttachChainAdvance(AgentSession session, AgentTabViewModel tab,
-      AgentSessionViewModel sessionVm)
-  {
-    ArgumentNullException.ThrowIfNull(sessionVm);
-    if (_chainAdvance is not { } resolve
-        || resolve(session) is not { } advance
-        || session.Services.GetService<IAgentEvents>() is not { } events)
-    {
-      return;
-    }
-
-    // THE FAILED PATH (issue #303, wired by #323). Same stream, same session, one more fact:
-    // a step whose session settles TERMINALLY has failed, and the lifecycle decides retry
-    // versus park. It lives beside the advance because both are reactions to the same session's
-    // stream, and #323 measured what happens when a chain reaction is written and never attached.
-    // THE NOTICE LANDS IN THIS SESSION'S CELL (issue #329), not the tab's primary: a chain step
-    // occupies its own cell, so a report about it belongs where that step is shown.
-    if (ChainAdvanceFactory.LifecycleFor(session, () => this) is { } lifecycle)
-    {
-      ChainFailureSubscriber failures = new(lifecycle,
-          message => Avalonia.Threading.Dispatcher.UIThread.Post(() => sessionVm.AddSystemNotice(message)));
-      tab.AttachChainAdvance(session.RootId,
-          events.Subscribe(new ChainFailureEventSink(failures, session.RootId)));
-    }
-
-    ChainAdvanceSubscriber subscriber = new(
-        _ => advance,
-        message => Avalonia.Threading.Dispatcher.UIThread.Post(() => sessionVm.AddSystemNotice(message)));
-    tab.AttachChainAdvance(session.RootId,
-        events.Subscribe(new ChainAdvanceEventSink(subscriber, session.WorkspaceRoot)));
-  }
-
-  /// <summary>Adapts the session's event stream to the advance subscriber: the stream is
-  ///     synchronous and the advance is async, so each fact is dispatched and its task
-  ///     observed. A fault is contained by the subscriber itself.
-  ///     <para>THE HOST'S OWNER RIDES THE DISPATCH. The advance starts the next step's session,
-  ///     and it runs on a thread-pool flow that never carried the claim made where the session
-  ///     was attached - so a host spawned by an advance would be recorded with no owner and a
-  ///     leak would name a pid and nothing a reader could act on. The claim is captured on the
-  ///     flow that wires the sink and restored inside the dispatch.</para></summary>
-  private sealed class ChainAdvanceEventSink(ChainAdvanceSubscriber subscriber, string workspaceId)
-      : IAgentEventSubscriber
-  {
-    private readonly OwnerScope? _owner = HostProcessLedger.CaptureOwner();
-
-    public void OnEvent(AgentEvent evt)
-      => _ = Task.Run(() =>
-      {
-        HostProcessLedger.RestoreOwner(_owner);
-        return subscriber.OnEventAsync(evt, workspaceId, CancellationToken.None);
-      });
-  }
 
   /// <summary>Menu-bar entry point: raises the Sessions request. The view shows the
   ///     Sessions dialog and calls <see cref="ResumeSessionAsync"/> with the pick.</summary>
@@ -4381,7 +3583,6 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     tab.DetachBranchWatcher();
-    tab.DetachChainAdvance();
     tab.DetachAgentCells();
     // Issue #307 D6: the rail belongs to the tab, so the tab's close is what stops its
     // pollers. A cell's shutdown deliberately leaves a SHARED rail running.
@@ -4460,7 +3661,6 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     _sessionClosed?.Invoke(rootId);
-    DetachRootSupervision(rootId);
 #pragma warning disable CA1031 // Named decision: teardown is best effort, like CloseTabAsync.
     try
     {

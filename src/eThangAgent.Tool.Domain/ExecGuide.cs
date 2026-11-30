@@ -105,11 +105,8 @@ public static class ExecGuide
     plan.index lists (optional status filter), and plan.add-step / plan.update-step /
     plan.remove-step / plan.move-step / plan.set-status mutate. plan.add-step takes an
     optional 'position' (insert there, renumbering the tail) and plan.move-step {from, to}
-    reorders, which are the two ways a plan's step order changes. While a CHAIN is executing
-    a plan, move-step and remove-step are refused (PlanStructureLocked) and add-step is
-    allowed only at a position past every one the chain holds - so a step that reads the
-    real work count and then appends the rest of the chain still works, and the refusal
-    names the first position that would be safe:
+    reorders, which are the two ways a plan's step order changes. A plan is editable at any
+    time, including while an agent is working through it:
 
         Tools.Invoke("plan.create", new { timeoutSeconds = 60, title = "...", goal = "..." })
         → [plan] created #<id>
@@ -122,12 +119,11 @@ public static class ExecGuide
     VersionConflict, re-get (plan.show), reconcile, retry. Errors arrive as Error
     [PlanNotFound] / [InvalidTransition] / [PlanStepNotFound] / [InvalidActionInput].
 
-    Chains are the harness's execution records over a plan, kept by the chain provider.
-    chain.start (planId, optional steps array) converts a plan into a chain and starts step
-    1; completing a step is what advances it. A chain that cannot proceed is PARKED, waiting
-    for a human, and chain.resume-parked (id) is the exit: it un-parks the chain, re-arms the
-    step that stopped it with a fresh attempt budget, and starts what is now available. Call
-    it rather than leaving a parked chain stuck.
+    WORKING A PLAN: nothing starts sessions for you. A plan is a record you work in your own
+    session, marking each step InProgress as you take it and Done or Skipped when it settles.
+    Work that needs a fresh context is a HANDOFF: agent.launch a sibling and tell it, in the
+    prompt, which plan and step it owns. A review step is the clearest case - launch a new
+    agent for it rather than judging your own work.
 
     Errors are results, not script-fatal — with ONE exception, and the split is worth knowing:
 
@@ -210,9 +206,8 @@ public static class ExecGuide
 
     ### How an agent comes into existence
 
-    An agent IS a session. Three things start one, and one of them IS a tool you can call:
+    An agent IS a session. Two things start one, and one of them IS a tool you can call:
 
-        a CHAIN STEP      the harness starts the session for the next step of a chain
         the user's "+"    a person adds a cell by hand
         agent.launch      you start a SIBLING agent in your own workspace
 
@@ -239,16 +234,10 @@ public static class ExecGuide
 
     WHAT A LAUNCH COSTS: each launch is a session and its own host process, so start the ones you
     need and no more. Nothing gates that - no cap, no queue, and no parked state for this action -
-    which is why the count is yours to keep. A chain step's start inside a conversation host is
-    bounded by that host's capacity, and only there does a past-the-cap start park until a slot
-    frees.
+    which is why the count is yours to keep. A launch inside a conversation host is bounded by
+    that host's capacity, and only there does a past-the-cap start park until a slot frees.
 
     ### Reading another agent's outcome
-
-    A chain's record is how you know what happened. Read the chain and its steps; the record is
-    the join, and the harness is what reads it.
-
-        Tools.Invoke("chain.show", new { timeoutSeconds = 30, id = 12 })
 
     An agent's own state is available as a projection when you already hold its id — for humans
     and debugging, never as a poll target:
@@ -290,8 +279,8 @@ public static class ExecGuide
       remote-host ceiling).
 
     AGENTS DO NOT MESSAGE EACH OTHER. There is no send, route, escalate, notify, or receipt
-    surface: agents communicate by STATUS only, through the database (a plan step, a chain
-    record, a state key). Steering a running agent is the HUMAN's channel — the person typing
+    surface: agents communicate by STATUS only, through the database (a plan step, a state
+    key). Steering a running agent is the HUMAN's channel — the person typing
     in the session tab — and it reaches the model at its next safe point without any action
     from you. If you need another agent's outcome, read its record; do not look for a message
     channel, because there is not one.

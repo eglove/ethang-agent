@@ -27,41 +27,15 @@ public sealed record RootTurnPreTurnMessage(string Role, string Text)
 }
 
 /// <summary>One host→app request to start a NEW session in the workspace (issue #234).
-///     Emitted as a <c>session-request</c> root-turn event by a chain launch or a model's own
+///     Emitted as a <c>session-request</c> root-turn event by a model's own
 ///     <c>agent.launch</c>; the app creates the session, opens it in the requesting tab, and answers
-///     over the <c>session-response</c> envelope kind.
-///     <para><see cref="ChainStep"/> carries a CHAIN STEP ASSIGNMENT (issue #313): the
-///     <c>chain.create</c> action asked the app to start step 1's session. It rides THIS
-///     payload rather than a second envelope kind because the act is the same one — start a
-///     session in this workspace and answer with its id — and a second kind would be a
-///     second codec, a second host emitter, and a second app handler for one behaviour.
-///     Null for every other launch.</para>
-///     <para>THE ASSIGNMENT IS A SEED INSTRUCTION, NOT A PROMPT. The app renders the brief
-///     from the records and starts the session SEED-ONLY, exactly as the #301 advance does;
-///     <see cref="Prompt"/> stays empty for a chain launch.</para></summary>
+///     over the <c>session-response</c> envelope kind.</summary>
 public sealed record SessionRequestPayload(string RequestId, string Prompt)
 {
-  /// <summary>The chain step this launch is for (issue #313), or null for an ordinary
-  ///     launch. Present means: seed the new session with the rendered brief for this
-  ///     assignment and start it with no prompt.</summary>
-  public SessionRequestChainStep? ChainStep { get; init; }
-
-  /// <summary>True when this launch RESUMES a parked chain rather than continuing one (issue
-  ///     #303's exit), so the app starts the session with no predecessor and retires no cell.
-  ///     <para>IT IS A PLACEMENT FACT, exactly as <see cref="SiblingOfWorkspaceId"/> is: an
-  ///     advance lands in the completing session's tab and replaces its cell, while a resume has
-  ///     no such session - the step being started is one whose session failed, was never
-  ///     started, or whose park is older than the tab. Without this the app would answer a
-  ///     resume's request by looking for a predecessor that does not exist.</para>
-  ///     <para>Omitted from the wire when false, so every existing launch's serialized form stays
-  ///     byte-identical.</para></summary>
-  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
-  public bool Resumed { get; init; }
-
   /// <summary>Set when a MODEL asked for this session as a SIBLING of its own (issue #338):
   ///     the caller's workspace id, so the new session lands beside the caller rather than
-  ///     continuing anything. Omitted from the wire when null, so a chain launch's and a
-  ///     handoff's serialized form is byte-identical to the one they produced before it existed.
+  ///     continuing anything. Omitted from the wire when null, so a handoff's serialized form
+  ///     is byte-identical to the one it produced before it existed.
   ///     <para>IT IS A PLACEMENT FACT, NOT AN OWNERSHIP ONE. It says WHERE the session goes and
   ///     nothing about who it belongs to: there is no ancestor reference, no nesting fact, and no
   ///     relationship of any kind, because the row this produces must be indistinguishable from a
@@ -81,8 +55,8 @@ public sealed record SessionRequestPayload(string RequestId, string Prompt)
 
   /// <summary>The caption the new session's cell shows, or null for the workspace name the
   ///     cell falls back to (issue #338). A launch states a label because a model that started
-  ///     several agents must be able to say which one it meant; a chain launch's cell states
-  ///     its step instead, and a handoff's states nothing. Omitted from the wire when null, like
+  ///     several agents must be able to say which one it meant; a handoff's cell states
+  ///     nothing. Omitted from the wire when null, like
   ///     the workspace member above.</summary>
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   public string? Label { get; init; }
@@ -94,23 +68,6 @@ public sealed record SessionRequestPayload(string RequestId, string Prompt)
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   public string? Model { get; init; }
 }
-
-/// <summary>The chain step a session-request is launching (issue #313): the three facts the
-///     app needs to render the brief and start the session — never the chain record itself,
-///     which the app reads through its own container.
-///     <para>THE POSITION IS THE ASSIGNMENT. A chain step is named by (chain, plan, position)
-///     and nothing else: the step's title and detail are read from the plan at brief time, so
-///     carrying them here would freeze a copy that a plan revision could never reach.</para>
-///     <para><see cref="Role"/> is the assigned role's name (<c>implement</c> |
-///     <c>review</c>). It travels because the app renders the brief from it: a reviewer is
-///     asked for a verdict, an implementer for the work. It says nothing about which model
-///     the session runs on - a chain step inherits the workspace's model choice like every
-///     other session.</para></summary>
-/// <param name="ChainId">The chain the step belongs to.</param>
-/// <param name="PlanId">The plan the chain executes.</param>
-/// <param name="Position">The 1-based chain step position.</param>
-/// <param name="Role">The step's assigned role name.</param>
-public sealed record SessionRequestChainStep(int ChainId, int PlanId, int Position, string Role);
 
 /// <summary>One root turn sent to a conversation host (spec D6): the user's input, the
 ///     images attached to it, the app-supplied messages that precede it, and the seed the app
@@ -248,7 +205,7 @@ public sealed record RootTurnRequest(string TurnId, string Input, IReadOnlyList<
 ///     (2026-10-22): the host emits it when a turn has been quiet, so the app can tell
 ///     "the host is busy" from "the host stopped answering" instead of failing a healthy
 ///     long turn; `session-request` is the host's app-ward request to start a NEW session
-///     in the workspace (issue #234), emitted by a chain launch or a model's own launch;
+///     in the workspace (issue #234), emitted by a model's own launch;
 ///     `context` carries the session's context accounting (issue #255) as a
 ///     <see cref="RootTurnContextPayload"/> JSON object, so the status bar's CTX line
 ///     advances for a host-run turn exactly as it did in-process; `usage` carries one

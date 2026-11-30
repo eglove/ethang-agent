@@ -51,7 +51,7 @@ public sealed class AnnouncedToolsSessionTests
     {
       AgentSessionFactory factory = new(Settings(), new AppDatabase(dbPath));
       Result<AgentSession> created = await factory.CreateAsync(workspace.FullName, Providers.OpenRouter,
-          conversationSeed: null, chainContract: null, TestContext.Current.CancellationToken);
+          conversationSeed: null, anchorRoot: null, TestContext.Current.CancellationToken);
       Assert.True(created.IsSuccess, created.Error?.Message);
       try
       {
@@ -89,7 +89,7 @@ public sealed class AnnouncedToolsSessionTests
       await StoreAsync(database, PathToolPreferences.Serialize([name]));
       AgentSessionFactory factory = new(Settings(), database);
       Result<AgentSession> created = await factory.CreateAsync(workspace.FullName, Providers.OpenRouter,
-          conversationSeed: null, chainContract: null, TestContext.Current.CancellationToken);
+          conversationSeed: null, anchorRoot: null, TestContext.Current.CancellationToken);
       Assert.True(created.IsSuccess, created.Error?.Message);
       try
       {
@@ -132,7 +132,7 @@ public sealed class AnnouncedToolsSessionTests
       AgentSessionFactory factory = new(Settings(), database);
 
       Result<AgentSession> plain = await factory.CreateAsync(workspace.FullName, Providers.OpenRouter,
-          conversationSeed: null, chainContract: null, TestContext.Current.CancellationToken);
+          conversationSeed: null, anchorRoot: null, TestContext.Current.CancellationToken);
       Assert.True(plain.IsSuccess, plain.Error?.Message);
       string before = Prompt(plain.Value);
       await plain.Value.Services.DisposeAsync();
@@ -140,7 +140,7 @@ public sealed class AnnouncedToolsSessionTests
       await StoreAsync(database, PathToolPreferences.Serialize([name]));
 
       Result<AgentSession> ticked = await factory.CreateAsync(workspace.FullName, Providers.OpenRouter,
-          conversationSeed: null, chainContract: null, TestContext.Current.CancellationToken);
+          conversationSeed: null, anchorRoot: null, TestContext.Current.CancellationToken);
       Assert.True(ticked.IsSuccess, ticked.Error?.Message);
       try
       {

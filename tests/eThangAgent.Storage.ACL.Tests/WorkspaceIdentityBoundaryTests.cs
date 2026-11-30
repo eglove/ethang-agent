@@ -41,10 +41,6 @@ public sealed class WorkspaceIdentityBoundaryTests : IDisposable
   }
 
   [Fact]
-  public void ChainStore_OfASecondSpelling_RefusesToConstruct()
-      => _ = Assert.Throws<ArgumentException>(() => new SqliteChainStore(Database(), Respelled));
-
-  [Fact]
   public void PlanReviewStore_OfASecondSpelling_RefusesToConstruct()
       => _ = Assert.Throws<ArgumentException>(() => new SqlitePlanReviewStore(Database(), Respelled));
 

@@ -69,8 +69,6 @@ public sealed class WorkspaceRespellMigrationTests : IDisposable
     Execute("""
         INSERT INTO plans (workspace_id, session_id, title, goal, status, version, created_at, updated_at)
             VALUES ('C:\ws\alpha\', 's1', 'Plan', 'Goal', 'Active', 1, '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z');
-        INSERT INTO chains (workspace_id, plan_id, plan_version, title, status, created_at, updated_at, version)
-            VALUES ('C:\ws\alpha\', 1, 1, 'Chain', 'Running', '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z', 1);
         INSERT INTO state_keys (workspace_id, ns, name, value, version, updated_at)
             VALUES ('C:\ws\alpha\', 'goal', 'check', '[]', 1, '2026-10-28T00:00:00Z');
         INSERT INTO agents (id, parent_id, depth, model_used, status, task_prompt, created_at, workspace_id, provider)
@@ -84,32 +82,10 @@ public sealed class WorkspaceRespellMigrationTests : IDisposable
     Assert.Equal(AppDatabase.LatestSchemaVersion, Scalar<long>("PRAGMA user_version;"));
     Assert.Equal(0L, Scalar<long>($"SELECT COUNT(*) FROM plans WHERE workspace_id = '{Respelled}';"));
     Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM plans WHERE workspace_id = '{Normalized}';"));
-    Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM chains WHERE workspace_id = '{Normalized}';"));
     Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM state_keys WHERE workspace_id = '{Normalized}';"));
     Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM agents WHERE workspace_id = '{Normalized}';"));
     Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM workspace_identities WHERE id = '{Normalized}' AND root = '{Normalized}';"));
     Assert.Equal(0L, Scalar<long>($"SELECT COUNT(*) FROM workspace_identities WHERE id = '{Respelled}' OR root = '{Respelled}';"));
-  }
-
-  /// <summary>The chain and the plan it executes must end up on the SAME spelling, or the chain
-  ///     step that just finished still cannot mark its step done - the defect itself.</summary>
-  [Fact]
-  public void Migration_LeavesAChainAndItsPlanOnOneSpelling()
-  {
-    SeedV38();
-    Execute("""
-        INSERT INTO plans (workspace_id, session_id, title, goal, status, version, created_at, updated_at)
-            VALUES ('C:\ws\alpha', 's1', 'Plan', 'Goal', 'Active', 1, '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z');
-        INSERT INTO chains (workspace_id, plan_id, plan_version, title, status, created_at, updated_at, version)
-            VALUES ('C:\ws\alpha\', 1, 1, 'Chain', 'Running', '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z', 1);
-        """);
-
-    _ = new AppDatabase(_dbPath);
-
-    Assert.Equal(1L, Scalar<long>("""
-        SELECT COUNT(*) FROM chains c JOIN plans p ON p.id = c.plan_id
-            WHERE c.workspace_id = p.workspace_id;
-        """));
   }
 
   /// <summary>A key holds its LAST WRITE, so the later-stamped fork is the value the merged key

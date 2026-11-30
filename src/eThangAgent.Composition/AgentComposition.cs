@@ -513,7 +513,6 @@ public static class AgentComposition
             sp.GetRequiredService<AppDatabase>()))
         .AddSingleton<IStateStore, SqliteStateStore>()
         .AddPlanServices()
-        .AddChainServices()
         .AddLedgerViewServices()
         .AddRefutationServices()
         // Workspace identity: the store that maps an identity to the directory it is. Registered
@@ -521,14 +520,6 @@ public static class AgentComposition
         // workspace would make it unable to answer the question it exists for.
         .AddSingleton<IWorkspaceIdentityStore>(sp =>
             new SqliteWorkspaceIdentityStore(sp.GetRequiredService<AppDatabase>()))
-        // The orphan check (issue #317 D7): a chain whose workspace directory is gone renders as
-        // ORPHANED rather than vanishing. The read crosses workspace boundaries by definition -
-        // that is the question - so it is its own read-only port, never a widening of IChainStore.
-        // The chain RECORD's read-only views (issues #317, #309): the orphan check, and the
-        // telemetry report with its four read ports and the model-facing action over them.
-        // Grouped in one call because AddPersistenceServices is at the length limit S138
-        // enforces, and because both are reads over the chain record rather than writes to it.
-        .AddChainReadServices()
         // The workbench's Plans view and a waiting parent agent both need to know a plan
         // moved (issue #8 follow-up). ONE subscribable serves both: the Plan Domain's
         // in-process events become PlanChangedEvent facts on the session's stream, which
@@ -585,16 +576,8 @@ public static class AgentComposition
   private static IServiceCollection AddRefutationServices(this IServiceCollection wired)
   {
     return wired
-        // THE D5 WRITER (issue #304): a refutation marks the chain step whose conclusion it
-        // disproved, and D5 says that marker is set BY THE FALSIFICATION - so it happens where
-        // the refutation is written rather than at a second call site somebody can forget.
-        .AddSingleton<IRefutationStore>(sp => new ChainInvalidatingRefutationStore(
-            new StateServiceRefutationStore(sp.GetRequiredService<IStateService>()),
-            // Resolved LAZILY and OPTIONALLY: a container with no chain machinery (a headless or
-            // test host) shares the finding and invalidates nothing, exactly as before.
-            () => sp.GetService<ChainService>(),
-            () => sp.GetService<RootSessionIdentity>()?.Id?.ToString(),
-            TimeProvider.System))
+        .AddSingleton<IRefutationStore>(sp => new StateServiceRefutationStore(
+            sp.GetRequiredService<IStateService>()))
         .AddSingleton<IRefutationStampSource>(sp => new GitRefutationStampSource(
             sp.GetRequiredService<IGitQueryAccess>(), sp.GetRequiredService<IWorkspaceContext>()));
   }
@@ -634,365 +617,6 @@ public static class AgentComposition
             sp.GetRequiredService<IWorkspaceContext>().WorkspaceId));
   }
 
-  /// <summary>The chain record (issue #300): the plan's SIBLING store and the application
-  ///     service over it. Same database, same workspace scoping, same CAS contract as the
-  ///     plan store - a different WRITER (the harness advancing a cursor), not a different
-  ///     persistence idiom.</summary>
-  private static IServiceCollection AddChainServices(this IServiceCollection wired)
-  {
-    return wired
-        .AddSingleton<IChainStore>(sp => new SqliteChainStore(
-            sp.GetRequiredService<AppDatabase>(),
-            sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
-        // The chain-change publisher is WIRED INSIDE THE SERVICE'S OWN FACTORY (issue #312),
-        // for the reason PlanChangePublisher is wired inside PlanService's: DI is lazy and
-        // nothing resolves the publisher by name, so a separate registration would never be
-        // constructed - it would subscribe to nothing and every chain event would fire into no
-        // listener. Wiring it as ChainService is built makes the subscription a property of the
-        // service existing at all, which is the only ordering that cannot be forgotten.
-        .AddSingleton(sp =>
-        {
-          ChainService service = new(sp.GetRequiredService<IChainStore>());
-          _ = new ChainChangePublisher(service, sp.GetRequiredService<IAgentEvents>(),
-              () => AgentRunLoop.RunningChild?.Id
-                  ?? sp.GetRequiredService<RootSessionIdentity>().Id
-                  ?? AgentId.NewId());
-          return service;
-        })
-        // The ownership gate (issue #301 D3): what makes a completion the RIGHT one. The Plan
-        // Domain reaches it through its own port, so it never references this assembly.
-        .AddSingleton<IPlanStepOwnershipGate>(sp => new ChainStepOwnershipGate(
-            sp.GetRequiredService<IChainStore>()))
-        // The structure lock (2026-11-16): a plan a chain is executing may have its step TEXT
-        // rewritten but not its step POSITIONS, because a chain binds to positions by number.
-        .AddSingleton<IPlanExecutionLock>(sp => new ChainPlanExecutionLock(
-            sp.GetRequiredService<IChainStore>()))
-        // The brief (issue #302): the port is the Agent Domain's, so the renderer never learns
-        // what a plan is; this adapter is the one place that knows both stores.
-        .AddSingleton<IChainBriefSource>(sp => new CompositionChainBriefSource(
-            sp.GetRequiredService<ChainService>(),
-            sp.GetRequiredService<PlanService>(),
-            // The reviewer's rubric is a SKILL (issue #306/#217), so the brief asks the same
-            // catalog this session's skill listing is built from: the two cannot then disagree
-            // about whether a rubric exists.
-            sp.GetRequiredService<ISkillCatalog>(),
-            // The reconciler is told the state of the workspace checkout it merges into, so the
-            // brief reads the same git seam the status tool does, over the workspace directory.
-            sp.GetRequiredService<IGitQueryAccess>(),
-            sp.GetRequiredService<IWorkspaceContext>()))
-        .AddSingleton<ChainBriefService>()
-        // THE REVIEW RECORD: a review step's verdict lives in its own table, and this is the
-        // writer the advance reads back. Registered beside the store it writes to rather than
-        // as a separate adapter, because the port's implementation IS the table.
-        .AddSingleton<IChainReviewSource>(sp => new SqliteChainReviewStore(
-            sp.GetRequiredService<AppDatabase>(),
-            sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
-        .AddSingleton<ChainReviewService>()
-
-        // The plan-to-execution transition (issue #313): the plan port the creation action
-        // validates against, and the session-start port it launches step 1 through. The start
-        // port rides the SAME session-request channel a model's own launch uses - the act is
-        // identical, and a second envelope kind would be a second codec for one behaviour.
-        .AddSingleton<IChainPlanSource>(sp => new CompositionChainPlanSource(
-            sp.GetRequiredService<PlanService>(),
-            sp.GetRequiredService<IWorkspaceContext>()))
-        .AddSingleton<IChainStartPort>(sp => new WireChainStartPort(
-            sp.GetRequiredService<SessionRequestChannel>()))
-        // THE RESUME'S LAUNCH (issue #303's exit): a container that runs a turn asks the app to
-        // start the session, exactly as a chain creation does. The app's own container overrides
-        // this with a direct shell call, because it IS the shell.
-        .AddSingleton<IChainResumeLaunchPort>(sp => new WireChainResumeLaunch(
-            sp.GetRequiredService<SessionRequestChannel>()))
-        .AddSingleton<ChainResumeService>()
-        // THE REPAIR PATH (issue #313): a chain that is Running with nothing running is the one
-        // state neither the advance nor the resume can leave, and abandoning was the only exit.
-        // IT ASKS THE AGENT STORE WHETHER A STEP'S SESSION IS STILL ALIVE, because a Running step
-        // is not proof of progress: a session that died leaves the step Running forever, and
-        // without this the repair refuses with ChainAlreadyMoving over a session that is gone.
-        .AddSingleton(sp => new ChainRepairService(
-            sp.GetRequiredService<ChainService>(),
-            sp.GetRequiredService<IChainResumeLaunchPort>(),
-            sessionId => SessionIsLive(sp, sessionId)))
-        // THE VERDICT'S OWN ENACTMENT: recording a review verdict settles the review step and
-        // moves the cursor, so a reviewer never has to close its own step after a denial - which
-        // is the shape that froze a chain with its work finished.
-        .AddSingleton<ChainVerdictService>()
-        .AddSingleton<ChainRefineService>()
-        .AddSingleton(sp => new ChainCapabilityProvider(
-            sp.GetRequiredService<ChainService>(),
-            sp.GetRequiredService<IChainPlanSource>(),
-            sp.GetRequiredService<IChainStartPort>(),
-            () => sp.GetRequiredService<RootSessionIdentity>().Id?.ToString(),
-            TimeProvider.System,
-            new ChainProviderHooks(
-                // A group runs its members in worktrees, so creation asks the same git seam the
-                // advance provisions them through whether the workspace is a repository at all.
-                WorkspaceGit: new ChainWorkspaceGit(sp.GetRequiredService<IGitWorktreeAccess>(),
-                    sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot,
-                    // A group member's checkout is made by the same provisioner the advance uses,
-                    // because creation starts a group's members itself.
-                    sp.GetRequiredService<IWorktreeProvisioner>()),
-                // THE TWO EXITS FROM A CHAIN NOTHING ELSE CAN MOVE (issues #303, #313): resume a
-                // parked one, repair a stuck one. Both delegate to their service, which starts a
-                // session through the launch port above - the Agent Domain cannot start one
-                // itself, so the work is delegated rather than re-derived.
-                Recovery: new ChainRecoveryActions(
-                    chainId => ResumeChainAsync(sp, chainId),
-                    chainId => RepairChainAsync(sp, chainId)),
-                // A review step records its verdict through this, and the advance reads it back.
-                Reviews: sp.GetRequiredService<ChainReviewService>(),
-                // AND RECORDING IT MOVES THE CHAIN. A verdict the cursor only reads once the step
-                // settles left the step Running whenever the reviewer obeyed the rule against
-                // closing it after a denial, so the chain froze with its work done.
-                Verdicts: new ChainVerdictActions((chainId, sessionId, ct) =>
-                    EnactVerdictAsync(sp, chainId, sessionId, ct)),
-                // AND A REFINE STEP COMPLETES THE SAME WAY. Its plan position carries implementation
-                // work that a later step will do, so a plan Done written by the refiner claims work
-                // nobody did - which is exactly what happened on chain #59.
-                Refinements: new ChainRefineActions((chainId, sessionId, ct) =>
-                    CompleteRefineAsync(sp, chainId, sessionId, ct)))));
-  }
-
-  /// <summary>True when <paramref name="sessionId"/> still names a session that could complete
-  ///     its step. A session the store cannot read, or one whose row is terminal, is not live.
-  ///     <para>A RUNNING OR QUEUED ROW IS LIVE. Those are the two non-terminal statuses, and a
-  ///     queued session has been admitted and will run - reaping it would start a second session
-  ///     for work the harness has already scheduled.</para>
-  ///     <para>AN UNREADABLE ROW READS AS DEAD, deliberately: the probe exists so a stranded step
-  ///     can be re-armed, and treating a store fault as 'alive' would leave the chain stuck on the
-  ///     one state the repair exists to clear. The re-arm is safe - the old session is gone or it
-  ///     is not, and a step claimed twice is caught by the ownership gate.</para></summary>
-  /// <param name="sp">The container.</param>
-  /// <param name="sessionId">The session the chain step records as its claimant.</param>
-  private static bool SessionIsLive(IServiceProvider sp, string sessionId) =>
-      sp.GetService<IAgentStore>() is { } store
-      && Guid.TryParse(sessionId, out Guid parsed)
-      && store.GetAsync(new AgentId(parsed)).ConfigureAwait(false).GetAwaiter().GetResult()
-          is { IsSuccess: true } record
-      && record.Value.Status is AgentStatus.Running or AgentStatus.Queued;
-
-  /// <summary>The <c>chain.judge</c> action's second half: settle the review step and enact the
-  ///     verdict it recorded.
-  ///     <para>A CONTAINER WITH NO VERDICT SERVICE REFUSES BY NAME, never a success: reporting
-  ///     'recorded' while moving nothing would leave the chain exactly where the verdict found it,
-  ///     and the reviewer - told its verdict landed - would have no reason to look again.</para></summary>
-  /// <param name="sp">The container.</param>
-  /// <param name="chainId">The chain the verdict was recorded on.</param>
-  /// <param name="sessionId">The reviewing session.</param>
-  /// <param name="ct">Cancellation.</param>
-  private static async Task<CapabilityInvocationResult> EnactVerdictAsync(IServiceProvider sp,
-      int chainId, string sessionId, CancellationToken ct)
-  {
-    if (sp.GetService<ChainVerdictService>() is not { } verdicts)
-    {
-      return CapabilityInvocationResult.Fail(
-          "Error [ReviewUnsupported]: this host cannot act on a recorded verdict, so the review step "
-          + "was NOT settled and the chain did not move. Mark the step done to let the cursor read it.");
-    }
-
-    Result<ChainVerdictOutcome> enacted = await verdicts
-        .EnactAsync(chainId, sessionId, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
-    return enacted.IsSuccess
-        ? CapabilityInvocationResult.Ok(RenderVerdict(enacted.Value))
-        : CapabilityInvocationResult.Fail(
-            $"Error [{enacted.Error.Code}]: {enacted.Error.Message}");
-  }
-
-  /// <summary>The <c>chain.refine</c> action's work: settle the refine step and advance, then
-  ///     report what moved.
-  ///     <para>A CONTAINER WITH NO REFINE SERVICE REFUSES BY NAME, never a success: reporting
-  ///     'completed' while settling nothing would leave the step Running and the chain stopped,
-  ///     and the refiner - told its work landed - would have no reason to look again.</para></summary>
-  /// <param name="sp">The container.</param>
-  /// <param name="chainId">The chain the refine step belongs to.</param>
-  /// <param name="sessionId">The refining session.</param>
-  /// <param name="ct">Cancellation.</param>
-  private static async Task<CapabilityInvocationResult> CompleteRefineAsync(IServiceProvider sp,
-      int chainId, string sessionId, CancellationToken ct)
-  {
-    if (sp.GetService<ChainRefineService>() is not { } refinements)
-    {
-      return CapabilityInvocationResult.Fail(
-          "Error [RefineUnsupported]: this host cannot complete a refine step, so the step is "
-          + "still open and the chain did not move.");
-    }
-
-    Result<ChainRefineOutcome> completed = await refinements
-        .CompleteAsync(chainId, sessionId, DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
-    return completed.IsSuccess
-        ? CapabilityInvocationResult.Ok(RenderRefine(completed.Value))
-        : CapabilityInvocationResult.Fail(
-            $"Error [{completed.Error.Code}]: {completed.Error.Message}");
-  }
-
-  /// <summary>What completing a refine step did, stated so the refiner knows the chain moved.
-  ///     <para>EVERY SHAPE SAYS 'DO NOT COMPLETE YOUR STEP AGAIN', because the step is already
-  ///     settled: a refiner that called this twice would be answered with 'already settled', and
-  ///     one that went looking for the next step itself would race the session this call
-  ///     started.</para></summary>
-  /// <param name="outcome">What the completion produced.</param>
-  private static string RenderRefine(ChainRefineOutcome outcome)
-  {
-    string next = outcome.StartedPosition is { } started && outcome.SessionId is { } session
-        ? $"step {started} started as {session}"
-        : outcome.Reason ?? "the chain is complete";
-    return $"[chain] completed refine for chain #{outcome.ChainId}: step {outcome.Position} "
-        + $"settled, and {next}. Do not mark a plan step done.";
-  }
-
-  /// <summary>What recording a verdict did, stated so the reviewer knows the chain already moved.
-  ///     <para>EVERY SHAPE SAYS 'DO NOT COMPLETE YOUR STEP', because the step is already settled:
-  ///     a reviewer that completed it again would be answered with 'already settled', and one that
-  ///     went looking for the next step itself would race the session this call started.</para>
-  ///     </summary>
-  /// <param name="outcome">What the enactment produced.</param>
-  private static string RenderVerdict(ChainVerdictOutcome outcome) =>
-      outcome.Kind switch
-      {
-        ChainReviewDecisionKind.SendBack =>
-            $"[chain] recorded review for chain #{outcome.ChainId}: fail, so step {outcome.Target} was reopened and a fix session started as {outcome.SessionId}. Your step is settled - do NOT mark it done.",
-        ChainReviewDecisionKind.ParkAtCap =>
-            $"[chain] recorded review for chain #{outcome.ChainId}: fail, and the round-trip cap is spent, so the chain is parked waiting for a human. {outcome.Reason}",
-        ChainReviewDecisionKind.Advance when outcome.SessionId is { } started =>
-            $"[chain] recorded review for chain #{outcome.ChainId}: pass, so step {outcome.Target ?? 0} was started as {started}. Your step is settled - do NOT mark it done.",
-        ChainReviewDecisionKind.Advance or ChainReviewDecisionKind.Refused =>
-            $"[chain] recorded review for chain #{outcome.ChainId}: pass, and the chain has nothing left to start. Your step is settled - do NOT mark it done.",
-        _ =>
-            $"[chain] recorded review for chain #{outcome.ChainId}: {outcome.Kind}. Your step is settled - do NOT mark it done.",
-      };
-
-  /// <summary>The <c>chain.repair</c> action's work: repair a chain that cannot move on its own,
-  ///     and report what it did.
-  ///     <para>A CONTAINER WITH NO REPAIR SERVICE REFUSES BY NAME, never a success: reporting
-  ///     'repaired' while changing nothing would leave the chain exactly as stuck as it was, and
-  ///     the caller with no way to tell.</para></summary>
-  /// <param name="sp">The container.</param>
-  /// <param name="chainId">The chain to repair.</param>
-  private static async Task<CapabilityInvocationResult> RepairChainAsync(IServiceProvider sp,
-      int chainId)
-  {
-    if (sp.GetService<ChainRepairService>() is not { } repairs)
-    {
-      return CapabilityInvocationResult.Fail(
-          "Error [RepairUnsupported]: this host cannot repair a chain; the chain was NOT repaired.");
-    }
-
-    Result<ChainRepairOutcome> repaired = await repairs
-        .RepairAsync(chainId, DateTimeOffset.UtcNow).ConfigureAwait(false);
-    return repaired.IsSuccess
-        ? CapabilityInvocationResult.Ok(RenderRepair(repaired.Value))
-        : CapabilityInvocationResult.Fail(
-            $"Error [{repaired.Error.Code}]: {repaired.Error.Message}");
-  }
-
-  /// <summary>What the repair did, stated so the caller sees which of the three it was.
-  ///     <para>EACH SHAPE NAMES ITS OWN OUTCOME, because they are not variations of one another:
-  ///     a started step has a session to watch, a completed chain is finished, and a park is
-  ///     waiting for a human with a reason worth reading.</para></summary>
-  /// <param name="outcome">What the repair produced.</param>
-  private static string RenderRepair(ChainRepairOutcome outcome) =>
-      outcome.Kind switch
-      {
-        ChainRepairKind.StartStep => string.Create(
-            System.Globalization.CultureInfo.InvariantCulture,
-            $"[chain] repaired #{outcome.ChainId}: started step {outcome.Position} as session "
-            + $"{outcome.SessionId}"),
-        ChainRepairKind.CompleteChain => string.Create(
-            System.Globalization.CultureInfo.InvariantCulture,
-            $"[chain] repaired #{outcome.ChainId}: marked it Completed (every step had settled)"),
-        ChainRepairKind.RearmStep => string.Create(
-            System.Globalization.CultureInfo.InvariantCulture,
-            $"[chain] repaired #{outcome.ChainId}: step {outcome.Position} was stranded, so it was "
-            + $"re-armed and started as session {outcome.SessionId}. {outcome.Reason}"),
-        ChainRepairKind.ParkChain => string.Create(
-            System.Globalization.CultureInfo.InvariantCulture,
-            $"[chain] repaired #{outcome.ChainId}: parked at step {outcome.Position} - "
-            + $"{outcome.Reason}"),
-        _ => string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"[chain] repaired #{outcome.ChainId}: {outcome.Kind}"),
-      };
-
-  /// <summary>The <c>chain.resume</c> action's work (issue #303's exit): resume the parked chain
-  ///     and report what it did.
-  ///     <para>A CONTAINER WITH NO RESUME SERVICE REFUSES BY NAME, never a success: reporting
-  ///     'resumed' while starting nothing would leave the chain Running with an available step
-  ///     and no session - indistinguishable from the stuck state the action removes.</para></summary>
-  /// <param name="sp">The container.</param>
-  /// <param name="chainId">The chain to resume.</param>
-  private static async Task<CapabilityInvocationResult> ResumeChainAsync(IServiceProvider sp, int chainId)
-  {
-    if (sp.GetService<ChainResumeService>() is not { } resumes)
-    {
-      return CapabilityInvocationResult.Fail(
-          "Error [ResumeUnsupported]: this host cannot resume a chain; the chain was NOT resumed.");
-    }
-
-    Result<ChainResumeOutcome> resumed = await resumes
-        .ResumeAsync(chainId, ChainActor.User, DateTimeOffset.UtcNow).ConfigureAwait(false);
-    return resumed.IsSuccess
-        ? CapabilityInvocationResult.Ok(RenderResume(resumed.Value))
-        : CapabilityInvocationResult.Fail($"Error [{resumed.Error.Code}]: {resumed.Error.Message}");
-  }
-
-  /// <summary>What the resume did, stated so the caller sees both halves: which step was re-armed
-  ///     and which step was started. Either may be absent, and the absence is reported rather
-  ///     than left for a reader to infer from a record they cannot see.</summary>
-  /// <param name="outcome">What the resume produced.</param>
-  private static string RenderResume(ChainResumeOutcome outcome)
-  {
-    string rearmed = outcome.RearmedPosition is { } position
-        ? $"re-armed step {position}"
-        : "re-armed nothing (the park named no step)";
-    string started = outcome.StartedPosition is { } startedPosition
-        ? $"started step {startedPosition} as session {outcome.SessionId}"
-        : "started nothing (no step was available)";
-    return string.Create(System.Globalization.CultureInfo.InvariantCulture,
-        $"[chain] resumed #{outcome.ChainId}: {rearmed}, {started}");
-  }
-
-  /// <summary>The reviewer-recording delegate <c>plan.review</c> writes through (issue #320):
-  ///     the chain's own service, so the row a reviewer writes is the row the cursor reads.
-  ///     <para>WHY IT DELEGATES RATHER THAN WRITING THE STORE DIRECTLY: the review service
-  ///     resolves the chain a session holds, the plan version it STARTED at, and the reviewer's
-  ///     model. A second write path would re-derive all three and could disagree with the one the
-  ///     cursor reads - the silent-discard defect in a new coat.</para>
-  ///     <para>A CONTAINER WITH NO CHAIN MACHINERY REFUSES with a typed error, never a success:
-  ///     reporting 'recorded' while writing nothing is the failure this issue exists to
-  ///     close.</para></summary>
-  /// <param name="sp">The container, resolved lazily so this costs nothing until a review is
-  ///     recorded.</param>
-  /// <param name="draft">What the reviewer stated.</param>
-  /// <param name="ct">Cancellation.</param>
-  private static async Task<Result<PlanReview>> RecordReviewAsync(IServiceProvider sp,
-      PlanReviewDraft draft, CancellationToken ct)
-  {
-    ArgumentNullException.ThrowIfNull(draft);
-    if (sp.GetService<IPlanReviewStore>() is not { } reviews
-        || sp.GetService<RootSessionIdentity>()?.Id is not { } reviewer)
-    {
-      return Result.Failure<PlanReview>(new DomainError("ReviewUnsupported",
-          "this container has no plan review store, so the verdict was NOT saved."));
-    }
-
-    // THE REVIEWER'S MODEL IS THE SESSION'S RESOLVED MODEL (issue #216 D6): a verdict's
-    // provenance is part of the verdict, and the same session can be resumed on a different one.
-    //
-    // THE PLAN'S CURRENT VERSION IS WHAT IS JUDGED. This was the chain's recorded start version
-    // while a review step lived inside a chain; with the review step gone, the reviewer is the
-    // stakeholder reading the plan as it stands, so the version it saw is the version the store
-    // holds now.
-    Result<Plan> plan = await sp.GetRequiredService<PlanService>()
-        .GetAsync(draft.PlanId, ct).ConfigureAwait(false);
-    if (!plan.IsSuccess)
-    {
-      return Result.Failure<PlanReview>(plan.Error);
-    }
-
-    PlanReview review = new(0, draft.PlanId, plan.Value.Version, draft.Verdict,
-        reviewer.ToString(), sp.GetService<ModelConfig>()?.ModelId, draft.Scores, draft.Findings,
-        draft.Notes, DateTimeOffset.UtcNow);
-    return await reviews.CreateAsync(review, ct).ConfigureAwait(false);
-  }
   /// <summary>The completion gate's two domain ports and the floor's turn ledger (issues
   ///     #283, #304).
   ///     <para>WHY ITS OWN METHOD: <c>AddPersistenceServices</c> is at the length limit S138
@@ -1017,70 +641,11 @@ public static class AgentComposition
         .AddSingleton<IPlanCompletionGate>(sp => new StateServicePlanCompletionGate(
             sp.GetRequiredService<CompletionGate>()))
         .AddSingleton<ICommitCompletionNotice>(sp => new PlanCompletionGateCommitNotice(
-            sp.GetRequiredService<IPlanCompletionGate>()))
-        .AddSingleton<ChainFloorLedger>()
-        // THE FLOOR'S ENACTMENT (issue #304 D4, wired by #323): the reader of the ledger the
-        // exec engine trips. Registered HERE rather than constructed only by the Desktop's
-        // factory because the turn that trips the floor runs in the ChildHost, and the host must
-        // be able to resolve it from its own container - an app-only construction would leave the
-        // host unable to read the ledger it filled.
-        .AddSingleton<ChainFloorService>();
+            sp.GetRequiredService<IPlanCompletionGate>()));
   }
 
-  /// <summary>The chain record's READ-ONLY views: the orphan check (issue #317 D7) and the
-  ///     telemetry report (issue #309), registered together because both answer questions
-  ///     ABOUT chains rather than mutating one.
-  ///     <para>THE ORPHAN CHECK answers 'which chains lost their workspace' across workspaces by
-  ///     definition, so it is its own read-only port rather than a widening of
-  ///     <c>IChainStore</c>. The telemetry report answers 'how did these chains actually run',
-  ///     measured from persisted rows against thresholds fixed in advance.</para>
-  ///     <para>Its own method for the reason every grouped registration here has one:
-  ///     <c>AddPersistenceServices</c> is at the length limit S138 enforces.</para></summary>
-  private static IServiceCollection AddChainReadServices(this IServiceCollection wired)
-  {
-    return wired
-        .AddSingleton<IChainWorkspaceQuery, SqliteChainWorkspaceQuery>()
-        .AddSingleton<ChainOrphanQuery>()
-        .AddChainTelemetryServices();
-  }
-
-  /// <summary>Chain telemetry (issue #309): the report that measures how chains actually ran,
-  ///     against thresholds fixed in a durable artifact before the first measurement.
-  ///     <para>FOUR READ PORTS, ONE COMPUTATION. Each source answers one question the report needs
-  ///     — the chain record's execution columns, the usage ledger's totals for the sessions a
-  ///     chain started, the plan review record plus each plan's current version, and the
-  ///     subagent-era baseline. The arithmetic itself is the Agent Domain's pure
-  ///     <c>ChainTelemetry</c>, so it is testable with no database and the same rows always
-  ///     produce the same numbers.</para>
-  ///     <para>THE THRESHOLD SOURCE IS SEPARATE AND THAT IS THE POINT (D5): it reads workspace
-  ///     state, and the report REFUSES without it — so 'the bounds were fixed before the
-  ///     measurement' is enforced by the code path rather than asserted in a comment.</para>
-  ///     <para>Its own method because <c>AddPersistenceServices</c> is at the length limit S138
-  ///     enforces — the same reason <c>AddPlanServices</c>, <c>AddChainServices</c> and
-  ///     <c>AddLedgerViewServices</c> exist.</para></summary>
-  private static IServiceCollection AddChainTelemetryServices(this IServiceCollection wired)
-  {
-    return wired
-        .AddSingleton<IChainTelemetrySource>(sp => new SqliteChainTelemetrySource(
-            sp.GetRequiredService<AppDatabase>(),
-            sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
-        .AddSingleton<IChainSessionCostSource, SqliteChainSessionCostSource>()
-        .AddSingleton<IChainReviewTelemetrySource>(sp => new SqliteChainReviewTelemetrySource(
-            sp.GetRequiredService<AppDatabase>(),
-            sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
-        .AddSingleton<IChainBaselineSource>(sp => new SqliteChainBaselineSource(
-            sp.GetRequiredService<AppDatabase>(),
-            sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
-        .AddSingleton<IChainThresholdSource, StateChainThresholdSource>()
-        .AddSingleton<ChainTelemetryService>()
-        .AddSingleton(sp => new ChainTelemetryCapabilityProvider(
-            sp.GetRequiredService<ChainTelemetryService>(),
-            sp.GetRequiredService<IChainStore>()));
-  }
-
-  /// <summary>The composite skill catalog, its hot-reload watcher, the registry service and tools,
-  ///     and the shared skill-invocation core.
-  /// </summary>
+  /// <summary>Registers the composite skill catalog, its hot-reload watcher, the registry service
+  ///     and tools, and the shared skill-invocation core.</summary>
   private static IServiceCollection AddSkillServices(IServiceCollection wired, AgentSettings settings)
   {
     return wired
@@ -1238,15 +803,11 @@ public static class AgentComposition
 
                  Clock: TimeProvider.System,
                  Progress: sp.GetRequiredService<AgentProgressLedger>(),
-                 Launcher: sp.GetRequiredService<IAgentLaunchCommand>(),
-                 // A launch from a session holding a live chain step claim moves the claim
-                 // to the successor: the handoff continues the same attempt.
-                 Chains: sp.GetRequiredService<ChainService>(),
-                 SessionId: () => sp.GetRequiredService<RootSessionIdentity>().Id?.ToString())))
+                 Launcher: sp.GetRequiredService<IAgentLaunchCommand>())))
         .AddSingleton(_ => EvidenceOptions.Default)
         .AddSingleton<IEvidenceRunner, CSharpEvidenceRunner>()
         // The state-change publisher (issue #318) is WIRED INSIDE THE SERVICE'S OWN FACTORY,
-        // for the reason PlanChangePublisher and ChainChangePublisher are: DI is lazy and nothing
+        // for the reason PlanChangePublisher is: DI is lazy and nothing
         // resolves the publisher by name, so a separate registration would never be constructed -
         // it would subscribe to nothing and every state change would fire into no listener.
         // Wiring it as StateService is built makes the subscription a property of the service
@@ -1278,17 +839,48 @@ public static class AgentComposition
             // requires a gate that passed since the newest workspace change. Abandoned is
             // never gated - it is the named exit every refusal points at.
             sp.GetRequiredService<IPlanCompletionGate>(),
-            // The ownership gate (issue #301 D3): a session executing a chain step may
-            // complete only that step. A session outside a chain passes straight through,
-            // so the ordinary way a plan is worked is untouched.
-            sp.GetRequiredService<IPlanStepOwnershipGate>(),
             // THE REVIEW WRITER (issue #320): plan.review records a verdict into the review
-            // store through the chain's own service, so the record it writes is the one the
-            // cursor reads. Null in a container that wired no chain machinery at all.
-            (draft, ct) => RecordReviewAsync(sp, draft, ct),
-            // The structure lock (2026-11-16): inserting, moving, or removing a step under a
-            // running chain renumbers the positions its sessions are holding.
-            sp.GetRequiredService<IPlanExecutionLock>()));
+            // store through the service that owns the record.
+            (draft, ct) => RecordReviewAsync(sp, draft, ct)));
+  }
+
+  /// <summary>Records a reviewer's verdict into the plan review record (issue #320).
+  ///     <para>THE VERSION AND THE SESSION COME FROM THE HARNESS, not the caller: the record is
+  ///     keyed on the plan version JUDGED (#216 D1), so a reviewer that named its own version
+  ///     could record a verdict against content nobody reviewed.</para>
+  ///     <para>A CONTAINER WITH NO STORE REFUSES with a typed error, never a success: reporting
+  ///     'recorded' while writing nothing is the failure this exists to close.</para></summary>
+  /// <param name="sp">The container, resolved lazily so this costs nothing until a review is
+  ///     recorded.</param>
+  /// <param name="draft">What the reviewer stated.</param>
+  /// <param name="ct">Cancellation.</param>
+  private static async Task<Result<PlanReview>> RecordReviewAsync(IServiceProvider sp,
+      PlanReviewDraft draft, CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(draft);
+    if (sp.GetService<IPlanReviewStore>() is not { } reviews
+        || sp.GetService<RootSessionIdentity>()?.Id is not { } reviewer)
+    {
+      return Result.Failure<PlanReview>(new DomainError("ReviewUnsupported",
+          "this container has no plan review store, so the verdict was NOT saved."));
+    }
+
+    // THE REVIEWER'S MODEL IS THE SESSION'S RESOLVED MODEL (issue #216 D6): a verdict's
+    // provenance is part of the verdict, and the same session can be resumed on a different one.
+    //
+    // THE PLAN'S CURRENT VERSION IS WHAT IS JUDGED: the reviewer is the stakeholder reading the
+    // plan as it stands, so the version it saw is the version the store holds now.
+    Result<Plan> plan = await sp.GetRequiredService<PlanService>()
+        .GetAsync(draft.PlanId, ct).ConfigureAwait(false);
+    if (!plan.IsSuccess)
+    {
+      return Result.Failure<PlanReview>(plan.Error);
+    }
+
+    PlanReview review = new(0, draft.PlanId, plan.Value.Version, draft.Verdict,
+        reviewer.ToString(), sp.GetService<ModelConfig>()?.ModelId, draft.Scores, draft.Findings,
+        draft.Notes, DateTimeOffset.UtcNow);
+    return await reviews.CreateAsync(review, ct).ConfigureAwait(false);
   }
 
   /// <summary>The capability registry and its deferred factory - the deadlock-safe lazy resolution
@@ -1384,13 +976,9 @@ public static class AgentComposition
             // and after every run and reports what actually changed. The ACL walks the
             // filesystem, never git - the harness does not assume a repository exists.
             sp.GetRequiredService<IWorkspaceSnapshotAccess>(),
-            // The universal floor (issue #304): resolved per execution like the workspace and
-            // the verification sink, so concurrent sessions in one process each refuse against
-            // their own ledger and park their own chain.
-            () => sp.GetRequiredService<ChainFloorLedger>(),
             // The context-handoff spawn refusal (plan #249): Shell is a script global, so the
-            // narrowed capability registry does not reach it. Resolved per execution like the
-            // floor, so concurrent sessions in one process each see their own turn.
+            // narrowed capability registry does not reach it. Resolved per execution, so
+            // concurrent sessions in one process each see their own turn.
             () => HandoffLedger.Current is { IsHandoffTurn: true }))
         .AddSingleton<ITool>(sp => new ExecTool(
             sp.GetRequiredService<IExecEngine>(),
@@ -1454,13 +1042,6 @@ public static class AgentComposition
                  // PATH at container build, so the model is never told about a tool it cannot run.
                  new AvailableToolsPromptProvider(
                      sp.GetRequiredService<ResolvedAvailableTools>().List),
-                 // The chain contract (issue #311): renders EMPTY for a session that is not a
-                 // chain step, so the ordinary way a user begins work keeps a byte-identical
-                 // prompt. The contract is read from the CARRIER rather than built here because
-                 // only a launcher knows which chain step a session is - and the carrier is
-                 // filled before the container hands the session out.
-                 new ChainContractPromptProvider(
-                     sp.GetRequiredService<ChainContractCarrier>().Contract),
                 ..host.ExtraPromptProviders,
         ]));
   }
@@ -1637,20 +1218,7 @@ public static class AgentComposition
         // that names an external path as @"...". It rides every container because the tools
         // resolve paths in the HOST, so the host needs the same set the app filled - which is
         // why the app carries it on the turn rather than leaving it behind.
-        .AddSingleton<SessionPathGrants>()
-        // The chain contract (issue #311) rides every container the same way: the launcher
-        // fills the carrier when it starts a session FOR a chain step, and the RemoteHost
-        // block overlays the value onto the settings JSON - because the HOST runs every
-        // production turn, and a contract that did not travel would leave the prompt silent
-        // in the only process that serves the model. Unconditional registration: a session
-        // outside a chain resolves null and renders nothing.
-        .AddSingleton<ChainContractCarrier>()
-    // The stranded-claim repair: a session that opens on a chain step adopts a placeholder claim,
-    // because opening is the first moment the real id exists and the only moment the repair can
-    // run. Registered beside the carrier it reads, and unconditionally: a container with no chain
-    // machinery resolves the service and the service refuses by name rather than doing nothing.
-    .AddSingleton(sp => new ChainClaimAdoptionService(
-        sp.GetRequiredService<IChainStore>(), sp.GetRequiredService<ChainService>()));
+        .AddSingleton<SessionPathGrants>();
   }
 
   /// <summary>Registers the IN-PROCESS runtime as this container's <see cref="IAgentRuntime"/>.
@@ -1778,11 +1346,7 @@ public static class AgentComposition
                // The ticked PATH tools (plan #209) travel for the same reason: the prompt is
                // built host-side, so a list that stayed in the app would leave the announced
                // tools silent in the only process that serves the model.
-               .WithPathTools(sp.GetRequiredService<PathToolsCarrier>().Stored)
-               // The chain contract (issue #311) travels for the same reason: the prompt is
-               // built host-side, so a contract that stayed in the app would leave the system
-               // prompt silent in the only process that serves the model.
-               .WithChainContract(sp.GetRequiredService<ChainContractCarrier>().Contract),
+               .WithPathTools(sp.GetRequiredService<PathToolsCarrier>().Stored),
               sp.GetRequiredService<AppDatabase>().DatabasePath,
               // Host-health notices surface on the session transcript when the host UI
               // has attached its notice sink; headless hosts drop them.
@@ -2168,8 +1732,7 @@ public static class AgentComposition
     IEnumerable<string> names = childTools.Actions.Select(a => a.Name)
         .Concat(AgentCapabilityProvider.ActionNames)
         .Concat(sp.GetRequiredService<StateCapabilityProvider>().Actions.Select(a => a.Name))
-        .Concat(sp.GetRequiredService<PlanCapabilityProvider>().Actions.Select(a => a.Name))
-        .Concat(sp.GetRequiredService<ChainCapabilityProvider>().Actions.Select(a => a.Name));
+        .Concat(sp.GetRequiredService<PlanCapabilityProvider>().Actions.Select(a => a.Name));
     // THE DOOR (issue #288): exec is the only top-level tool, so it rides the surface the
     // spawn path grants from. Without it a narrowed child would hold a grant set it cannot
     // reach - every capability lives behind a door the filter had closed.
@@ -2229,10 +1792,6 @@ public static class AgentComposition
         ]),
         sp.GetRequiredService<StateCapabilityProvider>(),
         sp.GetRequiredService<PlanCapabilityProvider>(),
-        sp.GetRequiredService<ChainCapabilityProvider>(),
-        // The telemetry report (issue #309): a READ over every chain in the workspace, beside
-        // the chain provider's write action so a reader can tell which one measures.
-        sp.GetRequiredService<ChainTelemetryCapabilityProvider>(),
   ];
 
   /// <summary>Child-agent options with the default-model fallback applied: when

@@ -185,11 +185,6 @@ internal sealed record AgentSessionViewModelOptions
   ///     its unavailable state (headless stubs), never a blank pane.</summary>
   public IGitHubAccess? GitHub { get; init; }
 
-  /// <summary>The workbench's chain view seam (issue #312): the chain application service the
-  ///     rail reads. Null = the view renders its unavailable state (headless stubs), never a blank
-  ///     pane - the shape every other rail view follows.</summary>
-  public ChainService? Chains { get; init; }
-
   /// <summary>The workbench's ledger view seam (issue #318): the read-only ledger access the
   ///     rail reads. Null = the view renders its unavailable state (headless stubs), never a blank
   ///     pane - the shape every other rail view follows.
@@ -198,9 +193,9 @@ internal sealed record AgentSessionViewModelOptions
   ///     discipline.</para></summary>
   public IExperimentLedgerAccess? Ledgers { get; init; }
 
-  /// <summary>Opens a chain step's session from the rail (issue #312): the same act the Sessions
-  ///     menu performs, which is what keeps the view read-only except for this one operation.
-  ///     Null = the view reports that it has no way to open a session.</summary>
+  /// <summary>Opens a session from the rail: the same act the Sessions menu performs, which is
+  ///     what keeps the view read-only except for this one operation. Null = the view reports
+  ///     that it has no way to open a session.</summary>
   public Func<string, Task>? ResumeSession { get; init; }
 
   /// <summary>The workspace tab's workbench rail (issue #307 D6), when the shell built one for
@@ -237,18 +232,6 @@ internal sealed record AgentSessionViewModelOptions
   ///     the card it lands on is later superseded is decided long after the session was built.
   ///     </para></summary>
   public bool KeepsTranscript { get; init; }
-
-  /// <summary>Receives this session's own ROOT TURN facts (issue #301 D5): a turn started,
-  ///     a tool dispatch, a streamed fragment, a turn settled.
-  ///     <para>WHY THIS EXISTS: the chain advance must be able to tell that a root session
-  ///     has gone idle without completing its step, and the ONLY honest source for that is
-  ///     the root loop's own lifecycle. <c>AgentProgressEvent</c> describes a child run and is
-  ///     retired by #305/#316; a wall-clock timer is the mechanism <c>ChildTimeout</c> was
-  ///     deleted for. These are facts this view-model already knows, surfaced so the root
-  ///     supervisor can read them.</para>
-  ///     <para>Null (the default) means the host wired no supervision and the callbacks are
-  ///     no-ops, so a headless or test host is byte-identical to before.</para></summary>
-  public Action<RootTurnActivity>? RootActivitySink { get; set; }
 }
 
 /// <summary>View-model for one open agent tab: owns that agent's transcript,
@@ -546,14 +529,6 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   }
 
   private readonly IAgentInbox? _inbox;
-  /// <summary>A supervision sink attached AFTER construction (issue #323). The shell builds the
-  ///     view-model before it can decide whether the session is a chain step - the container says
-  ///     so, and the container is handed over at the same moment - so the sink is attached rather
-  ///     than passed. Null means the constructor-time option is used, which is the test shape.
-  ///     </summary>
-  private Action<RootTurnActivity>? _attachedRootActivity;
-
-  private readonly Action<RootTurnActivity>? _rootActivity;
   private readonly IAgentRuntime? _childRuntime;
 
   /// <summary>The subscription that releases pinned steering echoes when the loop's drain
@@ -665,7 +640,6 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     Transcript = new TranscriptViewModel(storedImageResolver: options.StoredImageResolver);
     RunsInOwnHost = options.RunsInOwnHost;
     Steering = options.Steering;
-    _rootActivity = options.RootActivitySink;
     _keepsTranscript = options.KeepsTranscript;
     RootTurnChannel = options.RootTurnChannel;
     AttachDrainLease(options.AgentEvents, rootId);
@@ -821,26 +795,8 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
           options.WorkspaceRoot,
           options.GitHub,
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
-      // The chain view (issue #312). A session that was handed no chain seam renders the view's
-      // unavailable state rather than a blank pane - the shape every other rail view follows.
-      BuildChainsView(options),
-      // The ledger view (issue #318): the third durable record, its own rail entry (Q18).
+      // The ledger view (issue #318): the durable record, its own rail entry (Q18).
       BuildLedgerView(options));
-
-  /// <summary>The chain view this session's own rail carries (issue #312). Production never takes
-  ///     this path - the shell builds one rail per tab and shares it - but a headless host gets a
-  ///     working pane rather than a blank one.</summary>
-  private static ChainsViewViewModel BuildChainsView(AgentSessionViewModelOptions options)
-  {
-    ChainsViewViewModel view = new(
-        options.Chains,
-        options.ChangeSignal,
-        render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
-        events: options.Events,
-        resumeSession: options.ResumeSession);
-    view.Start();
-    return view;
-  }
 
   /// <summary>The ledger view this session's own rail carries (issue #318). Production never takes
   ///     this path - the shell builds one rail per tab and shares it - but a headless host gets a
@@ -1677,41 +1633,6 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   ///     entries it is still rendering.</para></summary>
   private bool _keepsTranscript;
 
-  /// <summary>Reports one root-turn fact to the session's supervisor (issue #301 D5).
-  ///     <para>Best effort by contract: the supervisor is a supervision surface, and a
-  ///     callback fault must never fail the turn it is observing - the same rule the event
-  ///     stream's subscribers follow.</para></summary>
-  /// <summary>Attaches a root-activity sink after construction (issue #323). See the field's
-  ///     summary for why this is an attach rather than a constructor option.</summary>
-  /// <param name="sink">Receives this session's own turn facts.</param>
-  public void AttachRootActivity(Action<RootTurnActivity> sink) => _attachedRootActivity = sink;
-
-  /// <summary>The sink this session's turn facts are reported to, or null when none is attached.
-  ///     <see cref="BeatRootActivity"/> reports through exactly this value, so a caller can tell
-  ///     which view-model a supervision clock is bound to rather than inferring it.
-  ///     <para>READ-ONLY BY DESIGN: attaching is the only mutation, and it names the sink once.
-  ///     </para></summary>
-  internal Action<RootTurnActivity>? RootActivityObserver => _attachedRootActivity ?? _rootActivity;
-
-  private void BeatRootActivity(RootTurnPhase phase, string label)
-  {
-    if (RootActivityObserver is not { } sink)
-    {
-      return;
-    }
-
-    try
-    {
-      sink(new RootTurnActivity(_rootId, DateTimeOffset.UtcNow, phase, label));
-    }
-    // Named decision (CA1031): a supervision callback is an observer, never a turn step.
-#pragma warning disable CA1031 // Do not catch general exception types
-    catch (Exception)
-#pragma warning restore CA1031 // Do not catch general exception types
-    {
-      // Swallowed deliberately: see the named decision above.
-    }
-  }
 
   private async Task ExecuteTurnAsync(string input, string annotation)
   {
@@ -1736,7 +1657,6 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       // The turn is over: this is the moment idleness BEGINS for the root supervisor
       // (issue #301 D5). Emitted from the finally so a faulted or cancelled turn settles
       // the clock too - a session whose turn threw is idle, not busy.
-      BeatRootActivity(RootTurnPhase.TurnSettled, "turn-settled");
     }
   }
 
@@ -1778,7 +1698,6 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     Transcript.AddUser(input, transcriptImages, transcriptImageLabels, userMessageId);
     Status.Phase = TurnPhase.Thinking;
     IsBusy = true;
-    BeatRootActivity(RootTurnPhase.TurnStarted, "turn-start");
 
     CancellationTokenSource cts = new();
     _turnCts = cts;
@@ -1900,13 +1819,10 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
           : RunTurnInProcessAsync(facts.Input, facts.ImageParts, bridge, StreamObserver(facts),
               () => facts.Pruned = true, () => facts.Shrunk = true, facts.Ct);
 
-  /// <summary>The attempt's stream observer: it records that this turn streamed text and beats the
-  ///     root activity clock, which must advance while the model produces text or the session
-  ///     would read as idle mid-answer.</summary>
-  private Action StreamObserver(TurnFacts facts) => () =>
+  /// <summary>The attempt's stream observer: it records that this turn streamed text.</summary>
+  private static Action StreamObserver(TurnFacts facts) => () =>
   {
     facts.SawStream = true;
-    BeatRootActivity(RootTurnPhase.Streamed, "stream");
   };
 
   /// <summary>Awaits the attempt's bridge, so every fragment it produced has been applied. False

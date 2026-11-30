@@ -30,10 +30,12 @@ public sealed record SkillToolReferenceFinding(string Skill, int Line, string Re
 ///     embedded resources against the real registry.</para></summary>
 public static partial class SkillToolReferenceScanner
 {
-  /// <summary>The two exec script locals that ENUMERATE the surface rather than being
-  ///     actions on it. Named explicitly because they are the only documented exceptions;
-  ///     anything else in <c>Tools.*</c> form must be a real action.</summary>
-  public static readonly IReadOnlyList<string> ScriptLocals = ["List", "Describe"];
+  /// <summary>The exec script locals that are NOT capability actions: two enumerate the
+  ///     surface, and <c>Invoke</c> is the generic dispatch whose own argument names the action
+  ///     (the first form <see cref="Dispatch"/> matches, so a quoted name is checked instead).
+  ///     Named explicitly because they are the only documented exceptions; anything else in
+  ///     <c>Tools.*</c> form must be a real action.</summary>
+  public static readonly IReadOnlyList<string> ScriptLocals = ["List", "Describe", "Invoke"];
 
   /// <summary>A dotted action reference: <c>provider.action</c>, bounded so it does not
   ///     swallow a longer identifier, a file extension, or a URL. Provider and action are

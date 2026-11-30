@@ -7,7 +7,6 @@
          limit, so that state is reached by claiming and releasing, never by advancing a clock.
          Linked rather than project-referenced because this suite targets plain net11.0 and the
          support projects do not. -->
-    <Compile Include="../Shared/ChainAttempts.cs" Link="ChainAttempts.cs" />
   </ItemGroup>
   <ItemGroup>
     <!-- Issue #366: the ceiling and the opt-in skip have one source of truth. -->

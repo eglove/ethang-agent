@@ -66,10 +66,9 @@ public sealed class SessionRequestChannel
   }
 
   /// <summary>Emits one session-request and returns the Task that completes with the
-  ///     app's answer (issue #313). The payload is ALREADY BUILT because a chain launch
-  ///     carries a <see cref="SessionRequestPayload.ChainStep"/> assignment beside the prompt,
-  ///     and positional arguments cannot express an optional member without a second signature
-  ///     whose parameters would drift from the payload's.
+  ///     app's answer (issue #313). The payload is ALREADY BUILT because a launch carries
+  ///     optional members beside the prompt, and positional arguments cannot express them
+  ///     without a second signature whose parameters would drift from the payload's.
   ///     <para>The answer is the serialized session id on success, or a failure carrying the
   ///     app's typed error code. Fails immediately with <c>SessionRequestUnreachable</c> when
   ///     no turn is connected, and as <c>SessionRequestCancelled</c> when <paramref name="ct"/>

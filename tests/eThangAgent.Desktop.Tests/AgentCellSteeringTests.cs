@@ -94,7 +94,7 @@ public class AgentCellSteeringTests
   ///     prompt.
   ///     <para>RESUME MEANS RELAUNCH: a settled agent's host is gone, so there is nothing live to
   ///     steer. The submit reaches the runtime that relaunches one for the record - the act
-  ///     agent.resume performs, and the one a parked chain step needs.</para></summary>
+  ///     agent.resume performs.</para></summary>
   [Fact]
   public async Task ASettledAgentsCell_ResumesIt_AndFollowsTheNewRun()
   {
@@ -163,7 +163,7 @@ public class AgentCellSteeringTests
   ///     <para>THE DEFECT THIS PINS: `MarkFinished` started the one final read but never
   ///     retired the poll loop, and the loop's old `IsFinished` guard was gone with it - so a
   ///     finished card kept reading the shared store every interval for the tab's whole
-  ///     lifetime, one timer per cell. On a chain with many steps that is unbounded work for
+  ///     lifetime, one timer per cell. On a tab with many agents that is unbounded work for
   ///     agents that have already settled.</para>
   ///     <para>THE ASSERTION IS THE READ COUNT, because that is the outcome: a flag saying
   ///     'not following' while the loop still runs would satisfy anything weaker. The cell is
@@ -385,8 +385,6 @@ public class AgentCellSteeringTests
 
     public Store Store { get; } = new();
 
-    public Chains Chains { get; } = new();
-
     public FakeSteering Steering { get; } = new();
 
     public MainViewModel ViewModel { get; }
@@ -436,7 +434,6 @@ public class AgentCellSteeringTests
       IServiceCollection services = new ServiceCollection()
           .AddSingleton<IAgentEvents>(Events)
           .AddSingleton<IAgentStore>(Store)
-          .AddSingleton<IChainStore>(Chains)
           .AddSingleton<IWorkspaceContext>(new FixedWorkspaceContext(WorkspaceId(root), root));
       if (WireChannel)
       {
@@ -578,30 +575,10 @@ public class AgentCellSteeringTests
         => Task.FromResult(Result.Success<IReadOnlyList<AgentRecord>>([.. Records.Values]));
   }
 
-  /// <summary>A chain store with nothing in it: these tests start no chain, so no agent states a
-  ///     placement. Every write is refused, which a test that strayed into one would see.
-  ///     </summary>
-  private sealed class Chains : IChainStore
-  {
-    public Task<Result<Chain>> CreateAsync(Chain draft, CancellationToken ct = default)
-        => Task.FromResult(Result.Failure<Chain>(new DomainError("ChainNotFound", "no chains here")));
-
-    public Task<Result<Chain>> GetAsync(int id, CancellationToken ct = default)
-        => Task.FromResult(Result.Failure<Chain>(new DomainError("ChainNotFound", "no chains here")));
-
-    public Task<Result<ChainCatalog>> ListAsync(ChainStatus? status, CancellationToken ct = default)
-        => Task.FromResult(Result.Success(new ChainCatalog([], [])));
-
-    public Task<Result<Chain>> SaveAsync(Chain chain, int expectedVersion, CancellationToken ct = default)
-        => Task.FromResult(Result.Failure<Chain>(new DomainError("ChainNotFound", "no chains here")));
-
-    public Task<Result<Chain?>> FindBySessionAsync(string sessionId, CancellationToken ct = default)
-        => Task.FromResult(Result.Success<Chain?>(null));
-  }
-
-  /// <summary>Waits for the cell showing <paramref name="agentId"/> to appear. The cell is
-  ///     appended from an async record read, so the wait is on the observable outcome rather than
+  /// <summary>Waits for the cell showing an agent. The cell is created by the started fact,
   ///     on a fixed delay.</summary>
+  /// <param name="tab">The tab to search.</param>
+  /// <param name="agentId">The agent whose cell is awaited.</param>
   private static async Task<AgentCellViewModel> AwaitCellAsync(AgentTabViewModel tab, AgentId agentId)
   {
     await WaitUntilAsync(() => tab.FindCell(agentId) is not null).ConfigureAwait(true);

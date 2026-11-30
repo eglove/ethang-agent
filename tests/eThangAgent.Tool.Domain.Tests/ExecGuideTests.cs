@@ -101,16 +101,17 @@ public partial class ExecGuideTests
     Assert.Contains("Tools.Invoke(\"state.verify\", new { timeoutSeconds = 30 })", ExecGuide.Text, StringComparison.Ordinal);
   }
 
-  /// <summary>Issue #334: the guide states the TWO ways an agent comes into existence and
-  ///     that nothing a model does creates one. If a spawn tool, a fan-out, or a depth limit
-  ///     is put back, this test fails.</summary>
+  /// <summary>Issue #334: the guide states the ways an agent comes into existence and that
+  ///     nothing a model does creates one. If a spawn tool, a fan-out, or a depth limit is put
+  ///     back, this test fails.</summary>
   [Fact]
   public void Guide_StatesTheWaysAnAgentExists_AndTeachesNoSpawnTool()
   {
     string section = ExistenceSection();
 
     Assert.Contains("An agent IS a session", section, StringComparison.Ordinal);
-    Assert.Contains("a CHAIN STEP", section, StringComparison.Ordinal);
+    Assert.Contains("the user's \"+\"", section, StringComparison.Ordinal);
+    Assert.Contains("agent.launch", section, StringComparison.Ordinal);
     Assert.Contains("no spawn tool and no fan-out", section, StringComparison.Ordinal);
     Assert.Contains("nothing caps an agent by nesting", section, StringComparison.Ordinal);
     Assert.Contains("CREATES AN AGENT", section, StringComparison.Ordinal);
@@ -127,7 +128,7 @@ public partial class ExecGuideTests
     int[] markers =
     [
       IndexOf(section, "An agent IS a session"),
-      IndexOf(section, "a CHAIN STEP"),
+      IndexOf(section, "agent.launch      you start a SIBLING"),
       IndexOf(section, "no spawn tool"),
       IndexOf(section, "WHAT A LAUNCH COSTS"),
     ];

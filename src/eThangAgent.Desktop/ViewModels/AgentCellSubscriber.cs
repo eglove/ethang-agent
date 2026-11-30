@@ -35,17 +35,13 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     settled fact names no workspace, and the cell may sit in any tab.</param>
 /// <param name="storeFor">Resolves the shared store the agent's record and transcript live in.
 ///     Every tab's store addresses the same database, so any live session's store serves.</param>
-/// <param name="chainStoreFor">Resolves the chain store of the tab's workspace, which is where
-///     the step an agent executes is recorded. Null when that container wired no chains, which
-///     is then simply 'this agent states no placement'.</param>
 /// <param name="cellViewModelFor">Builds the view-model a host agent's cell renders.</param>
 /// <param name="marshal">Runs a cell mutation on the UI thread.</param>
 internal sealed class AgentCellSubscriber(
     Func<string, AgentTabViewModel?> tabForWorkspace,
     Func<IReadOnlyList<AgentTabViewModel>> openTabs,
     Func<IAgentStore?> storeFor,
-    Func<AgentTabViewModel, IChainStore?> chainStoreFor,
-    Func<AgentTabViewModel, AgentId, string, ChainPlacement?, IAgentStore?, AgentSessionViewModel> cellViewModelFor,
+    Func<AgentTabViewModel, AgentId, string, IAgentStore?, AgentSessionViewModel> cellViewModelFor,
     Action<Action> marshal) : IAgentEventSubscriber
 {
   private readonly Func<string, AgentTabViewModel?> _tabForWorkspace =
@@ -54,9 +50,7 @@ internal sealed class AgentCellSubscriber(
       openTabs ?? throw new ArgumentNullException(nameof(openTabs));
   private readonly Func<IAgentStore?> _storeFor =
       storeFor ?? throw new ArgumentNullException(nameof(storeFor));
-  private readonly Func<AgentTabViewModel, IChainStore?> _chainStoreFor =
-      chainStoreFor ?? throw new ArgumentNullException(nameof(chainStoreFor));
-  private readonly Func<AgentTabViewModel, AgentId, string, ChainPlacement?, IAgentStore?, AgentSessionViewModel> _cellViewModelFor =
+  private readonly Func<AgentTabViewModel, AgentId, string, IAgentStore?, AgentSessionViewModel> _cellViewModelFor =
       cellViewModelFor ?? throw new ArgumentNullException(nameof(cellViewModelFor));
   private readonly Action<Action> _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
 
@@ -123,8 +117,8 @@ internal sealed class AgentCellSubscriber(
   }
 
   /// <summary>Appends the cell for a started agent: reads the agent's own record for its
-  ///     workspace, label, and chain step, resolves the tab from the workspace, builds the
-  ///     view-model, and appends - all off the stream thread except the append itself.
+  ///     workspace and label, resolves the tab from the workspace, builds the view-model, and
+  ///     appends - all off the stream thread except the append itself.
   ///     <para>THE WORKSPACE IS THE AGENT'S OWN, never a parent's: an agent has no parent
   ///     (issue #299 D1), and a tab is a workspace (D10), so the record's own workspace stamp
   ///     is the whole of the answer.</para>
@@ -138,7 +132,7 @@ internal sealed class AgentCellSubscriber(
     AgentId agentId = started.Id;
     IAgentStore? store = _storeFor();
     AgentRecord? record = await ReadRecordAsync(store, agentId).ConfigureAwait(false);
-    if (record?.WorkspaceId is not { } workspaceId || _tabForWorkspace(workspaceId) is not { } tab)
+    if (record?.WorkspaceId is not { } workspaceId || _tabForWorkspace(workspaceId) is null)
     {
       // No record or no open tab means no cell will ever exist for this agent, so the hold
       // opened by the started fact is closed here rather than left to grow.
@@ -147,8 +141,6 @@ internal sealed class AgentCellSubscriber(
     }
 
     string label = record.Label ?? string.Empty;
-    ChainPlacement? placement = await ReadPlacementAsync(_chainStoreFor(tab), agentId)
-        .ConfigureAwait(false);
     _marshal(() =>
     {
       // RE-RESOLVED INSIDE THE MARSHAL: the tab may have closed while the record was read,
@@ -161,8 +153,8 @@ internal sealed class AgentCellSubscriber(
         return;
       }
 
-      AgentCellViewModel cell = live.AddAgentCell(agentId, label, placement, store,
-          _cellViewModelFor(live, agentId, label, placement, store));
+      AgentCellViewModel cell = live.AddAgentCell(agentId, label, store,
+          _cellViewModelFor(live, agentId, label, store));
       Release(agentId, cell);
     });
   }
@@ -340,38 +332,5 @@ internal sealed class AgentCellSubscriber(
 
     Result<AgentRecord> record = await store.GetAsync(agentId).ConfigureAwait(false);
     return record.IsSuccess ? record.Value : null;
-  }
-
-  /// <summary>Reads the chain step the agent executes, from the chain record's own
-  ///     <c>session_id</c> link (issue #329). A store that cannot answer, or an agent that runs
-  ///     no step, yields null - which is what the cell renders as 'nothing extra'.
-  ///     <para>ONE QUERY, INDEXED BY SESSION: the link is on the step row, so the store answers
-  ///     'which chain claimed this session' directly rather than the caller scanning a
-  ///     workspace's chains.</para>
-  ///     <para>BEST EFFORT: a chain that cannot be read must not cost the agent its cell. The
-  ///     placement is a caption, and a caption is never worth failing a cell over.</para></summary>
-  private static async Task<ChainPlacement?> ReadPlacementAsync(
-      IChainStore? chains, AgentId agentId)
-  {
-    if (chains is null)
-    {
-      return null;
-    }
-
-    string sessionId = agentId.ToString();
-    Result<Chain?> found = await chains.FindBySessionAsync(sessionId).ConfigureAwait(false);
-    if (!found.IsSuccess || found.Value is not { } chain)
-    {
-      return null;
-    }
-
-    ChainStep? step = chain.Steps.FirstOrDefault(
-        candidate => string.Equals(candidate.SessionId, sessionId, StringComparison.Ordinal));
-    return step is null
-        ? null
-        : new ChainPlacement(chain.Id, chain.Title, step.Position, chain.Steps.Count)
-        {
-          Siblings = ChainPlacement.SiblingsOf(chain, step.Position),
-        };
   }
 }

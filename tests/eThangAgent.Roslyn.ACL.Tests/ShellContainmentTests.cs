@@ -21,20 +21,26 @@ namespace eThangAgent.Roslyn.ACL.Tests;
 [Trait("Category", "Process")]
 public class ShellContainmentTests
 {
-  // The detached-grandchild shape: the direct child (powershell) exits after
-  // spawning a grandchild that outlives it — the exact orphan shape the
-  // incident measured (a testhost surviving its dotnet parent). The pid of
-  // the detached grandchild rides the Shell stdout.
+  // The detached-grandchild shape: the direct child (node) exits after spawning a
+  // grandchild that outlives it — the exact orphan shape the incident measured (a
+  // testhost surviving its dotnet parent). The pid of the detached grandchild rides
+  // the Shell stdout. The grandchild is named by ABSOLUTE path because this spawn is
+  // detached and resolves its own PATH: a relative name would fail on a machine whose
+  // PATH the child does not inherit, which is a fact about the fixture rather than
+  // about containment.
   private const string SpawnDetachedChildAndPrintPid =
-      "$p = Start-Process ping -ArgumentList '-n','60','127.0.0.1' -WindowStyle Hidden -PassThru; Write-Output $p.Id";
+      "const { spawn } = require('child_process');"
+      + "const child = spawn('C:\\\\Windows\\\\System32\\\\PING.EXE', ['-n', '60', '127.0.0.1'],"
+      + " { detached: true, stdio: 'ignore' });"
+      + "child.unref();"
+      + "console.log(child.pid);";
 
   [Fact]
   public async Task Shell_TreeDies_WithTheExecCall()
   {
     ScriptGlobals globals = new(NoopRegistry(), TestTempRoot.Root, TestTempRoot.Root);
 
-    ShellResult result = globals.Shell("powershell",
-        "-NoProfile", "-Command", SpawnDetachedChildAndPrintPid);
+    ShellResult result = globals.Shell("node", "-e", SpawnDetachedChildAndPrintPid);
 
     Assert.Equal(0, result.ExitCode);
     int orphanPid = int.Parse(result.Stdout.Trim(), CultureInfo.InvariantCulture);

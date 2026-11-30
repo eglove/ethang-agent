@@ -19,7 +19,7 @@ Every message addressed TO THE USER speaks to them as a user/stakeholder, not a
 developer — plain language, user-visible consequences, no code vocabulary. Where a
 decision genuinely requires technical framing, present it as a recommendation the
 user approves or rejects rather than a technical question. This governs messages to
-the user only: plans, task specs, and chain step briefs stay technical.
+the user only: plans, task specs, and handoff prompts stay technical.
 
 Work the tree in **rounds**. The **frontier** is every decision whose prerequisites
 are already settled: the questions you can ask _now_ without guessing at answers

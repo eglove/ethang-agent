@@ -179,7 +179,7 @@ public class CellHeaderRenderingTests
   private static AgentCellViewModel AddHostCell(AgentTabViewModel tab, IAgentStore store)
   {
     AgentSessionViewModel vm = TestFixtures.CreateViewModel();
-    return tab.AddAgentCell(AgentId.NewId(), "reviewer", placement: null, store, vm);
+    return tab.AddAgentCell(AgentId.NewId(), "reviewer", store, vm);
   }
 
   /// <summary>Pumps the dispatcher until the settle path's async read has landed. The read runs

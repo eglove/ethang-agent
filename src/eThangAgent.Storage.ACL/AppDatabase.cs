@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 47;
+  public const int LatestSchemaVersion = 48;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -156,6 +156,7 @@ public sealed class AppDatabase
     (45, ApplyV45),
     (46, ApplyV46),
     (47, ApplyV47),
+    (48, ApplyV48),
   ];
 
   private void Migrate()
@@ -540,6 +541,23 @@ public sealed class AppDatabase
           );
           CREATE INDEX IF NOT EXISTS ix_recent_workspaces_opened ON recent_workspaces (opened_at DESC);
           """);
+
+  /// <summary>V48 drops the chain tables: the harness no longer records a chain, so the rows
+  ///     and the schema both go. A plan is the work list and a launched agent is what executes a
+  ///     step, which leaves nothing here to read.
+  ///     <para>THE DROP IS FOLLOWED BY A VACUUM, because dropping a table frees its pages rather
+  ///     than returning them: without this the file keeps the space as freelist pages forever,
+  ///     which is the opposite of what the strip migrations exist to guarantee.</para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV48(SqliteConnection connection)
+  {
+    Execute(connection, """
+        DROP TABLE IF EXISTS chain_reviews;
+        DROP TABLE IF EXISTS chain_steps;
+        DROP TABLE IF EXISTS chains;
+        """);
+    Execute(connection, "VACUUM;");
+  }
 
   /// <summary>V9 adds watchdog_events: the append-only audit trail of watchdog decisions
   ///     (hung detections, wrap-up retries, deferrals, terminal reports, RSS breaches,
@@ -2051,7 +2069,6 @@ public sealed class AppDatabase
         ("transitions", "SELECT DISTINCT workspace_id FROM transitions WHERE workspace_id IS NOT NULL;"),
         ("state_events", "SELECT DISTINCT workspace_id FROM state_events WHERE workspace_id IS NOT NULL;"),
         ("plans", "SELECT DISTINCT workspace_id FROM plans WHERE workspace_id IS NOT NULL;"),
-        ("chains", "SELECT DISTINCT workspace_id FROM chains WHERE workspace_id IS NOT NULL;"),
         ("agents", "SELECT DISTINCT workspace_id FROM agents WHERE workspace_id IS NOT NULL;"),
         ("command_runs", "SELECT DISTINCT workspace_id FROM command_runs WHERE workspace_id IS NOT NULL;"),
         ("file_claims", "SELECT DISTINCT workspace_id FROM file_claims WHERE workspace_id IS NOT NULL;"),
@@ -2095,7 +2112,6 @@ public sealed class AppDatabase
       // Records first: ids are global, so moving both sides of a plan/chain or plan/review
       // reference keeps it resolving.
       ("plans", "UPDATE plans SET workspace_id=@target WHERE workspace_id=@source;"),
-      ("chains", "UPDATE chains SET workspace_id=@target WHERE workspace_id=@source;"),
       ("transitions", "UPDATE transitions SET workspace_id=@target WHERE workspace_id=@source;"),
       ("state_events", "UPDATE state_events SET workspace_id=@target WHERE workspace_id=@source;"),
       ("command_runs", "UPDATE command_runs SET workspace_id=@target WHERE workspace_id=@source;"),

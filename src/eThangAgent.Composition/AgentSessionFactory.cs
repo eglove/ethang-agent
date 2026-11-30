@@ -79,8 +79,8 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
   ///     unconfigured, or when bootstrap persistence fails.</summary>
   public async Task<Result<AgentSession>> CreateAsync(string workspaceRoot, string providerName,
       IReadOnlyList<Message>? conversationSeed = null, CancellationToken ct = default)
-    => await CreateCoreAsync(workspaceRoot, providerName, conversationSeed, chainContract: null,
-        anchorRoot: null, ct).ConfigureAwait(false);
+    => await CreateCoreAsync(workspaceRoot, providerName, conversationSeed, anchorRoot: null, ct)
+        .ConfigureAwait(false);
 
   /// <summary>The same creation, told which directory the session's work happens in when that
   ///     is not the workspace itself (a group member runs in its own git worktree).
@@ -95,38 +95,18 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
   /// <param name="workspaceRoot">The workspace directory the session belongs to.</param>
   /// <param name="providerName">The provider id.</param>
   /// <param name="conversationSeed">The seeded prefix, or null.</param>
-  /// <param name="chainContract">The chain this session executes a step of, or null.</param>
   /// <param name="anchorRoot">The checkout the session works in, or null for the workspace.</param>
   /// <param name="ct">Cancellation.</param>
   public Task<Result<AgentSession>> CreateAsync(string workspaceRoot, string providerName,
-      IReadOnlyList<Message>? conversationSeed, ChainContract? chainContract, string? anchorRoot,
-      CancellationToken ct)
-    => CreateCoreAsync(workspaceRoot, providerName, conversationSeed, chainContract, anchorRoot, ct);
+      IReadOnlyList<Message>? conversationSeed, string? anchorRoot, CancellationToken ct)
+    => CreateCoreAsync(workspaceRoot, providerName, conversationSeed, anchorRoot, ct);
 
-  /// <summary>The same creation, carrying the chain contract the session runs under (issue
-  ///     #311).
-  ///     <para>WHY IT IS A PARAMETER AND NOT A SECOND FACTORY: which chain step a session is
-  ///     belongs to THAT session, exactly like the workspace root and the conversation seed —
-  ///     the factory serves many sessions over one workspace, so a contract held on the factory
-  ///     would be one session's identity leaking onto every other.</para>
-  ///     <para>A CONTRACT WITHOUT A SEED IS LEGAL and is the shape the mechanical advance uses:
-  ///     the seed is the brief (a message) and the contract is the standing rule (prompt text),
-  ///     and a caller that has only one of them still starts a correct session.</para></summary>
-  /// <param name="workspaceRoot">The workspace directory.</param>
-  /// <param name="providerName">The provider id.</param>
-  /// <param name="conversationSeed">The seeded prefix, or null.</param>
-  /// <param name="chainContract">The chain this session executes a step of, or null.</param>
-  /// <param name="ct">Cancellation.</param>
-  public Task<Result<AgentSession>> CreateAsync(string workspaceRoot, string providerName,
-      IReadOnlyList<Message>? conversationSeed, ChainContract? chainContract, CancellationToken ct)
-    => CreateCoreAsync(workspaceRoot, providerName, conversationSeed, chainContract, anchorRoot: null, ct);
 
   /// <summary>The creation itself, over both directories: the workspace the session belongs to
   ///     and the checkout it works in. <paramref name="anchorRoot"/> null means the workspace
   ///     root.</summary>
   private async Task<Result<AgentSession>> CreateCoreAsync(string workspaceRoot, string providerName,
-      IReadOnlyList<Message>? conversationSeed, ChainContract? chainContract, string? anchorRoot,
-      CancellationToken ct)
+      IReadOnlyList<Message>? conversationSeed, string? anchorRoot, CancellationToken ct)
   {
     Result<LaunchPaths> validated = ValidateLaunch(workspaceRoot, providerName, anchorRoot);
     if (!validated.IsSuccess)
@@ -150,10 +130,6 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
         new StoredPreferenceLists(globalFiles, workspaceFiles, globalDirectories, workspaceDirectories,
             trustedDirectories, pathTools));
     services.GetService<SessionFilesCarrier>()?.Fill(globalFiles, workspaceFiles);
-    // The chain contract (issue #311) is filled BEFORE the session is handed out: the prompt
-    // provider reads it at construction, so a fill after the first turn would leave the prompt
-    // silent for exactly the session it describes.
-    services.GetService<ChainContractCarrier>()?.Fill(chainContract);
     // THE SESSION'S CHECKOUT IS AMBIENT WHILE IT IS BEING BUILT, and only then: the exec engine
     // and the completion gate read the anchor scope, so setting it here is what makes a group
     // member's scripts run in its own worktree rather than in the checkout its siblings write.
@@ -237,12 +213,6 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
             "the conversation host could not be started: " + ex.Message));
       }
 
-      // A CHAIN STEP'S CLAIM IS REPAIRED HERE, because here is the first moment the session's
-      // real id exists. The harness claimed the step under a placeholder before this launch, and
-      // the correction after it is a CAS write that can be lost - leaving the step owned by a
-      // session that never existed. The session that IS doing the work then cannot complete it.
-      await AdoptChainClaimAsync(services, chainContract, bootstrapped.Value, ct).ConfigureAwait(false);
-
       // Provider lineups are no longer published at session open: the model picker
       // (host UI) fetches the catalog lazily when shown, for either provider.
       return Result.Success(BuildSession(services, bootstrapped.Value, anchor, providerName, []));
@@ -258,32 +228,6 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
       // would hand a member's checkout to the next launch that runs on this flow.
       SetAnchor(scope, null);
     }
-  }
-
-  /// <summary>Repairs a stranded chain claim for the session that just opened.
-  ///     <para>BEST EFFORT BY CONTRACT, and the reason is the same one orphan repair gives: this
-  ///     runs on the open path, where a fault would take down a session that is otherwise fine.
-  ///     A chain that cannot be read leaves the claim where it is, which is exactly the state the
-  ///     next open will try again from.</para>
-  ///     <para>A SESSION THAT IS NOT A CHAIN STEP ASKS NOTHING. There is no claim to adopt, and a
-  ///     store read for every ordinary session open would be a query nobody needs.</para></summary>
-  /// <param name="services">The container being built.</param>
-  /// <param name="contract">The chain this session executes a step of, or null.</param>
-  /// <param name="sessionId">The session that just opened.</param>
-  /// <param name="ct">Cancellation.</param>
-  private static async Task AdoptChainClaimAsync(ServiceProvider services, ChainContract? contract,
-      AgentId sessionId, CancellationToken ct)
-  {
-    if (contract is null
-        || services.GetService<ChainClaimAdoptionService>() is not { } adoption)
-    {
-      return;
-    }
-
-    // The chain and the step both come from the record the launch was built from, so nothing here
-    // re-derives them from what a session says about itself.
-    _ = await adoption.AdoptAsync(contract.ChainId, contract.Position, sessionId.ToString(),
-        DateTimeOffset.UtcNow, ct).ConfigureAwait(false);
   }
 
   /// <summary>Sets the ambient checkout, or clears it when <paramref name="anchor"/> is null.

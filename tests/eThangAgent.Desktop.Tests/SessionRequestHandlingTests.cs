@@ -27,7 +27,7 @@ public class SessionRequestHandlingTests
   {
     public FakeRootTurnChannel Host { get; } = new([], holdOpen: false);
 
-    public List<(string Root, string Provider, IReadOnlyList<Message>? Seed, ChainContract? Contract)> Created { get; } = [];
+    public List<(string Root, string Provider, IReadOnlyList<Message>? Seed)> Created { get; } = [];
 
     /// <summary>The checkout each creation was told to work in, in call order: null is the
     ///     workspace itself, which is every launch but a group member's.</summary>
@@ -44,8 +44,8 @@ public class SessionRequestHandlingTests
           (root, provider) => Create(root, provider, seed: null),
           new MainViewModelOptions
           {
-            SeededSessionCreator = (root, provider, seed, chainContract, anchorRoot) =>
-                Create(root, provider, seed, chainContract, anchorRoot),
+            SeededSessionCreator = (root, provider, seed, anchorRoot) =>
+                Create(root, provider, seed, anchorRoot),
           });
     }
 
@@ -53,9 +53,9 @@ public class SessionRequestHandlingTests
       => (await ViewModel.OpenAgentAsync(root, provider).ConfigureAwait(true)).Value!;
 
     private Task<Result<AgentSession>> Create(string root, string provider, IReadOnlyList<Message>? seed,
-        ChainContract? chainContract = null, string? anchorRoot = null)
+        string? anchorRoot = null)
     {
-      Created.Add((root, provider, seed, chainContract));
+      Created.Add((root, provider, seed));
       Anchors.Add(anchorRoot);
       return Task.FromResult(FailFromCall is { } from && Created.Count > from
           ? Result.Failure<AgentSession>(new DomainError("HostUnavailable", "no host"))
@@ -141,7 +141,6 @@ public class SessionRequestHandlingTests
     // The new session is the tab's live one, and its cell states no chain step.
     Assert.NotEqual(asking.RootId, tab.Cells[1].RootId);
     Assert.Same(tab.Cells[1].ViewModel, tab.ViewModel);
-    Assert.Null(tab.Cells[1].PlacementLine);
   }
 
   /// <summary>A SESSION-REQUEST CARRIES A PROMPT AND NOTHING ELSE, so an ordinary launch seeds
@@ -155,7 +154,7 @@ public class SessionRequestHandlingTests
 
     await shell.ViewModel.HandleSessionRequestAsync(tab, Request("")).ConfigureAwait(true);
 
-    (string _, string _, IReadOnlyList<Message>? seed, ChainContract? _) = shell.Created[^1];
+    (string _, string _, IReadOnlyList<Message>? seed) = shell.Created[^1];
     // An empty seed is a plain launch: the creator is told to seed NOTHING.
     Assert.Null(seed);
     // Seed-only launch: an empty prompt means NO first turn is fired.

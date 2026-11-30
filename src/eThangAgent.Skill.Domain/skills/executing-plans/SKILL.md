@@ -12,7 +12,7 @@ Load the plan, review it critically, execute every task, report when complete.
 **Announce at start:** "I'm using the executing-plans skill to implement this plan."
 
 **Note:** this is the skill for work that stays in ONE session. If the plan's steps each deserve
-their own session and their own reviewer, convert it to a chain instead — use
+their own session and their own reviewer, hand them off instead — use
 `experiment-driven-development`.
 
 ## The process
@@ -77,5 +77,4 @@ After all tasks complete and are verified:
 ## Related skills
 
 - `experiment-driven-development` — when each step deserves its own session.
-- `executing-a-chain` — what a chain step's own session follows.
 - `finishing-a-development-branch` — completing the work.

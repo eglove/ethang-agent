@@ -113,7 +113,7 @@ task while approving its neighbor. Each task ends with an independently testable
 ```markdown
 # [Feature Name] Implementation Plan
 
-> **For agentic workers:** this plan is executed either as a chain of sessions (`experiment-driven-development`) or inline in one session (`executing-plans`). Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** this plan is worked either here, handing each step to a fresh session (`experiment-driven-development`), or inline in one session (`executing-plans`). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** [One sentence describing what this builds]
 
@@ -162,9 +162,8 @@ include this section.]
 
 ## The step detail is the only thing that reaches the session
 
-A chain step's session is seeded with a brief the harness RENDERS from the plan record: the step's
-title and detail, the plan's goal, the ledger key, the gate, and the completion contract. Nothing
-else from your session travels.
+A session you launch for a step is seeded with the prompt you write: the plan id, the step
+position, and whatever the step needs. Nothing else from your session travels.
 
 So the step detail is where your intent has to live. It must carry:
 
@@ -212,17 +211,18 @@ procedure? Rewrite it as the behavior it was trying to produce, with an example.
 If you find issues, fix them inline. No need to re-review — just fix and move on. If you find a spec
 requirement with no task, add the task.
 
+
 ## Execution handoff
 
 After saving the plan, offer the execution choice:
 
 **"Plan complete and stored as plan record `#<id>`. Two execution options:**
 
-**1. Chain (recommended)** — the harness starts a session per step and advances on each completion,
-with `refine` steps where the plan needs making executable and `review` steps where an independent
-verdict on the implementation is worth the round trip.
+**1. Hand off per step (recommended)** — this session works the plan and launches a fresh agent for
+each step that deserves one, with a review launch where an independent verdict is worth the round
+trip.
 
-**2. Inline execution** — this session executes the steps itself with `executing-plans`, batching
+**2. Inline execution** — this session executes every step itself with `executing-plans`, batching
 with checkpoints.
 
 **Which approach?"**
@@ -232,31 +232,30 @@ with checkpoints.
 A plan written this way is not ready the moment it is saved. Two roles stand between it and the
 work, and it matters which you use for what:
 
-**`refine` makes the plan executable.** Its session reads the plan, resolves what is ambiguous, and
-sharpens each remaining step until it states what must be observably true. It returns no verdict and
-nothing comes back to it — it refines until the plan is ready and completes. Use it when your own
-plan is thin, which is the ordinary case:
-
-```text
-chain.start id=<planId> steps=[{"position":1,"role":"refine"},{"position":2,"role":"implement"}]
-```
+**`refine` makes the plan executable.** A refining session reads the plan, resolves what is
+ambiguous, and sharpens each remaining step until it states what must be observably true. It
+returns no verdict and nothing comes back to it - it refines until the plan is ready and finishes.
+Use it when your own plan is thin, which is the ordinary case: launch one agent for it with the plan
+id and the instruction to refine it.
 
 **`review` judges the implementation.** It is not a plan review: it asks whether work that was built
-may stand, records pass or fail with cited findings, and either advances the chain or sends the judged
-step back for a fix. Use it after work worth judging.
+may stand, and returns pass or fail with cited findings. **A review step always launches a new
+agent** - a reviewer that fixes what it reviews has replaced the verdict with its own. Use it after
+work worth judging.
 
 A plan reviewed BEFORE anything is built is the stakeholder's judgment, recorded with `plan.review`
-and the `reviewing-plans` rubric — that is a decision you and the person directing the work make, not
-a chain step. The chain roles start after that decision.
+and the `reviewing-plans` rubric - that is a decision you and the person directing the work make, not
+a step. The roles start after that decision.
 
 One refinement of the whole plan, before implementation. There is no per-phase pause inside a session
-and no checkpoint between steps — a step's session runs to its own completion.
+and no checkpoint between steps - a step runs to its own completion.
 
-**If a chain is chosen:**
+**If handoff is chosen:**
 
 - **REQUIRED SUB-SKILL:** Use `experiment-driven-development`.
-- Convert with `chain.start`, naming each executable step and its role — `implement`, `refine`, or
-  `review`. A `refine` step first when the plan is thin, a `review` step after work worth judging.
+- Work the plan in this session and launch a fresh agent for each step that warrants one - a `refine`
+  launch first when the plan is thin, a `review` launch after work worth judging. The prompt carries
+  the plan id and step position; the new session marks the step itself.
 
 **If inline execution is chosen:**
 
@@ -265,7 +264,6 @@ and no checkpoint between steps — a step's session runs to its own completion.
 
 ## Related skills
 
-- `executing-a-chain` — what each chain step's session follows.
-- `experiment-driven-development` — how a plan becomes a running chain.
+- `experiment-driven-development` — how a plan is worked and how a step is handed off.
 - `executing-plans` — inline execution in one session.
-- `reviewing-plans` — the rubric a plan review applies before a chain starts.
+- `reviewing-plans` — the rubric a plan review applies before any work starts.

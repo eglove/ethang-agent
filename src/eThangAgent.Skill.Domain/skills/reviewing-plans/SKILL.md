@@ -1,6 +1,6 @@
 ---
 name: reviewing-plans
-description: Review a plan before implementation: score requirement coverage, testability, blast radius, and step design, then return a verdict with cited findings. Use when a chain step is assigned the review role.
+description: Review a plan before implementation: score requirement coverage, testability, blast radius, and step design, then return a verdict with cited findings. Use when a plan needs an independent verdict before any work starts.
 ---
 
 # Reviewing Plans
@@ -79,13 +79,13 @@ the review is recorded, so one uncited finding costs you the whole verdict.
 
 ## What your verdict does
 
-The verdict is not advice. It moves the chain:
+The verdict is not advice. It decides what happens next:
 
 | Verdict | What happens next |
 | --- | --- |
-| `approve` | The chain advances and the plan is executed as written. |
-| `deny` | A fix session starts, seeded with your findings and their citations, and the plan is revised before anything is implemented. |
-| `approve-with-conditions` | Both: the chain advances, and the conditions travel into the next step's brief. |
+| `approve` | The plan is executed as written. |
+| `deny` | The plan is revised against your findings and their citations before anything is implemented. |
+| `approve-with-conditions` | Both: work starts, and the conditions travel into the prompts the steps are handed off with. |
 
 That is why the findings must be specific. A deny with no actionable finding sends the
 planner back with nothing to change, and an approve-with-conditions whose conditions are
@@ -94,8 +94,8 @@ never stated is an approve with extra words.
 ## When you cannot reach a verdict
 
 Say so plainly in the transcript and stop. Do not approve to be agreeable, and do not deny
-because something is merely unfamiliar. A chain that parks on an honest "I could not judge
-this" is a chain a human can unblock; a chain that advances on a fabricated verdict is one
+because something is merely unfamiliar. A plan that waits on an honest "I could not judge
+this" is one a human can unblock; a plan that proceeds on a fabricated verdict is one
 nobody can audit.
 
 ## Red flags

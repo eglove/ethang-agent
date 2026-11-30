@@ -30,21 +30,19 @@ namespace eThangAgent.Desktop.Tests;
 ///     shared store (parent #325 D4), but the CELL ITSELF is created by the started fact.</para></summary>
 public class AgentCellTests
 {
-  /// <summary>A session whose container carries a real event stream, store, workspace context, and
-  ///     chain store, so the shell's own attach path finds them. The turn runner never runs:
-  ///     these tests start agents, they do not converse.</summary>
+  /// <summary>A session whose container carries a real event stream, store, and workspace
+  ///     context, so the shell's own attach path finds them. The turn runner never runs: these
+  ///     tests start agents, they do not converse.</summary>
   /// <param name="root">The workspace root the session addresses.</param>
   /// <param name="events">The container's stream, which the shell subscribes.</param>
   /// <param name="store">The store the agent's record and transcript land in.</param>
-  /// <param name="chains">The chain store the workspace's chain records live in.</param>
   /// <param name="workspaceId">The stable workspace identity the tab owns.</param>
   internal static AgentSession FakeSession(string root, IAgentEvents events, IAgentStore store,
-      IChainStore chains, string workspaceId)
+      string workspaceId)
   {
     ServiceProvider services = new ServiceCollection()
         .AddSingleton(events)
         .AddSingleton(store)
-        .AddSingleton(chains)
         .AddSingleton<IWorkspaceContext>(new FixedWorkspaceContext(workspaceId, root))
         .BuildServiceProvider();
     return new AgentSession(
@@ -93,33 +91,6 @@ public class AgentCellTests
         => Task.FromResult(Result.Success<IReadOnlyList<AgentRecord>>([.. Records.Values]));
   }
 
-  /// <summary>A chain store answering one chain, so a cell's placement is drivable: the link is
-  ///     the step's own <c>session_id</c>, which is the only place the relationship is recorded.
-  ///     </summary>
-  private sealed class ChainStore : IChainStore
-  {
-    /// <summary>The one chain this store answers, or null when the workspace runs none.</summary>
-    public Chain? Chain { get; set; }
-
-    public Task<Result<Chain>> CreateAsync(Chain draft, CancellationToken ct = default)
-        => Task.FromResult(Result.Success(draft));
-
-    public Task<Result<Chain>> GetAsync(int id, CancellationToken ct = default)
-        => Task.FromResult(Chain is { } found && found.Id == id
-            ? Result.Success(found)
-            : Result.Failure<Chain>(new DomainError("ChainNotFound", "not found")));
-
-    public Task<Result<ChainCatalog>> ListAsync(ChainStatus? status, CancellationToken ct = default)
-        => Task.FromResult(Result.Success(new ChainCatalog([], [])));
-
-    public Task<Result<Chain>> SaveAsync(Chain chain, int expectedVersion, CancellationToken ct = default)
-        => Task.FromResult(Result.Success(chain));
-
-    public Task<Result<Chain?>> FindBySessionAsync(string sessionId, CancellationToken ct = default)
-        => Task.FromResult(Result.Success<Chain?>(
-            Chain is { } found && found.Steps.Any(s => s.SessionId == sessionId) ? found : null));
-  }
-
   /// <summary>The composed shell plus the streams and stores it was given.</summary>
   private sealed class Shell
   {
@@ -127,15 +98,13 @@ public class AgentCellTests
 
     public AgentStore Store { get; } = new();
 
-    public ChainStore Chains { get; } = new();
-
     public MainViewModel ViewModel { get; }
 
     public Shell()
     {
       ViewModel = new MainViewModel(
           (root, provider) => Task.FromResult(Result.Success(
-              FakeSession(root, Events, Store, Chains, WorkspaceId(root)))),
+              FakeSession(root, Events, Store, WorkspaceId(root)))),
           new MainViewModelOptions
           {
             // Synchronous: a posted cell mutation would never run without a dispatcher loop.
@@ -197,7 +166,6 @@ public class AgentCellTests
     Assert.Equal("reviewer", cell.Title);
     Assert.Equal(agent, cell.RootId);
     Assert.Null(cell.Container);
-    Assert.Null(cell.PlacementLine);
   }
 
   /// <summary>THE TAB IS THE AGENT'S OWN WORKSPACE'S (issue #329). The started fact arrives on one
@@ -348,44 +316,6 @@ public class AgentCellTests
     Assert.DoesNotContain(tab.Cells, c => c.RootId == agent);
   }
 
-  /// <summary>THE CELL STATES ITS CHAIN AND POSITION when it has one (issue #329): the chain's
-  ///     title is the caption and 'step 2 of 5' is the line beneath it.
-  ///     <para>The link comes from the chain record's own <c>session_id</c>, which nothing on this
-  ///     side read before - so this asserts the read, not just the render.</para></summary>
-  [Fact]
-  public async Task AChainStepCell_StatesItsChainAndPosition()
-  {
-    Shell shell = new();
-    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-    AgentId agent = AgentId.NewId();
-    shell.Store.Records[agent.Value] = Record(agent, "step two", @"C:\work\alpha");
-    shell.Chains.Chain = ChainWith(agent, position: 2, steps: 5);
-
-    shell.Events.Publish(new AgentStartedEvent(agent, DateTimeOffset.UtcNow, "test/model", 1));
-
-    AgentCellViewModel cell = await AwaitCellAsync(tab, agent);
-    Assert.Equal("the chain", cell.Title);
-    Assert.Equal("step 2 of 5 \u00b7 the chain", cell.PlacementLine);
-  }
-
-  /// <summary>A HAND-STARTED AGENT STATES NOTHING EXTRA: no placement line at all, and its own
-  ///     label as the caption. The absence is the assertion - an empty line would be a caption
-  ///     claiming a chain the agent is not part of.</summary>
-  [Fact]
-  public async Task AHandStartedAgent_StatesNoChainPlacement()
-  {
-    Shell shell = new();
-    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-    AgentId agent = AgentId.NewId();
-    shell.Store.Records[agent.Value] = Record(agent, "by hand", @"C:\work\alpha");
-
-    shell.Events.Publish(new AgentStartedEvent(agent, DateTimeOffset.UtcNow, "test/model", 1));
-
-    AgentCellViewModel cell = await AwaitCellAsync(tab, agent);
-    Assert.Null(cell.PlacementLine);
-    Assert.Equal("by hand", cell.Title);
-  }
-
   /// <summary>An agent record carrying the workspace it belongs to, which is what resolves its
   ///     tab. The parent id is deliberately NOT set to the tab's session: nothing may depend on
   ///     it, and a test that named one would hide a regression that started reading it again.
@@ -397,20 +327,4 @@ public class AgentCellTests
       => AgentRecord.Started(agent, "test/model", label, "p",
           DateTimeOffset.UtcNow, workspaceId: Shell.WorkspaceId(workspaceRoot));
 
-  /// <summary>A chain whose step at <paramref name="position"/> is owned by
-  ///     <paramref name="agent"/>, so the placement read has the link it reads.</summary>
-  private static Chain ChainWith(AgentId agent, int position, int steps)
-  {
-    Chain chain = Chain.NewFromSeeds(Shell.WorkspaceId(@"C:\work\alpha"), planId: 1, planVersion: 1,
-        "the chain", sessionId: null,
-        [.. Enumerable.Range(1, steps).Select(p => ChainStepSeed.Implementing(p))],
-        DateTimeOffset.UtcNow) with
-    { Id = 7 };
-    return chain with
-    {
-      Steps = [.. chain.Steps.Select(step => step.Position == position
-          ? step with { SessionId = agent.ToString() }
-          : step)],
-    };
-  }
 }

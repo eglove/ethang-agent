@@ -10,10 +10,7 @@ namespace eThangAgent.Storage.ACL.Tests;
 ///     <para>WHAT IS ASSERTED IS THE OUTCOME the issue sized its criteria against: the rows are
 ///     gone, the tables NOT in scope are untouched, and <c>freelist_count</c> is zero afterwards -
 ///     a plain DELETE leaves the pages in the file, measured on the real database as a strip that
-///     moved it by exactly zero bytes until the VACUUM ran.</para>
-///     <para>THE CHAINS ARE THE ONE EXCLUSION WORTH ITS OWN TEST: a chain is the record of which
-///     sessions ran and what they cost, and when a workspace directory is gone it is the only
-///     surviving evidence of that work. It is deleted only by explicit user action.</para></summary>
+///     moved it by exactly zero bytes until the VACUUM ran.</para></summary>
 public sealed class RetentionSweepTests : IDisposable
 {
   private readonly string _dbPath = TemplateDatabase.Copy();
@@ -93,20 +90,6 @@ public sealed class RetentionSweepTests : IDisposable
         $"the file must shrink: {run.Value.FileBytesBefore} bytes before, {run.Value.FileBytesAfter} after");
   }
 
-  /// <summary>The tables the issue excluded stay: a chain and its steps survive a sweep that
-  ///     would have taken every other old row on the same database.</summary>
-  [Fact]
-  public async Task Chains_AreNeverSwept()
-  {
-    await InsertChainAsync().ConfigureAwait(true);
-
-    _ = await _sweep.RunAsync(TimeSpan.FromDays(1), TestContext.Current.CancellationToken)
-        .ConfigureAwait(true);
-
-    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM chains;").ConfigureAwait(true));
-    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM chain_steps;").ConfigureAwait(true));
-  }
-
   /// <summary>A row older than the window goes from a table this build's migration table no
   ///     longer creates, and one inside it stays. The sweep names the tables it touches, so a
   ///     table a database from an older build lost is skipped rather than failing the run.
@@ -172,17 +155,6 @@ public sealed class RetentionSweepTests : IDisposable
         createdAt, ("$id", id), ("$body", new string('x', bodySize))).ConfigureAwait(true);
   }
 
-  private async Task InsertChainAsync()
-  {
-    await ExecuteAsync(
-        "INSERT INTO chains (id, workspace_id, plan_id, plan_version, title, status, created_at, "
-        + "updated_at, version) VALUES (1, 'w', 1, 1, 'old chain', 'Completed', $at, $at, 1);",
-        _clock.GetUtcNow().AddDays(-400)).ConfigureAwait(true);
-    await ExecuteAsync(
-        "INSERT INTO chain_steps (chain_id, position, status, session_id, attempts, outcome, actor) "
-        + "VALUES (1, 1, 'Done', 's', 1, 'done', 'Implement');").ConfigureAwait(true);
-  }
-
   private async Task<IReadOnlyList<string>> AgentIdsAsync()
   {
 #pragma warning disable CA2007
@@ -215,9 +187,6 @@ public sealed class RetentionSweepTests : IDisposable
         .ConfigureAwait(true), System.Globalization.CultureInfo.InvariantCulture);
   }
 
-  private async Task ExecuteAsync(string sql, params (string Name, string Value)[] parameters)
-      => await ExecuteAsync(sql, _clock.GetUtcNow(), parameters).ConfigureAwait(true);
-
   private async Task ExecuteAsync(string sql, DateTimeOffset at,
       params (string Name, string Value)[] parameters)
   {
@@ -237,6 +206,7 @@ public sealed class RetentionSweepTests : IDisposable
 
     _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
   }
+
 
   /// <summary>A fixed clock, so a window is a fact about the fixture rather than about today.
   ///     </summary>

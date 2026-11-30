@@ -1,4 +1,4 @@
-using eThangAgent.AgentDomain;
+using eThangAgent.PlanDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
@@ -71,12 +71,12 @@ public sealed class WorkspaceIdentityDurabilityTests : IDisposable
   [Fact]
   public async Task AMovedDirectory_IsANewWorkspace_AndTheOldRecordsStayWithTheOldPath()
   {
-    // The accepted cost of a path-only identity, pinned: the chain written under the old path
+    // The accepted cost of a path-only identity, pinned: the plan written under the old path
     // is NOT reachable from the new one. Nothing was lost - it is still under the old id - but
     // it does not follow the directory.
     AppDatabase database = Database;
     string originalId = WorkspaceIdentity.For(_root);
-    int chainId = await CreateChainAsync(database, originalId);
+    int planId = await CreatePlanAsync(database, originalId);
 
     string moved = _root + "-moved";
     Directory.Move(_root, moved);
@@ -85,45 +85,18 @@ public sealed class WorkspaceIdentityDurabilityTests : IDisposable
       string movedId = WorkspaceIdentity.For(moved);
       Assert.NotEqual(originalId, movedId);
 
-      Result<Chain> underNewPath = await new SqliteChainStore(database, movedId)
-          .GetAsync(chainId, TestContext.Current.CancellationToken).ConfigureAwait(true);
-      Assert.False(underNewPath.IsSuccess, "a moved directory must not inherit the old workspace's chains");
+      Result<Plan> underNewPath = await new SqlitePlanStore(database, movedId)
+          .GetAsync(planId, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      Assert.False(underNewPath.IsSuccess, "a moved directory must not inherit the old workspace's plans");
 
-      Result<Chain> underOldPath = await new SqliteChainStore(database, originalId)
-          .GetAsync(chainId, TestContext.Current.CancellationToken).ConfigureAwait(true);
-      Assert.True(underOldPath.IsSuccess, "the chain stays readable under the path it was written at");
+      Result<Plan> underOldPath = await new SqlitePlanStore(database, originalId)
+          .GetAsync(planId, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      Assert.True(underOldPath.IsSuccess, "the plan stays readable under the path it was written at");
     }
     finally
     {
       Directory.Move(moved, _root);
     }
-  }
-
-  [Fact]
-  public async Task OrphanQuery_ReportsAChainWhoseWorkspaceIsGone_AndSparesOneWhoseWorkspaceLives()
-  {
-    // D7: the orphan check spans workspaces by definition, so it must see BOTH - the vanished
-    // one reported and the live one spared.
-    AppDatabase database = Database;
-    string liveId = WorkspaceIdentity.For(_root);
-    _ = Must(await new SqliteWorkspaceIdentityStore(database)
-        .BindAsync(liveId, _root, TestContext.Current.CancellationToken));
-    _ = await CreateChainAsync(database, liveId);
-
-    string vanished = Path.Combine(TestTempRoot.Root, $"ethang-gone-{Guid.NewGuid():N}");
-    _ = Directory.CreateDirectory(vanished);
-    string goneId = WorkspaceIdentity.For(vanished);
-    _ = Must(await new SqliteWorkspaceIdentityStore(database)
-        .BindAsync(goneId, vanished, TestContext.Current.CancellationToken));
-    int goneChain = await CreateChainAsync(database, goneId);
-    Directory.Delete(vanished, recursive: true);
-
-    IReadOnlyList<OrphanedChain> orphaned = Must(await new ChainOrphanQuery(
-        new SqliteChainWorkspaceQuery(database)).ListAsync(TestContext.Current.CancellationToken));
-
-    OrphanedChain only = Assert.Single(orphaned);
-    Assert.Equal(goneChain, only.ChainId);
-    Assert.Equal(vanished, only.LastKnownRoot);
   }
 
   [Fact]
@@ -139,13 +112,12 @@ public sealed class WorkspaceIdentityDurabilityTests : IDisposable
     _ = Assert.Single(Must(await store.ListAsync(TestContext.Current.CancellationToken)));
   }
 
-  private static async Task<int> CreateChainAsync(AppDatabase database, string workspaceId)
+  private static async Task<int> CreatePlanAsync(AppDatabase database, string workspaceId)
   {
-    Chain draft = Chain.New(workspaceId, planId: 1, planVersion: 1, "Chain", sessionId: null,
-        stepPositions: [1], now: DateTimeOffset.UtcNow);
-    Result<Chain> created = await new SqliteChainStore(database, workspaceId)
+    Plan draft = Plan.New("Plan", "goal", sessionId: "session", now: DateTimeOffset.UtcNow);
+    Result<Plan> created = await new SqlitePlanStore(database, workspaceId)
         .CreateAsync(draft, TestContext.Current.CancellationToken).ConfigureAwait(false);
-    Assert.True(created.IsSuccess, created.Error?.Message ?? "chain create must succeed");
+    Assert.True(created.IsSuccess, created.Error?.Message ?? "plan create must succeed");
     return created.Value.Id;
   }
 }

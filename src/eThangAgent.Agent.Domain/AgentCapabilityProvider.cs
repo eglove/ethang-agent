@@ -39,8 +39,6 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
     _clock = services.Clock;
     _progress = services.Progress;
     _launcher = services.Launcher;
-    _chains = services.Chains;
-    _sessionId = services.SessionId;
     _handlers = BuildHandlers();
   }
 
@@ -49,8 +47,6 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
   private readonly TimeProvider? _clock;
   private readonly AgentProgressLedger? _progress;
   private readonly IAgentLaunchCommand? _launcher;
-  private readonly ChainService? _chains;
-  private readonly Func<string?>? _sessionId;
   private readonly FrozenDictionary<string, ActionHandler> _handlers;
 
   public string Id => ProviderId;
@@ -59,7 +55,7 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
   [
       new("status", "Projection of an agent's current state, for humans and debugging.",
             """
-            Returns the agent's current state as one annotation line. This is a projection, not a mechanism: the outcome of work is read from the record once it is terminal — agent.result for an agent's report, and the chain record for whether a step was done.
+            Returns the agent's current state as one annotation line. This is a projection, not a mechanism: the outcome of work is read from the record once it is terminal — agent.result for an agent's report, and the plan record for whether a step was done.
             Output contract:
             id=<id> status=running
             id=<id> status=queued
@@ -109,11 +105,9 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
              The agent it starts is a SIBLING, not a subordinate. Nothing records it as yours: it carries no owner, no ancestor reference, and no nesting fact of any kind, and it is indistinguishable from an agent the user opened by hand apart from its creation time, its label, and its prompt. There is no fan-out, and nothing caps an agent by nesting.
              Optional 'label' is the caption its cell shows (default: the workspace name). Optional 'model' serves that agent; omit it to inherit this workspace's own choice.
              HOW TO FOLLOW IT: agent.status projects its current state and agent.result returns its report once it settles. Both are your own later acts; nothing joins on the agent you started. agent.resume addresses a run inside THIS host and cannot address the host a launched agent runs in, so it is not available on the id this action returns.
-             A CHAIN STEP'S CLAIM FOLLOWS ITS HANDOFF. When this session holds a LIVE chain step claim, the claim moves to the new session on the same position, keeping the attempt count and the claim clock: a handoff is the same attempt continuing, not a new one. A session holding no claim launches with no chain write at all.
+             PLAN STEPS TRAVEL IN THE PROMPT. When the agent you start is taking over a plan step, say so in 'prompt' — the plan id, the step position, and what the step requires — and tell it to mark that step InProgress when it starts and Done or Skipped when it finishes. Nothing records the assignment for you: the plan record is the only place the work is tracked, and the new session is the only one that can write to it.
              Output contract:
              id=<id> status=running
-             [chain] <what did not land>
-             The second line appears only when the claim could not be moved. The launch itself succeeded and the id is valid; the chain record still names this session, which is what the line says.
              Fails: InvalidActionInput (empty 'prompt'), LaunchUnavailable (this host wired no session-start seam), and the app's own typed refusal verbatim (SessionRequestUnreachable when no live turn can carry the request - never a hang).
              """,
              [
@@ -419,68 +413,8 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
       ledger.RecordLaunch(launched.Value);
     }
 
-    // A CHAIN STEP'S CLAIM FOLLOWS ITS HANDOFF. The successor continues the same attempt,
-    // so the claim moves to the session that now holds the work rather than staying behind
-    // on a session whose turn is ending.
-    string? chainNotice = await MoveChainClaimAsync(launched.Value, ct).ConfigureAwait(false);
-    return CapabilityInvocationResult.Ok(chainNotice is null
-        ? $"id={launched.Value} status=running"
-        : $"id={launched.Value} status=running" + Environment.NewLine + chainNotice);
+    return CapabilityInvocationResult.Ok($"id={launched.Value} status=running");
   }
-
-  /// <summary>Moves this session's live chain step claim to the successor a launch started,
-  ///     and answers with the notice line a failure is reported as - null when the claim
-  ///     moved or when there was none.
-  ///     <para>THE CLAIM IS LOOKED UP BY THE LAUNCHING SESSION, never by the successor: the
-  ///     successor has no claim yet, so a lookup by its id would find nothing.</para>
-  ///     <para>A FAILURE HERE DOES NOT FAIL THE LAUNCH. The successor exists and the launch
-  ///     result stands; what went wrong is that the chain record still names the session
-  ///     whose turn is ending, which is a notice the caller reads rather than a refusal that
-  ///     would claim nothing was started.</para>
-  ///     <para>NOTHING IS WRITTEN WHEN THIS SESSION HOLDS NO CLAIM, which is the ordinary
-  ///     handoff from a session outside any chain: the store is read and never written.</para>
-  ///     </summary>
-  /// <param name="launched">The successor the launch started.</param>
-  /// <param name="ct">Cancellation.</param>
-  private async Task<string?> MoveChainClaimAsync(AgentId launched, CancellationToken ct)
-  {
-    if (_chains is null || _sessionId?.Invoke() is not { } launching)
-    {
-      return null;
-    }
-
-    Result<Chain?> found = await _chains.FindBySessionAsync(launching, ct).ConfigureAwait(false);
-    if (!found.IsSuccess)
-    {
-      return ChainClaimNotice("this session's chain claim could not be read, so it was left "
-          + $"where it was: {found.Error.Code}: {found.Error.Message}");
-    }
-
-    if (found.Value is not { } chain
-        || HeldStep(chain, launching) is not { Status: ChainStepStatus.Running } held)
-    {
-      return null;
-    }
-
-    Result<Chain> moved = await _chains
-        .ReassignStepAsync(chain.Id, held.Position, launched.ToString(),
-            (_clock ?? TimeProvider.System).GetUtcNow(), ct)
-        .ConfigureAwait(false);
-    return moved.IsSuccess
-        ? null
-        : ChainClaimNotice($"step {held.Position} of chain #{chain.Id} stayed with this "
-            + $"session: {moved.Error.Code}: {moved.Error.Message}");
-  }
-
-  /// <summary>The step of <paramref name="chain"/> that <paramref name="sessionId"/> holds,
-  ///     or null when it holds none.</summary>
-  private static ChainStep? HeldStep(Chain chain, string sessionId) =>
-      chain.Steps.FirstOrDefault(step =>
-          string.Equals(step.SessionId, sessionId, StringComparison.Ordinal));
-
-  /// <summary>The notice line a chain-claim failure is reported as: the launch result stands
-  ///     and this says what did not land.</summary>
-  private static string ChainClaimNotice(string detail) => $"[chain] {detail}";
 
   /// <summary>Strict launch-argument parsing: a non-empty 'prompt' plus optional 'label'
   ///     and 'model', with no other members accepted. Every member is read before any of

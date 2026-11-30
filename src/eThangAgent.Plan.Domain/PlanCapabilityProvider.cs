@@ -15,9 +15,8 @@ namespace eThangAgent.PlanDomain;
 ///     <c>(() => sp.GetRequiredService&lt;RootSessionIdentity&gt;().Id?.ToString())</c>), so a
 ///     child's create/add stamps the owning ROOT session, never the child.</summary>
 public sealed class PlanCapabilityProvider(PlanService service, Func<string?> sessionId,
-    IPlanCompletionGate? completionGate = null, IPlanStepOwnershipGate? ownershipGate = null,
-    Func<PlanReviewDraft, CancellationToken, Task<Result<PlanReview>>>? recordReview = null,
-    IPlanExecutionLock? executionLock = null)
+    IPlanCompletionGate? completionGate = null,
+    Func<PlanReviewDraft, CancellationToken, Task<Result<PlanReview>>>? recordReview = null)
     : ICapabilityProvider
 {
   public const string ProviderId = "plan";
@@ -50,24 +49,11 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
   ///     are unfinished' from 'your gate is not current'.</summary>
   public const string CompletionGateCode = "CompletionGateNotFresh";
 
-  /// <summary>A chain is still executing the plan, so the plan is not complete.</summary>
-  public const string LiveChainCode = "PlanChainStillRunning";
-
-  /// <summary>The typed code a completion refused because the session was not assigned the
-  ///     step carries (issue #301 D3). Distinct from InvalidTransition so a caller can tell
-  ///     'your steps are unfinished' from 'this is not your step'.</summary>
-  public const string StepNotAssignedCode = "ChainStepNotAssigned";
-
-  /// <summary>The refusal code for a structure edit to a plan a chain is executing.</summary>
-  public const string StructureLockedCode = "PlanStructureLocked";
-
   private static readonly HashSet<string> StepAllowed = [with(StringComparer.Ordinal), Title, Detail];
 
   private readonly PlanService _service = service ?? throw new ArgumentNullException(nameof(service));
   private readonly Func<string?> _sessionId = sessionId ?? throw new ArgumentNullException(nameof(sessionId));
   private readonly IPlanCompletionGate? _completionGate = completionGate;
-  private readonly IPlanStepOwnershipGate? _ownershipGate = ownershipGate;
-  private readonly IPlanExecutionLock? _executionLock = executionLock;
   private readonly Func<PlanReviewDraft, CancellationToken, Task<Result<PlanReview>>>? _recordReview = recordReview;
 
   public string Id => ProviderId;
@@ -87,20 +73,20 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
             "Output contract: header '[plan] <n> plan(s)' then one line per plan:\n#<id> [ <status> ] <title> (<n> step(s), session <sid>)\nAn empty list prints only the header. A plan row that cannot be read is NOT fatal: it is skipped and reported on its own line '#<id> [ CorruptPlanRow ] <reason>' after the healthy plans, so one bad row never blanks the catalog (issue #279). status, when present, must be exactly Active|Completed|Abandoned. Errors: InvalidActionInput (bad params).",
             [new ActionParameter(Status, ActionParameterTypes.StringType, "Optional. Exactly Active|Completed|Abandoned; omit for every plan.")]),
         new("add-step", "Add one step to a plan, at a position or appended.",
-            "Without 'position' the step appends at the next 1-based position; with it the step is INSERTED there and every step from that position onward renumbers, so the tail shifts down by one. 'position' must be between 1 and stepCount+1. A CHAIN EXECUTING THE PLAN BOUNDS THIS: a step landing after every position the chain holds shifts nothing and is allowed, while a step landing at or before one of them is refused with Error [PlanStructureLocked] naming the chain and the first position that would be safe - so a step that reads the real work count and then appends the rest of the chain can do its job. Output contract: '[plan] added step <position> to #<id>'. Errors: InvalidActionInput (bad params), PlanNotFound, PlanStructureLocked (a chain holds the landing position), InvalidTransition (frozen plan), VersionConflict.",
+            "Without 'position' the step appends at the next 1-based position; with it the step is INSERTED there and every step from that position onward renumbers, so the tail shifts down by one. 'position' must be between 1 and stepCount+1. Output contract: '[plan] added step <position> to #<id>'. Errors: InvalidActionInput (bad params), PlanNotFound, InvalidTransition (frozen plan), VersionConflict.",
             [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Plan id, >= 1."),
               new ActionParameter(Title, ActionParameterTypes.StringType, "Required. Non-empty step title."),
               new ActionParameter(Detail, ActionParameterTypes.StringType, "Optional. Non-empty when present."),
               new ActionParameter(Position, ActionParameterTypes.IntegerType, "Optional. Where the new step lands, 1..stepCount+1. Omit to append.")],
             [IdParam, Title]),
         new("move-step", "Move a step to a different position, renumbering what it displaces.",
-            "The step at 'from' lands at 'to' and every step between them shifts one place, so positions stay contiguous 1..n. Both positions must already exist; moving a step to its own position changes nothing and succeeds. Output contract: '[plan] moved step <from> to <to> in #<id>'. This is the ONLY action that changes a plan's step order. A MOVE ALWAYS RENUMBERS WHAT IT DISPLACES, so while a chain is executing the plan it is refused with Error [PlanStructureLocked] however early or late the move lands. Errors: InvalidActionInput (bad params), PlanNotFound, PlanStructureLocked, InvalidTransition (frozen plan), VersionConflict.",
+            "The step at 'from' lands at 'to' and every step between them shifts one place, so positions stay contiguous 1..n. Both positions must already exist; moving a step to its own position changes nothing and succeeds. Output contract: '[plan] moved step <from> to <to> in #<id>'. This is the ONLY action that changes a plan's step order. Errors: InvalidActionInput (bad params), PlanNotFound, InvalidTransition (frozen plan), VersionConflict.",
             [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Plan id, >= 1."),
               new ActionParameter(FromParam, ActionParameterTypes.IntegerType, "Required. The 1-based position of the step to move."),
               new ActionParameter(ToParam, ActionParameterTypes.IntegerType, "Required. The 1-based position it should occupy.")],
             [IdParam, FromParam, ToParam]),
         new("update-step", "Change one step's title, detail, or status.",
-            "At least one optional field is required. Output contract: '[plan] updated step <position> in #<id>'. status must be exactly Pending|InProgress|Done|Skipped. An unknown position fails Error [PlanStepNotFound] naming the position and plan id. A session executing a CHAIN step may mark only the step it was started for Done; completing any other step fails Error [ChainStepNotAssigned] naming the step it IS assigned. A session outside a chain is unaffected. COMPLETING A STEP IS A COMPLETION CLAIM, so a Done also requires a FRESH verification: the session's shell ledger must hold a command that exited 0 after the newest workspace change (any command counts). A stale, failed, or never-run verification fails Error [CompletionGateNotFresh] naming the remedy (the same rule plan completion follows - one mechanism, one ledger). VersionConflict errors instruct re-get + reconcile + retry. Errors: InvalidActionInput, PlanNotFound, PlanStepNotFound, ChainStepNotAssigned, CompletionGateNotFresh, InvalidTransition (frozen plan), VersionConflict.",
+            "At least one optional field is required. Output contract: '[plan] updated step <position> in #<id>'. status must be exactly Pending|InProgress|Done|Skipped. An unknown position fails Error [PlanStepNotFound] naming the position and plan id. COMPLETING A STEP IS A COMPLETION CLAIM, so a Done also requires a FRESH verification: the session's shell ledger must hold a command that exited 0 after the newest workspace change (any command counts). A stale, failed, or never-run verification fails Error [CompletionGateNotFresh] naming the remedy (the same rule plan completion follows - one mechanism, one ledger). VersionConflict errors instruct re-get + reconcile + retry. Errors: InvalidActionInput, PlanNotFound, PlanStepNotFound, CompletionGateNotFresh, InvalidTransition (frozen plan), VersionConflict.",
             [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Plan id, >= 1."),
               new ActionParameter(Position, ActionParameterTypes.IntegerType, "Required. 1-based step position."),
               new ActionParameter(Title, ActionParameterTypes.StringType, "Optional. Non-empty when present."),
@@ -108,12 +94,12 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
               new ActionParameter(Status, ActionParameterTypes.StringType, "Optional. Exactly Pending|InProgress|Done|Skipped.")],
             [IdParam, Position]),
         new("remove-step", "Remove one step; the tail renumbers.",
-            "Output contract: '[plan] removed step <position> from #<id>'. An unknown position fails Error [PlanStepNotFound] naming the position and plan id. A REMOVAL RENUMBERS THE TAIL, so while a chain is executing the plan it is refused with Error [PlanStructureLocked]. Errors: InvalidActionInput (bad params), PlanNotFound, PlanStepNotFound, PlanStructureLocked, InvalidTransition (frozen plan), VersionConflict.",
+            "Output contract: '[plan] removed step <position> from #<id>'. An unknown position fails Error [PlanStepNotFound] naming the position and plan id. A REMOVAL RENUMBERS THE TAIL. Errors: InvalidActionInput (bad params), PlanNotFound, PlanStepNotFound, InvalidTransition (frozen plan), VersionConflict.",
             [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Plan id, >= 1."),
               new ActionParameter(Position, ActionParameterTypes.IntegerType, "Required. 1-based step position.")],
             [IdParam, Position]),
         new("review", "Record a PLAN review: a verdict with its rubric scores and cited findings.",
-              "Records a review of THIS plan version, and nothing else. This judges the PLAN before anything is built - the stakeholder's gate on whether the plan is worth executing - and it moves no chain: a chain has its own review role, which judges IMPLEMENTATION and records pass or fail through chain.judge. Use this one for a plan. Output contract: '[plan] recorded <verdict> review #<id> of #<planId> v<version>' followed by one line per finding, each carrying its citation. verdict must be exactly approve|deny|approve-with-conditions; scores are non-negative integers for requirement-coverage, testability, blast-radius, and step-design; every finding needs both text and a citation (a finding that cites nothing is refused, and the refusal names its index). Errors: InvalidActionInput (bad params), UnknownVerdict, UncitedFinding, InvalidRubricScore, PlanNotFound.",
+              "Records a review of THIS plan version, and nothing else. This judges the PLAN before anything is built - the stakeholder's gate on whether the plan is worth executing - and it starts no work: an implementation review is a separate judgement a launched agent records. Output contract: '[plan] recorded <verdict> review #<id> of #<planId> v<version>' followed by one line per finding, each carrying its citation. verdict must be exactly approve|deny|approve-with-conditions; scores are non-negative integers for requirement-coverage, testability, blast-radius, and step-design; every finding needs both text and a citation (a finding that cites nothing is refused, and the refusal names its index). Errors: InvalidActionInput (bad params), UnknownVerdict, UncitedFinding, InvalidRubricScore, PlanNotFound.",
               [
                 new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Plan id, >= 1."),
                 new ActionParameter(VerdictParam, ActionParameterTypes.StringType, "Required. Exactly approve|deny|approve-with-conditions."),
@@ -242,13 +228,6 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
       return Gutter(plan.Error);
     }
 
-    // The position the new step would occupy: the caller's, or the next free one when it appends.
-    int landing = position ?? (plan.Value.Steps.Count + 1);
-    if (await StructureLockRefusalAsync(id, landing).ConfigureAwait(false) is { } locked)
-    {
-      return locked;
-    }
-
     int expected = plan.Value.Version;
     Result<Plan> added = position is { } at
         ? await _service.InsertStepAsync(id, at, title, detail, expected, DateTimeOffset.UtcNow)
@@ -281,11 +260,6 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
       return Gutter(plan.Error);
     }
 
-    if (await StructureLockRefusalAsync(id, landing: null).ConfigureAwait(false) is { } locked)
-    {
-      return locked;
-    }
-
     int expected = plan.Value.Version;
     Result<Plan> moved = await _service.MoveStepAsync(
         id, from, to, expected, DateTimeOffset.UtcNow).ConfigureAwait(false);
@@ -310,30 +284,13 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
       return Gutter(plan.Error);
     }
 
-    // Issue #301 D3: a session executing a chain step may complete only THAT step. A session
-    // started by hand is not in a chain and passes straight through, so the ordinary way a
-    // plan has always been worked is untouched. Checked BEFORE the write, so a refusal leaves
-    // the plan byte-identical and the version unspent.
-    PlanStepOwnership? ownership = stepStatus == PlanStepStatus.Done
-        ? await OwnershipRefusalAsync(id, position).ConfigureAwait(false)
-        : null;
-    if (ownership is { Allowed: false })
-    {
-      return CapabilityInvocationResult.Fail($"Error [{ownership.Code}]: {ownership.Message}");
-    }
-
-    // ISSUE #304 D1: THE SAME GATE, ONE LEVEL DOWN. A step claiming Done is a completion
-    // claim, and 'done' means the same thing at step level as at plan level - so it is the
-    // same check against the same workspace-declared command set, never a second evaluator.
-    // Checked BEFORE the write, so a refusal leaves the plan byte-identical and the version
-    // unspent; ownership runs first because 'this is not your step' is the more specific
-    // answer. Skipped is deliberately NOT gated: it is the truthful exit the completion
-    // invariant depends on, and gating it would make the honest answer unreachable.
-    // A REFINE STEP IS EXEMPT FROM THE WORKSPACE GATE. Its work is the plan, so a shell run
-    // proves nothing about whether a step became checkable and the gate would refuse the one
-    // claim the role can make. Every other completion is gated exactly as before.
+    // ISSUE #304 D1: A step claiming Done is a completion claim, and 'done' means the same
+    // thing at step level as at plan level - so it is the same check against the same
+    // workspace-declared command set, never a second evaluator. Checked BEFORE the write, so a
+    // refusal leaves the plan byte-identical and the version unspent. Skipped is deliberately
+    // NOT gated: it is the truthful exit the completion invariant depends on, and gating it
+    // would make the honest answer unreachable.
     return stepStatus == PlanStepStatus.Done
-        && ownership?.BackedByThePlan != true
         && await StepCompletionGateRefusalAsync().ConfigureAwait(false) is { } gateRefusal
       ? gateRefusal
       : await ApplyStepUpdateAsync(id, position, title, detail, stepStatus, plan.Value.Version)
@@ -417,11 +374,6 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
       return Gutter(plan.Error);
     }
 
-    if (await StructureLockRefusalAsync(id, landing: null).ConfigureAwait(false) is { } locked)
-    {
-      return locked;
-    }
-
     int expected = plan.Value.Version;
     Result<Plan> removed = await _service.RemoveStepAsync(
         id, position, expected, DateTimeOffset.UtcNow).ConfigureAwait(false);
@@ -446,7 +398,7 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
     // Abandoned is deliberately never gated: it is the named exit every refusal points
     // at, and gating it would trap a user in a plan they want to stop.
     if (target == PlanStatus.Completed
-        && await CompletionRefusalAsync(id).ConfigureAwait(false) is { } refusal)
+        && await CompletionGateRefusalAsync().ConfigureAwait(false) is { } refusal)
     {
       return refusal;
     }
@@ -463,8 +415,8 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
   ///     writer nothing in this harness had before, and the reason a denial could not exist.
   ///     <para>THE VERSION AND THE SESSION COME FROM THE HARNESS, not the caller: the record is
   ///     keyed on the plan version JUDGED (#216 D1), so a reviewer that named its own version
-  ///     could record a verdict against content nobody reviewed, and the reviewer session id is
-  ///     what the chain cursor keys on. The provider reads the plan to learn the current version.
+  ///     could record a verdict against content nobody reviewed. The provider reads the plan to
+  ///     learn the current version.
   ///     </para>
   ///     <para>A PROVIDER WITH NO RECORDER REFUSES rather than silently succeeding: an action
   ///     that reported 'recorded' while writing nothing would be the silent discard this issue
@@ -651,67 +603,6 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
     }
 
     return PlanReviewFinding.Create(text, citation);
-  }
-
-  /// <summary>Asks the ownership gate; null means 'proceed'. A provider with no gate wired
-  ///     (a headless host, or a test that composes the provider directly) behaves exactly as
-  ///     before - which is also the correct behaviour for a session outside any chain.</summary>
-  /// <summary>The refusal a STRUCTURE edit earns while a chain executes the plan, or null when
-  ///     the edit may proceed. Inserting, moving, or removing a step renumbers the positions a
-  ///     chain's claims bind to; rewriting a step's title or detail in place leaves every claim
-  ///     where it was, which is why <c>update-step</c> is not gated.
-  ///     <para><paramref name="landing"/> bounds the rule to the positions an edit actually moves.
-  ///     A new step landing after every position the chain holds renumbers nothing and is
-  ///     permitted; a move or a removal always renumbers what it displaces, so it passes null and
-  ///     is refused whenever a chain is executing the plan.</para></summary>
-  /// <param name="planId">The plan being edited.</param>
-  /// <param name="landing">The position a new step would occupy, or null when the edit renumbers
-  ///     whatever it displaces.</param>
-  private async Task<CapabilityInvocationResult?> StructureLockRefusalAsync(int planId, int? landing)
-  {
-    if (_executionLock is null
-        || await _executionLock.ExecutionAsync(planId).ConfigureAwait(false) is not { } held
-        || (landing is { } at && at > held.LastPosition))
-    {
-      return null;
-    }
-
-    string appendable = string.Create(CultureInfo.InvariantCulture,
-        $"Appending at position {held.LastPosition + 1} or later shifts nothing the chain holds.");
-    return CapabilityInvocationResult.Fail(
-        $"Error [{StructureLockedCode}]: chain #{held.ChainId} is executing plan #{planId}, and its "
-        + "steps bind to the plan's step POSITIONS - inserting, moving, or removing one renumbers "
-        + $"them underneath the sessions already holding them. {appendable} Edit the step text in "
-        + $"place instead, or abandon chain #{held.ChainId} and start a fresh chain from the "
-        + "corrected plan.");
-  }
-
-  private async Task<PlanStepOwnership?> OwnershipRefusalAsync(int planId, int position)
-  {
-    return _ownershipGate is null || _sessionId() is not { } session
-        ? null
-        : await _ownershipGate.EvaluateAsync(planId, position, session).ConfigureAwait(false);
-  }
-
-  /// <summary>Everything that must hold before a plan may be marked Completed: no chain is
-  ///     still executing it, and the completion gate allows it.
-  ///     <para>A LIVE CHAIN MAKES COMPLETION A LIE. The plan is the work list and the chain is
-  ///     what is executing it, so a plan marked Completed while its chain is Running claims work
-  ///     is done that nothing has finished - and the chain then advances under a plan nobody is
-  ///     watching for. This is refused rather than cascaded: abandoning the chains would throw
-  ///     away work the caller may simply have forgotten about, and the refusal names them.</para>
-  ///     <para>THE CHAIN CHECK COMES FIRST, because it is a fact about the record the caller can
-  ///     act on; the gate's answer is about the workspace and would only obscure it.</para></summary>
-  /// <param name="planId">The plan being completed.</param>
-  private async Task<CapabilityInvocationResult?> CompletionRefusalAsync(int planId)
-  {
-    return _executionLock is not null
-        && await _executionLock.ExecutionAsync(planId).ConfigureAwait(false) is { } held
-        ? CapabilityInvocationResult.Fail(
-            $"Error [{LiveChainCode}]: chain #{held.ChainId} is still executing plan #{planId}, so the "
-            + "plan is not complete - its work is in progress. Let the chain finish, or abandon it "
-            + "(chain.abandon) if the work is being dropped, and then mark the plan Completed.")
-        : await CompletionGateRefusalAsync().ConfigureAwait(false);
   }
 
   /// <summary>Asks the completion gate; null means 'proceed'. A plan provider with no

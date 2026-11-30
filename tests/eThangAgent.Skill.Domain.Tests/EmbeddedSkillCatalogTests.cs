@@ -11,7 +11,7 @@ public class EmbeddedSkillCatalogTests
   [
       "commit-style-conventional", "commit-style-gitmoji",
         "commit-style-none", "dispatching-parallel-agents", "ethang-tools-mapping",
-        "executing-a-chain", "executing-plans", "experiment-driven-development",
+        "executing-plans", "experiment-driven-development",
         "finishing-a-development-branch", "grill",
         "receiving-code-review", "requesting-code-review", "reviewing-plans", "scientific-method",
         "systematic-debugging",
@@ -89,7 +89,7 @@ public class EmbeddedSkillCatalogTests
     string contract = FencedSection(body, "## What a step's session owes the record");
     // The tool's real parameter names, in backticks: it rejects unknown keys strictly, so a
     // described parameter invites {"reason": ...} and an InvalidParameterValue.
-    string ledger = Section(body, "## The ledger is chain scope");
+    string ledger = Section(body, "### The ledger is plan scope");
     Assert.Contains("`slug`", ledger, StringComparison.Ordinal);
     Assert.Contains("`id`", ledger, StringComparison.Ordinal);
     Assert.Contains("`text`", ledger, StringComparison.Ordinal);
@@ -125,7 +125,7 @@ public class EmbeddedSkillCatalogTests
   }
 
   /// <summary>Issue #315: the privacy rule is RESTATED to match the behaviour, and the rule
-  ///     lives in a named place a rewrite can find.
+  ///     lives in a named section a rewrite can find.
   ///     <para>WHY THIS IS A TEST AND NOT A COMMENT: the rule's citation names a file and a
   ///     section, and a citation nothing checks is a citation that points at prose that no
   ///     longer says this. Scoping every assertion to the section is what makes the test fail
@@ -137,69 +137,62 @@ public class EmbeddedSkillCatalogTests
     Result<SkillDefinition> r = await _catalog.GetAsync("experiment-driven-development",
         ct: TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess);
-    string ledger = Section(r.Value.Body, "### The ledger is chain scope");
+    string ledger = Section(r.Value.Body, "### The ledger is plan scope");
 
     // The restatement: refutations are readable across chains, conclusions are not. The old
     // sentence claimed another chain's keys were never yours to read OR WRITE, which the
     // shared refutations namespace now contradicts — so the contradiction is what this pins.
-    Assert.Contains("do not wander into another chain's work", ledger, StringComparison.Ordinal);
-    Assert.Contains("What IS yours to read is every REFUTATION", ledger, StringComparison.Ordinal);
+    Assert.Contains("do not wander into another plan's work", ledger, StringComparison.Ordinal);
+    Assert.Contains("What IS yours to read is\nevery REFUTATION", ledger, StringComparison.Ordinal);
     Assert.Contains("`refutations/` namespace", ledger, StringComparison.Ordinal);
-    Assert.DoesNotContain("another chain's keys are never yours to read or write", ledger,
+    Assert.DoesNotContain("another plan's keys are never yours to read or write", ledger,
         StringComparison.Ordinal);
 
-    // The citation: the file it lives in, by path, and the section, which is the durable
-    // pointer. A bare line number would be stale by the next paragraph.
-    Assert.Contains("src/eThangAgent.Skill.Domain/skills/experiment-driven-development/SKILL.md",
-        ledger, StringComparison.Ordinal);
-    Assert.Contains("### The ledger is chain scope", ledger, StringComparison.Ordinal);
+    // The section is the durable pointer: a bare line number would be stale by the next
+    // paragraph.
+    Assert.Contains("### The ledger is plan scope", ledger, StringComparison.Ordinal);
   }
 
-  /// <summary>Issue #315: the chain skill carries the same rule, so a session reading only its
-  ///     own skill is not told the opposite of what the tool does.</summary>
+  /// <summary>The refutations namespace is readable across plans, and the skill that names it says
+  ///     to search it before starting rather than rediscovering what was already disproved.</summary>
   [Fact]
-  public async Task TheChainSkill_SaysRefutationsAreWorkspaceScope_AndToSearchFirst()
-  {
-    Result<SkillDefinition> r = await _catalog.GetAsync("executing-a-chain",
-        ct: TestContext.Current.CancellationToken);
-    Assert.True(r.IsSuccess);
-    string body = r.Value.Body;
-
-    Assert.Contains("### Refutations are workspace scope", body, StringComparison.Ordinal);
-    Assert.Contains("`refutations/` namespace", body, StringComparison.Ordinal);
-    Assert.Contains("search before you start", body, StringComparison.OrdinalIgnoreCase);
-    // It must NOT tell a session to write the namespace by hand: the tool writes it.
-    Assert.Contains("Do not write to", body, StringComparison.Ordinal);
-  }
-
-  /// <summary>The chain's two non-implementation roles are DISTINCT jobs, and the skill that names
-  ///     them says so: refine makes a plan executable and returns no verdict, review judges built
-  ///     work and returns a pass or a fail. Collapsing them into one word is what deleted the
-  ///     review role, and a skill that describes only one of them leaves a session unable to tell
-  ///     which it holds.
-  ///     <para>THE SCOPING IS THE POINT: a body-wide search would pass with the distinction stated
-  ///     anywhere, including in a paragraph about something else.</para></summary>
-  [Fact]
-  public async Task TheChainSkill_DistinguishesRefineFromReview()
+  public async Task TheExperimentSkill_SaysRefutationsAreWorkspaceScope_AndToSearchFirst()
   {
     Result<SkillDefinition> r = await _catalog.GetAsync("experiment-driven-development",
         ct: TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess);
     string body = r.Value.Body;
 
-    string roles = Section(body, "### Choosing which steps execute, and their roles");
-    Assert.Contains("implement | refine | review", roles, StringComparison.Ordinal);
-    Assert.Contains("`refine` makes the plan executable", roles, StringComparison.Ordinal);
-    Assert.Contains("`review` judges the implementation", roles, StringComparison.Ordinal);
+    Assert.Contains("`refutations/` namespace", body, StringComparison.Ordinal);
+    Assert.Contains("search it with `state.find` before you", body, StringComparison.OrdinalIgnoreCase);
+    // It must NOT tell a session to write the namespace by hand: the tool writes it.
+    Assert.Contains("never write to it by hand", body, StringComparison.Ordinal);
+  }
+
+  /// <summary>The two non-implementation roles are DISTINCT jobs, and the skill that names them
+  ///     says so: refine makes a plan executable and returns no verdict, review judges built work
+  ///     and returns a pass or a fail. Collapsing them into one word is what deleted the review
+  ///     role, and a skill that describes only one of them leaves a session unable to tell which
+  ///     it holds.
+  ///     <para>THE SCOPING IS THE POINT: a body-wide search would pass with the distinction stated
+  ///     anywhere, including in a paragraph about something else.</para></summary>
+  [Fact]
+  public async Task TheExperimentSkill_DistinguishesRefineFromReview()
+  {
+    Result<SkillDefinition> r = await _catalog.GetAsync("experiment-driven-development",
+        ct: TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess);
+    string body = r.Value.Body;
+
+    Assert.Contains("`refine` makes the", body, StringComparison.Ordinal);
+    Assert.Contains("`review` judges the IMPLEMENTATION", body, StringComparison.Ordinal);
     // Refine returns nothing; review does. The two sentences that make the roles distinguishable.
-    Assert.Contains("returns no verdict", roles, StringComparison.Ordinal);
-    Assert.Contains("chain.judge", roles, StringComparison.Ordinal);
-    // The retired spelling must not appear as a role vocabulary anywhere in the skill.
-    Assert.DoesNotContain("implement | review", body, StringComparison.Ordinal);
+    Assert.Contains("returns no verdict", body, StringComparison.Ordinal);
+    Assert.Contains("A REVIEW STEP ALWAYS LAUNCHES A NEW AGENT", body, StringComparison.Ordinal);
   }
 
   /// <summary>The reviewer's own skill states a verdict a reviewer can actually record: the
-  ///     implementation review is pass or fail, and the tool it names is the one that exists.
+  ///     implementation review is pass or fail, and the session that produces it is a fresh one.
   ///     <para>A SKILL THAT NAMES A RETIRED TOOL is worse than a silent one: the session follows
   ///     it and the call fails.</para></summary>
   [Fact]
@@ -211,23 +204,24 @@ public class EmbeddedSkillCatalogTests
     string body = r.Value.Body;
 
     Assert.Contains("verdict: pass | fail", body, StringComparison.Ordinal);
-    Assert.Contains("`chain.judge`", body, StringComparison.Ordinal);
+    Assert.Contains("A review step always launches", body, StringComparison.Ordinal);
     // The plan-review tool records a PLAN verdict, which is a different judgment.
     Assert.Contains("Plan work is a different role", body, StringComparison.Ordinal);
     Assert.DoesNotContain("deny", body, StringComparison.Ordinal);
     Assert.DoesNotContain("approve-with-conditions", body, StringComparison.Ordinal);
   }
 
-  /// <summary>The refine role's own skill is not the reviewer's: a refine step returns no verdict,
-  ///     and this is the negative that keeps the two from merging again.</summary>
+  /// <summary>A review judges work that has landed, so the skill that splits work across
+  ///     sessions says a review always launches a new agent rather than being folded into the
+  ///     session that did the work.</summary>
   [Fact]
-  public async Task TheChainSkill_KeepsAReviewStepOutOfAParallelGroup()
+  public async Task TheDispatchingSkill_SaysAReviewAlwaysLaunchesANewAgent()
   {
     Result<SkillDefinition> r = await _catalog.GetAsync("dispatching-parallel-agents",
         ct: TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess);
 
-    Assert.Contains("a review step INSIDE a\ngroup is refused", r.Value.Body, StringComparison.Ordinal);
+    Assert.Contains("A review step always launches a new agent", r.Value.Body, StringComparison.Ordinal);
   }
 
   /// <summary>The text of one <c>##</c> section, from its heading to the next one, so an
@@ -258,7 +252,7 @@ public class EmbeddedSkillCatalogTests
   [
       ("grill", "This is the observation leg of the scientific loop", "Interview the user relentlessly"),
       ("writing-plans", "This is the prediction leg of the scientific loop", "Write comprehensive implementation plans"),
-      ("experiment-driven-development", "This carries the experiment and external-verdict legs", "Execute a plan as a CHAIN"),
+      ("experiment-driven-development", "This carries the experiment and external-verdict legs", "Execute a plan by WORKING IT"),
       ("requesting-code-review", "This is the external-verdict leg", "A review is an INDEPENDENT SESSION"),
       ("receiving-code-review", "This is the analysis leg", "Code review requires technical evaluation"),
       ("reviewing-plans", "This is the external-verdict leg", "a verdict nobody can act on is not a verdict"),

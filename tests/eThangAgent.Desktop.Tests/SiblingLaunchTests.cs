@@ -95,7 +95,6 @@ public class SiblingLaunchTests
     AgentCellViewModel sibling = tab.Cells[1];
     Assert.NotEqual(caller.RootId, sibling.RootId);
     Assert.Equal("auditor", sibling.Title);
-    Assert.Null(sibling.PlacementLine);
     Assert.NotSame(caller, sibling);
   }
 
@@ -213,8 +212,6 @@ public class SiblingLaunchTests
     AgentCellViewModel sibling = tab.Cells[^1];
     // Same kind of cell, same grid semantics, no placement, and a caption from its own name.
     Assert.False(sibling.RunsInOwnHost);
-    Assert.Null(sibling.Placement);
-    Assert.Null(plus.Placement);
     Assert.Equal("sibling", sibling.Title);
     Assert.Equal(plus.Container!.WorkspaceRoot, sibling.Container!.WorkspaceRoot,
         StringComparer.OrdinalIgnoreCase);

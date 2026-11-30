@@ -3,20 +3,15 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace eThangAgent.Desktop.ViewModels;
 
 /// <summary>The workbench's view identities (design D8: six icons for nine views, grouped).
-///     <see cref="Plans"/>, <see cref="Chains"/>, <see cref="Ledger"/>, <see cref="Git"/>,
-///     <see cref="GitHub"/> are implemented; the rest are named here
-///     so the strip's shape is settled and a later view is a case, not a redesign.
-///     <para><see cref="Chains"/> sits BESIDE <see cref="Plans"/> rather than inside it (issue
-///     #312 D5): a plan is the design and a chain is its execution, so they are different
-///     artifacts with different lifetimes and each gets its own entry.</para>
-///     <para><see cref="Ledger"/> is the THIRD of that kind (issue #318, stakeholder Q18): the
-///     plan is the design, the chain is its execution, and the ledger is what was LEARNED. Three
-///     artifacts with three lifetimes, so each gets its own entry rather than a section inside
-///     another.</para></summary>
+///     <see cref="Plans"/>, <see cref="Ledger"/>, <see cref="Git"/>, <see cref="GitHub"/> are
+///     implemented; the rest are named here so the strip's shape is settled and a later view is
+///     a case, not a redesign.
+///     <para><see cref="Ledger"/> sits BESIDE <see cref="Plans"/> (issue #318, stakeholder Q18):
+///     the plan is the design and the ledger is what was LEARNED. Two artifacts with two
+///     lifetimes, so each gets its own entry rather than a section inside the other.</para></summary>
 internal enum WorkbenchView
 {
   Plans,
-  Chains,
   Ledger,
   Git,
   Files,
@@ -57,24 +52,15 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       PlansViewViewModel plans,
       GitViewViewModel git,
       PullRequestPaneViewModel pullRequests,
-      ChainsViewViewModel? chains = null,
       LedgerViewViewModel? ledgers = null)
   {
     Plans = plans ?? throw new ArgumentNullException(nameof(plans));
     Git = git ?? throw new ArgumentNullException(nameof(git));
     PullRequests = pullRequests ?? throw new ArgumentNullException(nameof(pullRequests));
-    Chains = chains ?? ChainsViewViewModel.CreateUnavailable();
     Ledgers = ledgers ?? LedgerViewViewModel.CreateUnavailable();
     Icons =
     [
       new WorkbenchIconViewModel(WorkbenchView.Plans, "\U0001F4CB", "Plans") { IsAvailable = true },
-      // The CHAIN view (issue #312) is its own entry beside Plans (D5): the plan is the design,
-      // the chain is its execution, and the badge count on this icon is what makes a chain
-      // waiting for a human visible from the strip without opening the pane.
-      new WorkbenchIconViewModel(WorkbenchView.Chains, "\U0001F517", "Chains") { IsAvailable = true },
-      // The LEDGER view (issue #318) is the third of the same kind: the plan is the design, the
-      // chain is its execution, and the ledger is what was learned. Its own entry for the same
-      // reason (Q18) - a user looking for one does not scan past the others.
       new WorkbenchIconViewModel(WorkbenchView.Ledger, "\U0001F9EA", "Scientific-method ledger") { IsAvailable = true },
       new WorkbenchIconViewModel(WorkbenchView.Git, "\U0001F33F", "Git status and diff") { IsAvailable = true },
       new WorkbenchIconViewModel(WorkbenchView.Files, "\U0001F5C2", "File tree (not yet built)"),
@@ -86,18 +72,9 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 
   public PlansViewViewModel Plans { get; }
 
-  /// <summary>The chains view (issue #312): every chain in the workspace with its status, its
-  ///     current step, and each step's outcome. Its OWN rail entry beside Plans (D5) - a plan is
-  ///     the design and a chain is its execution, so a user looking for one does not scan past
-  ///     the other.
-  ///     <para>Its <see cref="ChainsViewViewModel.ParkedCountChanged"/> is what the status line's
-  ///     badge mirrors (D6): the rail may be closed, and a chain waiting for a human is the one
-  ///     thing in this application that needs attention.</para></summary>
-  public ChainsViewViewModel Chains { get; }
-
   /// <summary>The scientific-method ledger view (issue #318): the workspace's experiment ledgers,
   ///     each with its open-prediction count, and the records inside one. Its OWN rail entry
-  ///     beside Plans and Chains (Q18) - three artifacts, three lifetimes.
+  ///     beside Plans (Q18) - two artifacts, two lifetimes.
   ///     <para>Read-only (D1): the ledger is written by sessions through the experiment tool, and
   ///     the view has no writer to offer.</para></summary>
   public LedgerViewViewModel Ledgers { get; }
@@ -125,9 +102,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   /// <summary>True while the Plans view is the selected one, so the view can swap content
   ///     without a converter per view.</summary>
   public bool IsPlansSelected => SelectedView == WorkbenchView.Plans;
-
-  /// <summary>True while the Chains view is the selected one (issue #312).</summary>
-  public bool IsChainsSelected => SelectedView == WorkbenchView.Chains;
 
   /// <summary>True while the ledger view is the selected one (issue #318).</summary>
   public bool IsLedgerSelected => SelectedView == WorkbenchView.Ledger;
@@ -158,7 +132,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     }
 
     OnPropertyChanged(nameof(IsPlansSelected));
-    OnPropertyChanged(nameof(IsChainsSelected));
     OnPropertyChanged(nameof(IsLedgerSelected));
     OnPropertyChanged(nameof(IsGitSelected));
     OnPropertyChanged(nameof(IsGitHubSelected));
@@ -176,12 +149,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     {
       Plans.Start();
       _ = Plans.RefreshAsync(CancellationToken.None);
-    }
-
-    if (view == WorkbenchView.Chains)
-    {
-      Chains.Start();
-      _ = Chains.RefreshAsync(CancellationToken.None);
     }
 
     if (view == WorkbenchView.Ledger)
@@ -217,7 +184,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   public void Dispose()
   {
     Plans.Dispose();
-    Chains.Dispose();
     Ledgers.Dispose();
     Git.Dispose();
     PullRequests.Dispose();

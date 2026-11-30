@@ -29,17 +29,15 @@ internal sealed partial class AgentCellViewModel : ObservableObject
 
   /// <param name="session">The session this cell owns.</param>
   /// <param name="sessionVm">The view-model rendering that session's transcript.</param>
-  /// <param name="placement">The chain step this agent executes, or null when it is not one.</param>
   /// <param name="label">The caption this cell shows (issue #338), or null for the workspace
   ///     directory name a container cell otherwise takes. Only a model's launch names one: a
   ///     caller that started several agents must be able to say which one it meant.</param>
   public AgentCellViewModel(AgentSession session, AgentSessionViewModel sessionVm,
-      ChainPlacement? placement = null, string? label = null)
+      string? label = null)
   {
     Container = session ?? throw new ArgumentNullException(nameof(session));
     ViewModel = sessionVm ?? throw new ArgumentNullException(nameof(sessionVm));
     RootId = session.RootId;
-    Placement = placement;
     Label = label;
     // The outline follows the turn (D5): a stalled or waiting agent must be visible without
     // reading its transcript, so the cell watches the session's busy flag.
@@ -56,17 +54,14 @@ internal sealed partial class AgentCellViewModel : ObservableObject
   ///     the database keeps the id).</param>
   /// <param name="store">The shared agent store, which is where the agent's transcript lands.</param>
   /// <param name="sessionVm">The view-model rendering the agent's transcript.</param>
-  /// <param name="placement">The chain step this agent executes, or null when it was started
-  ///     by hand (issue #329).</param>
   public AgentCellViewModel(AgentId agentId, string label, IAgentStore? store,
-      AgentSessionViewModel sessionVm, ChainPlacement? placement = null)
+      AgentSessionViewModel sessionVm)
   {
     ArgumentNullException.ThrowIfNull(sessionVm);
     RootId = agentId;
     Label = label;
     ViewModel = sessionVm;
     _store = store;
-    Placement = placement;
     RunsInOwnHost = true;
     ViewModel.PropertyChanged += OnSessionPropertyChanged;
   }
@@ -95,15 +90,6 @@ internal sealed partial class AgentCellViewModel : ObservableObject
   ///     session this app owns (issue #329). It is the one kind distinction that remains: the
   ///     app owns no container, no turn loop, and no inbox for that agent.</summary>
   public bool RunsInOwnHost { get; }
-
-  /// <summary>The chain step this agent executes, or null when the user started it by hand
-  ///     (issue #329). Read from the chain record's own <c>session_id</c> link, once, at
-  ///     creation.</summary>
-  public ChainPlacement? Placement { get; }
-
-  /// <summary>The chain placement line the header renders, or null when this agent is not part
-  ///     of any chain - the 'nothing extra' half of the acceptance criteria.</summary>
-  public string? PlacementLine => Placement?.Line;
 
   public AgentSessionViewModel ViewModel { get; }
 
@@ -162,21 +148,13 @@ internal sealed partial class AgentCellViewModel : ObservableObject
   ///     idle by definition, and a busy agent never is.</summary>
   public bool IsIdle => !IsFinished && !IsStreaming;
 
-  /// <summary>The cell's caption. A chain step shows its chain's title, because the chain is
-  ///     the piece of work and the position line beneath it says which step this is
-  ///     (issue #329).
-  ///     <para>Any other agent shows its label - the label the spawn named, or the workspace
-  ///     directory name a container cell has - falling back to the short id when there is no
-  ///     name at all (a drive root such as C:\, or an agent that named no label).</para></summary>
+  /// <summary>The cell's caption: the label the spawn named, or the workspace directory name a
+  ///     container cell has - falling back to the short id when there is no name at all (a drive
+  ///     root such as C:\, or an agent that named no label).</summary>
   public string Title
   {
     get
     {
-      if (Placement is { } placement && !string.IsNullOrWhiteSpace(placement.ChainTitle))
-      {
-        return placement.ChainTitle;
-      }
-
       if (RunsInOwnHost)
       {
         return string.IsNullOrWhiteSpace(Label) ? RootId.ToString()[..8] : Label;

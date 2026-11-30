@@ -215,23 +215,22 @@ internal sealed partial class AgentTabViewModel : ObservableObject
 
   /// <summary>Adds a cell for a session this app OWNS (issue #307 D2). The cell is appended,
   ///     so the grid's existing cells keep their positions.
-  ///     <para>EVERY SESSION THIS APP STARTS IN A TAB COMES THROUGH HERE (issue #332): a chain
-  ///     step, a model's own launch, and `/new` all append, because all three start an agent
-  ///     beside the one that was there rather than restarting that one in place. The "+"
-  ///     control comes through here too (issue #333), superseding nothing.</para>
+  ///     <para>EVERY SESSION THIS APP STARTS IN A TAB COMES THROUGH HERE (issue #332): a model's
+  ///     own launch and `/new` both append, because both start an agent beside the one that was
+  ///     there rather than restarting that one in place. The "+" control comes through here too
+  ///     (issue #333), superseding nothing.</para>
   ///     <para>NOTHING HERE SELECTS OR SCROLLS (D2): the cell arrives at the end of the row and
   ///     the user clicks into it. A handoff that arrived mid-task is exactly the case where
   ///     stealing the view would be worst.</para></summary>
   /// <param name="session">The session this app owns and just started.</param>
   /// <param name="sessionVm">The view-model rendering that session.</param>
-  /// <param name="placement">The chain step it executes, or null when it is not a chain step.</param>
   /// <param name="label">The caption the cell shows (issue #338), or null for the workspace
   ///     directory name a container cell otherwise takes. A model's launch states one because a
   ///     caller that started several agents must be able to say which one it meant.</param>
   public AgentCellViewModel AddCell(AgentSession session, AgentSessionViewModel sessionVm,
-      ChainPlacement? placement = null, string? label = null)
+      string? label = null)
   {
-    AgentCellViewModel cell = new(session, sessionVm, placement, label);
+    AgentCellViewModel cell = new(session, sessionVm, label);
     cell.PropertyChanged += OnCellPropertyChanged;
     lock (_cellsGate)
     {
@@ -252,10 +251,9 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   ///     duplicate appended.</para></summary>
   /// <param name="agentId">The agent's id.</param>
   /// <param name="label">The label its record carries, or empty.</param>
-  /// <param name="placement">The chain step it executes, or null when started by hand.</param>
   /// <param name="store">The shared store its transcript lands in.</param>
   /// <param name="sessionVm">The view-model rendering it.</param>
-  public AgentCellViewModel AddAgentCell(AgentId agentId, string label, ChainPlacement? placement,
+  public AgentCellViewModel AddAgentCell(AgentId agentId, string label,
       IAgentStore? store, AgentSessionViewModel sessionVm)
   {
     if (FindCell(agentId) is { } existing)
@@ -263,7 +261,7 @@ internal sealed partial class AgentTabViewModel : ObservableObject
       return existing;
     }
 
-    AgentCellViewModel cell = new(agentId, label, store, sessionVm, placement);
+    AgentCellViewModel cell = new(agentId, label, store, sessionVm);
     cell.PropertyChanged += OnCellPropertyChanged;
     lock (_cellsGate)
     {
@@ -392,13 +390,10 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   ///     Null when the shell wired none (headless/test hosts construct nothing).</summary>
   private GitBranchWatcher? _branchWatcher;
 
-  /// <summary>Per-session leases for the agent-cell feed and the chain advance (issue #329).
-  ///     KEYED BY SESSION, not held as one slot: a tab holds several sessions, each with its
-  ///     own stream, and replacing the slot would silently stop the first session's facts.
-  ///     </summary>
+  /// <summary>Per-session leases for the agent-cell feed (issue #329). KEYED BY SESSION, not
+  ///     held as one slot: a tab holds several sessions, each with its own stream, and replacing
+  ///     the slot would silently stop the first session's facts.</summary>
   private readonly Dictionary<AgentId, IDisposable> _agentCellLeases = [];
-
-  private readonly Dictionary<AgentId, IDisposable> _chainAdvanceLeases = [];
 
   /// <summary>Attaches the agent-cell feed for ONE session of this tab. Calling again for the
   ///     same session disposes that session's prior lease, so a re-attach cannot leave two
@@ -426,34 +421,6 @@ internal sealed partial class AgentTabViewModel : ObservableObject
     }
 
     _agentCellLeases.Clear();
-  }
-
-  /// <summary>Attaches the chain-advance subscription for one session's stream. Calling again
-  ///     for the same session disposes that session's prior lease first, so a cell swap cannot
-  ///     leave two subscribers advancing the same chain.</summary>
-  /// <param name="sessionId">The session whose stream the lease covers.</param>
-  /// <param name="lease">The subscription.</param>
-  public void AttachChainAdvance(AgentId sessionId, IDisposable lease)
-  {
-    ArgumentNullException.ThrowIfNull(lease);
-    if (_chainAdvanceLeases.Remove(sessionId, out IDisposable? prior))
-    {
-      prior.Dispose();
-    }
-
-    _chainAdvanceLeases[sessionId] = lease;
-  }
-
-  /// <summary>Disposes every chain-advance subscription (tab close). Safe when none was
-  ///     attached.</summary>
-  public void DetachChainAdvance()
-  {
-    foreach (IDisposable lease in _chainAdvanceLeases.Values)
-    {
-      lease.Dispose();
-    }
-
-    _chainAdvanceLeases.Clear();
   }
 
   /// <summary>Attaches the statusline branch watcher over the tab's workspace.

@@ -15,7 +15,7 @@ namespace eThangAgent.Roslyn.ACL;
 
 public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     Func<string>? workspaceRoot = null, Func<IVerificationLedger>? verificationSink = null,
-    IWorkspaceSnapshotAccess? snapshots = null, Func<ChainFloorLedger?>? floor = null,
+    IWorkspaceSnapshotAccess? snapshots = null,
     Func<bool>? handoffTurn = null) : IExecEngine
 {
   private readonly Func<ICapabilityRegistry> _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -27,15 +27,9 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   // keeps its exact contract.
   private readonly IWorkspaceSnapshotAccess? _snapshots = snapshots;
 
-  // The universal floor (issue #304). Resolved per EXECUTION like the workspace and the
-  // verification sink, so concurrent sessions in one process each see their own ledger.
-  // Optional: a host that wires none refuses nothing, which is the pre-#304 behaviour and
-  // the honest one for a session outside any chain.
-  private readonly Func<ChainFloorLedger?>? _floor = floor;
-
   // The context-handoff refusal (a handoff turn spawns nothing). Resolved per EXECUTION like
-  // the workspace and the floor, so concurrent sessions in one process each see their own
-  // turn. Optional: a host that wires none refuses nothing.
+  // the workspace and the verification sink, so concurrent sessions in one process each see
+  // their own turn. Optional: a host that wires none refuses nothing.
   private readonly Func<bool>? _handoffTurn = handoffTurn;
 
   private static readonly ScriptOptions ScriptOpts = ScriptOptions.Default
@@ -46,8 +40,8 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
 
   public CSharpScriptExecEngine(ICapabilityRegistry registry,
       Func<string>? workspaceRoot = null, Func<IVerificationLedger>? verificationSink = null,
-      IWorkspaceSnapshotAccess? snapshots = null, Func<ChainFloorLedger?>? floor = null)
-      : this(() => registry, workspaceRoot, verificationSink, snapshots, floor) { }
+      IWorkspaceSnapshotAccess? snapshots = null)
+      : this(() => registry, workspaceRoot, verificationSink, snapshots) { }
 
   /// <summary>Executes against the ambient workspace identity when the host supplies
   ///     none. The scripts' globals must name the agent's own workspace root; without
@@ -203,7 +197,6 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
           Path.GetTempPath(),
           verificationSink: _verificationSink?.Invoke(),
           execBudget: program.Budget,
-          floor: _floor?.Invoke(),
           progress: program.Progress,
           shellToken: cts.Token,
           handoffTurn: _handoffTurn);
