@@ -19,9 +19,10 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     <see cref="ContextPressurePolicy.SmallWindowMax"/> keep this ceiling.</summary>
   public const double DefaultPressureCeiling = 80.0;
 
-  /// <summary>Verbatim prefix of the one-time soft reminder the loop appends when
-  ///     utilization first reaches the policy's soft level: names the pressure, names the
-  ///     tool, names the ceiling. Never repeats until the pressure cycle resets.</summary>
+  /// <summary>Verbatim prefix of the soft reminder the loop appends when utilization
+  ///     crosses the policy's soft level: names the pressure, names the tool, names the
+  ///     ceiling. Appended once per crossing, so a context that drops back below the level
+  ///     and climbs again is reminded again.</summary>
   public const string SoftReminderPrefix = "[context:";
 
   /// <summary>How many times above the conversation's own character estimate a
@@ -239,10 +240,13 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     to skip every line the harness adds.</summary>
   private bool _budgetNudgeShown;
 
-  /// <summary>One-time soft reminder state: true from the iteration the reminder was
-  ///     appended until the pressure cycle resets (a successful prune or an
-  ///     observed context shrink). A failed prune does NOT reset it.</summary>
-  private bool _softReminderShown;
+  /// <summary>Whether the context sat above the policy's soft level at the last
+  ///     observation, or null when nothing has been observed yet. The soft reminder fires
+  ///     on the false-to-true transition and stays quiet while this is true, so it speaks
+  ///     once per crossing rather than once per session. SESSION state, not turn state: a
+  ///     turn boundary is not an observation of the context, so resetting it there would
+  ///     re-fire the reminder on every turn spent above the level.</summary>
+  private bool? _aboveSoftLevel;
 
   /// <summary>The model the provider named as serving the most recent call, or the
   ///     configured model when it named none. Tools that attribute their work read it
@@ -740,9 +744,10 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   /// <summary>Pressure phase of an iteration: derives the pressure policy from the SERVING
   ///     model's resolved context window (per iteration, so a mid-session window change or a
   ///     backup model re-derives automatically) and acts on the utilization report. At or
-  ///     above the policy's soft level (and below its ceiling) the ONE-TIME soft reminder is
-  ///     appended — a System message naming the pressure, the context_edit tool, and the
-  ///     ceiling; it never repeats until the pressure cycle resets. At the ceiling the turn is
+  ///     above the policy's soft level (and below its ceiling) the soft reminder is appended
+  ///     — a System message naming the pressure, the context_edit tool, and the ceiling —
+  ///     once per crossing into that level, so a context that falls back below it and climbs
+  ///     again is reminded again. At the ceiling the turn is
   ///     told to hand the work to a successor, once, and the phase reports itself spent so the
   ///     instruction is never repeated on a later iteration. The deterministic prune is the
   ///     FALLBACK from that instruction (<see cref="PruneInsteadOfEndingAsync"/>) and the
@@ -782,12 +787,12 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     }
 
     ContextPressurePolicy policy = ContextPressurePolicy.For(window);
+    ShowSoftReminderIfPressured(policy, utilization, callbacks);
     if (utilization < policy.SoftReminderPercent)
     {
       return false;
     }
 
-    ShowSoftReminderIfPressured(policy, utilization, callbacks);
     if (utilization < policy.CeilingPercent)
     {
       return false;
@@ -835,9 +840,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
         && reported > (long)(estimateTokens * MaxTrustedUsageOverEstimate);
   }
 
-  /// <summary>The ONE-TIME soft reminder at or above the policy's soft level (and
-  ///     below its ceiling): a System message naming the pressure, the context_edit
-  ///     tool, and the ceiling; it never repeats until the pressure cycle resets.</summary>
+  /// <summary>The soft reminder at or above the policy's soft level (and below its
+  ///     ceiling): a System message naming the pressure, the context_edit tool, and the
+  ///     ceiling. It speaks on the crossing into pressure, not on every request spent there.</summary>
   public static string SoftReminderText(double utilization, double ceilingPercent)
       => $"{SoftReminderPrefix} {utilization:0}% full — trim tool results you no longer need with "
           + $"Tools.context_edit inside exec (action List, then action Trim); at "
@@ -846,12 +851,14 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   private void ShowSoftReminderIfPressured(ContextPressurePolicy policy, double utilization,
       TurnCallbacks? callbacks)
   {
-    if (utilization < policy.SoftReminderPercent || utilization >= policy.CeilingPercent || _softReminderShown)
+    bool above = utilization >= policy.SoftReminderPercent;
+    bool crossed = above && _aboveSoftLevel != true;
+    _aboveSoftLevel = above;
+    if (!crossed || utilization >= policy.CeilingPercent)
     {
       return;
     }
 
-    _softReminderShown = true;
     string reminder = SoftReminderText(utilization, policy.CeilingPercent);
     Conversation.AddSystemMessage(reminder);
     callbacks?.OnSystemMessage?.Invoke(reminder);
@@ -932,7 +939,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
     // Same observer surface as the threshold backstop.
     _readLedger.Reset();  // history was replaced: nothing held before is held now
-    _softReminderShown = false;  // a successful prune starts a new pressure cycle
     NotifyPruned(callbacks, pruned.Value);
     return null;
   }
@@ -1040,7 +1046,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     if (pruned.IsSuccess)
     {
       _readLedger.Reset();
-      _softReminderShown = false;
       NotifyPruned(callbacks, pruned.Value);
     }
     else
@@ -1286,8 +1291,8 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
         "command that answers the question over the whole-project or whole-suite equivalent.";
   }
 
-  /// <summary>A context-shrinking tool result resets the pressure cycle and the
-  ///     read ledger: history was replaced, so nothing held before is held now.</summary>
+  /// <summary>A context-shrinking tool result resets the read ledger: history was
+  ///     replaced, so nothing held before is held now.</summary>
   private void ObserveShrinkSentinel(ToolResult toolResult)
   {
     if (!toolResult.Content.Contains(ContextShrinkSentinel, StringComparison.Ordinal))
@@ -1296,7 +1301,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     }
 
     _shrankThisTurnObserved = true;
-    _softReminderShown = false;  // a context shrink starts a new pressure cycle
     _readLedger.Reset();  // history was replaced: nothing held before is held now
   }
 

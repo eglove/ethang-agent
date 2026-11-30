@@ -5,11 +5,11 @@ using eThangAgent.ToolDomain;
 
 namespace eThangAgent.AgentDomain.Tests;
 
-/// <summary>The one-time soft reminder: when utilization first reaches the derived
-///     policy's soft level (below the ceiling), the loop appends exactly one System
-///     reminder naming the pressure, the context_edit tool, and the ceiling. It never
-///     repeats until the pressure cycle resets — a successful prune or an observed
-///     context shrink starts a new cycle; a FAILED prune does not.</summary>
+/// <summary>The soft reminder fires on the CROSSING into the derived policy's soft
+///     level (below the ceiling): one System reminder naming the pressure, the context_edit
+///     tool, and the ceiling. It stays quiet while the context remains above the level, and
+///     it fires again after the context is observed back below it — whether the drop came
+///     from a harness prune, a context-shrinking tool result, or the model's own trimming.</summary>
 public class AgentSoftReminderTests
 {
   private static readonly ModelConfig Config = ModelConfig.Create("test-model", 100, 0.5f, 1000).Value!;
@@ -137,10 +137,12 @@ public class AgentSoftReminderTests
   }
 
   [Fact]
-  public async Task Reminder_Resets_AfterPrune()
+  public async Task Reminder_Repeats_AfterContextDropsBelowSoftLevel()
   {
-    // 55% (reminder fires) -> 65% (prune runs) -> back to 55%: a SECOND reminder
-    // appears, because the successful prune started a new pressure cycle.
+    // 55% (reminder fires) -> 65% (prune runs, landing at 30%) -> 35% (observed below
+    // the soft level) -> 55%: a SECOND reminder appears, because the context was observed
+    // below the level in between. This is the session that trims, works on, and fills up
+    // again.
     PressureMonitor monitor = new(1_000_000, 55.0, 550);
     Agent agent = NewAgent(monitor, new StubProvider());
     Conversation conversation = agent.Conversation;
@@ -159,17 +161,22 @@ public class AgentSoftReminderTests
     _ = Assert.Single(conversation.Messages, m => m.Content.StartsWith(Agent.PruneNoticePrefix,
         StringComparison.Ordinal));
 
-    monitor.Status = new ContextStatus(550, 550, 0, 1_000_000, 55.0);
+    monitor.Status = new ContextStatus(350, 350, 0, 1_000_000, 35.0);
     _ = await agent.SendMessage("third", ct: TestContext.Current.CancellationToken);
-    Assert.Equal(2, ReminderCount(conversation)); // the cycle restarted
+    Assert.Equal(1, ReminderCount(conversation)); // below the level: nothing to say
+
+    monitor.Status = new ContextStatus(550, 550, 0, 1_000_000, 55.0);
+    _ = await agent.SendMessage("fourth", ct: TestContext.Current.CancellationToken);
+    Assert.Equal(2, ReminderCount(conversation)); // the second crossing
   }
 
   [Fact]
-  public async Task Reminder_DoesNotReset_OnFailedPrune()
+  public async Task Reminder_DoesNotRepeat_WhenNothingDroppedBelowSoftLevel()
   {
-    // A FAILED prune is not a pressure-cycle reset: back at 55% the reminder must NOT
-    // fire again. One user message is the whole protected head, so nothing is evictable and
-    // the ceiling prune fails with PruneImpossible.
+    // A FAILED prune leaves the context above the soft level, so the model was never
+    // observed back below it: back at 55% the reminder must NOT fire again. One user message
+    // is the whole protected head, so nothing is evictable and the ceiling prune fails with
+    // PruneImpossible.
     PressureMonitor monitor = new(1_000_000, 55.0, 550);
     Conversation conversation = new();
     conversation.AddUserMessage(new string('x', 4000)); // believable: ~1000 estimated tokens
@@ -189,6 +196,37 @@ public class AgentSoftReminderTests
     monitor.Status = new ContextStatus(550, 550, 0, 1_000_000, 55.0);
     _ = await agent.SendMessage("third", ct: TestContext.Current.CancellationToken);
     Assert.Equal(1, ReminderCount(conversation)); // no second reminder
+  }
+
+  [Fact]
+  public async Task Reminder_Repeats_AfterToolResultShrinksTheContext()
+  {
+    // The model trims its own context mid-turn: the shrink sentinel is the observation
+    // that the context fell, so the next crossing into the soft level is a new one. The
+    // monitor reports below the level on the next request, exactly as a real one would.
+    PressureMonitor monitor = new(1_000_000, 55.0, 550);
+    Conversation conversation = new();
+    conversation.AddUserMessage(new string('x', 4000));
+    Agent agent = new(new ScriptedProvider(
+            new ModelResponse(null, [new ToolCallRequest("call_1", "echo", "{}")]),
+            new ModelResponse("done", []),
+            new ModelResponse("done", []),
+            new ModelResponse(null, [new ToolCallRequest("call_2", "echo", "{}")]),
+            new ModelResponse("done", [])),
+        conversation, Config,
+        new ToolRegistry([new FakeTool("echo", "[context: shrank 1 message(s): trimmed r1.]")]),
+        new AgentOptions { ContextMonitor = monitor });
+
+    _ = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
+    Assert.Equal(1, ReminderCount(conversation));
+
+    monitor.Status = new ContextStatus(200, 200, 0, 1_000_000, 20.0);
+    _ = await agent.SendMessage("again", ct: TestContext.Current.CancellationToken);
+    Assert.Equal(1, ReminderCount(conversation));
+
+    monitor.Status = new ContextStatus(550, 550, 0, 1_000_000, 55.0);
+    _ = await agent.SendMessage("third", ct: TestContext.Current.CancellationToken);
+    Assert.Equal(2, ReminderCount(conversation));
   }
 
   [Fact]
