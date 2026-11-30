@@ -1063,13 +1063,16 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     this turn) leaves the loop running exactly as before.</summary>
   private Result<string>? HandoffCompleted(TurnCallbacks? callbacks)
   {
-    if (HandoffLedger.Current is not { IsHandoffTurn: true, Launched: { } launched })
+    if (HandoffLedger.Current is not { IsHandoffTurn: true, Launched: not null })
     {
       return null;
     }
 
     InjectSystemLine(HandoffLaunchedText, callbacks);
-    return Result.Success($"context handoff: the work continues in a new agent ({launched}).");
+    // THE TURN'S VALUE IS THE LINE ITSELF, not a second sentence about it: the successor's id
+    // already rides the launch result above, and a value that restated the line in different
+    // words made the transcript say the same thing twice.
+    return Result.Success(HandoffLaunchedText);
   }
 
   /// <summary>The System line a completed handoff appends: the successor exists and the work

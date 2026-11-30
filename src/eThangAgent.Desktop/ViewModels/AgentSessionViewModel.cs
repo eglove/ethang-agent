@@ -1972,6 +1972,16 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       return;
     }
 
+    // A VALUE THE TRANSCRIPT ALREADY STATES IS NOT STATED AGAIN. A turn that ended by handing
+    // the work to a successor has already appended that line mid-turn, so rendering the value
+    // would make the transcript say the same thing twice - and the reader would have to work out
+    // whether the second line was a second event.
+    if (Transcript.Entries.Count > 0
+        && string.Equals(LastEntryText(Transcript.Entries[^1]), result.Value, StringComparison.Ordinal))
+    {
+      return;
+    }
+
     if (!sawStream)
     {
       Transcript.AddNotice(result.Value);
@@ -1983,6 +1993,16 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       Transcript.AddNotice(result.Value);
     }
   }
+
+  /// <summary>The text one transcript entry states, whichever kind carries it: the loop's own
+  ///     lines arrive as a System message in-process and as a notice over the wire, and both are
+  ///     the same fact to a reader.</summary>
+  private static string LastEntryText(TranscriptEntry entry) => entry switch
+  {
+    SystemMessageEntry system => system.Text,
+    NoticeEntry notice => notice.Text,
+    _ => string.Empty,
+  };
 
   /// <summary>Runs one turn in THIS process. Only a session with no host channel reaches
   ///     this path — the app's own production wiring always has one (spec D6), so this is
