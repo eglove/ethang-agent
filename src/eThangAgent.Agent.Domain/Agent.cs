@@ -495,7 +495,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     Conversation.AddAssistantMessage(response.Content ?? "",
         [.. response.ToolCalls.Select(tc => new ToolCall(tc.Id, tc.Name, tc.Arguments))]);
     return await ExecuteToolCallsAsync(response.ToolCalls, callbacks, ct).ConfigureAwait(false)
-        ? HandoffCompleted(callbacks)
+        ? HandoffCompleted(callbacks) ?? HandoverCompleted(callbacks)
         : Result.Failure<string>(new DomainError(RepeatGuardStopCode, RuntimeErrors.RepeatGuardStop));
   }
 
@@ -1062,6 +1062,23 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   public const string HandoffPruneUnavailableText =
       "[context: the middle of the conversation could not be pruned - the serving model has no"
       + " resolved context window. The work continues on the history already held.]";
+
+  /// <summary>Ends the turn when the work has left this conversation: a plan this session wrote
+  ///     has started, so the harness runs it and there is nothing left here to do.
+  ///     <para>THE TURN ENDS RATHER THAN CONTINUING, which is the whole point: a session left
+  ///     running would sit beside the agents the plan launches, watching work it cannot advance.
+  ///     The line states where the work went, so the transcript says why it stopped.</para></summary>
+  /// <param name="callbacks">The turn's observer surface.</param>
+  private Result<string>? HandoverCompleted(TurnCallbacks? callbacks)
+  {
+    if (HandoffLedger.Current?.HandoverLine is not { } line)
+    {
+      return null;
+    }
+
+    InjectSystemLine(line, callbacks);
+    return Result.Success(line);
+  }
 
   /// <summary>Ends the turn after a tool batch in which a launch completed the handoff:
   ///     the successor is started and the transcript states so in one line. Null (no launch

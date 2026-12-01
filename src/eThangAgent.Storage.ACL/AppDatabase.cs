@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 48;
+  public const int LatestSchemaVersion = 49;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -157,6 +157,7 @@ public sealed class AppDatabase
     (46, ApplyV46),
     (47, ApplyV47),
     (48, ApplyV48),
+    (49, ApplyV49),
   ];
 
   private void Migrate()
@@ -557,6 +558,24 @@ public sealed class AppDatabase
         DROP TABLE IF EXISTS chains;
         """);
     Execute(connection, "VACUUM;");
+  }
+
+  /// <summary>V49 adds the two columns a plan needs to run by handoff: <c>plans.started_at</c>,
+  ///     the moment the plan began executing, and <c>plan_steps.session_id</c>, the session the
+  ///     harness launched to work that step.
+  ///     <para>BOTH ARE NULLABLE AND BOTH NULL MEAN 'NOT YET': a plan written before this existed
+  ///     has not started, and a step has no session until the harness launches one. Nothing is
+  ///     backfilled, because inventing a start time or an owner for work nobody ran would be a
+  ///     record of something that did not happen.</para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV49(SqliteConnection connection)
+  {
+    AddColumnIfMissing(connection,
+        "SELECT COUNT(*) FROM pragma_table_info('plans') WHERE name = 'started_at';",
+        "ALTER TABLE plans ADD COLUMN started_at TEXT;");
+    AddColumnIfMissing(connection,
+        "SELECT COUNT(*) FROM pragma_table_info('plan_steps') WHERE name = 'session_id';",
+        "ALTER TABLE plan_steps ADD COLUMN session_id TEXT;");
   }
 
   /// <summary>V9 adds watchdog_events: the append-only audit trail of watchdog decisions

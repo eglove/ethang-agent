@@ -635,14 +635,15 @@ public class PlanCapabilityProviderTests
   // ---- surface ---------------------------------------------------------------
 
   [Fact]
-  public void Provider_ExposesNineValidUniqueActions_UnderIdPlan()
+  public void Provider_ExposesTenValidUniqueActions_UnderIdPlan()
   {
     PlanCapabilityProvider provider = New(out _);
     Assert.Equal("plan", provider.Id);
     // 'review' is the eighth (issue #320): the writer a reviewer records its verdict through.
     // 'move-step' is the ninth: the only action that changes a plan's step order.
+    // 'start' is the tenth: the act that hands a plan to the harness, which runs its steps.
     string[] expected = ["create", "show", "index", "add-step", "move-step", "update-step",
-        "remove-step", "review", "set-status"];
+        "remove-step", "review", "start", "set-status"];
     Assert.Equal(expected.Length, provider.Actions.Count);
     Assert.Equal(expected, provider.Actions.Select(a => a.Name));
     Assert.All(provider.Actions, a => Assert.True(CapabilityNameRules.IsValidActionName(a.Name)));

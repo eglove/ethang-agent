@@ -841,7 +841,10 @@ public static class AgentComposition
             sp.GetRequiredService<IPlanCompletionGate>(),
             // THE REVIEW WRITER (issue #320): plan.review records a verdict into the review
             // store through the service that owns the record.
-            (draft, ct) => RecordReviewAsync(sp, draft, ct)));
+            (draft, ct) => RecordReviewAsync(sp, draft, ct),
+            // THE START'S HANDOVER: a started plan ends the turn that wrote it, because the
+            // harness runs the plan and the author has nothing left to do with it.
+            line => HandoffLedger.Current?.RecordHandover(line)));
   }
 
   /// <summary>Records a reviewer's verdict into the plan review record (issue #320).

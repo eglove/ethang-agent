@@ -18,6 +18,14 @@ public sealed record Plan(
   int Version,
   IReadOnlyList<PlanStep> Steps)
 {
+  /// <summary>When the plan started executing, or null while it is still being written.
+  ///     <para>THE START IS THE POINT OF NO RETURN FOR THE SESSION THAT WROTE THE PLAN: it is
+  ///     what tells the harness to begin launching a session per step, and what tells the
+  ///     session that wrote the plan that its own turn is over.</para></summary>
+  public DateTimeOffset? StartedAt { get; init; }
+
+  /// <summary>True once the plan has started executing.</summary>
+  public bool HasStarted => StartedAt is not null;
   /// <summary>Creates a fresh Active plan with unassigned id (0), version 0, and no steps.</summary>
   public static Plan New(string title, string goal, string sessionId, DateTimeOffset now)
   {
@@ -94,6 +102,30 @@ public sealed record Plan(
     return this with { Steps = steps, UpdatedAt = DateTimeOffset.UtcNow };
   }
 
+  /// <summary>Records the session launched to work the step at the 1-based position.
+  ///     <para>A STEP HAS ONE SESSION. Claiming a step that already names one is refused, because
+  ///     two sessions working one step is two agents editing one deliverable and the record
+  ///     would name only the second.</para></summary>
+  /// <param name="position">The 1-based step position.</param>
+  /// <param name="sessionId">The session the harness launched.</param>
+  /// <param name="now">The clock.</param>
+  public Plan ClaimStep(int position, string sessionId, DateTimeOffset now)
+  {
+    ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+    EnsureMutable();
+    int index = IndexOf(position);
+    PlanStep step = Steps[index];
+    if (step.SessionId is { } existing)
+    {
+      throw new PlanInputException(
+          $"plan #{Id} step {position} is already worked by session {existing}; a step has one session.");
+    }
+
+    List<PlanStep> steps = [.. Steps];
+    steps[index] = step with { SessionId = sessionId };
+    return this with { Steps = steps, UpdatedAt = now };
+  }
+
   /// <summary>Removes the step at the 1-based position; the tail renumbers to keep 1..n.</summary>
   public Plan RemoveStep(int position)
   {
@@ -105,6 +137,19 @@ public sealed record Plan(
       Steps = [.. remaining.Select((s, i) => s with { Position = i + 1 })],
       UpdatedAt = DateTimeOffset.UtcNow,
     };
+  }
+
+  /// <summary>Marks the plan as executing, which is what starts the harness launching a
+  ///     session per step. A second start is refused: two starts would launch two sessions for
+  ///     one step, and the first would work a step the second also believes it owns.</summary>
+  /// <param name="now">The moment the plan started.</param>
+  public Plan Start(DateTimeOffset now)
+  {
+    EnsureMutable();
+    return HasStarted
+        ? throw new PlanInputException(
+            $"plan #{Id} already started at {StartedAt:u}; a plan starts once.")
+        : this with { StartedAt = now, UpdatedAt = now };
   }
 
   /// <summary>

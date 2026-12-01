@@ -37,6 +37,23 @@ public sealed class HandoffLedger
   /// <summary>Records the successor a successful launch started.</summary>
   public void RecordLaunch(AgentId launched) => Launched = launched;
 
+  /// <summary>The line this turn ends with because the work continues elsewhere, or null when
+  ///     nothing handed the work over.
+  ///     <para>SEPARATE FROM <see cref="Launched"/> because the two are different acts. A launch
+  ///     starts a successor this turn was told to write; a handover is work that left this
+  ///     conversation without one - a plan that started, whose steps the harness launches. Both
+  ///     end the turn, and only the first is a handoff.</para></summary>
+  public string? HandoverLine { get; private set; }
+
+  /// <summary>Records that the work has left this conversation, with the line the transcript
+  ///     states. The FIRST handover wins: a turn that hands over twice still ends once, and the
+  ///     line already stated is the true one.</summary>
+  public void RecordHandover(string line)
+  {
+    ArgumentException.ThrowIfNullOrWhiteSpace(line);
+    HandoverLine ??= line;
+  }
+
   private sealed class AmbientRestore(HandoffLedger? previous) : IDisposable
   {
     public void Dispose() => CurrentLedger.Value = previous;

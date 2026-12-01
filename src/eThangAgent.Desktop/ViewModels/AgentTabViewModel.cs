@@ -423,6 +423,40 @@ internal sealed partial class AgentTabViewModel : ObservableObject
     _agentCellLeases.Clear();
   }
 
+  /// <summary>The tab's plan runner (see <see cref="PlanRunner"/>), built by the shell the first
+  ///     time a session in this tab carries a plan service. One per tab, so two sessions cannot
+  ///     advance one plan at once.</summary>
+  internal PlanRunner? PlanRunner { get; set; }
+
+  /// <summary>Per-session leases for the plan-advance feed. Keyed by session for the same reason
+  ///     the agent-cell leases are: a tab holds several sessions and each has its own stream.</summary>
+  private readonly Dictionary<AgentId, IDisposable> _planFactLeases = [];
+
+  /// <summary>Attaches the plan-advance feed for ONE session of this tab.</summary>
+  /// <param name="sessionId">The session whose stream the lease covers.</param>
+  /// <param name="lease">The subscription.</param>
+  public void AttachPlanFacts(AgentId sessionId, IDisposable lease)
+  {
+    ArgumentNullException.ThrowIfNull(lease);
+    if (_planFactLeases.Remove(sessionId, out IDisposable? prior))
+    {
+      prior.Dispose();
+    }
+
+    _planFactLeases[sessionId] = lease;
+  }
+
+  /// <summary>Disposes every plan-advance feed (tab close). Safe when none was attached.</summary>
+  public void DetachPlanFacts()
+  {
+    foreach (IDisposable lease in _planFactLeases.Values)
+    {
+      lease.Dispose();
+    }
+
+    _planFactLeases.Clear();
+  }
+
   /// <summary>Attaches the statusline branch watcher over the tab's workspace.
   ///     Calling again disposes the prior watcher first.</summary>
   public void AttachBranchWatcher(IGitQueryAccess? git)

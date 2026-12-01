@@ -82,6 +82,33 @@ public class PlanRealtimeWiringTests
     Assert.Equal(created.Value.Id, change.PlanId);
   }
 
+  [Fact]
+  public async Task PlanStart_PublishesItsOwnChangeTag()
+  {
+    // A start is its own act: the plan's status does not move and no step changed, so a reader
+    // told only 'steps' or 'status' could not tell 'the plan began' from 'the plan was edited'.
+    // The runner advances on this fact, so it has to arrive.
+    using ServiceProvider services = Build();
+    IAgentEvents events = services.GetRequiredService<IAgentEvents>();
+    PlanService plans = services.GetRequiredService<PlanService>();
+    RecordingSubscriber recorder = new();
+    using IDisposable lease = events.Subscribe(recorder);
+
+    Result<Plan> created = await plans.CreateAsync("realtime", "goal", "sess-1",
+        [("one", null)], DateTimeOffset.UtcNow, TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+    Assert.True(created.IsSuccess, created.Error?.Message ?? "expected success");
+    Result<Plan> started = await plans.StartAsync(created.Value.Id, created.Value.Version,
+        DateTimeOffset.UtcNow, TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Assert.True(started.IsSuccess, started.Error?.Message ?? "expected the start to succeed");
+
+    PlanChangedEvent? change = recorder.Events.OfType<PlanChangedEvent>()
+        .LastOrDefault(e => e.PlanId == created.Value.Id);
+    Assert.NotNull(change);
+    Assert.Equal("started", change.Change);
+    Assert.Null(change.Status);
+  }
+
   /// <summary>A step marked done publishes the fact that says so, and a step ADDED
   ///     publishes a different one.
   ///     <para>THE TWO ARE NOT INTERCHANGEABLE: a chain reader treats a step change as a

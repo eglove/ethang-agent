@@ -56,9 +56,10 @@ public sealed class SqlitePlanStoreCorruptRowTests : IDisposable
             status TEXT NOT NULL,
             version INTEGER NOT NULL,
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            started_at TEXT
         );
-        INSERT INTO plans_legacy SELECT id, workspace_id, session_id, title, goal, status, version, created_at, updated_at FROM plans;
+        INSERT INTO plans_legacy SELECT id, workspace_id, session_id, title, goal, status, version, created_at, updated_at, started_at FROM plans;
         DROP TABLE plans;
         ALTER TABLE plans_legacy RENAME TO plans;
         CREATE TABLE plan_steps_legacy (
@@ -68,11 +69,12 @@ public sealed class SqlitePlanStoreCorruptRowTests : IDisposable
             detail TEXT,
             todo_id INTEGER,
             status TEXT NOT NULL,
+            session_id TEXT,
             PRIMARY KEY (plan_id, position)
         );
         -- V24 dropped todo_id (issue #310); this legacy shape still carries it, NULL.
-        INSERT INTO plan_steps_legacy (plan_id, position, title, detail, todo_id, status)
-            SELECT plan_id, position, title, detail, NULL, status FROM plan_steps;
+        INSERT INTO plan_steps_legacy (plan_id, position, title, detail, todo_id, status, session_id)
+            SELECT plan_id, position, title, detail, NULL, status, session_id FROM plan_steps;
         DROP TABLE plan_steps;
         ALTER TABLE plan_steps_legacy RENAME TO plan_steps;
         """;

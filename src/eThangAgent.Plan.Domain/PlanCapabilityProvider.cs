@@ -16,7 +16,8 @@ namespace eThangAgent.PlanDomain;
 ///     child's create/add stamps the owning ROOT session, never the child.</summary>
 public sealed class PlanCapabilityProvider(PlanService service, Func<string?> sessionId,
     IPlanCompletionGate? completionGate = null,
-    Func<PlanReviewDraft, CancellationToken, Task<Result<PlanReview>>>? recordReview = null)
+    Func<PlanReviewDraft, CancellationToken, Task<Result<PlanReview>>>? recordReview = null,
+    Action<string>? onHandedOver = null)
     : ICapabilityProvider
 {
   public const string ProviderId = "plan";
@@ -56,6 +57,13 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
   private readonly IPlanCompletionGate? _completionGate = completionGate;
   private readonly Func<PlanReviewDraft, CancellationToken, Task<Result<PlanReview>>>? _recordReview = recordReview;
 
+  /// <summary>What a successful start tells the turn, or null when the host wired nothing.
+  ///     <para>THE PLAN DOMAIN DOES NOT KNOW WHAT A TURN IS. Ending one is the Agent Domain's act,
+  ///     and this domain may not reference it, so the composition root adapts: it hands over the
+  ///     line, and the loop's own ledger is what ends the turn. A host that wired nothing still
+  ///     starts the plan; the session simply continues, which is the pre-existing behaviour.</para></summary>
+  private readonly Action<string>? _onHandedOver = onHandedOver;
+
   public string Id => ProviderId;
 
   public IReadOnlyList<ActionDescriptor> Actions { get; } =
@@ -66,7 +74,7 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
               new ActionParameter(Goal, ActionParameterTypes.StringType, "Required. Non-empty goal; may be multi-line."),
               new ActionParameter(Steps, "Array", "Optional. Step objects: { 'title' (required non-empty), 'detail' (optional string). }")]),
         new("show", "Display one plan: envelope line, goal, and every step.",
-            "Output contract:\n[plan #<id> v<version> | <status> | session <sid>] <title>\n<goal>\n<n> step(s):\n  <position>. [ <step-status> ] <title>\n       <detail line 1>\n       <detail line 2>\nThe goal may be multi-line; step lines are two-space indented; a step's FULL detail follows it, one line per line, indented seven spaces, and a step with no detail prints only its own line. A plan with no steps prints '0 step(s):' and no step lines. Errors: InvalidActionInput (bad params), PlanNotFound.",
+            "Output contract:\n[plan #<id> v<version> | <status> | session <sid>] <title>\nstarted <timestamp>\n<goal>\n<n> step(s):\n  <position>. [ <step-status> ] <title> (session <sid>)\n       <detail line 1>\n       <detail line 2>\nThe second line is 'not started' until plan.start runs, and the timestamp it began at afterwards. The goal may be multi-line; step lines are two-space indented; a step the harness has launched a session for names that session after its title, and a step with no session yet prints only its own line. A step's FULL detail follows it, one line per line, indented seven spaces, and a step with no detail prints none. A plan with no steps prints '0 step(s):' and no step lines. Errors: InvalidActionInput (bad params), PlanNotFound.",
             [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Plan id, >= 1.")],
             [IdParam]),
         new("index", "List plans, optionally filtered by status.",
@@ -108,6 +116,10 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
                 new ActionParameter(NotesParam, ActionParameterTypes.StringType, "Optional. Free-text context from the reviewer."),
               ],
               [IdParam, VerdictParam, ScoresParam, FindingsParam]),
+          new("start", "Start executing a plan: the harness launches a session for each step.",
+            "STARTING IS WHAT HANDS THE PLAN TO THE HARNESS, and it is the only way a plan begins executing. Before the start the plan is a design you are still writing; after it, the harness launches one session per step, in position order, and each session marks its own step. The plan's own status does not change (it is Active before and after), and starting twice is refused.\nTHIS TURN ENDS WHEN THE START SUCCEEDS. The session that wrote the plan is done with it - the harness runs it - so the turn stops here and the transcript states that the work continues in the plan's steps. Do not try to launch a step yourself, and do not keep working after the start.\nA PLAN WITH NO STEPS IS REFUSED: starting it would launch nothing. A plan that is not Active is frozen and refused too.\nOutput contract: '[plan] started #<id>; the harness launches step <position> next' - the next Pending step's position, or 'no pending step remains' when every step is already Done or Skipped. Errors: InvalidActionInput (bad params), PlanNotFound, InvalidTransition (no steps, already started, or frozen plan), VersionConflict.",
+            [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Plan id, >= 1.")],
+            [IdParam]),
         new("set-status", "Move a plan between statuses.",
             "Only Active -> Completed / Active -> Abandoned is legal; other moves fail Error [InvalidTransition] naming the allowed moves. COMPLETION REQUIRES A CONSISTENT PLAN: while any step is Pending or InProgress the move is refused with Error [InvalidTransition] naming the offending step positions and statuses, and the plan's stored status is unchanged - mark each step Done, or Skipped when you are deliberately not doing it, with update-step first. Abandoned is unaffected: dropping a half-finished plan stays possible. Output contract: '[plan] #<id> is now <status>'. Errors: InvalidActionInput (bad params), PlanNotFound, InvalidTransition, VersionConflict.",
             [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Plan id, >= 1."),
@@ -154,6 +166,7 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
       "move-step" => MoveStepAsync(json),
       "update-step" => UpdateStepAsync(json),
       "remove-step" => RemoveStepAsync(json),
+      "start" => StartAsync(json),
       "set-status" => SetStatusAsync(json),
       "review" => ReviewAsync(json),
       _ => Task.FromResult(CapabilityInvocationResult.Fail(
@@ -380,6 +393,48 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
     return removed.IsSuccess
         ? CapabilityInvocationResult.Ok($"[plan] removed step {position} from #{id}")
         : await ResolveMutationErrorAsync(id, position, expected, removed.Error).ConfigureAwait(false);
+  }
+
+  /// <summary>Starts the plan: the act that hands it to the harness, which launches a session
+  ///     per step from here on.
+  ///     <para>THE RECEIPT NAMES THE STEP THE HARNESS WILL LAUNCH NEXT, because that is what the
+  ///     caller needs to know: a model that started a plan and got back only 'started' would
+  ///     have to read the plan again to learn whether anything is going to happen.</para></summary>
+  private async Task<CapabilityInvocationResult> StartAsync(string json)
+  {
+    Dictionary<string, JsonElement> args = ParseArgs(json, Allowed(IdParam));
+    int id = ReqPlanId(args);
+    Result<Plan> plan = await _service.GetAsync(id).ConfigureAwait(false);
+    if (!plan.IsSuccess)
+    {
+      return Gutter(plan.Error);
+    }
+
+    Result<Plan> started = await _service.StartAsync(
+        id, plan.Value.Version, DateTimeOffset.UtcNow).ConfigureAwait(false);
+    if (!started.IsSuccess)
+    {
+      // THE START'S OWN REFUSALS ARE RENDERED VERBATIM. They are not a step lookup and not a
+      // concurrency conflict, so the mutation resolver - which exists to explain those two -
+      // would only add a second sentence to a message that already names the remedy.
+      return Gutter(started.Error);
+    }
+
+    // THE TURN ENDS HERE: the plan is the harness's now, and a session left running would sit
+    // beside the agents it launches, watching work it cannot advance. The ledger's line is what
+    // the loop reads to end the turn, and the transcript states where the work went.
+    _onHandedOver?.Invoke(string.Create(CultureInfo.InvariantCulture,
+        $"[plan #{id} started: the harness launches its steps, so this conversation is done.]"));
+
+    PlanStep? next = started.Value.Steps
+        .Where(step => step.Status is PlanStepStatus.Pending or PlanStepStatus.InProgress)
+        .OrderBy(step => step.Position)
+        .FirstOrDefault();
+    return CapabilityInvocationResult.Ok(next is null
+        ? string.Create(CultureInfo.InvariantCulture,
+            $"[plan] started #{id}; no pending step remains")
+        : string.Create(CultureInfo.InvariantCulture,
+            $"[plan] started #{id}; the harness launches step {next.Position} next"));
   }
 
   private async Task<CapabilityInvocationResult> SetStatusAsync(string json)
@@ -650,11 +705,19 @@ public sealed class PlanCapabilityProvider(PlanService service, Func<string?> se
     StringBuilder sb = new();
     _ = sb.Append(CultureInfo.InvariantCulture,
         $"[plan #{plan.Id} v{plan.Version} | {plan.Status} | session {plan.SessionId}] {plan.Title}\n");
+    _ = sb.Append(plan.StartedAt is { } started
+        ? string.Create(CultureInfo.InvariantCulture, $"started {started:u}\n")
+        : "not started\n");
     _ = sb.Append(plan.Goal).Append('\n');
     _ = sb.Append(CultureInfo.InvariantCulture, $"{plan.Steps.Count} step(s):\n");
     foreach (PlanStep step in plan.Steps)
     {
       _ = sb.Append("  ").Append(CultureInfo.InvariantCulture, $"{step.Position}. [ {step.Status} ] {step.Title}");
+      if (step.SessionId is { } owner)
+      {
+        _ = sb.Append(" (session ").Append(owner).Append(')');
+      }
+
       _ = sb.Append('\n');
       AppendDetail(sb, step.Detail);
     }

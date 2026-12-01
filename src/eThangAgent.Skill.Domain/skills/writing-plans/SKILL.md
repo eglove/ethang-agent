@@ -113,7 +113,7 @@ task while approving its neighbor. Each task ends with an independently testable
 ```markdown
 # [Feature Name] Implementation Plan
 
-> **For agentic workers:** this plan is worked either here, handing each step to a fresh session (`experiment-driven-development`), or inline in one session (`executing-plans`). Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** this plan is worked by the harness, which launches one fresh session per step (`experiment-driven-development`). Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** [One sentence describing what this builds]
 
@@ -214,18 +214,14 @@ requirement with no task, add the task.
 
 ## Execution handoff
 
-After saving the plan, offer the execution choice:
+After saving the plan, start it:
 
-**"Plan complete and stored as plan record `#<id>`. Two execution options:**
+**"Plan complete and stored as plan record `#<id>`. Starting it now — the harness launches one
+session per step."**
 
-**1. Hand off per step (recommended)** — this session works the plan and launches a fresh agent for
-each step that deserves one, with a review launch where an independent verdict is worth the round
-trip.
-
-**2. Inline execution** — this session executes every step itself with `executing-plans`, batching
-with checkpoints.
-
-**Which approach?"**
+Then call `plan.start` with the plan id. That call ends this turn: the plan is the harness's from
+that moment, and the session that wrote it has nothing further to do with it. There is no execution
+choice to offer and no mode to pick — handoff per step is the only way a plan is worked.
 
 ### Two roles serve the plan, and they do different jobs
 
@@ -250,20 +246,15 @@ a step. The roles start after that decision.
 One refinement of the whole plan, before implementation. There is no per-phase pause inside a session
 and no checkpoint between steps - a step runs to its own completion.
 
-**If handoff is chosen:**
+**Starting the plan is the handoff:**
 
 - **REQUIRED SUB-SKILL:** Use `experiment-driven-development`.
-- Work the plan in this session and launch a fresh agent for each step that warrants one - a `refine`
-  launch first when the plan is thin, a `review` launch after work worth judging. The prompt carries
-  the plan id and step position; the new session marks the step itself.
-
-**If inline execution is chosen:**
-
-- **REQUIRED SUB-SKILL:** Use `executing-plans`.
-- Batch execution with checkpoints for review.
+- Call `plan.start` with the plan id. The harness launches a fresh agent for every step, in position
+  order, and each one marks its own step. A `refine` launch first when the plan is thin, and a
+  `review` launch after work worth judging, are steps like any other - write them into the plan and
+  the harness runs them.
 
 ## Related skills
 
-- `experiment-driven-development` — how a plan is worked and how a step is handed off.
-- `executing-plans` — inline execution in one session.
+- `experiment-driven-development` — how the harness works a plan, and what a step's session owes.
 - `reviewing-plans` — the rubric a plan review applies before any work starts.

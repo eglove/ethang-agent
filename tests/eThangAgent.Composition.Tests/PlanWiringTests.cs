@@ -27,15 +27,15 @@ public class PlanWiringTests
   }
 
   [Fact]
-  public void Container_ResolvesPlanProvider_WithNineValidActions()
+  public void Container_ResolvesPlanProvider_WithTenValidActions()
   {
     using ServiceProvider services = Build();
     PlanCapabilityProvider provider = services.GetRequiredService<PlanCapabilityProvider>();
     Assert.Equal("plan", provider.Id);
-    // 'review' is the eighth (issue #320): the writer a reviewer records its verdict through,
-    // registered so the record it writes is the one the chain cursor reads. 'move-step' is the
-    // ninth: the only action that changes a plan's step order.
-    Assert.Equal(9, provider.Actions.Count);
+    // 'review' is the eighth (issue #320): the writer a reviewer records its verdict through.
+    // 'move-step' is the ninth: the only action that changes a plan's step order. 'start' is the
+    // tenth: the act that hands a plan to the harness, which runs its steps.
+    Assert.Equal(10, provider.Actions.Count);
     Assert.All(provider.Actions, a => Assert.True(CapabilityNameRules.IsValidActionName(a.Name)));
   }
 
@@ -45,6 +45,7 @@ public class PlanWiringTests
     using ServiceProvider services = Build();
     Func<ICapabilityRegistry> surface = services.GetRequiredService<Func<ICapabilityRegistry>>();
     Assert.True(surface().Resolve("plan.create").IsSuccess);
+    Assert.True(surface().Resolve("plan.start").IsSuccess);
     Assert.True(surface().Resolve("plan.set-status").IsSuccess);
   }
 }

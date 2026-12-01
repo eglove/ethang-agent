@@ -12,9 +12,14 @@ experiment, and a review is an external verdict the implementer cannot self-grad
 PLAN executable and returns no verdict. `review` judges the IMPLEMENTATION and returns pass or fail.
 A plan is made ready by one and judged as built by the other, so neither can stand in for the other.
 
-Execute a plan by WORKING IT: the plan goes in the database, you take its steps one at a time, and
-the ledger records what each one proved. The plan, the ledger, and the outcomes live in the
-database - the record is the work.
+Execute a plan by STARTING IT: the plan goes in the database, `plan.start` hands it to the
+harness, and the harness launches one session per step. The plan, the ledger, and the outcomes live
+in the database - the record is the work.
+
+**Nothing watches a sibling.** A session works the one step it was launched for and then finishes.
+It does not read another agent's status, wait for one, or start one - the harness launches the next
+step when the record says this one settled. A session that stayed open to watch would be a second
+orchestrator beside the harness, and it would hold a conversation open to do it.
 
 **Why a fresh session beats a long conversation:** a session seeded for step 4 never inherits step
 2's history, so it cannot be anchored by a wrong turn taken twenty messages ago, and it cannot
@@ -46,24 +51,22 @@ stop and ask.
 ```dot
 digraph when_to_use {
     "Have a plan record?" [shape=diamond];
-    "Do steps need their own session?" [shape=diamond];
-    "Work the plan here, handing off per step" [shape=box];
-    "executing-plans in this session" [shape=box];
+    "Is the plan started?" [shape=diamond];
+    "Work your step, then finish" [shape=box];
+    "Start it, then finish this turn" [shape=box];
     "grill first" [shape=box];
 
-    "Have a plan record?" -> "Do steps need their own session?" [label="yes"];
+    "Have a plan record?" -> "Is the plan started?" [label="yes"];
     "Have a plan record?" -> "grill first" [label="no"];
-    "Do steps need their own session?" -> "Work the plan here, handing off per step" [label="yes - independent"];
-    "Do steps need their own session?" -> "executing-plans in this session" [label="no - tightly coupled"];
+    "Is the plan started?" -> "Work your step, then finish" [label="yes"];
+    "Is the plan started?" -> "Start it, then finish this turn" [label="no"];
 }
 ```
 
-**A handoff per step, when the steps are separable.** Each step produces a deliverable a reviewer
-could judge on its own, and later steps read earlier ones from the record rather than from memory.
-
-**`executing-plans` in this session, when they are not.** If the steps share a tight edit loop - a
-refactor whose second half invalidates the first's tests - a fresh session per step spends more on
-re-reading context than the coupling saves.
+**Every step gets its own session, and the harness starts them.** There is no inline mode. A step
+that shares a tight edit loop with its neighbour is still its own session: the record carries what
+the earlier step learned, and a session that re-reads it costs less than a conversation that has to
+hold every earlier step's history to stay correct.
 
 ## Setup
 
@@ -114,12 +117,20 @@ touched). Rule on each conflict - spec as binding authority - record the ruling 
 start. If the scan is clean, say so in the ledger and proceed. Review steps remain the net for
 conflicts that emerge only from implementation.
 
-### The cursor is you, and the record is the plan
+### The harness runs the plan, and the record is the plan
 
-`plan.index` lists the plans, `plan.show <id>` renders every step and its status, and
-`plan.update-step` moves one. Take the next Pending step, mark it InProgress, do the work, then mark
-it Done or Skipped. Nothing else advances anything: there is no harness cursor and no session
-starts itself.
+`plan.index` lists the plans, `plan.show <id>` renders every step, its status, and the session
+working it. `plan.start` begins execution: from that moment the harness launches one session per
+step, in position order, and each session works exactly the step it was launched for.
+
+**You are one of those sessions.** Your brief names the plan, the step, and what the step requires.
+Mark that step `InProgress` with `plan.update-step` when you start, do the work, then mark it `Done`
+or `Skipped`. That completion is what the harness reads to launch the next step - you do not start
+it, and you do not wait for it.
+
+**When your step settles, your session is done.** Do not read another agent's status, poll for a
+sibling, or stay open to watch the plan advance. The record carries the progress; a session that
+stayed open to watch it would be a second orchestrator beside the harness.
 
 **A step whose work is deliberately not being done is `Skipped`.** It is the truthful exit and it
 counts as settled, so the plan can still complete. Without it the cheapest way past a gate would be
@@ -129,29 +140,30 @@ to mark unfinished work `Done`, which is the false record the gate exists to pre
 shell ledger must hold a command that exited 0 after the newest workspace change. A stale, failed,
 or never-run verification fails with `CompletionGateNotFresh`.
 
-## Handing a step to a new session
+## Launching an agent of your own
 
-`agent.launch` starts a sibling agent in your workspace, seeded with the prompt you write. Use it
-liberally - it is how a step gets fresh eyes, and it is the only way one does.
+`agent.launch` starts a sibling agent in your workspace, seeded with the prompt you write. The
+harness uses it to run a plan's steps; you use it when your own step needs a second pair of eyes on
+something specific - a review of work you just finished, an investigation you cannot do inside your
+step.
 
 ```text
 Tools.Invoke("agent.launch", new { timeoutSeconds = 30,
-    prompt = "Plan #12, step 3 - the review. Read plan.show 12 first. Judge the work step 2",
-    label = "review step 3" })
+    prompt = "Judge the change in src/Foo.cs against the spec at state key specs/foo. Record a verdict.",
+    label = "review Foo" })
 → id=<guid> status=running
 ```
 
-**The prompt carries the assignment.** Nothing records it for you: name the plan id, the step
-position, and what the step requires, and tell the new session to mark that step InProgress when it
-starts and Done or Skipped when it finishes. The plan record is the only place the work is tracked,
-and the new session is the only one that can write to it.
+**The prompt carries the whole assignment.** A launched agent inherits nothing from you - no
+transcript, no memory of your step - so name the files, the spec, and what a good answer looks like.
 
 **A REVIEW STEP ALWAYS LAUNCHES A NEW AGENT.** A reviewer that fixes what it reviews has replaced
 the independent verdict with its own. Launch it, and do not judge your own work.
 
 **A launch returns at once and nothing joins on it.** `agent.status` projects the agent's state and
-`agent.result` returns its report once it settles - your own later acts, never a wait. Read the plan
-record to see whether the step it owns has moved.
+`agent.result` returns its report once it settles - your own later acts, never a wait. Nothing here
+is a supervisor: you are not made responsible for an agent by having started it, and you do not
+watch it.
 
 **What a launch costs:** each launch is a session and its own host process, so start the ones you
 need and no more. Nothing gates that - no cap, no queue, and no parked state for this action -
@@ -237,8 +249,8 @@ the code and run the tests, and no step detail reaches for them.
 | Excuse | Reality |
 | --- | --- |
 | "I'll judge my own work, it's faster" | A reviewer that fixes what it reviews has replaced the verdict with its own. Launch the review. |
-| "The harness will start the next step" | Nothing starts sessions for you. You take the next step, or you hand it off. |
-| "I'll write a detailed handoff so the next session knows what happened" | The prompt names the plan and the step; the record carries the rest. A summary of a summary drifts. |
+| "I'll stay open to watch the next step start" | Nothing to watch. The harness launches it from the record, and a session left open is a second orchestrator beside it. |
+| "I'll write a detailed handoff so the next session knows what happened" | The brief names the plan and the step; the record carries the rest. A summary of a summary drifts. |
 | "Close enough on spec compliance" | A reviewer's spec gap is not done. Fix it, or record the ruling and its cost. |
 | "refine and review are both 'a second look'" | They are different jobs on different artifacts. Refine edits the plan before implementation; review judges implementation and can send it back. A refiner cannot fail work and a reviewer cannot rewrite the plan. |
 | "This finding is obviously wrong, I'll drop it" | Rule on it and record the ruling. Silent discards are forbidden. |

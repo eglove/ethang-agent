@@ -66,7 +66,6 @@ changes the grep count: it references `SubAgents.RootTurnBudget` when building a
 | `src/eThangAgent.Roslyn.ACL/ScriptGlobals.cs` | Exec globals. Unaffected. |
 | `src/eThangAgent.Skill.Domain/skills/EthangToolsMapping.md` | Tool-binding skill. #308 reworks skills for chains. |
 | `src/eThangAgent.Skill.Domain/skills/dispatching-parallel-agents/SKILL.md` | #308 reworks skills for chains. |
-| `src/eThangAgent.Skill.Domain/skills/executing-plans/SKILL.md` | #308. |
 | `src/eThangAgent.Skill.Domain/skills/experiment-driven-development/SKILL.md` | #308. |
 | `src/eThangAgent.Skill.Domain/skills/grill/SKILL.md` | #308. |
 | `src/eThangAgent.Skill.Domain/skills/requesting-code-review/SKILL.md` | #308. |

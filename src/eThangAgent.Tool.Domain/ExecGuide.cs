@@ -102,11 +102,11 @@ public static class ExecGuide
     Structured plans (design specs, implementation plans) are plan records in the app
     database, kept by the plan capability provider. plan.create makes one (title, goal,
     optional steps array of {title, detail?}), plan.show (id) retrieves it,
-    plan.index lists (optional status filter), and plan.add-step / plan.update-step /
-    plan.remove-step / plan.move-step / plan.set-status mutate. plan.add-step takes an
-    optional 'position' (insert there, renumbering the tail) and plan.move-step {from, to}
-    reorders, which are the two ways a plan's step order changes. A plan is editable at any
-    time, including while an agent is working through it:
+    plan.index lists (optional status filter), plan.start begins executing it, and
+    plan.add-step / plan.update-step / plan.remove-step / plan.move-step / plan.set-status
+    mutate. plan.add-step takes an optional 'position' (insert there, renumbering the tail)
+    and plan.move-step {from, to} reorders, which are the two ways a plan's step order
+    changes. A plan is editable until it is terminal:
 
         Tools.Invoke("plan.create", new { timeoutSeconds = 60, title = "...", goal = "..." })
         → [plan] created #<id>
@@ -119,11 +119,12 @@ public static class ExecGuide
     VersionConflict, re-get (plan.show), reconcile, retry. Errors arrive as Error
     [PlanNotFound] / [InvalidTransition] / [PlanStepNotFound] / [InvalidActionInput].
 
-    WORKING A PLAN: nothing starts sessions for you. A plan is a record you work in your own
-    session, marking each step InProgress as you take it and Done or Skipped when it settles.
-    Work that needs a fresh context is a HANDOFF: agent.launch a sibling and tell it, in the
-    prompt, which plan and step it owns. A review step is the clearest case - launch a new
-    agent for it rather than judging your own work.
+    RUNNING A PLAN: plan.start hands it to the harness, which launches one session per step
+    in position order. Each session is told, in a rendered brief, which plan and step it owns,
+    and marks that step InProgress then Done or Skipped. The start ENDS THE TURN that made it:
+    the session that wrote the plan is done with it, and the harness runs it from there. A
+    session never watches a sibling - it works its own step and finishes, and the plan record
+    is what both sides read.
 
     Errors are results, not script-fatal — with ONE exception, and the split is worth knowing:
 

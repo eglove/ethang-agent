@@ -17,6 +17,7 @@ public sealed class PlanService(IPlanStore store)
   public event Action<PlanCreated>? Created;
   public event Action<PlanStepChanged>? StepChanged;
   public event Action<PlanStatusChanged>? StatusChanged;
+  public event Action<PlanStarted>? Started;
 #pragma warning restore CA1003
 
   public async Task<Result<Plan>> CreateAsync(string title, string goal, string sessionId,
@@ -168,6 +169,43 @@ public sealed class PlanService(IPlanStore store)
     return saved;
   }
 
+  /// <summary>Records the session launched to work one step, under the same compare-and-swap
+  ///     every other mutation uses. The caller re-reads and retries on a conflict: two launches
+  ///     landing at once is the ordinary case when a plan's steps are independent.</summary>
+  /// <param name="id">The plan id.</param>
+  /// <param name="position">The 1-based step position.</param>
+  /// <param name="sessionId">The session the harness launched.</param>
+  /// <param name="expectedVersion">The version the caller loaded.</param>
+  /// <param name="now">The clock.</param>
+  /// <param name="ct">Cancellation.</param>
+  public async Task<Result<Plan>> ClaimStepAsync(int id, int position, string sessionId,
+    int expectedVersion, DateTimeOffset now, CancellationToken ct = default)
+  {
+    Result<Plan> loaded = await store.GetAsync(id, ct).ConfigureAwait(false);
+    if (!loaded.IsSuccess)
+    {
+      return loaded;
+    }
+
+    Plan mutated;
+    try
+    {
+      mutated = loaded.Value.ClaimStep(position, sessionId, now);
+    }
+    catch (PlanInputException ex)
+    {
+      return Result.Failure<Plan>(new DomainError("InvalidTransition", ex.Message));
+    }
+
+    Result<Plan> saved = await store.SaveAsync(mutated, expectedVersion, ct).ConfigureAwait(false);
+    if (saved.IsSuccess)
+    {
+      StepChanged?.Invoke(new PlanStepChanged(id, position, "claimed", now));
+    }
+
+    return saved;
+  }
+
   public async Task<Result<Plan>> RemoveStepAsync(int id, int position, int expectedVersion,
     DateTimeOffset now, CancellationToken ct = default)
   {
@@ -191,6 +229,49 @@ public sealed class PlanService(IPlanStore store)
     if (saved.IsSuccess)
     {
       StepChanged?.Invoke(new PlanStepChanged(id, position, "removed", now));
+    }
+
+    return saved;
+  }
+
+  /// <summary>Starts the plan: the act that hands the work to the harness, which launches a
+  ///     session per step from here on.
+  ///     <para>STARTING IS A CLAIM, so it is gated like one. A plan with no steps has nothing to
+  ///     launch, and a plan that is not Active is frozen - both are refused by name rather than
+  ///     recorded as a start that can never produce a session.</para></summary>
+  /// <param name="id">The plan to start.</param>
+  /// <param name="expectedVersion">The version the caller loaded.</param>
+  /// <param name="now">The clock.</param>
+  /// <param name="ct">Cancellation.</param>
+  public async Task<Result<Plan>> StartAsync(int id, int expectedVersion, DateTimeOffset now,
+    CancellationToken ct = default)
+  {
+    Result<Plan> loaded = await store.GetAsync(id, ct).ConfigureAwait(false);
+    if (!loaded.IsSuccess)
+    {
+      return loaded;
+    }
+
+    if (loaded.Value.Steps.Count == 0)
+    {
+      return Result.Failure<Plan>(new DomainError("InvalidTransition",
+          $"plan #{id} has no steps, so starting it would launch nothing; add a step first."));
+    }
+
+    Plan mutated;
+    try
+    {
+      mutated = loaded.Value.Start(now);
+    }
+    catch (PlanInputException ex)
+    {
+      return Result.Failure<Plan>(new DomainError("InvalidTransition", ex.Message));
+    }
+
+    Result<Plan> saved = await store.SaveAsync(mutated, expectedVersion, ct).ConfigureAwait(false);
+    if (saved.IsSuccess)
+    {
+      Started?.Invoke(new PlanStarted(id, now));
     }
 
     return saved;

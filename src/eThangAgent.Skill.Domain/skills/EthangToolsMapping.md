@@ -23,7 +23,8 @@ Discover the surface instead of guessing: `Tools.List()` lists every action, and
 | Run commands, tests, or git plumbing | `exec` — C# scripting through the exec engine (Roslyn); never shell scripts. `Shell(exe, args...)` spawns a process with no shell intermediary |
 | Load a skill / list skills | `skill_view` / `skill_list` (never read raw skill paths; the skill store IS the mechanism) |
 | Track what is being worked on | plan steps — `plan.create` with a `steps` array, then `plan.update-step` (`status`: Pending / InProgress / Done / Skipped). There is no todo list: plan steps and the experiment ledger are the units |
-| Hand a step to a fresh session | `agent.launch` with a prompt naming the plan id and step position; the new session marks the step itself |
+| Run a plan | `plan.start` with the plan id. The harness launches one session per step from that moment, and the turn that started it ends |
+| Hand work to a fresh session | `agent.launch` with a prompt naming the work; the new session inherits nothing and marks its own plan step |
 | Record what the experiment showed | `experiment` — `record-hypothesis` / `record-prediction` / `record-verdict` / `record-observation` / `record-conclusion` / `record-skip` / `list` / `summary`, appended to `sci.<slug>/ledger` |
 | Store or read durable workspace state | `state` tools — `state.get` / `state.set` / `state.append` (CAS ledger lines) / `state.list` / `state.find` (full-text search) / `state.prune` |
 | Inspect the agent's own database (sessions, transcripts, state, skills, preferences) | `db_schema` / `db_query` (read-only SQL; run `db_schema` first) |
@@ -36,14 +37,15 @@ Discover the surface instead of guessing: `Tools.List()` lists every action, and
 | Call a configured MCP server | `mcp` (`list` / `call`) |
 | Language-server symbol navigation | `lsp` (`definition` / `references` / `hover` / `document-symbols` / `workspace-symbols` / `implementation` / `call-hierarchy-incoming` / `call-hierarchy-outgoing` / `workspace-load` / `rename`) |
 
-**Agents are sessions.** Two things start one: a person starts one with "+", and a model starts a
-SIBLING with `agent.launch`. A launched agent is a
-peer - it records no owner and no nesting, runs in the caller's own workspace, and appears as a
+**Agents are sessions.** Three things start one: a person starts one with "+", a model starts a
+SIBLING with `agent.launch`, and the harness starts one per step of a started plan. A launched agent
+is a peer - it records no owner and no nesting, runs in the caller's own workspace, and appears as a
 cell beside the caller's. There is no spawn, no fan-out, and no delegation. Each launch is a
 session and its own host process, and nothing gates that — start the ones you need. `agent.launch`
 returns an id and returns: reading the outcome is `agent.result` or `agent.status`, the caller's
 own later act, never a join. Nothing blocks on another agent — there is no wait, and the plan
-record is how you know what happened. `agent.resume` addresses a run inside the calling host and
+record is how you know what happened. A session never watches a sibling: work that needs a fresh
+context is launched, and the record is what both sides read. `agent.resume` addresses a run inside the calling host and
 cannot address a launched agent's own host, so it does not work on a launch's id. `status`,
 `result`, `resume`, and `cancel` read and stop a run of your own. The messaging actions that used to
 let agents talk to each other are retired; agents communicate by STATUS through the database, and

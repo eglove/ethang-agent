@@ -34,8 +34,8 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
       {
         insert.Transaction = transaction;
         insert.CommandText = """
-            INSERT INTO plans (workspace_id, session_id, title, goal, status, version, created_at, updated_at)
-            VALUES (@ws, @session, @title, @goal, @status, 1, @created, @updated);
+            INSERT INTO plans (workspace_id, session_id, title, goal, status, version, created_at, updated_at, started_at)
+            VALUES (@ws, @session, @title, @goal, @status, 1, @created, @updated, @started);
             """;
         Add(insert, "@ws", _workspaceId);
         Add(insert, "@session", draft.SessionId);
@@ -44,6 +44,7 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
         Add(insert, "@status", draft.Status.ToString());
         Add(insert, "@created", Format(draft.CreatedAt));
         Add(insert, "@updated", Format(draft.UpdatedAt));
+        Add(insert, "@started", draft.StartedAt is { } started ? Format(started) : null);
         _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
       }
 
@@ -95,7 +96,10 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
       return steps is null
           ? Result.Failure<Plan>(Corrupt(row.Id, stepReason ?? "unreadable step rows"))
           : Result.Success(new Plan(row.Id, row.Title, row.Goal, row.Status, row.SessionId,
-              row.CreatedAt, row.UpdatedAt, row.Version, steps));
+              row.CreatedAt, row.UpdatedAt, row.Version, steps)
+          {
+            StartedAt = row.StartedAt,
+          });
     }
     catch (SqliteException ex)
     {
@@ -115,7 +119,7 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
       // Named decision (CA2100): the Replace splices either nothing or a fixed parameterized
       // predicate (@status) - no user input reaches SQL text.
 #pragma warning disable CA2100 // Review SQL query for security vulnerabilities
-      command.CommandText = "SELECT id, session_id, title, goal, status, version, created_at, updated_at FROM plans WHERE workspace_id=@ws (@statusFilter) ORDER BY id;"
+      command.CommandText = "SELECT id, session_id, title, goal, status, version, created_at, updated_at, started_at FROM plans WHERE workspace_id=@ws (@statusFilter) ORDER BY id;"
           .Replace("(@statusFilter)", status is null ? string.Empty : "AND status=@status", StringComparison.Ordinal);
 #pragma warning restore CA2100 // Review SQL query for security vulnerabilities
       Add(command, "@ws", _workspaceId);
@@ -151,7 +155,10 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
           }
 
           plans.Add(new Plan(row.Id, row.Title, row.Goal, row.Status, row.SessionId,
-              row.CreatedAt, row.UpdatedAt, row.Version, steps));
+              row.CreatedAt, row.UpdatedAt, row.Version, steps)
+          {
+            StartedAt = row.StartedAt,
+          });
         }
       }
 
@@ -178,13 +185,14 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
       {
         update.Transaction = transaction;
         update.CommandText = """
-            UPDATE plans SET title=@title, goal=@goal, status=@status, version=version+1, updated_at=@updated
+            UPDATE plans SET title=@title, goal=@goal, status=@status, version=version+1, updated_at=@updated, started_at=@started
             WHERE id=@id AND workspace_id=@ws AND version=@expected;
             """;
         Add(update, "@title", plan.Title);
         Add(update, "@goal", plan.Goal);
         Add(update, "@status", plan.Status.ToString());
         Add(update, "@updated", Format(plan.UpdatedAt));
+        Add(update, "@started", plan.StartedAt is { } startedAt ? Format(startedAt) : null);
         Add(update, "@id", plan.Id);
         Add(update, "@ws", _workspaceId);
         Add(update, "@expected", expectedVersion);
@@ -230,14 +238,15 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
     using SqliteCommand insert = connection.CreateCommand();
     insert.Transaction = transaction;
     insert.CommandText = """
-        INSERT INTO plan_steps (plan_id, position, title, detail, status)
-        VALUES (@planId, @position, @title, @detail, @status);
+        INSERT INTO plan_steps (plan_id, position, title, detail, status, session_id)
+        VALUES (@planId, @position, @title, @detail, @status, @session);
         """;
     Add(insert, "@planId", planId);
     Add(insert, "@position", step.Position);
     Add(insert, "@title", step.Title);
     Add(insert, "@detail", step.Detail);
     Add(insert, "@status", step.Status.ToString());
+    Add(insert, "@session", step.SessionId);
     _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
   }
 
@@ -247,7 +256,7 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
       SqliteConnection connection, int id, CancellationToken ct)
   {
     using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = "SELECT id, session_id, title, goal, status, version, created_at, updated_at FROM plans WHERE id=@id AND workspace_id=@ws;";
+    command.CommandText = "SELECT id, session_id, title, goal, status, version, created_at, updated_at, started_at FROM plans WHERE id=@id AND workspace_id=@ws;";
     Add(command, "@id", id);
     Add(command, "@ws", _workspaceId);
     using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -267,7 +276,7 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
       SqliteConnection connection, int planId, CancellationToken ct)
   {
     using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = "SELECT position, title, detail, status FROM plan_steps WHERE plan_id=@planId ORDER BY position;";
+    command.CommandText = "SELECT position, title, detail, status, session_id FROM plan_steps WHERE plan_id=@planId ORDER BY position;";
     Add(command, "@planId", planId);
     List<PlanStep> steps = [];
     using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
@@ -282,11 +291,15 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
         return (null, UnknownStatusReason("step status", rawStatus));
       }
 
+      string? sessionId = await reader.IsDBNullAsync(4, ct).ConfigureAwait(false) ? null : reader.GetString(4);
       steps.Add(new PlanStep(
           reader.GetInt32(0),
           reader.GetString(1),
           detail,
-          stepStatus));
+          stepStatus)
+      {
+        SessionId = sessionId,
+      });
     }
 
     return (steps, null);
@@ -327,7 +340,8 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
         status,
         reader.GetInt32(5),
         ParseTimestamp(reader.GetString(6)),
-        ParseTimestamp(reader.GetString(7)));
+        ParseTimestamp(reader.GetString(7)),
+        reader.IsDBNull(8) ? null : ParseTimestamp(reader.GetString(8)));
     reason = null;
     return true;
   }
@@ -375,7 +389,7 @@ public sealed class SqlitePlanStore(AppDatabase database, string workspaceId) : 
   private static string ValidateWorkspace(string workspaceId) => WorkspaceIdentity.Require(workspaceId);
 
   /// <summary>Internal read model mirroring the plans row before hydration.</summary>
-  private sealed record PlanRow(int Id, string SessionId, string Title, string Goal, PlanStatus Status, int Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+  private sealed record PlanRow(int Id, string SessionId, string Title, string Goal, PlanStatus Status, int Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, DateTimeOffset? StartedAt);
 
   private static void Add(SqliteCommand command, string name, object? value)
       => command.Parameters.AddWithValue(name, value ?? DBNull.Value);

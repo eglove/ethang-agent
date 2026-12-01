@@ -11,7 +11,7 @@ public class EmbeddedSkillCatalogTests
   [
       "commit-style-conventional", "commit-style-gitmoji",
         "commit-style-none", "dispatching-parallel-agents", "ethang-tools-mapping",
-        "executing-plans", "experiment-driven-development",
+        "experiment-driven-development",
         "finishing-a-development-branch", "grill",
         "receiving-code-review", "requesting-code-review", "reviewing-plans", "scientific-method",
         "systematic-debugging",
@@ -20,7 +20,7 @@ public class EmbeddedSkillCatalogTests
     ];
 
   [Fact]
-  public async Task Lists_AllTwentySkills_WithMetadata()
+  public async Task Lists_EveryBuiltInSkill_WithMetadata()
   {
     Result<IReadOnlyList<SkillDefinition>> r = await _catalog.ListAsync(TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess);
@@ -252,7 +252,7 @@ public class EmbeddedSkillCatalogTests
   [
       ("grill", "This is the observation leg of the scientific loop", "Interview the user relentlessly"),
       ("writing-plans", "This is the prediction leg of the scientific loop", "Write comprehensive implementation plans"),
-      ("experiment-driven-development", "This carries the experiment and external-verdict legs", "Execute a plan by WORKING IT"),
+      ("experiment-driven-development", "This carries the experiment and external-verdict legs", "Execute a plan by STARTING IT"),
       ("requesting-code-review", "This is the external-verdict leg", "A review is an INDEPENDENT SESSION"),
       ("receiving-code-review", "This is the analysis leg", "Code review requires technical evaluation"),
       ("reviewing-plans", "This is the external-verdict leg", "a verdict nobody can act on is not a verdict"),

@@ -1646,8 +1646,11 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="seed">The seeded prefix, or null for a plain launch.</param>
   /// <param name="launch">How this launch sits in the grid: where it retires from, and which
   ///     checkout it works in.</param>
+  /// <param name="label">The caption the new cell shows, or null for the workspace name. A plan
+  ///     step's session states one so a grid of several agents says which step each works.</param>
   private async Task<Result<StartedSession>> StartSessionAsync(AgentTabViewModel tab,
-      string? prompt, IReadOnlyList<Message>? seed, LaunchSlot? launch = null)
+      string? prompt, IReadOnlyList<Message>? seed, LaunchSlot? launch = null,
+      string? label = null)
   {
     AgentId? predecessorId = launch?.PredecessorId;
     string? anchorRoot = launch?.AnchorRoot;
@@ -1727,7 +1730,7 @@ internal sealed partial class MainViewModel : ObservableObject
       }
 
       return Result.Success(await AppendSessionAsync(tab, created.Value, index, prompt,
-          new AppendOptions(PredecessorId: predecessorId)));
+          new AppendOptions(PredecessorId: predecessorId, Label: label)));
     }
     finally
     {
@@ -1858,8 +1861,12 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="Supersedes">Whether this launch replaces an agent already in the grid. False
   ///     for a resume, which brings a session BACK beside the ones there rather than continuing
   ///     one of them.</param>
+  /// <param name="Label">The caption the new cell shows, or null for the workspace name.
+  ///     <para>SEPARATE FROM <paramref name="Launch"/> ON PURPOSE: a launch's presentation also
+  ///     means 'this supersedes nothing', and a plan step's session supersedes the step before
+  ///     it. Folding a caption into that member would silently stop the retirement.</para></param>
   private sealed record AppendOptions(AgentId? PredecessorId = null,
-      AgentLaunchPresentation? Launch = null, bool Supersedes = true);
+      AgentLaunchPresentation? Launch = null, bool Supersedes = true, string? Label = null);
 
   /// <summary>The cell this launch supersedes, or null when it supersedes nothing (issue
   ///     #338). A sibling retires no cell: it continues no session, so the caller keeps its
@@ -1957,7 +1964,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // a model's own launch, and `/new` all append. The session that was there keeps its cell and
     // its transcript, so the grid accumulates the record of what ran instead of morphing one
     // cell through every agent the workspace has ever had.
-    _ = tab.AddCell(session, freshVm, options.Launch?.Label);
+    _ = tab.AddCell(session, freshVm, options.Label ?? options.Launch?.Label);
     AttachTabWiring(session, tab, freshVm);
 
     await RetireSupersededAsync(tab, retiredCell);
@@ -2955,8 +2962,116 @@ internal sealed partial class MainViewModel : ObservableObject
   {
     ArgumentNullException.ThrowIfNull(sessionVm);
     AttachAgentCells(session, tab);
+    AttachPlanRunner(session, tab);
     tab.AttachBranchWatcher(session.Services.GetService<IGitQueryAccess>());
     tab.AttachCloseCell(CloseCellAsync);
+  }
+
+  /// <summary>Subscribes one session's stream to the PLAN RUNNER: a plan fact advances the plan
+  ///     it names, and the runner decides whether that means launching a step.
+  ///     <para>WHY THE SESSION'S OWN STREAM, not a timer: the fact that a step settled is
+  ///     published by the session that settled it, and it rides this container's stream whether
+  ///     the write happened in-process or in a host process (the host forwards it). A poll would
+  ///     add latency to every step boundary and would still be guessing.</para>
+  ///     <para>ONE RUNNER PER TAB, held on the tab: two sessions in one tab share one plan
+  ///     service, and a runner per session would let two of them advance the same plan at once.
+  ///     The runner's own per-plan gate is the second half of that protection.</para></summary>
+  private void AttachPlanRunner(AgentSession session, AgentTabViewModel tab)
+  {
+    if (session.Services.GetService<PlanService>() is not { } plans
+        || session.Services.GetService<IAgentEvents>() is not { } events)
+    {
+      return;
+    }
+
+    PlanRunner runner = tab.PlanRunner ?? new PlanRunner(plans,
+        (brief, label, predecessor) => LaunchPlanStepAsync(tab, brief, label, predecessor),
+        sessionId => RetirePlanAuthorAsync(tab, sessionId));
+    tab.PlanRunner = runner;
+    tab.AttachPlanFacts(session.RootId, events.Subscribe(new PlanAdvanceSubscriber(
+        planId => _ = AdvancePlanAsync(runner, planId))));
+  }
+
+  /// <summary>Advances one plan, on the UI thread: a plan fact arrived and the runner decides
+  ///     whether a step is ready to launch.
+  ///     <para>MARSHALLED because launching appends a cell: the fact arrives on a stream thread
+  ///     and the grid is UI-thread state.</para></summary>
+  /// <param name="runner">That tab's runner.</param>
+  /// <param name="planId">The plan the fact named.</param>
+  private Task AdvancePlanAsync(PlanRunner runner, int planId)
+  {
+    _uiMarshal(() => _ = runner.AdvanceAsync(planId));
+    return Task.CompletedTask;
+  }
+
+  /// <summary>Ends the chat that wrote a started plan: its turn is stopped, its session torn
+  ///     down, and its cell left as a finished card - which is what 'this session is done with the
+  ///     plan' looks like in the grid.
+  ///     <para>THE TURN IS STOPPED BEFORE THE CELL IS RETIRED, because the start fact arrives
+  ///     while the author's turn is still running: the model called plan.start from inside it.
+  ///     Waiting for that turn is what lets step 1's session start without sharing a tree with a
+  ///     turn still writing it, and it is the same wait a handoff's replacement performs.</para>
+  ///     <para>BEST EFFORT: a teardown fault must not stop the plan. The cell is retired either
+  ///     way, so a failed stop leaves a finished card rather than a live one over a dead
+  ///     session.</para></summary>
+  /// <param name="tab">The tab the plan belongs to.</param>
+  /// <param name="sessionId">The author's session.</param>
+  private static async Task RetirePlanAuthorAsync(AgentTabViewModel tab, AgentId sessionId)
+  {
+    if (tab.FindCell(sessionId) is not { } cell)
+    {
+      return;
+    }
+
+    if (cell.ViewModel.IsBusy)
+    {
+      cell.ViewModel.RequestStop();
+    }
+
+    tab.RetireCell(cell);
+    // Named decision (CA1031): teardown is best effort - the plan must not stall on it.
+#pragma warning disable CA1031 // Do not catch general exception types
+    try
+    {
+      await cell.ViewModel.WaitForTurnAsync().ConfigureAwait(true);
+    }
+    catch
+    {
+      // Swallowed deliberately: see the named decision above.
+    }
+#pragma warning restore CA1031
+  }
+
+  /// <summary>Starts one session for a plan step: the shell's launch path, with the brief as the
+  ///     session's first turn and the settled step's session retired.
+  ///     <para>THE BRIEF IS THE PROMPT, NOT A SEED. A seeded prefix is a message the app hands the
+  ///     host before the turn; the brief is what the session is being asked to do, so it fires as
+  ///     the first turn exactly as a handoff's prompt does.</para></summary>
+  /// <param name="tab">The tab the step's session lands in.</param>
+  /// <param name="brief">The rendered brief.</param>
+  /// <param name="label">The caption its cell shows.</param>
+  /// <param name="predecessor">The session this launch retires, or null.</param>
+  private async Task<Result<AgentId>> LaunchPlanStepAsync(AgentTabViewModel tab, string brief,
+      string label, AgentId? predecessor)
+  {
+    Result<StartedSession> started = await StartSessionAsync(tab, brief, seed: null,
+        new LaunchSlot(predecessor, AnchorRoot: null), label).ConfigureAwait(true);
+    return started.IsSuccess
+        ? Result.Success(started.Value.RootId)
+        : Result.Failure<AgentId>(started.Error);
+  }
+
+  /// <summary>Subscribes the refresh to plan facts. A plan fact names the plan that moved; the
+  ///     runner reads the record to learn what to do about it.</summary>
+  private sealed class PlanAdvanceSubscriber(Action<int> onPlanChanged) : IAgentEventSubscriber
+  {
+    public void OnEvent(AgentEvent evt)
+    {
+      if (evt is PlanChangedEvent changed)
+      {
+        onPlanChanged(changed.PlanId);
+      }
+    }
   }
 
   /// <summary>Subscribes one session's stream to the AGENT-CELL feed (issue #329): a started

@@ -39,6 +39,7 @@ public sealed class PlanChangePublisher : IDisposable
     _plans.Created += OnCreated;
     _plans.StepChanged += OnStepChanged;
     _plans.StatusChanged += OnStatusChanged;
+    _plans.Started += OnStarted;
   }
 
   private void OnCreated(PlanCreated e) => Publish(e.PlanId, "created", status: null, e.At);
@@ -47,6 +48,11 @@ public sealed class PlanChangePublisher : IDisposable
       _events.Publish(new PlanChangedEvent(_author(), e.At, e.PlanId, "steps", Status: null, e.Kind));
 
   private void OnStatusChanged(PlanStatusChanged e) => Publish(e.PlanId, "status", e.To.ToString(), e.At);
+
+  /// <summary>A START IS ITS OWN CHANGE TAG, because it is its own act: the plan's status does
+  ///     not move and no step changed, so a reader told only 'steps' or 'status' could not tell
+  ///     'the plan began' from 'the plan was edited'.</summary>
+  private void OnStarted(PlanStarted e) => Publish(e.PlanId, "started", status: null, e.At);
 
   /// <summary>Publishes one fact. Faults are contained at the stream (the event family's
   ///     own contract), so a subscriber fault can never reach the plan write that raised
@@ -59,5 +65,6 @@ public sealed class PlanChangePublisher : IDisposable
     _plans.Created -= OnCreated;
     _plans.StepChanged -= OnStepChanged;
     _plans.StatusChanged -= OnStatusChanged;
+    _plans.Started -= OnStarted;
   }
 }
