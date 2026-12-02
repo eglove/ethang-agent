@@ -84,36 +84,8 @@ public sealed class ChatClientAdapter(IModelProvider provider, ModelConfig confi
         .ConfigureAwait(false);
 
     return result.IsSuccess
-        ? ToChatResponse(result.Value)
+        ? ChatResponseMapping.ToChatResponse(result.Value)
         : throw new ModelProviderException(result.Error);
-  }
-
-  /// <summary>The response as the assistant message a consumer reads: text, then one call
-  ///     per requested tool, then reasoning. A fact the provider did not report is absent
-  ///     rather than empty.</summary>
-  private static ChatResponse ToChatResponse(ModelResponse response)
-  {
-    List<AIContent> contents = [];
-    if (response.Content is { } text)
-    {
-      contents.Add(new TextContent(text));
-    }
-
-    foreach (ToolCallRequest call in response.ToolCalls)
-    {
-      contents.Add(new FunctionCallContent(call.Id, call.Name, ParseArguments(call.Arguments)));
-    }
-
-    if (response.Reasoning is { } reasoning)
-    {
-      contents.Add(new TextReasoningContent(reasoning));
-    }
-
-    return new ChatResponse(new ChatMessage(ChatRole.Assistant, contents))
-    {
-      FinishReason = ToChatFinishReason(response.FinishReason),
-      Usage = ToUsageDetails(response.Usage),
-    };
   }
 
   private static ChatResponseUpdate ToUpdate(ChatResponse response)
@@ -126,79 +98,6 @@ public sealed class ChatClientAdapter(IModelProvider provider, ModelConfig confi
 
     return new ChatResponseUpdate(ChatRole.Assistant, contents) { FinishReason = response.FinishReason };
   }
-
-  /// <summary>The total mapping from the domain's finish vocabulary to the consumer's.
-  ///     <see cref="FinishReason.Unknown"/> reads as a normal stop: the provider named no
-  ///     reason, so the only honest reading is that nothing was cut short.</summary>
-  private static ChatFinishReason ToChatFinishReason(FinishReason reason) => reason switch
-  {
-    FinishReason.Length => ChatFinishReason.Length,
-    FinishReason.ToolCalls => ChatFinishReason.ToolCalls,
-    FinishReason.ContentFilter => ChatFinishReason.ContentFilter,
-    FinishReason.Stop or FinishReason.Unknown => ChatFinishReason.Stop,
-    _ => ChatFinishReason.Stop,
-  };
-
-  /// <summary>Token counts the provider reported, or null when it reported none. A count
-  ///     the provider did not send stays absent; nothing is summed into a total it never
-  ///     stated.</summary>
-  private static UsageDetails? ToUsageDetails(TokenUsage? usage) => usage is { } reported
-      ? new UsageDetails
-      {
-        InputTokenCount = reported.InputTokens,
-        OutputTokenCount = reported.OutputTokens,
-        CachedInputTokenCount = reported.CachedInputTokens,
-        ReasoningTokenCount = reported.ReasoningTokens,
-      }
-      : null;
-
-  /// <summary>A tool call's arguments as the JSON object it was sent as. An empty or
-  ///     unparseable body reads as no arguments rather than failing the response.</summary>
-  private static Dictionary<string, object?> ParseArguments(string arguments)
-  {
-    if (string.IsNullOrWhiteSpace(arguments))
-    {
-      return [];
-    }
-
-    Dictionary<string, object?> parsed = [];
-    using JsonDocument document = JsonDocument.Parse(arguments);
-    if (document.RootElement.ValueKind != JsonValueKind.Object)
-    {
-      return parsed;
-    }
-
-    foreach (JsonProperty property in document.RootElement.EnumerateObject())
-    {
-      parsed[property.Name] = ToClrValue(property.Value);
-    }
-
-    return parsed;
-  }
-
-  /// <summary>A JSON value as the CLR value the same JSON would deserialize to, so a tool
-  ///     argument keeps its own type: an integer stays an integer and a string stays a
-  ///     string.</summary>
-  private static object? ToClrValue(JsonElement element) => element.ValueKind switch
-  {
-    JsonValueKind.String => element.GetString(),
-    JsonValueKind.Number => ToClrNumber(element),
-    JsonValueKind.True => true,
-    JsonValueKind.False => false,
-    JsonValueKind.Array => element.EnumerateArray().Select(ToClrValue).ToList(),
-    JsonValueKind.Object => element.EnumerateObject()
-        .ToDictionary(property => property.Name, property => ToClrValue(property.Value), StringComparer.Ordinal),
-    JsonValueKind.Undefined or JsonValueKind.Null => null,
-    _ => null,
-  };
-
-  /// <summary>A JSON number as the narrowest CLR number that holds it exactly.</summary>
-  private static object ToClrNumber(JsonElement element) =>
-      element.TryGetInt32(out int integer) ? integer : ToWideNumber(element);
-
-  /// <summary>A JSON number too wide for an Int32, as the narrowest CLR number that holds it.</summary>
-  private static object ToWideNumber(JsonElement element) =>
-      element.TryGetInt64(out long wide) ? wide : element.GetDouble();
 
   private static List<Message> ToDomainMessages(IEnumerable<ChatMessage> messages)
   {

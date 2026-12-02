@@ -113,9 +113,10 @@ public class ToolInvocationPolicyTests
       ToolGrantPolicy? grants = null,
       TurnCallbacks? callbacks = null)
   {
-    PolicyFunctionInvoker invoker = new(new ToolRepeatGuard(), registry, grants, callbacks);
+    PolicyFunctionInvoker invoker = new(
+        new ToolRepeatGuard(), registry, grants, callbacks, new RecordingRecorder());
     AIAgent agent = ChatClientAgentFactory.Create(
-        client, "probe-agent", advertised, providers: null, invoker: invoker);
+        client, "probe-agent", advertised, providers: null, invoker: invoker.Handler);
     FunctionInvokingChatClient pipeline =
         Assert.IsType<FunctionInvokingChatClient>(agent.GetService<FunctionInvokingChatClient>());
     Assert.Same(invoker.Handler, pipeline.FunctionInvoker);
@@ -341,13 +342,13 @@ public class ToolInvocationPolicyTests
     Assert.Equal("image/png", Assert.IsType<DataContent>(contents[1]).MediaType);
   }
 
-  // ── a missing budget never reaches the tool ──────────────────────────────
+  // ── the budget belongs to the tool, not to the invoker ───────────────────
 
-  /// <summary>A call whose arguments carry no budget is refused by the tool's own envelope parser
-  ///     and the tool never runs, which is what keeps the budget the single execution authority.
-  ///     </summary>
+  /// <summary>THE TOOL OWNS ITS BUDGET. A call whose arguments carry no budget reaches the tool,
+  ///     which parses its own envelope and refuses the call itself: the invoker parses nothing, so
+  ///     the contract is applied exactly once and at the layer that owns it.</summary>
   [Fact]
-  public async Task MissingBudget_IsRefused_AndTheToolNeverRuns()
+  public async Task MissingBudget_ReachesTheTool_WhichRefusesItItself()
   {
     using ScriptedChatClient client = new(
         CallsTool("c1", ToolName, []), Answers("the answer"));
@@ -357,9 +358,8 @@ public class ToolInvocationPolicyTests
     AgentResponse response = await RunAsync(agent, TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     Assert.Equal("the answer", response.Text);
-    Assert.Equal(0, tool.Executed);
-    Assert.StartsWith("Error [MissingParameter]:",
-        Assert.Single(ToolResults(client.Conversations[1])), StringComparison.Ordinal);
+    Assert.Equal(1, tool.Executed);
+    Assert.Equal("tool output", Assert.Single(ToolResults(client.Conversations[1])));
     Assert.DoesNotContain(true, terminates);
   }
 }

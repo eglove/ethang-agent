@@ -91,7 +91,7 @@ public sealed class NoSummarizerTests
         .Select(Relative)
         .OrderBy(path => path, StringComparer.Ordinal)];
 
-    Assert.Equal(["src/eThangAgent.Agent.Domain/Agent.cs"], constructing);
+    Assert.Equal(["src/eThangAgent.Agent.Domain/Agent.Calls.cs"], constructing);
   }
 
   /// <summary>AND THE ONE SITE CARRIES NO LITERAL PROMPT: every construction passes the
@@ -100,7 +100,7 @@ public sealed class NoSummarizerTests
   [Fact]
   public void TheTurnsOwnRequestsCarryNoLiteralPrompt()
   {
-    string text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "eThangAgent.Agent.Domain", "Agent.cs"));
+    string text = File.ReadAllText(Path.Combine(RepoRoot(), "src", "eThangAgent.Agent.Domain", "Agent.Calls.cs"));
     const string marker = "new ModelRequest(";
     int sites = 0;
     for (int at = text.IndexOf(marker, StringComparison.Ordinal); at >= 0;

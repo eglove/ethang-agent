@@ -3,10 +3,12 @@ using eThangAgent.ConversationDomain;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.ToolDomain;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
 
 namespace eThangAgent.AgentDomain;
 
-public class Agent(IModelProvider provider, Conversation conversation, ModelConfig config,
+public partial class Agent(IModelProvider provider, Conversation conversation, ModelConfig config,
     IToolRegistry tools, AgentOptions? options = null)
 {
   /// <summary>Bounded auto-continuations per turn when a response ends with
@@ -114,7 +116,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   public const string PruneNoticePrefix = "[context: pruned";
 
   private readonly IModelProvider _provider = provider ?? throw new ArgumentNullException(nameof(provider));
-  private readonly IToolRegistry _tools = tools ?? throw new ArgumentNullException(nameof(tools));
+  /// <summary>The tool surface this turn dispatches through: the registry the agent was built
+  ///     with, already narrowed by the run's grants before the agent was built.</summary>
+  internal readonly IToolRegistry _tools = tools ?? throw new ArgumentNullException(nameof(tools));
   private readonly ISystemPromptProvider? _systemPrompt = options?.SystemPrompt;
   private readonly IContextMonitor? _contextMonitor = options?.ContextMonitor;
   private readonly IContextWindowSource? _windowSource = options?.WindowSource;
@@ -133,7 +137,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   private readonly Func<TimeSpan, CancellationToken, Task>? _turnRetryDelay = options?.TurnRetryDelay;
   private readonly ModelWalkSource? _modelWalk = options?.ModelWalk;
   private readonly ToolRepeatGuard _repeatGuard = new();
-  private readonly ReadFreshnessLedger _readLedger = new();
+  /// <summary>The turn's read-freshness ledger: one per agent, bound into every ledger-capable
+  ///     tool at dispatch, so a child's read never elides against the root's memory.</summary>
+  internal readonly ReadFreshnessLedger _readLedger = new();
 
   /// <summary>THE REQUEST PREFIX, SNAPSHOTTED ONCE PER TURN (issue #267). The system
   ///     prompt and the tool definitions are the leading bytes of every request, so a
@@ -154,6 +160,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   private RequestPrefix _turnPrefix = RequestPrefix.Unrendered;
 
   public Conversation Conversation { get; } = conversation ?? throw new ArgumentNullException(nameof(conversation));
+
+
+
 
   private static IDisposable SubscribeSink(Conversation conversation, IAgentTranscriptStore sink)
   {
@@ -226,7 +235,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   public AgentId Id { get; } = options?.Id ?? AgentId.NewId();
 
   /// <summary>Tool calls executed during the most recent SendMessage; 0 when the turn ended without any.</summary>
-  public int LastTurnToolCalls { get; private set; }
+  public int LastTurnToolCalls { get; internal set; }
 
   /// <summary>True when a tool result carried <see cref="ContextShrinkSentinel"/>
   ///     during the most recent SendMessage; reset at the start of each turn.</summary>
@@ -309,7 +318,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   /// <summary>Turn-local loop state: the bounded-retry counters an overflow recovery
   ///     or an auto-continuation set for the REMAINDER of the turn (never carried
   ///     between turns).</summary>
-  private sealed class TurnState
+  internal sealed class TurnState
   {
     // Auto-continuations used by this turn only: reset at the turn's start, never
     // carried between turns. Properties, not fields: the repo's naming rules prefix
@@ -359,6 +368,17 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     public int? ServingWindow { get; set; }
     public string? ServingWindowModel { get; set; }
     public string? ServingWindowVendor { get; set; }
+    // The reply the last runtime run ended on, or null when the run produced none. The answer
+    // policy reads it; a reply carrying tool calls means the run stopped with a batch pending.
+    public ModelResponse? LastResponse { get; set; }
+    // The provider failure that ended the run, already classified, or null when none did.
+    public DomainError? TerminalFailure { get; set; }
+    // True when the repeat guard declared the call after its critical error: the run ended for
+    // that reason alone, and the turn fails with RepeatGuardStop.
+    public bool RepeatGuardStopped { get; set; }
+    // The turn's steering input, drained at each iteration boundary: a message typed while the
+    // previous call ran reaches the model on the next one.
+    public IAgentInbox? Inbox { get; set; }
   }
 
   /// <summary>The turn loop proper (everything <see cref="SendMessage"/> advertises in
@@ -393,6 +413,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     // The request prefix is frozen for the whole turn (issue #267): one system-prompt
     // render and one tool-definition read, reused by every iteration. See _turnPrefix.
     _turnPrefix = new RequestPrefix(_systemPrompt?.Build(), _tools.Definitions);
+    state.Inbox = inbox;
     _ = DrainInbox(inbox);
     // A turn whose input this conversation already holds is ALREADY DELIVERED: a resent
     // turn after a host loss must leave exactly one copy, and the identity - never the
@@ -402,7 +423,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       Conversation.AddUserMessage(text, imageParts, userMessageId);
     }
     Beat();
-    Result<string> outcome = await RunIterationsAsync(state, callbacks, inbox, ct).ConfigureAwait(false);
+    Result<string> outcome = await RunUntilAnsweredAsync(state, callbacks, inbox, ct).ConfigureAwait(false);
     // A TURN THAT DELIVERS NOTHING ENDS LOUDLY. Every model-facing tool result appends its own
     // lines to the conversation, so an empty terminal success is an answer that says nothing -
     // and a session left in that state waits, visible to nobody, until a human types 'continue'
@@ -413,161 +434,149 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
       : outcome;
   }
 
-  /// <summary>The turn's iteration loop, split out so the empty-answer check above owns the
-  ///     terminal result rather than every exit having to remember it.</summary>
+  /// <summary>Runs the turn until the model answers: one runtime run per round, and the
+  ///     answer policy deciding whether that run's final reply is the turn's result or a
+  ///     reason to run again. The tool loop itself belongs to the runtime.</summary>
   /// <param name="state">The turn-local counters.</param>
   /// <param name="callbacks">The turn's observer surface.</param>
   /// <param name="inbox">Steering input, drained at each safe point.</param>
   /// <param name="ct">Cancellation.</param>
-  private async Task<Result<string>> RunIterationsAsync(TurnState state, TurnCallbacks? callbacks,
+  private async Task<Result<string>> RunUntilAnsweredAsync(TurnState state, TurnCallbacks? callbacks,
       IAgentInbox? inbox, CancellationToken ct)
   {
-    // No iteration cap by design: the loop runs until the model answers without
-    // tool calls. Termination is the model's job — but cancellation is checked
-    // every round, because nothing else in the loop is obliged to observe ct
-    // (fakes, cached providers, and instant tools may never see it).
+    // No iteration cap by design: the runtime's loop runs until the model answers without
+    // tool calls. Termination is the model's job — but cancellation is checked every round,
+    // because nothing else in the loop is obliged to observe ct (fakes, cached providers,
+    // and instant tools may never see it).
     while (true)
     {
       ct.ThrowIfCancellationRequested();
       Beat();
       _ = DrainInbox(inbox);
-      await ManageContextAsync(state, callbacks, ct).ConfigureAwait(false);
-      // Snapshot, not view: Conversation.Messages is a live wrapper over the growing
-      // list, so handing it out directly would let every consumer of this request
-      // (retries, logging, tests) read messages added by later iterations.
-      ModelRequest request = new(
-          [.. Conversation.Messages], _turnPrefix.Tools, _turnPrefix.SystemPrompt, _sessionId);
-      // Stream-activity stamping: every fragment (content or reasoning) proves the
-      // provider stream is alive. The stamp rides the option, not the turn callbacks,
-      // so children get it without a UI surface. Null option: byte-identical legacy.
-      // A transient fault retries the SAME request, so one iteration is one logical provider
-      // call however many attempts that takes.
-      Result<ModelResponse> result = await SendWithTransientRetryAsync(request, callbacks, state, ct)
-          .ConfigureAwait(false);
-      if (!result.IsSuccess)
+      try
       {
-        Result<string>? failure = await HandleProviderFailureAsync(result.Error, state, callbacks, ct)
-            .ConfigureAwait(false);
-        if (failure is { } failureOutcome)
-        {
-          return failureOutcome;
-        }
-
-        continue; // overflow recovery ran: re-send
+        await RunOnceAsync(state, callbacks, ct).ConfigureAwait(false);
+      }
+      catch (ModelProviderException failure)
+      {
+        // The runtime has no error channel, so a failed model call reaches it as an exception. The
+        // agent's own send already classified it, so the turn ends on that classification rather
+        // than on the runtime's view of it.
+        return Result.Failure<string>(new DomainError(failure.Code, failure.Message));
       }
 
-      // The usage counts are recorded BEFORE the iteration advances: the safe point is the
-      // moment the response exists, so a crash later in the turn still leaves every completed
-      // iteration persisted (issue #270). The record reads state.Iteration here; recording
-      // usage from ReportUsage instead would number it one ahead, because that runs after the
-      // increment inside HandleSuccessAsync.
-      await RecordUsageTelemetryAsync(result.Value, state, callbacks).ConfigureAwait(false);
-      state.Iteration++;
-      callbacks?.OnIterationEnd?.Invoke();
-
-      Result<string>? handled = await HandleSuccessAsync(result.Value, state, callbacks, inbox, ct).ConfigureAwait(false);
-      if (handled is { } handledOutcome)
+      if (state.RepeatGuardStopped)
       {
-        return handledOutcome;
+        return Result.Failure<string>(new DomainError(RepeatGuardStopCode, RuntimeErrors.RepeatGuardStop));
+      }
+
+      // The work left this conversation: a launch the handoff asked for, or a plan that
+      // started. Both end the turn here, before another model call is paid for.
+      if (HandoffCompleted(callbacks) is { } launched)
+      {
+        return launched;
+      }
+
+      if (HandoverCompleted(callbacks) is { } handedOver)
+      {
+        return handedOver;
+      }
+
+      if (state.LastResponse is not { } response)
+      {
+        return Result.Failure<string>(new DomainError(TurnCancelledCode, RuntimeErrors.TurnCancelled));
+      }
+
+      if (response.ToolCalls.Count > 0)
+      {
+        // The run stopped with a batch still pending and nothing above claimed the turn: the
+        // conversation already holds everything the batch produced, so the next round sends it.
+        continue;
+      }
+
+      Result<string>? answered = await FinishWithoutToolCallsAsync(response, state, callbacks, inbox, ct)
+          .ConfigureAwait(false);
+      if (answered is { } terminal)
+      {
+        return terminal;
       }
     }
   }
 
-  /// <summary>The successful-response phase: usage accounting, server-tool surfacing,
-  ///     the no-tool-call finish policy, or the tool-call batch execution. Returns the
-  ///     turn's terminal Result, or null to continue the loop.</summary>
-  private async Task<Result<string>?> HandleSuccessAsync(ModelResponse response, TurnState state,
-      TurnCallbacks? callbacks, IAgentInbox? inbox, CancellationToken ct)
+  /// <summary>One runtime run: the tool loop from the conversation the turn holds to the
+  ///     reply that ended it. The runtime owns every model call and every tool invocation
+  ///     inside the run; this method owns nothing but building the two seams it drives.
+  ///     <para>THE CONVERSATION IS THE REQUEST: the model client sends what the harness has
+  ///     written, so a message this turn appended between two model calls is what the next
+  ///     call carries, and the runtime's own history is never consulted.</para></summary>
+  private async Task RunOnceAsync(TurnState state, TurnCallbacks? callbacks, CancellationToken ct)
   {
-    // Snapshot, not view: Conversation.Messages is a live wrapper over the growing
-    // list, so handing it out directly would let every consumer of this request
-    // (retries, logging, tests) read messages added by later iterations.
-    _servingModelId = response.ServedModelId ?? Config.ModelId;
-    ReportUsage(new ModelRequest([.. Conversation.Messages], _turnPrefix.Tools,
-        _turnPrefix.SystemPrompt, _sessionId), response, callbacks);
-    await SurfaceServerToolCallsAsync(response, callbacks, ct).ConfigureAwait(false);
-    if (response.ToolCalls.Count == 0)
+    state.LastResponse = null;
+    state.TerminalFailure = null;
+    state.RepeatGuardStopped = false;
+    _servingModelId = Config.ModelId;
+    using TurnModelClient client = new(this, state, callbacks);
+    PolicyFunctionInvoker invoker = new(
+        _repeatGuard, _tools, grants: null, callbacks, new TurnCallRecorder(this, state, callbacks));
+    AIAgent agent = ChatClientAgentFactory.Create(
+        client, Id.ToString(), AdvertisedTools(), providers: null, invoker.Handler);
+    await foreach (AgentResponseUpdate update in agent
+        .RunStreamingAsync([], session: null, cancellationToken: ct).ConfigureAwait(false))
     {
-      return await FinishWithoutToolCallsAsync(response, state, callbacks, inbox, ct)
-          .ConfigureAwait(false);
+      RecordRuntimeToolResult(update);
     }
-
-    Conversation.AddAssistantMessage(response.Content ?? "",
-        [.. response.ToolCalls.Select(tc => new ToolCall(tc.Id, tc.Name, tc.Arguments))]);
-    return await ExecuteToolCallsAsync(response.ToolCalls, callbacks, ct).ConfigureAwait(false)
-        ? HandoffCompleted(callbacks) ?? HandoverCompleted(callbacks)
-        : Result.Failure<string>(new DomainError(RepeatGuardStopCode, RuntimeErrors.RepeatGuardStop));
   }
 
-  /// <summary>The per-iteration context-pressure phase: the shrink observation, the
-  ///     threshold prune, and the turn-local auto-prune backstop.</summary>
-  private async Task ManageContextAsync(TurnState state, TurnCallbacks? callbacks,
-      CancellationToken ct)
+  /// <summary>Records a tool result the RUNTIME produced rather than this turn: a call to a name
+  ///     nothing advertises is refused by the runtime before any invoker runs, and the refusal is
+  ///     what the model must read on its next call. A result this turn already recorded is left
+  ///     alone, so a call that ran is never written twice.</summary>
+  private void RecordRuntimeToolResult(AgentResponseUpdate update)
   {
-    if (state.AutoPruneBlocked)
+    ArgumentNullException.ThrowIfNull(update);
+    if (update.Role != ChatRole.Tool)
     {
       return;
     }
 
-    bool shrinkObserved = SetShrankIfObserved();
-    if (shrinkObserved)
+    foreach (string callId in update.Contents.OfType<FunctionResultContent>()
+        .Select(result => result.CallId)
+        .Where(callId => !Conversation.Messages.Any(message => message.Role is Role.Tool
+            && string.Equals(message.ToolCallId, callId, StringComparison.Ordinal))))
     {
-      callbacks?.OnContextShrunk?.Invoke();
+      // The name the runtime could not resolve is the harness's own refusal to state: a denied
+      // tool renders the grant contract and a typo renders the unknown-tool line, because the
+      // runtime's generic message cannot tell the two apart.
+      string name = NameOfCall(callId) ?? string.Empty;
+      ToolResolution resolution = new ToolInvocationPolicy(_tools, grants: null).Resolve(name);
+      RecordRefusal(callId, resolution.Refusal ?? ToolInvocationPolicy.UnknownTool(name));
     }
-
-    bool pruned = !shrinkObserved
-        && await TryHandlePressureAsync(callbacks, state, ct).ConfigureAwait(false);
-    // A prune that failed blocks the backstop for the rest of the turn: the
-    // conversation did not shrink, so utilization would re-fire every iteration.
-    state.AutoPruneBlocked = pruned || shrinkObserved;
   }
 
-  /// <summary>A failed provider call: the caller-stop check, the one-shot overflow
-  ///     recovery, or the transcript turn-failure line. Returns the turn's terminal
-  ///     Result, or null when the loop may re-send (overflow recovery ran).</summary>
-  private async Task<Result<string>?> HandleProviderFailureAsync(DomainError error, TurnState state,
-      TurnCallbacks? callbacks, CancellationToken ct)
+  /// <summary>The tool name an assistant message's call carried, or null when the conversation
+  ///     holds no call with that id.</summary>
+  private string? NameOfCall(string callId)
   {
-    // A caller stop that landed DURING the provider call arrives here as a provider
-    // failure: the ACL maps every OperationCanceledException to ProviderTimeout and
-    // cannot tell a caller stop from a genuine timeout. Our own ct is the authority
-    // for who cancelled — take the interruption path (repair + TurnCancelled), never
-    // a "[turn failed] ProviderTimeout" line for the user's own stop.
-    if (ct.IsCancellationRequested || error.Code is TurnCancelledCode)
+    foreach (Message message in Conversation.Messages)
     {
-      RepairInterruptedToolCalls();
-      return Result.Failure<string>(new DomainError(TurnCancelledCode, RuntimeErrors.TurnCancelled));
-    }
-
-    // Context-window overflow recovery: the provider ACL's distinct code is the
-    // seam — the domain knows nothing about HTTP. One forced prune (the
-    // utilization check cannot see the drift that just overflowed) and one
-    // re-send of the SAME request; a second overflow fails the turn.
-    if (error.Code is ContextWindowExceededCode && !state.OverflowRecovered)
-    {
-      Result<string>? recovered = await RecoverFromContextOverflowAsync(error, state, callbacks, ct)
-          .ConfigureAwait(false);
-      if (recovered is null)
+      if (message.ToolCalls?.FirstOrDefault(call => string.Equals(call.Id, callId, StringComparison.Ordinal))
+          is { } call)
       {
-        state.OverflowRecovered = true;
-        // The monitor's utilization report predates the overflow — re-running the
-        // threshold check on it would prune again on stale state. The turn rests
-        // the backstop here exactly as a successful threshold prune does.
-        state.AutoPruneBlocked = true;
-        return null;
+        return call.Name;
       }
-
-      return recovered;
     }
 
-    // The failure becomes part of the transcript: a turn that dies on a provider
-    // error must not leave the conversation ending on a bare tool result with no
-    // record of why — the model (and any resumed session) reads this line.
-    string failure = $"{TurnFailedPrefix}Error [{error.Code}]: {error.Message}";
-    Conversation.AddSystemMessage(failure);
-    callbacks?.OnSystemMessage?.Invoke(failure);
-    return Result.Failure<string>(error);
+    return null;
   }
+
+  /// <summary>The tool surface this turn advertises: exactly the definitions the turn's FROZEN
+  ///     prefix carries, in its order. Nothing is added, so a runtime default cannot reappear in
+  ///     the model's request, and a tool registered mid-turn cannot reach the wire until the next
+  ///     turn - the same snapshot the request's tool block is built from.</summary>
+  private IReadOnlyList<ITool> AdvertisedTools()
+      => [.. _turnPrefix.Tools
+          .DistinctBy(definition => definition.Name, StringComparer.Ordinal)
+          .Select(definition => (ITool)new AdvertisedTool(_tools, definition))];
 
   /// <summary>The context window of the model that is actually serving this turn: the
   ///     attempt's own model when a walk entered an entry, the configured model otherwise.
@@ -616,7 +625,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     merely equivalent.</para>
   ///     <para>A record the domain REJECTS, or a store that faults, is COUNTED and surfaced
   ///     once per turn (B8): a drop is never silent, but it is also never turn-failing.</para></summary>
-  private async Task RecordUsageTelemetryAsync(ModelResponse response, TurnState state, TurnCallbacks? callbacks)
+  internal async Task RecordUsageTelemetryAsync(ModelResponse response, TurnState state, TurnCallbacks? callbacks)
   {
     if (_eventLog is null || response.Usage is not { } usage)
     {
@@ -720,7 +729,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     wired (legacy wiring beats nothing: byte-identical behavior).</summary>
   /// <summary>Consumes the mid-turn shrink observation: reads whether a tool
   ///     result carried the sentinel and propagates it to the public property.</summary>
-  private bool SetShrankIfObserved()
+  internal bool SetShrankIfObserved()
   {
     if (_shrankThisTurnObserved)
     {
@@ -730,7 +739,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     return _shrankThisTurnObserved;
   }
 
-  private void Beat()
+  internal void Beat()
   {
     _heartbeat?.Beat(Id);
     _events?.Publish(new AgentProgressEvent(Id, DateTimeOffset.UtcNow, AgentPhase.ModelCall, "iteration"));
@@ -738,7 +747,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
   /// <summary>Publishes a progress event to the wired event stream, or no-op when none
   ///     is wired. Labels are short phase tags, never content (D5).</summary>
-  private void PublishProgress(AgentPhase phase, string label)
+  internal void PublishProgress(AgentPhase phase, string label)
       => _events?.Publish(new AgentProgressEvent(Id, DateTimeOffset.UtcNow, phase, label));
 
   /// <summary>Pressure phase of an iteration: derives the pressure policy from the SERVING
@@ -753,7 +762,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     FALLBACK from that instruction (<see cref="PruneInsteadOfEndingAsync"/>) and the
   ///     recovery from a provider overflow. A window that does not resolve does nothing at
   ///     all: neither a reminder nor a handoff can be planned against one.</summary>
-  private async Task<bool> TryHandlePressureAsync(TurnCallbacks? callbacks, TurnState state,
+  internal async Task<bool> TryHandlePressureAsync(TurnCallbacks? callbacks, TurnState state,
       CancellationToken ct)
   {
     if (_contextMonitor is not { } monitor)
@@ -1134,7 +1143,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     monitor together with the request's composition (character sizes of its three
   ///     cost buckets). Monitor absent (legacy wiring) or usage unreported → no-op: the
   ///     loop's decisions never read usage directly, only the monitor's status.</summary>
-  private void ReportUsage(ModelRequest request, ModelResponse response, TurnCallbacks? callbacks)
+  internal void ReportUsage(ModelRequest request, ModelResponse response, TurnCallbacks? callbacks)
   {
     if (_contextMonitor is null || response.Usage is not { } usage)
     {
@@ -1217,72 +1226,9 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     <see cref="InterruptedToolResult"/>, the final system line names why, and the
   ///     caller must stop the turn. The guard's Observe never sees the synthetic
   ///     results — they cannot extend or reset the streaks.</summary>
-  private async Task<bool> ExecuteToolCallsAsync(IReadOnlyList<ToolCallRequest> calls,
-      TurnCallbacks? callbacks, CancellationToken ct)
-  {
-    for (int i = 0; i < calls.Count; i++)
-    {
-      ToolCallRequest call = calls[i];
-      LastTurnToolCalls++;
-      callbacks?.OnToolCall?.Invoke(call.Name, call.Arguments, i + 1, calls.Count);
-      GuardOutcome outcome = await RunOneCallAsync(call, ResolveTool(call.Name), callbacks, ct)
-          .ConfigureAwait(false);
-      if (outcome.EndTurn)
-      {
-        // The call after a critical error: the turn ends here. Remaining calls of the
-        // batch get the synthetic interrupted result (protocol repair — the guard
-        // never observes them, so they cannot extend or reset the streaks), a final
-        // system line names why, and the caller fails the turn with RepeatGuardStop.
-        EndBatchWithInterrupted(calls, i, callbacks);
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  /// <summary>One call's execution phase: execute, record the result, observe the
-  ///     repeat guard, and report to the observers.</summary>
-  private async Task<GuardOutcome> RunOneCallAsync(ToolCallRequest call, ITool? tool,
-      TurnCallbacks? callbacks, CancellationToken ct)
-  {
-    ToolResult toolResult = ToolResultBudget.Apply(
-        await ExecuteOneToolAsync(call, tool, ct).ConfigureAwait(false));
-    Conversation.AddToolResult(call.Id, toolResult.Content, ToParts(toolResult.Images));
-    ObserveShrinkSentinel(toolResult);
-
-    // Call-identity normalization (issue #124): a tool declaring a semantic identity
-    // (exec's program body) keys the guard on it; envelope fields the model free-varies
-    // (title, timeoutSeconds) reset nothing. Non-declaring tools keep raw arguments.
-    // The guard itself prepends the tool name to whatever key it receives. The tool
-    // resolved above is reused — a second Find would make a granting registry audit
-    // the same denial twice.
-    string guardKey = tool is IToolCallIdentifiable identifiable
-        && identifiable.CallIdentity(call.Arguments) is { } identity
-            ? identity
-            : call.Arguments;
-    GuardOutcome outcome = _repeatGuard.Observe(call.Name, guardKey, toolResult.IsError, toolResult.Content);
-    if (outcome.NudgeLine is { } guardLine)
-    {
-      InjectSystemLine(guardLine, callbacks);
-    }
-
-    if (BudgetNudgeLine(toolResult) is { } budgetLine)
-    {
-      InjectSystemLine(budgetLine, callbacks);
-    }
-
-    _heartbeat?.Beat(Id);
-    PublishProgress(AgentPhase.Draining, "tool-result");
-    string summary = SummarizeToolResult(toolResult);
-    callbacks?.OnToolResult?.Invoke(call.Name, summary, toolResult.Content, toolResult.IsError,
-        toolResult.Title is null ? null : toolResult);
-    return outcome;
-  }
-
   /// <summary>Appends one loop-voice System line to the conversation and reports it to
   ///     the host, so the transcript records what the model was told.</summary>
-  private void InjectSystemLine(string line, TurnCallbacks? callbacks)
+  internal void InjectSystemLine(string line, TurnCallbacks? callbacks)
   {
     Conversation.AddSystemMessage(line);
     callbacks?.OnSystemMessage?.Invoke(line);
@@ -1292,7 +1238,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     only when a run finished inside a tenth of the budget it asked for, and only once
   ///     per turn: the elapsed line already states the numbers on every result, so this
   ///     line exists to say what they mean, not to repeat them.</summary>
-  private string? BudgetNudgeLine(ToolResult toolResult)
+  internal string? BudgetNudgeLine(ToolResult toolResult)
   {
     if (_budgetNudgeShown || toolResult.Cost is not { IsOverProvisioned: true } cost)
     {
@@ -1310,7 +1256,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
   /// <summary>A context-shrinking tool result resets the read ledger: history was
   ///     replaced, so nothing held before is held now.</summary>
-  private void ObserveShrinkSentinel(ToolResult toolResult)
+  internal void ObserveShrinkSentinel(ToolResult toolResult)
   {
     if (!toolResult.Content.Contains(ContextShrinkSentinel, StringComparison.Ordinal))
     {
@@ -1321,69 +1267,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     _readLedger.Reset();  // history was replaced: nothing held before is held now
   }
 
-  /// <summary>Resolves the call's tool, binding the read ledger to ledger-bound tools
-  ///     that carry none yet.</summary>
-  private ITool? ResolveTool(string name)
-  {
-    ITool? tool = _tools.Find(name);
-    if (tool is ILedgerBoundTool ledgerTool && !ledgerTool.HasLedger)
-    {
-      tool = ledgerTool.WithLedger(_readLedger);
-    }
-
-    return tool;
-  }
-
-  /// <summary>Executes one resolved tool call (or renders the unknown-tool refusal):
-  ///     a registry that owns the grant policy explains the refusal in its own words
-  ///     (R1.3: GrantViolation, distinguishable from typo); a plain registry renders
-  ///     the standard UnknownTool line.</summary>
-  private async Task<ToolResult> ExecuteOneToolAsync(ToolCallRequest call, ITool? tool, CancellationToken ct)
-  {
-    PublishProgress(AgentPhase.ToolExec, "tool:" + call.Name);
-    _heartbeat?.Beat(Id);
-    if (tool is null)
-    {
-      return new ToolResult((_tools as FilteredToolRegistry)?.ExplainsRefusal(call.Name)
-          ?? ToolInvocationPolicy.UnknownTool(call.Name), true);
-    }
-
-    // The serving model is ambient for the call and restored after it, so a tool that
-    // attributes its work sees this turn's model and no other flow does.
-    string? previous = AmbientServingModel.Current;
-    AmbientServingModel.Current = _servingModelId;
-    try
-    {
-      return await tool.ExecuteAsync(new RawToolInput(call.Name, call.Arguments), ct).ConfigureAwait(false);
-    }
-    finally
-    {
-      AmbientServingModel.Current = previous;
-    }
-  }
-
-  /// <summary>The calls after the guard's stop get the synthetic interrupted result
-  ///     (protocol repair — the guard never observes them, so they cannot extend or
-  ///     reset the streaks), then a final system line names why.</summary>
-  private void EndBatchWithInterrupted(IReadOnlyList<ToolCallRequest> calls, int stoppedAt, TurnCallbacks? callbacks)
-  {
-    for (int j = stoppedAt + 1; j < calls.Count; j++)
-    {
-      Conversation.AddToolResult(calls[j].Id, InterruptedToolResult);
-    }
-
-    string stopLine = RepeatGuardStopLine;
-    Conversation.AddSystemMessage(stopLine);
-    callbacks?.OnSystemMessage?.Invoke(stopLine);
-  }
-
-
-  /// <summary>Converts a tool result's images into conversation message parts; null
-  ///     or empty stays null so text-only results keep the legacy message shape.</summary>
-  private static IReadOnlyList<MessagePart>? ToParts(IReadOnlyList<ToolResultImage>? images)
-      => images is { Count: > 0 }
-          ? [.. images.Select(i => new MessagePart.ImagePart(i.MediaType, i.Base64Data))]
-          : null;
 
   /// <summary>Surfaces the response's server-side tool calls as System lines — one per
   ///     call, verbatim contract "[&lt;tool&gt;] &lt;detail&gt;" (detail omitted when the wire
@@ -1461,7 +1344,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
   /// <summary>Guard-style early returns: a failed result truncates its content to the
   /// first 77 characters plus an ellipsis; success summarizes as "ok".</summary>
-  private static string SummarizeToolResult(ToolResult toolResult)
+  internal static string SummarizeToolResult(ToolResult toolResult)
   {
     if (!toolResult.IsError)
     {
@@ -1470,134 +1353,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
 
     string content = toolResult.Content;
     return content.Length > 80 ? content[..77] + "…" : content;
-  }
-
-  /// <summary>ONE logical provider call: the request is sent, and a TRANSIENT failure retries
-  ///     the SAME request after the policy's wait, up to <see cref="TurnRetryPolicy.MaxAttempts"/>
-  ///     attempts and <see cref="TurnRetryPolicy.TotalBudget"/> of total waiting per turn. Text
-  ///     the failed attempt streamed is withdrawn before the retry notice and the wait, so an
-  ///     observer ends up showing the successful answer once.
-  ///     <para>NOTHING IS REWOUND IN THE CONVERSATION: a failed attempt appended no assistant
-  ///     message, so every attempt carries a byte-identical request. Body must build
-  ///     <paramref name="request"/> once, outside the retried call.</para>
-  ///     <para>A code that is not transient returns its failure untouched, to be handled exactly
-  ///     as it was. A cancellation during the wait surfaces as the turn's cancellation, never as
-  ///     a turn fault.</para></summary>
-  private async Task<Result<ModelResponse>> SendWithTransientRetryAsync(ModelRequest request,
-      TurnCallbacks? callbacks, TurnState state, CancellationToken ct)
-  {
-    if (EnterFirstAttempt(state, callbacks) is { } refused)
-    {
-      return refused;
-    }
-
-    Func<TimeSpan, CancellationToken, Task> wait = _turnRetryDelay ?? TurnRetryPolicy.SleepAsync;
-    while (true)
-    {
-      state.RetryAttempts++;
-      Result<ModelResponse> result = await StreamOnceAsync(request, callbacks, state, ct)
-          .ConfigureAwait(false);
-      if (result.IsSuccess)
-      {
-        state.RetryAttempts = 0;
-        state.RetrySlept = TimeSpan.Zero;
-        return result;
-      }
-
-      DomainError failure = result.Error;
-      if (IsDroppedByWalk(state, failure))
-      {
-        if (AdvanceWalk(state, callbacks, failure) is { } spent)
-        {
-          return spent;
-        }
-
-        continue;
-      }
-
-      TimeSpan retryDelay = TurnRetryPolicy.ComputeDelay(state.RetryAttempts, Jitter());
-      if (!ShouldRetry(failure, state, retryDelay))
-      {
-        state.RetryAttempts = 0;
-        state.RetrySlept = TimeSpan.Zero;
-        return result;
-      }
-
-      Result<ModelResponse>? cancelled = await WaitForRetryAsync(wait, retryDelay, state, callbacks,
-          failure, ct).ConfigureAwait(false);
-      if (cancelled is { } stop)
-      {
-        return stop;
-      }
-    }
-  }
-
-  /// <summary>Withdraws the failed attempt's text, states the retry notice, and waits the
-  ///     policy's delay. Null means the wait completed and the request may be sent again; a
-  ///     Result is the turn's cancellation, which ends it.
-  ///     <para>THE NOTICE NAMES THE ATTEMPT ABOUT TO BE MADE, so it is computed from the
-  ///     attempts already spent rather than from the wait's position.</para></summary>
-  private async Task<Result<ModelResponse>?> WaitForRetryAsync(
-      Func<TimeSpan, CancellationToken, Task> wait, TimeSpan delay, TurnState state,
-      TurnCallbacks? callbacks, DomainError failure, CancellationToken ct)
-  {
-    WithdrawStreamedText(callbacks, state);
-    callbacks?.OnStreamRetrying?.Invoke(state.RetryAttempts + 1, delay, failure.Message);
-    Result<ModelResponse>? cancelled = await WaitAsync(wait, delay, ct).ConfigureAwait(false);
-    if (cancelled is not null)
-    {
-      return cancelled;
-    }
-
-    state.RetrySlept += delay;
-    return null;
-  }
-
-
-  /// <summary>Enters the walk's first entry before the attempt runs, so the provider and config
-  ///     the request uses are that entry's. Null means an attempt may proceed; a Result is the
-  ///     failure that ends the turn before any request is sent.
-  ///     <para>UNWIRED, THIS DOES NOTHING: the agent's own provider sends, which is the
-  ///     single-model shape every caller that names one model keeps.</para></summary>
-  private Result<ModelResponse>? EnterFirstAttempt(TurnState state, TurnCallbacks? callbacks)
-  {
-    if (state.Walk is null || state.AttemptProvider is not null)
-    {
-      return null;
-    }
-
-    Result<ModelWalkAttempt> entered = EnterNextAttempt(state, callbacks);
-    return entered.IsSuccess ? null : Result.Failure<ModelResponse>(entered.Error);
-  }
-
-  /// <summary>True when this attempt's failure makes the model unusable for the rest of the
-  ///     turn, so the walk advances instead of the request being retried.
-  ///     <para>A DROP VERDICT IS CHECKED BEFORE THE TRANSIENT TEST, so an entry's single attempt
-  ///     is never spent on a failure the retry policy recovers from: a transient code is not a
-  ///     drop verdict, so it falls through to the retry path on the SAME model.</para></summary>
-  private static bool IsDroppedByWalk(TurnState state, DomainError failure) =>
-      state.Walk is not null && TurnRetryPolicy.IsDropVerdict(failure.Code);
-
-  /// <summary>True when the same request is worth sending again: it failed with a transient
-  ///     code and the policy still allows another attempt within its bounds.</summary>
-  private static bool ShouldRetry(DomainError failure, TurnState state, TimeSpan delay) =>
-      TurnRetryPolicy.IsTransient(failure.Code)
-      && TurnRetryPolicy.AllowsRetry(state.RetryAttempts, state.RetrySlept, delay);
-
-  /// <summary>One attempt's provider call, with both delta observers counting what the attempt
-  ///     streamed so the rewind decision can be made from the count.</summary>
-  private Task<Result<ModelResponse>> StreamOnceAsync(ModelRequest request, TurnCallbacks? callbacks,
-      TurnState state, CancellationToken ct)
-  {
-    state.StreamedDeltas = 0;
-    Action<string>? contentDelta =
-        WrapStreamStamp(CountDeltas(callbacks?.OnContentDelta, state), "content");
-    Action<string>? reasoningDelta =
-        WrapStreamStamp(CountDeltas(callbacks?.OnReasoningDelta, state), "reasoning");
-    // The attempt's own provider and config when a walk entered an entry; the agent's own
-    // otherwise, which is the single-model shape every unwired caller keeps.
-    return (state.AttemptProvider ?? _provider).SendStreamingAsync(
-        state.AttemptConfig ?? Config, request, contentDelta, reasoningDelta, ct);
   }
 
   /// <summary>Enters the walk's next entry, resolving the provider that entry's vendor names and
@@ -1640,25 +1395,6 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   ///     <para>THE TRANSCRIPT LINE IS THE RECORD and the callback is the live surface: a host
   ///     that owns its own list reads the callback, and a resumed session reads the line.</para>
   ///     </summary>
-  /// <summary>Records the drop the attempt just returned and enters the next entry. Null means
-  ///     the walk advanced; a Result means the list is spent and that failure ends the turn.
-  ///     <para>THE WALK IS NOT ADVANCED FOR A TRANSIENT CODE, because the caller only reaches
-  ///     here for a drop verdict: a transient fault is retried on the same model by the retry
-  ///     policy, and advancing would spend an entry the turn had already recovered.</para>
-  ///     </summary>
-  private Result<ModelResponse>? AdvanceWalk(TurnState state, TurnCallbacks? callbacks,
-      DomainError error)
-  {
-    ModelWalk walk = state.Walk!;
-    walk.Drop(error);
-    ReportDrop(walk, error, callbacks);
-    state.RetryAttempts = 0;
-    state.RetrySlept = TimeSpan.Zero;
-    WithdrawStreamedText(callbacks, state);
-    Result<ModelWalkAttempt> entered = EnterNextAttempt(state, callbacks);
-    return entered.IsSuccess ? null : Result.Failure<ModelResponse>(entered.Error);
-  }
-
   private void ReportDrop(ModelWalk walk, DomainError error, TurnCallbacks? callbacks)
   {
     string model = walk.CurrentModelId ?? string.Empty;
@@ -1670,71 +1406,11 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
     callbacks?.OnModelDropped?.Invoke(model, walk.CurrentVendor, error.Code, error.Message);
   }
 
-  /// <summary>Withdraws the text a failed attempt streamed: the retry carries the same request,
-  ///     so a prefix left in place would be followed by the retry's own text and the answer would
-  ///     read twice. A no-op when the attempt streamed nothing.</summary>
-  private static void WithdrawStreamedText(TurnCallbacks? callbacks, TurnState state)
-  {
-    if (state.StreamedDeltas == 0)
-    {
-      return;
-    }
-
-    callbacks?.OnStreamRewind?.Invoke();
-    state.StreamedDeltas = 0;
-  }
-
-  /// <summary>Waits out one retry delay. A cancelled wait IS the turn's cancellation: the
-  ///     conversation's unanswered calls are repaired and the caller stops, never a turn fault.
-  ///     Null means the wait completed.</summary>
-  private async Task<Result<ModelResponse>?> WaitAsync(
-      Func<TimeSpan, CancellationToken, Task> wait, TimeSpan delay, CancellationToken ct)
-  {
-    try
-    {
-      await wait(delay, ct).ConfigureAwait(false);
-      return null;
-    }
-    catch (OperationCanceledException)
-    {
-      RepairInterruptedToolCalls();
-      return Result.Failure<ModelResponse>(
-          new DomainError(TurnCancelledCode, RuntimeErrors.TurnCancelled));
-    }
-  }
-
   /// <summary>A jitter draw in [0, 1): the factor a wait is scaled by, 1x to 2x.</summary>
   [SuppressMessage("Security", "CA5394:Do not use insecure randomness",
       Justification = "The draw only decides how long a retry wait takes; it guards nothing.")]
   private static double Jitter() => Random.Shared.NextDouble();
 
-  private static Action<string>? CountDeltas(Action<string>? turnCallback, TurnState state)
-      => turnCallback is { } forward
-          ? text =>
-          {
-            state.StreamedDeltas++;
-            forward(text);
-          }
-  : null;
-
-  /// <summary>Composes the stream-fragment callback: the stamp fires first (liveness),
-  ///     then the turn callback if present. Neither present means null — the provider
-  ///     receives no callback at all, byte-identical to legacy.</summary>
-  private Action<string>? WrapStreamStamp(Action<string>? turnCallback, string kind)
-  {
-    return (turnCallback, _onStreamActivity) switch
-    {
-      ({ } forward, { } stamp) => text =>
-      {
-        stamp(kind);
-        forward(text);
-      }
-      ,
-      ({ } onlyForward, _) => onlyForward,
-      (_, { } onlyStamp) => text => onlyStamp(kind),
-      _ => null,
-    };
-  }
   /// <summary>Drains every queued steering message into the conversation as User messages,
   /// preserving queue order, and returns how many it consumed. Safe points only: turn
   /// entry, iteration boundaries, and the MID-STREAM point after a response that carried
@@ -1773,7 +1449,7 @@ public class Agent(IModelProvider provider, Conversation conversation, ModelConf
   /// <summary>Closes the protocol gap an interruption can open: the trailing assistant
   /// message may hold tool calls whose results were never appended. Each unanswered call
   /// gets <see cref="InterruptedToolResult"/> so no later request carries dangling calls.</summary>
-  private void RepairInterruptedToolCalls()
+  internal void RepairInterruptedToolCalls()
   {
     IReadOnlyList<Message> messages = Conversation.Messages;
     for (int i = messages.Count - 1; i >= 0; i--)

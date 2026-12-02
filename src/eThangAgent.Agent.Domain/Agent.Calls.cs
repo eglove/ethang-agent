@@ -1,0 +1,145 @@
+using eThangAgent.ConversationDomain;
+using eThangAgent.ModelDomain;
+using eThangAgent.ToolDomain;
+
+namespace eThangAgent.AgentDomain;
+
+public partial class Agent
+{
+  /// <summary>The reply the runtime run ended on, written into the conversation before the run's
+  ///     next model call reads it, and the two per-iteration observers that follow it.
+  ///     <para>THE REPLY IS THE TURN'S RECORD EVEN WHEN IT CARRIES TOOL CALLS: an assistant message
+  ///     with calls is what the tool results answer, so it is appended with its calls and the next
+  ///     request carries the pairing. A reply with no calls and no text is written by the answer
+  ///     policy instead, which owns the empty-answer budget.</para></summary>
+  internal async Task RecordReplyAsync(ModelResponse response, TurnState state,
+      TurnCallbacks? callbacks, CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(response);
+    _servingModelId = response.ServedModelId ?? Config.ModelId;
+    ReportUsage(new ModelRequest([.. Conversation.Messages], _turnPrefix.Tools,
+        _turnPrefix.SystemPrompt, _sessionId), response, callbacks);
+    // The usage counts are recorded BEFORE the iteration advances: the safe point is the moment the
+    // response exists, so a crash later in the turn still leaves every completed iteration persisted
+    // (issue #270). The record reads state.Iteration here; recording it after the increment would
+    // number the row one ahead of the call it describes.
+    await RecordUsageTelemetryAsync(response, state, callbacks).ConfigureAwait(false);
+    state.Iteration++;
+    callbacks?.OnIterationEnd?.Invoke();
+    await SurfaceServerToolCallsAsync(response, callbacks, ct).ConfigureAwait(false);
+    if (response.ToolCalls.Count > 0)
+    {
+      Conversation.AddAssistantMessage(response.Content ?? "",
+          [.. response.ToolCalls.Select(call => new ToolCall(call.Id, call.Name, call.Arguments))]);
+    }
+
+    state.LastResponse = response;
+  }
+
+  /// <summary>True when the turn has nothing left to do here: a launch the handoff asked for started
+  ///     the successor, or a plan this session wrote has started and the harness runs it. Another
+  ///     model call in either case is paid for nothing.</summary>
+  internal static bool TurnMustEnd =>
+      HandoffLedger.Current is { IsHandoffTurn: true, Launched: not null }
+      || HandoffLedger.Current?.HandoverLine is not null;
+
+  /// <summary>Drains the turn's steering inbox into the conversation at an iteration boundary, so
+  ///     a message typed while the previous call ran reaches the model on this call.
+  ///     <para>THE BOUNDARY IS THE SAFE POINT: the conversation holds a complete assistant message
+  ///     and every call it made has its result, so the drained User message can never split a call
+  ///     from the result that answers it.</para></summary>
+  internal void DrainInboxForTurn(TurnState state)
+  {
+    ArgumentNullException.ThrowIfNull(state);
+    _ = DrainInbox(state.Inbox);
+  }
+
+  /// <summary>Executes one resolved tool call under the serving model's ambient scope, so a tool
+  ///     that attributes its work names the model that actually ran and no other flow sees it.
+  ///     </summary>
+  internal async Task<ToolResult> ExecuteToolAsync(string name, string arguments, ITool tool,
+      CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(tool);
+    PublishProgress(AgentPhase.ToolExec, "tool:" + name);
+    _heartbeat?.Beat(Id);
+    string? previous = AmbientServingModel.Current;
+    AmbientServingModel.Current = _servingModelId;
+    try
+    {
+      return await tool.ExecuteAsync(new RawToolInput(name, arguments), ct).ConfigureAwait(false);
+    }
+    finally
+    {
+      AmbientServingModel.Current = previous;
+    }
+  }
+
+  /// <summary>Feeds the repeat guard one completed call and returns its verdict.</summary>
+  internal GuardOutcome ObserveCall(string name, string identity, ToolResult result)
+  {
+    ArgumentNullException.ThrowIfNull(result);
+    return _repeatGuard.Observe(name, identity, result.IsError, result.Content);
+  }
+
+  /// <summary>Writes one call's result into the conversation, so the next model call carries it,
+  ///     and beats the turn's liveness surfaces: a tool that ran is loop progress.
+  ///     <para>THE RESULT'S IMAGES RIDE THE MESSAGE PARTS, which is what makes a screenshot or a
+  ///     rendered page reach the model on its next call rather than only the tool's text.</para>
+  ///     </summary>
+  internal void RecordToolResult(string callId, ToolResult result)
+  {
+    ArgumentNullException.ThrowIfNull(result);
+    Conversation.AddToolResult(callId, result.Content, ToParts(result.Images));
+    ObserveShrinkSentinel(result);
+    _heartbeat?.Beat(Id);
+    PublishProgress(AgentPhase.Draining, "tool-result");
+  }
+
+  /// <summary>Converts a tool result's images into conversation message parts; null or empty stays
+  ///     null so a text-only result keeps the legacy message shape.</summary>
+  private static IReadOnlyList<MessagePart>? ToParts(IReadOnlyList<ToolResultImage>? images)
+      => images is { Count: > 0 }
+          ? [.. images.Select(image => new MessagePart.ImagePart(image.MediaType, image.Base64Data))]
+          : null;
+
+  /// <summary>A refused call's result, written into the conversation so the model reads the
+  ///     refusal on its next call.</summary>
+  internal void RecordRefusal(string callId, string refusal)
+  {
+    ArgumentException.ThrowIfNullOrWhiteSpace(refusal);
+    Conversation.AddToolResult(callId, refusal);
+  }
+
+  /// <summary>A call the turn never ran, answered with the synthetic interrupted result so the
+  ///     conversation keeps one result per call and no later request carries a dangling call.
+  ///     </summary>
+  internal void RecordInterruptedCall(string callId)
+      => Conversation.AddToolResult(callId, InterruptedToolResult);
+
+  /// <summary>The repeat guard's stop: the conversation ends on WHY the turn stopped, never on a
+  ///     bare tool result.</summary>
+  internal void RecordRepeatGuardStop(TurnCallbacks? callbacks)
+      => InjectSystemLine(RepeatGuardStopLine, callbacks);
+
+  /// <summary>The arguments the model sent for one call, VERBATIM, or null when the conversation
+  ///     holds no call with that id.
+  ///     <para>THE CONVERSATION IS THE AUTHORITY ON WHAT WAS ASKED. The runtime hands the invoker a
+  ///     parsed argument dictionary, and a body that is not JSON (a malformed tool call, an exec
+  ///     program the model wrote as plain text) does not survive that round trip. Reading the
+  ///     recorded call keeps every tool's input byte-identical to what the model produced, which is
+  ///     what a program body's exactness depends on.</para></summary>
+  internal string? ArgumentsForCall(string callId)
+  {
+    foreach (Message message in Conversation.Messages)
+    {
+      if (message.ToolCalls?.FirstOrDefault(call => string.Equals(call.Id, callId, StringComparison.Ordinal))
+          is { } call)
+      {
+        return call.Arguments;
+      }
+    }
+
+    return null;
+  }
+}

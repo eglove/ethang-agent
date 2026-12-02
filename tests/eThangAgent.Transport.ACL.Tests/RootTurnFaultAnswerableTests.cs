@@ -125,11 +125,12 @@ public class RootTurnFaultAnswerableTests
     Assert.Equal("the next answer", second.Value);
   }
 
-  /// <summary>A genuine fault is still a fault: the host's isolation catch keeps its
-  ///     RootTurnFault rendering.</summary>
+  /// <summary>A tool that throws is a RESULT the model reads, not a fault: the invoker turns every
+  ///     exception into the text the model can correct from, so the turn continues to its answer
+  ///     and the host's isolation catch is never reached.</summary>
 
   [Fact]
-  public async Task RunTurnAsync_ToolThrows_StillSettlesRootTurnFault()
+  public async Task RunTurnAsync_ToolThrows_AnswersTheModel_AndTheTurnCompletes()
   {
     ScriptedOptions knobs = new(
         ToolCalls: [new ToolCallRequest("call-1", "probe", "{}")],
@@ -150,8 +151,8 @@ public class RootTurnFaultAnswerableTests
         .ConfigureAwait(true);
 
     Assert.True(result.IsSuccess, result.Error?.Message);
-    Assert.Contains("RootTurnFault", result.Value, StringComparison.Ordinal);
-    Assert.Contains("the probe tool faulted.", result.Value, StringComparison.Ordinal);
+    Assert.DoesNotContain("RootTurnFault", result.Value, StringComparison.Ordinal);
+    Assert.Equal("unused", result.Value);
   }
 
   /// <summary>The production case: a refusal that fits inside the seam travels normally, and no

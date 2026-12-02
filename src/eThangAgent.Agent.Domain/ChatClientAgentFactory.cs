@@ -29,7 +29,7 @@ public static class ChatClientAgentFactory
       string name,
       IReadOnlyList<ITool> tools,
       IReadOnlyList<AIContextProvider>? providers = null,
-      PolicyFunctionInvoker? invoker = null)
+      Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>>? invoker = null)
   {
     ArgumentNullException.ThrowIfNull(client);
     ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -57,13 +57,15 @@ public static class ChatClientAgentFactory
   ///     run of failed invocations — and installs the turn's invoker when it has one. Every
   ///     eThang tool returns its failures as text, so the error limit has nothing to count.
   ///     </summary>
-  private static void Configure(FunctionInvokingChatClient client, PolicyFunctionInvoker? invoker)
+  private static void Configure(
+      FunctionInvokingChatClient client,
+      Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>>? invoker)
   {
     client.MaximumIterationsPerRequest = UnlimitedIterations;
     client.MaximumConsecutiveErrorsPerRequest = UnlimitedIterations;
     if (invoker is not null)
     {
-      client.FunctionInvoker = invoker.Handler;
+      client.FunctionInvoker = invoker;
     }
   }
 }
