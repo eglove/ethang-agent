@@ -5,6 +5,11 @@
     <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The model seam an agent runtime calls is declared here, not inherited through
+         Model.Domain, so a change to that project's packages cannot silently remove it. -->
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The in-flight background revalidation handle (PendingRefresh) is an internal
          seam so stale-while-revalidate tests settle deterministically instead of polling. -->
     <InternalsVisibleTo Include="eThangAgent.OpenRouter.ACL.Tests" />
