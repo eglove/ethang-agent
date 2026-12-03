@@ -58,6 +58,22 @@ public class Conversation(IEnumerable<Message>? seed = null)
 
   public IReadOnlyList<Message> Messages => _messages.AsReadOnly();
 
+  /// <summary>True when something observes this conversation's mutations. A writer that persists
+  ///     a message itself reads this first: a subscribed sink already persists every append.
+  ///     </summary>
+  public bool HasSubscribers => _subscriptions.Count > 0;
+
+  /// <summary>Appends one message and raises the mutation notification, so a subscribed sink
+  ///     persists it. A caller holding a message rather than text uses this.
+  ///     </summary>
+  /// <param name="message">The message to append.</param>
+  public void Append(Message message)
+  {
+    ArgumentNullException.ThrowIfNull(message);
+    _messages.Add(message);
+    NotifyAdded(message);
+  }
+
   /// <summary>Seeds the conversation with already-persisted history (hydration).
   ///     Deliberately NOT routed through the Add* methods: those raise the mutation
   ///     notification a transcript sink subscribes to, and a hydrated message is one the
@@ -103,6 +119,22 @@ public class Conversation(IEnumerable<Message>? seed = null)
         Parts: NormalizeParts(Role.Assistant, parts));
     _messages.Add(message);
     NotifyAdded(message);
+  }
+
+  /// <summary>Appends an assistant message unless the conversation already ends with that exact
+  ///     message, in which case it is already recorded and nothing is appended. A conversation
+  ///     ending on anything else - a nudge, a tool result, a pruned history - appends normally.
+  ///     </summary>
+  /// <param name="text">The assistant message's text.</param>
+  /// <param name="parts">Content parts, or null for none.</param>
+  public void AddAssistantMessageUnlessHeld(string text, IReadOnlyList<MessagePart>? parts = null)
+  {
+    if (_messages is [.., { Role: Role.Assistant } last] && string.Equals(last.Content, text, StringComparison.Ordinal))
+    {
+      return;
+    }
+
+    AddAssistantMessage(text, parts);
   }
 
   public void AddToolResult(string toolCallId, string content)

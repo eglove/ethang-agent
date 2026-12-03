@@ -518,8 +518,12 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     using TurnModelClient client = new(this, state, callbacks);
     PolicyFunctionInvoker invoker = new(
         _repeatGuard, _tools, grants: null, callbacks, new TurnCallRecorder(this, state, callbacks));
+    // THE HISTORY SEAM IS THE CONVERSATION: the runtime reports each model call's messages to
+    // this provider, which appends what the conversation does not already carry. Persistence is
+    // the conversation's own transcript subscription, so no store is passed here.
+    ConversationHistoryProvider history = new(Conversation, store: null, agentId: Id, _images);
     AIAgent agent = ChatClientAgentFactory.Create(
-        client, Id.ToString(), AdvertisedTools(), providers: null, invoker.Handler);
+        client, Id.ToString(), AdvertisedTools(), providers: null, invoker.Handler, history);
     await foreach (AgentResponseUpdate update in agent
         .RunStreamingAsync([], session: null, cancellationToken: ct).ConfigureAwait(false))
     {
@@ -998,7 +1002,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     }
 
     state.Continuations++;
-    Conversation.AddAssistantMessage(content);
+    Conversation.AddAssistantMessageUnlessHeld(content);
     // An empty truncated response gets the empty-specific nudge: 'continue exactly
     // where you stopped' is meaningless when nothing surfaced, and it invites a
     // full re-derivation — the multi-minute empty-stall shape.
@@ -1043,7 +1047,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
       TurnCallbacks? callbacks, CancellationToken ct)
   {
     state.HandoffResolved = true;
-    Conversation.AddAssistantMessage(content);
+    Conversation.AddAssistantMessageUnlessHeld(content);
     if (await ServingWindowAsync(state, ct).ConfigureAwait(false) is not { } window)
     {
       InjectSystemLine(HandoffPruneUnavailableText, callbacks);
@@ -1115,7 +1119,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
   ///     turn's terminal result.</summary>
   private Result<string>? CompleteAnswer(string content, IAgentInbox? inbox)
   {
-    Conversation.AddAssistantMessage(content);
+    Conversation.AddAssistantMessageUnlessHeld(content);
     return SteerArrivedMidStream(inbox) ? null : Result.Success(content);
   }
 
