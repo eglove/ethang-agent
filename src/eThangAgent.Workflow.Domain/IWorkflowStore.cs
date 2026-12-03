@@ -1,0 +1,87 @@
+using eThangAgent.SharedKernel;
+
+namespace eThangAgent.WorkflowDomain;
+
+/// <summary>Persistence port for workflow definitions, their runs, and each run's node states.
+///     <para>IMPLEMENTATIONS BIND TO A WORKSPACE AT CONSTRUCTION, never workspace-parameterized
+///     per call. Expected failures flow as <see cref="DomainError"/>s through
+///     <see cref="Result{T}"/> - never exceptions. The codes a caller branches on are
+///     <c>WorkflowNotFound</c>, <c>RunNotFound</c>, and <c>VersionConflict</c>.</para>
+///     <para>CHECKPOINTS DO NOT CROSS THIS SEAM. The runtime's checkpoint store is its own port
+///     in the ACL that owns the runtime; a run carries the checkpoint ID as an opaque string, so
+///     no framework type reaches the domain.</para></summary>
+public interface IWorkflowStore
+{
+  /// <summary>Persists a new definition; the store assigns the Id and returns it at
+  ///     <see cref="WorkflowDefinition.FirstVersion"/>.</summary>
+  /// <param name="draft">The definition to save.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowDefinition>> CreateAsync(WorkflowDefinition draft, CancellationToken ct = default);
+
+  /// <summary>Loads a definition by id; fails with <c>WorkflowNotFound</c>.</summary>
+  /// <param name="id">The definition id.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowDefinition>> GetAsync(int id, CancellationToken ct = default);
+
+  /// <summary>Lists definitions, optionally filtered by the status of their newest run. A row
+  ///     that cannot be materialized is SKIPPED and REPORTED in
+  ///     <see cref="WorkflowCatalog.Corrupt"/> rather than failing the whole listing.</summary>
+  /// <param name="status">Optional run-status filter.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowCatalog>> ListAsync(WorkflowRunStatus? status, CancellationToken ct = default);
+
+  /// <summary>Compare-and-swap save: persists <paramref name="workflow"/> only while the stored
+  ///     version still equals <paramref name="expectedVersion"/>; the store bumps Version on
+  ///     success. Fails with <c>WorkflowNotFound</c> or <c>VersionConflict</c>.</summary>
+  /// <param name="workflow">The definition to save.</param>
+  /// <param name="expectedVersion">The version the caller read.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowDefinition>> UpdateAsync(WorkflowDefinition workflow, int expectedVersion,
+      CancellationToken ct = default);
+
+  /// <summary>Removes a definition and every run recorded against it. Fails with
+  ///     <c>WorkflowNotFound</c>.</summary>
+  /// <param name="id">The definition id.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<bool>> DeleteAsync(int id, CancellationToken ct = default);
+
+  /// <summary>Persists a new run; the store assigns the Id. Fails with <c>WorkflowNotFound</c>
+  ///     when the run names a definition that does not exist in this workspace.</summary>
+  /// <param name="run">The run to save.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowRun>> CreateRunAsync(WorkflowRun run, CancellationToken ct = default);
+
+  /// <summary>Loads a run by id, with its node states; fails with <c>RunNotFound</c>.</summary>
+  /// <param name="id">The run id.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowRun>> GetRunAsync(int id, CancellationToken ct = default);
+
+  /// <summary>Lists a definition's runs, newest first, each with its node states. An unknown
+  ///     definition id answers with an empty list rather than a failure: 'this workflow has no
+  ///     runs' and 'this workflow does not exist' are the same answer to the question asked.
+  ///     </summary>
+  /// <param name="workflowId">The definition id.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<IReadOnlyList<WorkflowRun>>> ListRunsAsync(int workflowId, CancellationToken ct = default);
+
+  /// <summary>Saves a run's status, checkpoint and session. Fails with <c>RunNotFound</c>.
+  ///     </summary>
+  /// <param name="run">The run to save.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default);
+
+  /// <summary>Records one node's state for a run, replacing any state already recorded for that
+  ///     action id. Fails with <c>RunNotFound</c>.</summary>
+  /// <param name="runId">The run the node belongs to.</param>
+  /// <param name="node">The node state to record.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowNodeState>> RecordNodeAsync(int runId, WorkflowNodeState node,
+      CancellationToken ct = default);
+
+  /// <summary>Lists a run's node states in the order the run reached them. An unknown run id
+  ///     answers with an empty list rather than a failure.</summary>
+  /// <param name="runId">The run id.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(int runId,
+      CancellationToken ct = default);
+}

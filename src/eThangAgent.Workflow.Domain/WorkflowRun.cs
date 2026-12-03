@@ -1,0 +1,113 @@
+namespace eThangAgent.WorkflowDomain;
+
+/// <summary>One execution of one workflow version: which definition it ran, the version it
+///     started from, where it stands, the checkpoint it can resume from, the session that owns
+///     it, and the state of every node reached so far.
+///     <para>THE DEFINITION VERSION IS FROZEN AT START. Editing the workflow afterwards
+///     increments the definition's version and changes nothing here, so a run always reports the
+///     document it actually executed.</para>
+///     <para>THE CHECKPOINT IS AN OPAQUE STRING. The runtime's checkpoint type stays inside the
+///     ACL that owns it; crossing this seam as a string is what keeps the framework out of the
+///     domain.</para>
+///     <para>IMMUTABLE. Every mutation returns a copy, and the mutations refuse a transition the
+///     run cannot make rather than silently recording it.</para></summary>
+/// <param name="Id">The store-assigned id; 0 on a run that has not been saved.</param>
+/// <param name="WorkflowId">The definition this run executes.</param>
+/// <param name="DefinitionVersion">The definition version the run started from.</param>
+/// <param name="Status">Where the run stands.</param>
+/// <param name="StartedAt">When the run began, or null while it is Pending.</param>
+/// <param name="EndedAt">When the run stopped, or null while it can still advance.</param>
+/// <param name="CheckpointId">The checkpoint the run can resume from, or null before the first
+///     boundary.</param>
+/// <param name="SessionId">The session that owns the run, or null when none was recorded.</param>
+/// <param name="Nodes">Every node reached so far, in the order the run reached them.</param>
+public sealed record WorkflowRun(
+    int Id,
+    int WorkflowId,
+    int DefinitionVersion,
+    WorkflowRunStatus Status,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? EndedAt,
+    string? CheckpointId,
+    string? SessionId,
+    IReadOnlyList<WorkflowNodeState> Nodes)
+{
+  /// <summary>Builds an unsaved Pending run bound to <paramref name="definitionVersion"/>.
+  ///     <para>A definition version below <see cref="WorkflowDefinition.FirstVersion"/> is
+  ///     refused: no saved definition has ever carried one, so a run claiming to execute it
+  ///     names a document that cannot exist.</para></summary>
+  /// <param name="workflowId">The definition this run executes.</param>
+  /// <param name="definitionVersion">The version it starts from.</param>
+  /// <param name="sessionId">The session that owns the run, or null.</param>
+  public static WorkflowRun New(int workflowId, int definitionVersion, string? sessionId)
+  {
+    ArgumentOutOfRangeException.ThrowIfLessThan(workflowId, 1);
+    return new WorkflowRun(0, workflowId, RequireDefinitionVersion(definitionVersion),
+        WorkflowRunStatus.Pending, null, null, null, sessionId, []);
+  }
+
+  /// <summary>True once the run can no longer advance.</summary>
+  public bool IsTerminal => WorkflowRunStatuses.IsTerminal(Status);
+
+  /// <summary>True while the run can still advance.</summary>
+  public bool CanAdvance => !IsTerminal;
+
+  /// <summary>Marks the run as started, recording when. A run that already started is
+  ///     refused: two starts would advance one run twice.</summary>
+  /// <param name="now">The clock.</param>
+  public WorkflowRun Start(DateTimeOffset now) =>
+      StartedAt is not null
+          ? throw new WorkflowInputException(
+              $"run #{Id} already started at {StartedAt:u}; a run starts once.")
+          : this with { Status = WorkflowRunStatus.Running, StartedAt = now };
+
+  /// <summary>Moves the run to <paramref name="status"/>. A terminal run is frozen, and a
+  ///     terminal target stamps <paramref name="now"/> as the end.</summary>
+  /// <param name="status">The status to move to.</param>
+  /// <param name="now">The clock.</param>
+  public WorkflowRun SetStatus(WorkflowRunStatus status, DateTimeOffset now)
+  {
+    WorkflowRunStatus target = WorkflowRunStatuses.Require(status);
+    if (IsTerminal)
+    {
+      throw new WorkflowInputException(
+          $"run #{Id} is {Status}; a terminal run does not change status.");
+    }
+
+    DateTimeOffset? ended = WorkflowRunStatuses.IsTerminal(target) ? now : EndedAt;
+    return this with { Status = target, EndedAt = ended };
+  }
+
+  /// <summary>Records the checkpoint the run can resume from.</summary>
+  /// <param name="checkpointId">The checkpoint id; non-blank.</param>
+  public WorkflowRun WithCheckpoint(string? checkpointId) =>
+      this with
+      {
+        CheckpointId = string.IsNullOrWhiteSpace(checkpointId)
+            ? throw new WorkflowInputException("a checkpoint id cannot be blank.")
+            : checkpointId,
+      };
+
+  /// <summary>Records the session that owns the run.</summary>
+  /// <param name="sessionId">The session id, or null to clear it.</param>
+  public WorkflowRun WithSession(string? sessionId) => this with { SessionId = sessionId };
+
+  /// <summary>Records a node's state, replacing any state already recorded for that action id.
+  ///     <para>REPLACING RATHER THAN APPENDING, because a node re-runs after an interruption and
+  ///     the record must show where it stands now rather than every attempt it made.</para>
+  ///     </summary>
+  /// <param name="node">The node state to record.</param>
+  public WorkflowRun WithNode(WorkflowNodeState node)
+  {
+    ArgumentNullException.ThrowIfNull(node);
+    List<WorkflowNodeState> nodes = [.. Nodes.Where(existing => existing.ActionId != node.ActionId), node];
+    return this with { Nodes = nodes };
+  }
+
+  private static int RequireDefinitionVersion(int definitionVersion) =>
+      definitionVersion < WorkflowDefinition.FirstVersion
+          ? throw new WorkflowInputException(
+              $"definitionVersion is {definitionVersion}; a saved definition starts at "
+              + $"version {WorkflowDefinition.FirstVersion}.")
+          : definitionVersion;
+}

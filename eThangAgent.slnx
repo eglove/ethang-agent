@@ -40,6 +40,7 @@
   <Project Path="src/eThangAgent.Capability.Domain/eThangAgent.Capability.Domain.csproj" />
   <Project Path="src/eThangAgent.State.Domain/eThangAgent.State.Domain.csproj" />
   <Project Path="src/eThangAgent.Plan.Domain/eThangAgent.Plan.Domain.csproj" />
+  <Project Path="src/eThangAgent.Workflow.Domain/eThangAgent.Workflow.Domain.csproj" />
   <Project Path="src/eThangAgent.Storage.ACL/eThangAgent.Storage.ACL.csproj" />
   <Project Path="src/eThangAgent.Roslyn.ACL/eThangAgent.Roslyn.ACL.csproj" />
   <Project Path="tests/eThangAgent.SharedKernel.Tests/eThangAgent.SharedKernel.Tests.csproj" />
@@ -57,6 +58,7 @@
   <Project Path="tests/eThangAgent.Capability.Domain.Tests/eThangAgent.Capability.Domain.Tests.csproj" />
   <Project Path="tests/eThangAgent.State.Domain.Tests/eThangAgent.State.Domain.Tests.csproj" />
   <Project Path="tests/eThangAgent.Plan.Domain.Tests/eThangAgent.Plan.Domain.Tests.csproj" />
+  <Project Path="tests/eThangAgent.Workflow.Domain.Tests/eThangAgent.Workflow.Domain.Tests.csproj" />
   <Project Path="tests/eThangAgent.Storage.ACL.Tests/eThangAgent.Storage.ACL.Tests.csproj" />
   <Project Path="tests/eThangAgent.Roslyn.ACL.Tests/eThangAgent.Roslyn.ACL.Tests.csproj" />
   <Project Path="tests/eThangAgent.ComputerUse.ACL.Tests/eThangAgent.ComputerUse.ACL.Tests.csproj" />
