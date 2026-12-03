@@ -21,14 +21,29 @@ internal sealed class TurnModelClient : IChatClient
   private readonly Agent _agent;
   private readonly Agent.TurnState _state;
   private readonly TurnCallbacks? _callbacks;
+  private readonly Func<CancellationToken, Task<ModelResponse>> _send;
+  private readonly IDisposable? _owned;
 
-  public TurnModelClient(Agent agent, Agent.TurnState state, TurnCallbacks? callbacks)
+  /// <summary>Wraps one turn's model calls. <paramref name="send"/> is the seam that answers one
+  ///     call - the turn's own provider, or the walk that chooses among the session's models - and
+  ///     defaults to the agent's single-provider send.</summary>
+  /// <param name="agent">The agent whose conversation and policy this turn runs.</param>
+  /// <param name="state">The turn-local state.</param>
+  /// <param name="callbacks">The turn's observers.</param>
+  /// <param name="send">The seam that answers one model call, or null for the agent's own send.
+  ///     </param>
+  /// <param name="owned">A seam this client owns and disposes with itself, or null for none.
+  ///     </param>
+  public TurnModelClient(Agent agent, Agent.TurnState state, TurnCallbacks? callbacks,
+      Func<CancellationToken, Task<ModelResponse>>? send = null, IDisposable? owned = null)
   {
     ArgumentNullException.ThrowIfNull(agent);
     ArgumentNullException.ThrowIfNull(state);
     _agent = agent;
     _state = state;
     _callbacks = callbacks;
+    _send = send ?? (ct => agent.SendTurnAsync(state, callbacks, ct));
+    _owned = owned;
   }
 
   /// <summary>Answers one model call: the pressure phase, the provider call, the reply written
@@ -60,8 +75,13 @@ internal sealed class TurnModelClient : IChatClient
     return serviceKey is null && serviceType == typeof(IChatClient) ? this : null;
   }
 
-  /// <summary>Nothing outlives the turn: the provider belongs to the agent.</summary>
-  public void Dispose() => GC.SuppressFinalize(this);
+  /// <summary>Nothing outlives the turn: the provider belongs to the agent, and a seam this
+  ///     client owns is disposed with it.</summary>
+  public void Dispose()
+  {
+    _owned?.Dispose();
+    GC.SuppressFinalize(this);
+  }
 
   private async IAsyncEnumerable<ChatResponseUpdate> StreamAsync(
       [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
@@ -82,7 +102,7 @@ internal sealed class TurnModelClient : IChatClient
     ct.ThrowIfCancellationRequested();
     _agent.DrainInboxForTurn(_state);
     await _agent.ManageContextAsync(_state, _callbacks, ct).ConfigureAwait(false);
-    ModelResponse response = await _agent.SendTurnAsync(_state, _callbacks, ct).ConfigureAwait(false);
+    ModelResponse response = await _send(ct).ConfigureAwait(false);
     await _agent.RecordReplyAsync(response, _state, _callbacks, ct).ConfigureAwait(false);
     return response;
   }

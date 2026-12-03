@@ -42,11 +42,6 @@ public partial class Agent
   internal async Task<ModelResponse> SendTurnAsync(TurnState state, TurnCallbacks? callbacks,
       CancellationToken ct)
   {
-    if (EnterFirstAttempt(state, callbacks) is { } refused)
-    {
-      throw new ModelProviderException(refused);
-    }
-
     while (true)
     {
       state.RetryAttempts++;
@@ -65,15 +60,22 @@ public partial class Agent
     }
   }
 
-  /// <summary>Decides what one failed attempt means: advance the walk, retry the same request after
-  ///     the policy's wait, or end the turn. Null means the caller may send again - the walk moved on
-  ///     or the overflow recovery ran; a failure is the turn's terminal result.</summary>
+  /// <summary>Decides what one failed attempt means: hand a drop verdict back to the walk, retry the
+  ///     same request after the policy's wait, or end the turn. Null means the caller may send again -
+  ///     the overflow recovery ran; a failure is this attempt's terminal result.
+  ///     <para>A DROP VERDICT IS THE WALK'S, NOT THE TURN'S. It is returned unclassified and without a
+  ///     retry, so the model that could not serve is dropped rather than retried, no turn-failure line
+  ///     is written for a turn that goes on to succeed, and the text it streamed is withdrawn before
+  ///     the next entry answers.</para></summary>
   private async Task<DomainError?> RetryOrFailAsync(DomainError failure, TurnState state,
       TurnCallbacks? callbacks, CancellationToken ct)
   {
-    if (IsDroppedByWalk(state, failure))
+    if (state.Walk is not null && TurnRetryPolicy.IsDropVerdict(failure.Code))
     {
-      return AdvanceWalk(state, callbacks, failure);
+      state.RetryAttempts = 0;
+      state.RetrySlept = TimeSpan.Zero;
+      WithdrawStreamedText(callbacks, state);
+      return failure;
     }
 
     TimeSpan retryDelay = TurnRetryPolicy.ComputeDelay(state.RetryAttempts, Jitter());
@@ -153,29 +155,6 @@ public partial class Agent
     return null;
   }
 
-  /// <summary>Enters the walk's first entry before the attempt runs, so the provider and config the
-  ///     request uses are that entry's. Null means an attempt may proceed; a failure ends the turn
-  ///     before any request is sent.
-  ///     <para>UNWIRED, THIS DOES NOTHING: the agent's own provider sends, which is the
-  ///     single-model shape every caller that names one model keeps.</para></summary>
-  private DomainError? EnterFirstAttempt(TurnState state, TurnCallbacks? callbacks)
-  {
-    if (state.Walk is null || state.AttemptProvider is not null)
-    {
-      return null;
-    }
-
-    Result<ModelWalkAttempt> entered = EnterNextAttempt(state, callbacks);
-    return entered.IsSuccess ? null : entered.Error;
-  }
-
-  /// <summary>True when this attempt's failure makes the model unusable for the rest of the turn,
-  ///     so the walk advances instead of the request being retried.
-  ///     <para>A DROP VERDICT IS CHECKED BEFORE THE TRANSIENT TEST, so an entry's single attempt is
-  ///     never spent on a failure the retry policy recovers from.</para></summary>
-  private static bool IsDroppedByWalk(TurnState state, DomainError failure) =>
-      state.Walk is not null && TurnRetryPolicy.IsDropVerdict(failure.Code);
-
   /// <summary>True when the same request is worth sending again: it failed with a transient code
   ///     and the policy still allows another attempt within its bounds.</summary>
   private static bool ShouldRetry(DomainError failure, TurnState state, TimeSpan delay) =>
@@ -201,20 +180,6 @@ public partial class Agent
     // otherwise, which is the single-model shape every unwired caller keeps.
     return (state.AttemptProvider ?? _provider).SendStreamingAsync(
         state.AttemptConfig ?? Config, request, contentDelta, reasoningDelta, ct);
-  }
-
-  /// <summary>Records the drop the attempt just returned and enters the next entry. Null means the
-  ///     walk advanced; a failure means the list is spent and that failure ends the turn.</summary>
-  private DomainError? AdvanceWalk(TurnState state, TurnCallbacks? callbacks, DomainError error)
-  {
-    ModelWalk walk = state.Walk!;
-    walk.Drop(error);
-    ReportDrop(walk, error, callbacks);
-    state.RetryAttempts = 0;
-    state.RetrySlept = TimeSpan.Zero;
-    WithdrawStreamedText(callbacks, state);
-    Result<ModelWalkAttempt> entered = EnterNextAttempt(state, callbacks);
-    return entered.IsSuccess ? null : entered.Error;
   }
 
   /// <summary>Withdraws the text a failed attempt streamed: the retry carries the same request, so a

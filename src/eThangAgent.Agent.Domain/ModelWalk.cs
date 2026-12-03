@@ -99,14 +99,50 @@ public sealed class ModelWalk
   /// <summary>How many entries this turn has not attempted yet.</summary>
   public int Remaining => Math.Max(0, _entries.Length - _index - 1);
 
-  /// <summary>Advances to the next entry and resolves the provider its vendor names.
+  /// <summary>Advances to the next entry that can be served, recording and stating every entry
+  ///     that cannot.
+  ///     <para>AN ENTRY THAT CANNOT BE RESOLVED IS RECORDED AND WALKED PAST, with its reason
+  ///     stated: a session whose credential was cleared serves its other vendor instead of failing
+  ///     whole, and the entry that could not be served is named rather than skipped silently.
+  ///     </para>
   ///     <para>THE PROVIDER IS RESOLVED PER ATTEMPT, from the vendor the entry names, so a
   ///     vendor whose credential is missing yields a refusal for THAT entry instead of being
   ///     skipped silently or served by another vendor's transport.</para></summary>
   /// <param name="config">The turn's resolved config; the attempt's model id replaces its own.
   ///     </param>
   /// <param name="resolver">The vendor-keyed provider resolution.</param>
-  public ModelWalkStep Next(ModelConfig config, IModelProviderResolver resolver)
+  /// <param name="onRefused">Told about each entry that could not be resolved, before the walk
+  ///     continues past it.</param>
+  public ModelWalkStep Enter(ModelConfig config, IModelProviderResolver resolver,
+      Action<string?, string?, DomainError>? onRefused = null)
+  {
+    ArgumentNullException.ThrowIfNull(config);
+    ArgumentNullException.ThrowIfNull(resolver);
+    while (true)
+    {
+      ModelWalkStep step = Next(config, resolver);
+      if (step.Spent || step.Attempt is not null)
+      {
+        return step;
+      }
+
+      DomainError refusal = step.Refusal!;
+      string? model = CurrentModelId;
+      string? vendor = CurrentVendor;
+      Drop(refusal);
+      onRefused?.Invoke(model, vendor, refusal);
+    }
+  }
+
+  /// <summary>Advances one entry and resolves the provider its vendor names, or reports that the
+  ///     entry cannot be served or that the list is spent.
+  ///     <para>THE PROVIDER IS RESOLVED PER ATTEMPT, from the vendor the entry names, so a
+  ///     vendor whose credential is missing yields a refusal for THAT entry instead of being
+  ///     skipped silently or served by another vendor's transport.</para></summary>
+  /// <param name="config">The turn's resolved config; the attempt's model id replaces its own.
+  ///     </param>
+  /// <param name="resolver">The vendor-keyed provider resolution.</param>
+  private ModelWalkStep Next(ModelConfig config, IModelProviderResolver resolver)
   {
     ArgumentNullException.ThrowIfNull(config);
     ArgumentNullException.ThrowIfNull(resolver);

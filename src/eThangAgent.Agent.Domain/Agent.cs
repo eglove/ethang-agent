@@ -362,6 +362,9 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     // provider. It decides which catalog prices the call: a session's list may name a different
     // vendor per entry.
     public string? AttemptVendor { get; set; }
+    // The walk's current entry, so a later round of the same turn is served by the model that
+    // served the earlier one rather than advancing past it.
+    public ModelWalkAttempt? Attempt { get; set; }
     // The serving model's resolved context window, with the model and vendor it was resolved
     // for: a walk can enter a different entry mid-turn, and the pressure phase reads the
     // window on every iteration.
@@ -518,7 +521,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     state.TerminalFailure = null;
     state.RepeatGuardStopped = false;
     _servingModelId = Config.ModelId;
-    using TurnModelClient client = new(this, state, callbacks);
+    using TurnModelClient client = ModelSeam(state, callbacks);
     PolicyFunctionInvoker invoker = new(
         _repeatGuard, _tools, grants: null, callbacks, new TurnCallRecorder(this, state, callbacks));
     // THE HISTORY SEAM IS THE CONVERSATION: the runtime reports each model call's messages to
@@ -1372,55 +1375,76 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     return content.Length > 80 ? content[..77] + "…" : content;
   }
 
-  /// <summary>Enters the walk's next entry, resolving the provider that entry's vendor names and
-  ///     binding the attempt's config to that entry's model.
-  ///     <para>AN ENTRY THAT CANNOT BE RESOLVED IS RECORDED AND WALKED PAST, with its reason
-  ///     stated: a session whose credential was cleared serves its other vendor instead of
-  ///     failing whole, and the entry that could not be served is named rather than skipped
-  ///     silently.</para>
-  ///     <para>THE SPENT STATE ENDS THE TURN: the failure names every model attempted and the
-  ///     reason each gave, and it is only reachable after the last entry was consumed.</para>
+  /// <summary>The model seam this run sends through: the turn's walk when one is configured, so a
+  ///     dropped model is walked past inside the seam, and the turn's own single provider otherwise,
+  ///     which is byte-identical to the shape every caller that names one model keeps.
+  ///     <para>THE WALK SITS UNDER THE TURN'S CLIENT, not in place of it: the client owns the
+  ///     pressure phase, the reply's record, and the per-iteration observers, so a turn that walks
+  ///     two models still records both replies and both usage rows exactly as a single-model turn
+  ///     does.</para>
+  ///     <para>THE ATTEMPT BINDS THE TURN'S STATE: the provider, config, and vendor the current
+  ///     entry names are what the request, the pressure window, and the usage row read.</para>
   ///     </summary>
-  private Result<ModelWalkAttempt> EnterNextAttempt(TurnState state, TurnCallbacks? callbacks)
+  /// <param name="state">The turn-local state the attempt is bound to.</param>
+  /// <param name="callbacks">The turn's observers, told about each dropped model.</param>
+  private TurnModelClient ModelSeam(TurnState state, TurnCallbacks? callbacks)
   {
-    ModelWalk walk = state.Walk!;
-    while (true)
+    if (state.Walk is not { } walk || _modelWalk is not { } source)
     {
-      ModelWalkStep step = walk.Next(Config, _modelWalk!.Resolver);
-      if (step.Spent)
-      {
-        return Result.Failure<ModelWalkAttempt>(step.Refusal!);
-      }
-
-      if (step.Refusal is { } refusal)
-      {
-        walk.Drop(refusal);
-        ReportDrop(walk, refusal, callbacks);
-        continue;
-      }
-
-      ModelWalkAttempt attempt = step.Attempt!;
-      state.AttemptProvider = attempt.Provider;
-      state.AttemptConfig = ModelWalk.ConfigFor(Config, attempt.ModelId);
-      state.AttemptVendor = attempt.Vendor;
-      return Result.Success(attempt);
+      return new TurnModelClient(this, state, callbacks);
     }
+
+    ModelWalkChatClient seam = new(walk, Config, source.Resolver,
+        (attempt, ct) => SendAttemptAsync(state, callbacks, attempt, ct),
+        (model, vendor, error) => ReportDrop(model, vendor, error, callbacks),
+        state.Attempt,
+        attempt => state.Attempt = attempt);
+    return new TurnModelClient(this, state, callbacks, seam.SendAsync, seam);
   }
 
   /// <summary>States one dropped model in the transcript and to the turn's observers, naming the
   ///     model, its vendor, and the reason it gave.
-  ///     <para>THE TRANSCRIPT LINE IS THE RECORD and the callback is the live surface: a host
-  ///     that owns its own list reads the callback, and a resumed session reads the line.</para>
+  ///     <para>THE TRANSCRIPT LINE IS THE RECORD and the callback is the live surface: a host that
+  ///     owns its own list reads the callback, and a resumed session reads the line.</para>
   ///     </summary>
-  private void ReportDrop(ModelWalk walk, DomainError error, TurnCallbacks? callbacks)
+  /// <param name="model">The model that could not serve.</param>
+  /// <param name="vendorId">The vendor asked to serve it, or null when none was named.</param>
+  /// <param name="error">The failure it returned.</param>
+  /// <param name="callbacks">The turn's observers.</param>
+  private void ReportDrop(string? model, string? vendorId, DomainError error,
+      TurnCallbacks? callbacks)
   {
-    string model = walk.CurrentModelId ?? string.Empty;
-    string vendor = ModelVendors.DisplayName(walk.CurrentVendor ?? "unknown");
-    string line = $"[model walk] {model} ({vendor}) could not serve this turn "
+    string name = model ?? string.Empty;
+    string vendor = ModelVendors.DisplayName(vendorId ?? "unknown");
+    string line = $"[model walk] {name} ({vendor}) could not serve this turn "
         + $"[{error.Code}]: {error.Message}";
     Conversation.AddSystemMessage(line);
     callbacks?.OnSystemMessage?.Invoke(line);
-    callbacks?.OnModelDropped?.Invoke(model, walk.CurrentVendor, error.Code, error.Message);
+    callbacks?.OnModelDropped?.Invoke(name, vendorId, error.Code, error.Message);
+  }
+
+  /// <summary>One attempt through the provider and config the walk entered.
+  ///     <para>A TERMINAL FAILURE ARRIVES HERE AS AN EXCEPTION, because the send has no error
+  ///     channel; it is the walk that decides whether that failure spends the entry or ends the
+  ///     turn, so it is returned as the result the walk reads.</para></summary>
+  /// <param name="state">The turn-local state the attempt is bound to.</param>
+  /// <param name="callbacks">The turn's observers.</param>
+  /// <param name="attempt">The entry the walk entered.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<Result<ModelResponse>> SendAttemptAsync(TurnState state,
+      TurnCallbacks? callbacks, ModelWalkAttempt attempt, CancellationToken ct)
+  {
+    state.AttemptProvider = attempt.Provider;
+    state.AttemptConfig = ModelWalk.ConfigFor(Config, attempt.ModelId);
+    state.AttemptVendor = attempt.Vendor;
+    try
+    {
+      return Result.Success(await SendTurnAsync(state, callbacks, ct).ConfigureAwait(false));
+    }
+    catch (ModelProviderException failure)
+    {
+      return Result.Failure<ModelResponse>(new DomainError(failure.Code, failure.Message));
+    }
   }
 
   /// <summary>A jitter draw in [0, 1): the factor a wait is scaled by, 1x to 2x.</summary>
