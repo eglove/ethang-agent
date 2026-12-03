@@ -20,6 +20,9 @@ public sealed class SkillProviderWiringTests : IDisposable
 {
   private const string SkillFileName = "SKILL.md";
   private const string HarnessPrompt = "BASE-INSTRUCTIONS";
+
+  /// <summary>A built-in skill the embedded catalog marks manual.</summary>
+  private const string ManualBuiltInName = "commit-style-conventional";
   private const string SkillListArguments = /*lang=json,strict*/ "{\"timeoutSeconds\":30}";
 
   private readonly string _root = Path.Combine(TestTempRoot.Root,
@@ -98,17 +101,32 @@ public sealed class SkillProviderWiringTests : IDisposable
     Assert.Contains("Error", turn.ToolResults, StringComparison.Ordinal);
   }
 
-  /// <summary>No skill directories configured: the request carries the harness prompt and the
-  ///     turn's own tools, byte-identically to a build with no skills feature at all.</summary>
+  /// <summary>No skill directories configured: the built-in skills still ship with the
+  ///     harness, so the request carries them and the provider's three tools. A build with no
+  ///     provider at all carries neither.</summary>
   [Fact]
-  public async Task NoSkillDirectories_LeavesTheRequestAsIfTheFeatureDidNotExist()
+  public async Task NoSkillDirectories_AdvertisesTheBuiltInsAndNothingElse()
   {
     Turn withProvider = await RunAsync([], script: []);
     Turn withoutProvider = await RunAsync(null, script: []);
 
-    Assert.Equal(withoutProvider.FirstCall.Instructions, withProvider.FirstCall.Instructions,
-        StringComparer.Ordinal);
-    Assert.Equal(withoutProvider.FirstCall.ToolNames, withProvider.FirstCall.ToolNames);
+    Assert.DoesNotContain("available_skills", withoutProvider.FirstCall.Instructions,
+        StringComparison.Ordinal);
+    Assert.Equal(["exec"], withoutProvider.FirstCall.ToolNames);
+    Assert.Contains("using-skills", withProvider.FirstCall.Instructions, StringComparison.Ordinal);
+    Assert.DoesNotContain(ManualBuiltInName, withProvider.FirstCall.Instructions,
+        StringComparison.Ordinal);
+  }
+
+  /// <summary>A built-in skill marked <c>disable-model-invocation</c> is host-selected, so it is
+  ///     never advertised: listing it would invite the model to invoke what only the user may.
+  ///     </summary>
+  [Fact]
+  public async Task ManualBuiltIn_IsNeverAdvertised()
+  {
+    Turn turn = await RunAsync([], script: []);
+
+    Assert.DoesNotContain(ManualBuiltInName, turn.FirstCall.Instructions, StringComparison.Ordinal);
   }
 
   /// <summary>A directory holding two skills, one of which has no frontmatter: one is

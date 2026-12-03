@@ -43,6 +43,7 @@ public sealed class MafSkillSource : AgentSkillsSource
     ArgumentNullException.ThrowIfNull(context);
     List<AgentSkill> skills = [];
     HashSet<string> seen = [with(StringComparer.Ordinal)];
+
     foreach (string directory in _directories)
     {
       cancellationToken.ThrowIfCancellationRequested();
@@ -109,7 +110,7 @@ public sealed class MafSkillSource : AgentSkillsSource
   {
     return SkillMarkdown.Parse(content) is { IsSuccess: true, Value: { } parsed }
         && Accepts(parsed.Name, parsed.Description)
-            ? new SkillFile(parsed.Name, parsed.Description, content, folder)
+            ? new SkillFile(parsed.Name, parsed.Description, content, folder, parsed.Manual)
             : null;
   }
 
@@ -134,11 +135,15 @@ public sealed class MafSkillSource : AgentSkillsSource
   ///     and its whole text as the content load_skill returns. The runtime's file-skill type
   ///     cannot be constructed from outside its assembly, so the shape is stated here.
   ///     </summary>
-  internal sealed class SkillFile(string name, string description, string content, string path)
+  internal sealed class SkillFile(string name, string description, string content, string path,
+      bool manual = false)
       : AgentSkill
   {
     /// <summary>The directory this skill was read from.</summary>
     public string Path { get; } = path;
+
+    /// <summary>True when the skill is host-selected, so it is never advertised.</summary>
+    public bool Manual { get; } = manual;
 
     public override AgentSkillFrontmatter Frontmatter { get; } =
         new(name, description, compatibility: null);

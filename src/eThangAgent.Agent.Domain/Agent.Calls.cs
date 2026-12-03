@@ -17,8 +17,9 @@ public partial class Agent
   {
     ArgumentNullException.ThrowIfNull(response);
     _servingModelId = response.ServedModelId ?? Config.ModelId;
-    ReportUsage(new ModelRequest([.. Conversation.Messages], _turnPrefix.Tools,
-        _turnPrefix.SystemPrompt, _sessionId), response, callbacks);
+    ReportUsage(new ModelRequest([.. Conversation.Messages], AdvertisedForTurn(state),
+        JoinInstructions(_turnPrefix.SystemPrompt, state.ProviderInstructions), _sessionId),
+        response, callbacks);
     // The usage counts are recorded BEFORE the iteration advances: the safe point is the moment the
     // response exists, so a crash later in the turn still leaves every completed iteration persisted
     // (issue #270). The record reads state.Iteration here; recording it after the increment would

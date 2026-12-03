@@ -23,6 +23,7 @@ internal sealed class TurnModelClient : IChatClient
   private readonly TurnCallbacks? _callbacks;
   private readonly Func<CancellationToken, Task<ModelResponse>> _send;
   private readonly IDisposable? _owned;
+  private readonly Func<ChatOptions, ChatOptions> _merge;
 
   /// <summary>Wraps one turn's model calls. <paramref name="send"/> is the seam that answers one
   ///     call - the turn's own provider, or the walk that chooses among the session's models - and
@@ -34,8 +35,11 @@ internal sealed class TurnModelClient : IChatClient
   ///     </param>
   /// <param name="owned">A seam this client owns and disposes with itself, or null for none.
   ///     </param>
+  /// <param name="merge">Folds the runtime's own context into the options a call carries, or
+  ///     null to forward them unchanged.</param>
   public TurnModelClient(Agent agent, Agent.TurnState state, TurnCallbacks? callbacks,
-      Func<CancellationToken, Task<ModelResponse>>? send = null, IDisposable? owned = null)
+      Func<CancellationToken, Task<ModelResponse>>? send = null, IDisposable? owned = null,
+      Func<ChatOptions, ChatOptions>? merge = null)
   {
     ArgumentNullException.ThrowIfNull(agent);
     ArgumentNullException.ThrowIfNull(state);
@@ -44,6 +48,7 @@ internal sealed class TurnModelClient : IChatClient
     _callbacks = callbacks;
     _send = send ?? (ct => agent.SendTurnAsync(state, callbacks, ct));
     _owned = owned;
+    _merge = merge ?? (options => options);
   }
 
   /// <summary>Answers one model call: the pressure phase, the provider call, the reply written
@@ -52,7 +57,8 @@ internal sealed class TurnModelClient : IChatClient
       ChatOptions? options = null, CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(messages);
-    ModelResponse response = await SendAsync(cancellationToken).ConfigureAwait(false);
+    ModelResponse response = await SendAsync(_merge(options ?? new ChatOptions()), cancellationToken)
+        .ConfigureAwait(false);
     return ChatResponseMapping.ToChatResponse(response);
   }
 
@@ -64,7 +70,7 @@ internal sealed class TurnModelClient : IChatClient
       CancellationToken cancellationToken = default)
   {
     ArgumentNullException.ThrowIfNull(messages);
-    return StreamAsync(cancellationToken);
+    return StreamAsync(_merge(options ?? new ChatOptions()), cancellationToken);
   }
 
   /// <summary>Answers this client for <see cref="IChatClient"/> and nothing else: the turn's own
@@ -83,18 +89,19 @@ internal sealed class TurnModelClient : IChatClient
     GC.SuppressFinalize(this);
   }
 
-  private async IAsyncEnumerable<ChatResponseUpdate> StreamAsync(
+  private async IAsyncEnumerable<ChatResponseUpdate> StreamAsync(ChatOptions options,
       [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
   {
-    ModelResponse response = await SendAsync(cancellationToken).ConfigureAwait(false);
+    ModelResponse response = await SendAsync(options, cancellationToken).ConfigureAwait(false);
     yield return new ChatResponseUpdate(ChatRole.Assistant,
         [.. ChatResponseMapping.ToChatResponse(response).Messages.SelectMany(message => message.Contents)]);
   }
 
   /// <summary>One logical provider call, then the reply recorded and observed. The pressure phase
   ///     runs FIRST, so what it prunes is what this call sends.</summary>
-  private async Task<ModelResponse> SendAsync(CancellationToken ct)
+  private async Task<ModelResponse> SendAsync(ChatOptions options, CancellationToken ct)
   {
+    ArgumentNullException.ThrowIfNull(options);
     // The iteration boundary is a SAFE POINT: the conversation holds a complete assistant message
     // and every call it made has its result, so a steer drained here can never land between a call
     // and its result. Cancellation is checked here too, because nothing inside the runtime's loop

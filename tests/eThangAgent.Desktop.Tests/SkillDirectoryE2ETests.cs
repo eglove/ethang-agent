@@ -1,4 +1,6 @@
+using eThangAgent.Agent.Application;
 using eThangAgent.Composition;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
 using eThangAgent.TestSupport;
@@ -81,9 +83,14 @@ public class SkillDirectoryE2ETests
         Assert.Equal(SkillSource.File, fileSkill.Source);
         Assert.Contains(listed.Value, s => s.Name == "using-skills" && s.Source == SkillSource.BuiltIn);
 
-        // Task 12 registered the listing: the composed SystemPrompt now carries the
-        // file skill under a directory-skills header (inverse of the old phase pin).
-        Assert.Contains(FileSkillName, session.SystemPrompt, StringComparison.Ordinal);
+        // THE PROVIDER ADVERTISES WHAT THE CATALOG LISTS: the runtime's skill source reads
+        // the same directories, so the file skill reaches the request the model reads.
+        session.Services.GetRequiredService<SessionModelPreferences>().ModelIds = [E2E.SessionModel];
+        Result<string> sent = await session.Handler
+          .Handle(new SendMessageCommand("hi"), ct: TestContext.Current.CancellationToken);
+        Assert.True(sent.IsSuccess, sent.Error?.Message);
+        Assert.NotNull(host.Mock.LastChatRequestBody);
+        Assert.Contains(FileSkillName, host.Mock.LastChatRequestBody, StringComparison.Ordinal);
       }
       finally
       {

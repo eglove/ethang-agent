@@ -80,8 +80,8 @@ public sealed class ComposedSkillSurfaceTests
   }
 
   /// <summary>A session that configures no skill directory still hands over the provider, and
-  ///     that provider contributes no instruction and no tool - so the request is the one the
-  ///     session always sent.</summary>
+  ///     that provider advertises the harness's own built-in skills - which ship with the harness
+  ///     rather than with a workspace - and no file skill.</summary>
   [Fact]
   public async Task SessionWithNoSkillDirectory_AdvertisesNoSkill()
   {
@@ -97,8 +97,11 @@ public sealed class ComposedSkillSurfaceTests
     {
       AIContext context = await AdvertisedAsync(created.Value);
 
-      Assert.True(string.IsNullOrEmpty(context.Instructions));
-      Assert.Null(context.Tools);
+      Assert.NotNull(context.Instructions);
+      Assert.Contains("using-skills", context.Instructions, StringComparison.Ordinal);
+      Assert.Equal(
+          ["load_skill", "read_skill_resource", "run_skill_script"],
+          (context.Tools ?? []).Select(tool => tool.Name));
     }
     finally
     {

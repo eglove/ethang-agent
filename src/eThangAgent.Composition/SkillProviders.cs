@@ -17,8 +17,10 @@ namespace eThangAgent.Composition;
 ///     directories through <see cref="MafSkillSource" />.</para></summary>
 public static class SkillProviders
 {
-  /// <summary>Builds the provider for <paramref name="directories" />. No directories means
-  ///     no skills: the provider is still returned, and it contributes nothing to the request.
+  /// <summary>Builds the provider for <paramref name="directories" />. The harness's own
+  ///     built-in skills are always advertised beside the configured directories, because they
+  ///     ship with the harness rather than with a workspace; a name is advertised once, and the
+  ///     built-ins win, so a directory cannot shadow one.
   ///     </summary>
   /// <param name="directories">The configured skill directories, in precedence order.</param>
   public static AIContextProvider Create(IReadOnlyList<string> directories)
@@ -27,7 +29,7 @@ public static class SkillProviders
     // ownsSource: true transfers the source's lifetime to the provider, which disposes it.
 #pragma warning disable CA2000 // The provider owns the source it is constructed with.
     return new AgentSkillsProvider(
-        new MafSkillSource(directories),
+        new CompositeMafSkillSource(new EmbeddedSkillSource(), new MafSkillSource(directories)),
         new AgentSkillsProviderOptions
         {
           DisableLoadSkillApproval = true,

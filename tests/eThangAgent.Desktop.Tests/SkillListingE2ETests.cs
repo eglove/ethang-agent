@@ -1,7 +1,11 @@
+using System.Text.Json;
+using eThangAgent.Agent.Application;
 using eThangAgent.Composition;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
 using eThangAgent.TestSupport;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -18,45 +22,60 @@ namespace eThangAgent.Desktop.Tests;
 [Trait("Category", "Process")]
 public class SkillListingE2ETests
 {
-  private const string ListingHeader =
-      "[skills listing — prefer a matching skill over improvising; load bodies with skill_view (an exec-bridge call: Tools.Invoke(\"skill_view\", new { name = \"<name>\" }) inside exec)]";
-  private const string BuiltInGroupName = "## Built-in";
-  private const string GlobalGroupName = "## Global directory skills";
-  private const string WorkspaceGroupName = "## Workspace directory skills";
+  private const string ListingHeader = "<available_skills>";
+  private const string ListingFooter = "</available_skills>";
+
+  /// <summary>The skills the runtime advertises in one turn's instructions: the block its
+  ///     provider writes, or empty when it advertised none.</summary>
+  private static string ListingBlock(string prompt)
+  {
+    int start = prompt.IndexOf(ListingHeader, StringComparison.Ordinal);
+    if (start < 0)
+    {
+      return string.Empty;
+    }
+
+    int end = prompt.IndexOf(ListingFooter, start, StringComparison.Ordinal);
+    return end < 0 ? prompt[start..] : prompt[start..(end + ListingFooter.Length)];
+  }
 
   // Every built-in name is resolved from the real EmbeddedSkillCatalog at test time
-  /// <summary>Asserts the listing sits BETWEEN the skills bootstrap and the
-  ///     persona line: after the bootstrap's already-active notice, before the
-  ///     'You are eThang Agent' persona sentence (Task 12's positional pin).</summary>
-  private static void AssertListingSitsBetweenBootstrapAndPersona(string prompt)
+  /// <summary>Asserts the listing sits AFTER the harness's own prompt: the skills bootstrap's
+  ///     already-active notice and the 'You are eThang Agent' persona sentence both precede it,
+  ///     because the runtime's context providers append to the instructions the session
+  ///     rendered rather than replacing them.</summary>
+  private static void AssertListingFollowsTheHarnessPrompt(string prompt)
   {
     int bootstrapNotice = prompt.IndexOf("ALREADY ACTIVE", StringComparison.Ordinal);
     int listing = prompt.IndexOf(ListingHeader, StringComparison.Ordinal);
     int persona = prompt.IndexOf("You are eThang Agent", StringComparison.Ordinal);
     Assert.True(bootstrapNotice >= 0, "bootstrap notice missing from the prompt");
+    Assert.True(persona >= 0, "persona line missing from the prompt");
     Assert.True(listing > bootstrapNotice,
         $"listing ({listing}) must come after the skills bootstrap ({bootstrapNotice})");
-    Assert.True(persona > listing,
-        $"persona line ({persona}) must come after the listing ({listing})");
+    Assert.True(listing > persona,
+        $"listing ({listing}) must come after the persona line ({persona})");
   }
 
-  /// <summary>Opens a session through the REAL production factory over the SAME
-  ///     database the harness runs on, and returns its composed SystemPrompt.
-  ///     The harness's own bootstrap model pin keeps selection from running, so
-  ///     factory opens resolve without any scripted chat response.</summary>
-  private static async Task<string> OpenedSystemPromptAsync(E2E.HostHarness host, string workspaceRoot)
+  /// <summary>The instructions one real turn sends to the provider: the runtime's context
+  ///     providers advertise into the request, so the prompt the model reads is what the
+  ///     provider contributes, not only what the session rendered at open.</summary>
+  private static async Task<string> TurnInstructionsAsync(E2E.HostHarness host, string workspaceRoot)
   {
     AgentSessionFactory factory = host.CreateResumeFactory();
     Result<AgentSession> opened = await factory.CreateAsync(
       workspaceRoot, Providers.OpenRouter, ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
     Assert.True(opened.IsSuccess);
     AgentSession session = opened.Value;
-    // The FINALLY owns the disposal (issue #284 item 3): the container owns a real
-    // ChildHost, and a dispose written after an assertion is skipped the moment that
-    // assertion throws - stranding the host and its SQLite file.
     try
     {
-      return session.SystemPrompt;
+      session.Services.GetRequiredService<SessionModelPreferences>().ModelIds = [E2E.SessionModel];
+      Result<string> sent = await session.Handler
+        .Handle(new SendMessageCommand("hi"), ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+      Assert.True(sent.IsSuccess, sent.Error?.Message);
+      Assert.NotNull(host.Mock.LastChatRequestBody);
+      using JsonDocument document = JsonDocument.Parse(host.Mock.LastChatRequestBody);
+      return document.RootElement.GetProperty("instructions").GetString()!;
     }
     finally
     {
@@ -76,10 +95,10 @@ public class SkillListingE2ETests
       host.ClaimHostsForCurrentTest();
       _ = await host.StartAsync(workspaceRoot: ws.FullName).ConfigureAwait(true);
 
-      string prompt = await OpenedSystemPromptAsync(host, ws.FullName).ConfigureAwait(true);
+      string prompt = await TurnInstructionsAsync(host, ws.FullName).ConfigureAwait(true);
 
       Assert.Contains(ListingHeader, prompt, StringComparison.Ordinal);
-      AssertListingSitsBetweenBootstrapAndPersona(prompt);
+      AssertListingFollowsTheHarnessPrompt(prompt);
     }
     finally
     {
@@ -99,13 +118,10 @@ public class SkillListingE2ETests
       host.ClaimHostsForCurrentTest();
       _ = await host.StartAsync(workspaceRoot: ws.FullName).ConfigureAwait(true);
 
-      string prompt = await OpenedSystemPromptAsync(host, ws.FullName).ConfigureAwait(true);
+      string prompt = await TurnInstructionsAsync(host, ws.FullName).ConfigureAwait(true);
 
-      int listingStart = prompt.IndexOf(ListingHeader, StringComparison.Ordinal);
-      Assert.True(listingStart >= 0, "listing header missing");
-      int persona = prompt.IndexOf("You are eThang Agent", StringComparison.Ordinal);
-      string listing = prompt[listingStart..(persona > listingStart ? persona : prompt.Length)];
-      Assert.Contains(BuiltInGroupName, listing, StringComparison.Ordinal);
+      string listing = ListingBlock(prompt);
+      Assert.NotEmpty(listing);
       // The plan mandates EVERY listable built-in skill name in the listing: resolve the
       // real embedded catalog and assert each non-manual name appears. Manual built-ins
       // (the commit-style trio) are host-selected and excluded by listing contract.
@@ -169,17 +185,10 @@ public class SkillListingE2ETests
         SkillDirectoryPreferences.Serialize([new SessionFileEntry(skills.FullName, Enabled: true)]),
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-      string prompt = await OpenedSystemPromptAsync(host, ws.FullName).ConfigureAwait(true);
+      string prompt = await TurnInstructionsAsync(host, ws.FullName).ConfigureAwait(true);
 
-      int listingStart = prompt.IndexOf(ListingHeader, StringComparison.Ordinal);
-      Assert.True(listingStart >= 0, "listing header missing");
-      int persona = prompt.IndexOf("You are eThang Agent", StringComparison.Ordinal);
-      string listing = prompt[listingStart..(persona > listingStart ? persona : prompt.Length)];
-      string workspaceSegment = SegmentAfter(listing, WorkspaceGroupName);
-      Assert.Contains(fileSkillName, workspaceSegment, StringComparison.Ordinal);
-      // The skill was configured under the WORKSPACE scope: the Global segment must
-      // stay empty (a misclassification into Global would fail this assertion).
-      Assert.DoesNotContain(GlobalGroupName, listing, StringComparison.Ordinal);
+      string listing = ListingBlock(prompt);
+      Assert.Contains(fileSkillName, listing, StringComparison.Ordinal);
     }
     finally
     {
@@ -222,7 +231,7 @@ public class SkillListingE2ETests
         SkillDirectoryPreferences.Serialize([new SessionFileEntry(skills.FullName, Enabled: true)]),
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-      string prompt = await OpenedSystemPromptAsync(host, ws.FullName).ConfigureAwait(true);
+      string prompt = await TurnInstructionsAsync(host, ws.FullName).ConfigureAwait(true);
 
       Assert.DoesNotContain(manualSkillName, prompt, StringComparison.Ordinal);
     }
@@ -254,7 +263,7 @@ public class SkillListingE2ETests
         SkillDirectoryPreferences.Serialize([new SessionFileEntry(first.FullName, Enabled: true)]),
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-      string firstPrompt = await OpenedSystemPromptAsync(host, ws.FullName).ConfigureAwait(true);
+      string firstPrompt = await TurnInstructionsAsync(host, ws.FullName).ConfigureAwait(true);
       Assert.Contains("e2e-first-dir-skill", firstPrompt, StringComparison.Ordinal);
       Assert.DoesNotContain("e2e-second-dir-skill", firstPrompt, StringComparison.Ordinal);
 
@@ -265,7 +274,7 @@ public class SkillListingE2ETests
         SkillDirectoryPreferences.Serialize([new SessionFileEntry(second.FullName, Enabled: true)]),
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-      string secondPrompt = await OpenedSystemPromptAsync(host, ws.FullName).ConfigureAwait(true);
+      string secondPrompt = await TurnInstructionsAsync(host, ws.FullName).ConfigureAwait(true);
       Assert.Contains("e2e-second-dir-skill", secondPrompt, StringComparison.Ordinal);
       Assert.DoesNotContain("e2e-first-dir-skill", secondPrompt, StringComparison.Ordinal);
     }
@@ -292,36 +301,5 @@ public class SkillListingE2ETests
       "",
     ];
     File.WriteAllLines(Path.Combine(skillFolder, "SKILL.md"), skillLines);
-  }
-
-  /// <summary>The listing segment from one group header to the NEXT group header
-  ///     ('## ') or diagnostic line ([skills listing / [warning] / [collision])
-  ///     or the block's end - where ONE group's entries render. Stopping at any
-  ///     '## ' line is what keeps sibling groups out of a segment.</summary>
-  private static string SegmentAfter(string listing, string header)
-  {
-    int start = listing.IndexOf(header, StringComparison.Ordinal);
-    if (start < 0)
-    {
-      return string.Empty;
-    }
-
-    int next = listing.IndexOf('\n', start + header.Length + 1, StringComparison.Ordinal);
-    while (next >= 0)
-    {
-      int lineEnd = listing.IndexOf('\n', next + 1, StringComparison.Ordinal);
-      string line = listing[(next + 1)..(lineEnd < 0 ? listing.Length : lineEnd)];
-      if (line.StartsWith("## ", StringComparison.Ordinal)
-          || line.StartsWith("[skills listing", StringComparison.Ordinal)
-          || line.StartsWith("[warning]", StringComparison.Ordinal)
-          || line.StartsWith("[collision]", StringComparison.Ordinal))
-      {
-        break;
-      }
-
-      next = lineEnd;
-    }
-
-    return next < 0 ? listing[start..] : listing[start..next];
   }
 }

@@ -386,6 +386,14 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     // The turn's pump, built once the runtime's agent exists: it records each drained message in
     // the conversation and enqueues it so the runtime's loop runs again to answer it.
     public InboxMessageInjector? Pump { get; set; }
+    // The tools the runtime's context providers advertised on this turn's last model call, or
+    // null when they advertised none. The request carries them beside the turn's own, so a tool
+    // the model is shown is a tool the turn can dispatch.
+    public IReadOnlyList<ToolDefinition>? ProviderTools { get; set; }
+    // The instructions the runtime's context providers advertised on this turn's last model
+    // call, or null when they advertised none. The request carries them after the harness's own
+    // prompt, so a skill the runtime lists is a skill the model reads about.
+    public string? ProviderInstructions { get; set; }
   }
 
   /// <summary>The turn loop proper (everything <see cref="SendMessage"/> advertises in
@@ -1392,7 +1400,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
   {
     if (state.Walk is not { } walk || _modelWalk is not { } source)
     {
-      return new TurnModelClient(this, state, callbacks);
+      return new TurnModelClient(this, state, callbacks, merge: options => MergeRuntimeContext(options, state));
     }
 
     ModelWalkChatClient seam = new(walk, Config, source.Resolver,
@@ -1400,7 +1408,76 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
         (model, vendor, error) => ReportDrop(model, vendor, error, callbacks),
         state.Attempt,
         attempt => state.Attempt = attempt);
-    return new TurnModelClient(this, state, callbacks, seam.SendAsync, seam);
+    return new TurnModelClient(this, state, callbacks, seam.SendAsync, seam,
+        options => MergeRuntimeContext(options, state));
+  }
+
+  /// <summary>The runtime's own context folded into the options one model call carries: the
+  ///     instructions its context providers advertise, and the tools they add, beside the turn's
+  ///     own. The providers are the runtime's seam for per-turn context, so what they contribute
+  ///     is what the provider must receive - a contribution dropped here is a skill the model
+  ///     never learns exists and a tool it can never call.
+  ///     <para>THE TURN'S OWN PROMPT WINS THE PREFIX: the provider's instructions are appended
+  ///     after it, so the harness's persona and guides still lead the prompt.</para></summary>
+  /// <param name="options">The options the runtime handed this call.</param>
+  /// <param name="state">The turn the call belongs to.</param>
+  private ChatOptions MergeRuntimeContext(ChatOptions options, TurnState state)
+  {
+    ArgumentNullException.ThrowIfNull(options);
+    ArgumentNullException.ThrowIfNull(state);
+    List<AITool> advertised = [.. options.Tools ?? []];
+    IReadOnlyList<ToolDefinition>? providerTools = RuntimeToolMapping.From(advertised);
+    if (providerTools is { Count: > 0 })
+    {
+      state.ProviderTools = providerTools;
+    }
+
+    state.ProviderInstructions = options.Instructions;
+    ChatOptions merged = new()
+    {
+      Instructions = JoinInstructions(_turnPrefix.SystemPrompt, options.Instructions),
+      Tools = advertised.Count == 0 ? null : advertised,
+      Temperature = options.Temperature,
+      MaxOutputTokens = options.MaxOutputTokens,
+      ModelId = options.ModelId,
+      ConversationId = options.ConversationId,
+      AllowMultipleToolCalls = options.AllowMultipleToolCalls,
+      ToolMode = options.ToolMode,
+    };
+    foreach (KeyValuePair<string, object?> property in options.AdditionalProperties ?? [])
+    {
+      merged.AdditionalProperties ??= [];
+      merged.AdditionalProperties[property.Key] = property.Value;
+    }
+
+    return merged;
+  }
+
+  /// <summary>The tool surface one request advertises: the turn's own, followed by whatever the
+  ///     runtime's context providers added, deduplicated by name so a name appears once.
+  ///     </summary>
+  /// <param name="state">The turn the request belongs to.</param>
+  private IReadOnlyList<ToolDefinition> AdvertisedForTurn(TurnState state)
+  {
+    ArgumentNullException.ThrowIfNull(state);
+    return state.ProviderTools is not { Count: > 0 } extra
+        ? _turnPrefix.Tools
+        : [.. _turnPrefix.Tools.Concat(extra)
+            .DistinctBy(definition => definition.Name, StringComparer.Ordinal)];
+  }
+
+  /// <summary>The turn's own prompt with the runtime's advertised instructions after it, or
+  ///     whichever of the two is present.</summary>
+  /// <param name="own">The turn's own rendered prompt, or null.</param>
+  /// <param name="advertised">The instructions the runtime's providers advertised, or null.</param>
+  private static string? JoinInstructions(string? own, string? advertised)
+  {
+    return (own, advertised) switch
+    {
+      (_, null or "") => own,
+      (null or "", _) => advertised,
+      _ => own + "\n\n" + advertised,
+    };
   }
 
   /// <summary>States one dropped model in the transcript and to the turn's observers, naming the
