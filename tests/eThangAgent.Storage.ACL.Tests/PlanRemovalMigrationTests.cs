@@ -112,7 +112,7 @@ public sealed class PlanRemovalMigrationTests : IDisposable
 
     using SqliteConnection connection = Open();
     Assert.Equal(AppDatabase.LatestSchemaVersion, Version(connection));
-    Assert.Equal(50, Version(connection));
+    Assert.True(Version(connection) >= 50, "V50 is where the plan tables go");
     Assert.Equal(0L, Scalar(connection,
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('plans','plan_steps','plan_reviews');"));
     // Every other table's row count is unchanged.

@@ -57,24 +57,41 @@ public sealed record WorkflowValidationError(
 ///     can render 'invalid, here is why' without distinguishing it from 'the tool broke'.</para>
 ///     </summary>
 /// <param name="IsValid">True when the document is runnable.</param>
-/// <param name="NodeCount">How many nodes the document declares; 0 when it could not be read.
-///     </param>
+/// <param name="Shape">The nodes the document declares, in document order; an empty shape when
+///     it could not be read.</param>
 /// <param name="Errors">Every reason the document was refused, in document order.</param>
 public sealed record WorkflowValidationReport(
     bool IsValid,
-    int NodeCount,
+    WorkflowShape Shape,
     IReadOnlyList<WorkflowValidationError> Errors)
 {
-  /// <summary>A valid report for a document with <paramref name="nodeCount"/> nodes.</summary>
+  /// <summary>How many nodes the document declares; 0 when it could not be read.</summary>
+  public int NodeCount => Shape.Nodes.Count;
+
+  /// <summary>A valid report for a document of <paramref name="nodeCount"/> unnamed nodes.
+  ///     <para>THE NODES ARE SYNTHETIC, because a count alone cannot say what a document
+  ///     declares. A caller that needs the real ids, kinds and agent names validates a document
+  ///     and reads <see cref="Shape"/>; this overload exists for the cases whose subject is the
+  ///     count.</para></summary>
   /// <param name="nodeCount">How many nodes the document declares.</param>
-  public static WorkflowValidationReport Valid(int nodeCount) => new(true, nodeCount, []);
+  public static WorkflowValidationReport Valid(int nodeCount) =>
+      Valid(new WorkflowShape(null, [.. Enumerable.Range(1, nodeCount).Select(position =>
+          new WorkflowNode($"node_{position}", "Action", position, string.Empty, true))]));
+
+  /// <summary>A valid report carrying the shape the document declares.</summary>
+  /// <param name="shape">The nodes the document declares.</param>
+  public static WorkflowValidationReport Valid(WorkflowShape shape)
+  {
+    ArgumentNullException.ThrowIfNull(shape);
+    return new(true, shape, []);
+  }
 
   /// <summary>An invalid report carrying every reason, in document order.</summary>
   /// <param name="errors">The reasons the document was refused.</param>
   public static WorkflowValidationReport Invalid(IReadOnlyList<WorkflowValidationError> errors)
   {
     ArgumentNullException.ThrowIfNull(errors);
-    return new(false, 0, errors);
+    return new(false, WorkflowShape.Empty, errors);
   }
 
   /// <summary>An invalid report carrying one reason.</summary>
@@ -82,7 +99,7 @@ public sealed record WorkflowValidationReport(
   public static WorkflowValidationReport Invalid(WorkflowValidationError error)
   {
     ArgumentNullException.ThrowIfNull(error);
-    return new(false, 0, [error]);
+    return new(false, WorkflowShape.Empty, [error]);
   }
 
   /// <summary>The report as one line per fault, each naming its node when it has one.</summary>

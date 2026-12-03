@@ -17,17 +17,17 @@ public sealed class DeterministicGraphRunTests : IDisposable
   private const string TwoActions = """
       kind: Workflow
       name: probe
-      inputs:
-        - name: message
-          kind: string
-      actions:
-        - kind: SetVariable
-          id: set_one
-          variable: greeting
-          value: hello from the workflow
-        - kind: SendActivity
-          id: say_it
-          activity: =greeting
+      beginDialog:
+        kind: OnConversationStart
+        id: main
+        actions:
+          - kind: SetVariable
+            id: set_one
+            variable: greeting
+            value: hello from the workflow
+          - kind: SendActivity
+            id: say_it
+            activity: =greeting
       """;
 
   private readonly string _dbPath = TemplateDatabase.Copy();
@@ -128,6 +128,31 @@ public sealed class DeterministicGraphRunTests : IDisposable
     List<Microsoft.Agents.AI.Workflows.CheckpointInfo> index =
         [.. await checkpoints.RetrieveIndexAsync(runId.ToString(System.Globalization.CultureInfo.InvariantCulture))];
     Assert.NotEmpty(index);
+  }
+
+  /// <summary>A document whose actions sit at its root declares work the runtime never executes.
+  ///     Measured: it builds one executor and runs nothing, reporting no error - so a run started
+  ///     from it would advance to completion having done nothing at all.</summary>
+  [Fact]
+  public async Task Start_RefusesADocumentWhoseActionsNeverRun()
+  {
+    const string Orphaned = """
+        kind: Workflow
+        name: probe
+        actions:
+          - kind: SetVariable
+            id: orphan
+            variable: greeting
+            value: hello
+        """;
+    int runId = await SeedRunAsync(Orphaned);
+    using DeclarativeWorkflowGraphRunner runner = Runner();
+
+    Result<bool> started = await runner.StartAsync(runId, TestContext.Current.CancellationToken);
+
+    Assert.False(started.IsSuccess);
+    Assert.Equal("InvalidWorkflowYaml", started.Error.Code);
+    Assert.Contains("beginDialog", started.Error.Message, StringComparison.Ordinal);
   }
 
   [Fact]

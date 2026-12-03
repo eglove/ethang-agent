@@ -14,17 +14,17 @@ public sealed class WorkflowYamlValidatorTests
   private const string TwoActions = """
       kind: Workflow
       name: probe
-      inputs:
-        - name: message
-          kind: string
-      actions:
-        - kind: SetVariable
-          id: set_one
-          variable: greeting
-          value: hello
-        - kind: SendActivity
-          id: say_it
-          activity: =greeting
+      beginDialog:
+        kind: OnConversationStart
+        id: main
+        actions:
+          - kind: SetVariable
+            id: set_one
+            variable: greeting
+            value: hello
+          - kind: SendActivity
+            id: say_it
+            activity: =greeting
       """;
 
   [Fact]
@@ -34,8 +34,51 @@ public sealed class WorkflowYamlValidatorTests
 
     Assert.True(report.IsSuccess, report.Error?.Message ?? "expected a report");
     Assert.True(report.Value.IsValid, string.Join("; ", report.Value.Lines));
-    Assert.True(report.Value.NodeCount >= 1, "a document with two actions declares at least one node");
+    Assert.Equal(2, report.Value.NodeCount);
     Assert.Empty(report.Value.Errors);
+  }
+
+  /// <summary>An action at the document's root is parsed and never executed: the runtime builds one
+  ///     executor and reaches only the actions inside a trigger. Measured - such a document builds
+  ///     and runs nothing, with no error at all - so validation refuses it rather than certifying a
+  ///     document that does nothing.</summary>
+  [Fact]
+  public void AnActionAtTheDocumentsRoot_IsRefused_NamingTheScope()
+  {
+    string yaml = """
+        kind: Workflow
+        name: probe
+        actions:
+          - kind: SetVariable
+            id: orphan
+            variable: greeting
+            value: hello
+        """;
+
+    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+
+    Assert.True(report.IsSuccess);
+    Assert.False(report.Value.IsValid);
+    WorkflowValidationError error = Assert.Single(report.Value.Errors);
+    Assert.Equal("orphan", error.ActionId);
+    Assert.Contains("beginDialog", error.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>The shape a valid report carries is the document's own: the ids, kinds, positions and
+  ///     agent names a caller needs, read once by the validator and not re-parsed downstream.
+  ///     </summary>
+  [Fact]
+  public void AValidReport_CarriesTheDocumentsShape()
+  {
+    Result<WorkflowValidationReport> report = _validator.Validate(TwoActions);
+
+    Assert.True(report.IsSuccess);
+    WorkflowShape shape = report.Value.Shape;
+    Assert.Equal("probe", shape.Name);
+    Assert.Equal(["set_one", "say_it"], [.. shape.Nodes.Select(node => node.ActionId)]);
+    Assert.Equal([1, 2], [.. shape.Nodes.Select(node => node.Position)]);
+    Assert.All(shape.Nodes, node => Assert.True(node.Reachable));
+    Assert.True(shape.HasRunnableNode);
   }
 
   [Fact]

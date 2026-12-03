@@ -12,7 +12,13 @@ namespace eThangAgent.Workflow.ACL;
 ///     names none. The runtime invokes an agent by this name and never passes the action id to the
 ///     invocation seam, so the name is the only handle that seam carries back to the action that
 ///     asked for it.</param>
-public sealed record DeclaredAction(string Id, string Kind, int Position, string AgentName);
+/// <param name="InExecutableScope">True when the action sits inside a scope the runtime builds an
+///     executor for - a conversation-start trigger or a declared trigger - and false when it sits
+///     at the document's root. A root-level action is parsed and then ignored: the runtime builds
+///     one executor for the document and never reaches the action, so a document that declares its
+///     actions there runs nothing and reports no error.</param>
+public sealed record DeclaredAction(string Id, string Kind, int Position, string AgentName,
+    bool InExecutableScope);
 
 /// <summary>The shape a workflow document declares: its root kind, its name, and its actions in
 ///     document order.
@@ -75,7 +81,7 @@ public sealed class WorkflowDocument
     }
 
     List<DeclaredAction> actions = [];
-    Collect(root, actions);
+    Collect(root, actions, inExecutableScope: false);
     CollectScopes(root, actions);
     return WorkflowDocumentRead.Read(new WorkflowDocument(
         Scalar(root, "name") is { Length: > 0 } name ? name : null, actions));
@@ -89,7 +95,7 @@ public sealed class WorkflowDocument
     if (root.Children.TryGetValue(new YamlScalarNode("beginDialog"), out YamlNode? begin)
         && begin is YamlMappingNode beginDialog)
     {
-      Collect(beginDialog, actions);
+      Collect(beginDialog, actions, inExecutableScope: true);
     }
 
     if (!root.Children.TryGetValue(new YamlScalarNode("triggers"), out YamlNode? declared)
@@ -102,14 +108,19 @@ public sealed class WorkflowDocument
     {
       if (trigger is YamlMappingNode mapping)
       {
-        Collect(mapping, actions);
+        Collect(mapping, actions, inExecutableScope: true);
       }
     }
   }
 
   /// <summary>Collects the actions a scope declares, then descends into each one, so a nested
   ///     action is reported after the action that contains it.</summary>
-  private static void Collect(YamlMappingNode scope, List<DeclaredAction> actions)
+  /// <param name="scope">The mapping whose actions are collected.</param>
+  /// <param name="actions">The list being built.</param>
+  /// <param name="inExecutableScope">Whether this scope is one the runtime builds an executor for.
+  ///     </param>
+  private static void Collect(YamlMappingNode scope, List<DeclaredAction> actions,
+      bool inExecutableScope)
   {
     foreach (string key in ActionKeys)
     {
@@ -127,16 +138,20 @@ public sealed class WorkflowDocument
         }
 
         actions.Add(new DeclaredAction(Scalar(action, "id"), Scalar(action, "kind"),
-            actions.Count + 1, AgentNameOf(action)));
-        Collect(action, actions);
-        CollectConditions(action, actions);
+            actions.Count + 1, AgentNameOf(action), inExecutableScope));
+        Collect(action, actions, inExecutableScope);
+        CollectConditions(action, actions, inExecutableScope);
       }
     }
   }
 
   /// <summary>Collects the actions each condition branch declares. A condition group carries its
   ///     branches under 'conditions', and each branch is its own scope.</summary>
-  private static void CollectConditions(YamlMappingNode action, List<DeclaredAction> actions)
+  /// <param name="action">The action whose branches are collected.</param>
+  /// <param name="actions">The list being built.</param>
+  /// <param name="inExecutableScope">Whether the enclosing scope is executable.</param>
+  private static void CollectConditions(YamlMappingNode action, List<DeclaredAction> actions,
+      bool inExecutableScope)
   {
     if (!action.Children.TryGetValue(new YamlScalarNode("conditions"), out YamlNode? declared)
         || declared is not YamlSequenceNode conditions)
@@ -148,7 +163,7 @@ public sealed class WorkflowDocument
     {
       if (node is YamlMappingNode branch)
       {
-        Collect(branch, actions);
+        Collect(branch, actions, inExecutableScope);
       }
     }
   }

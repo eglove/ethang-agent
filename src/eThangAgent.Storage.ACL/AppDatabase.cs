@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 50;
+  public const int LatestSchemaVersion = 51;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -159,6 +159,7 @@ public sealed class AppDatabase
     (48, ApplyV48),
     (49, ApplyV49),
     (50, ApplyV50),
+    (51, ApplyV51),
   ];
 
   private void Migrate()
@@ -2273,6 +2274,46 @@ public sealed class AppDatabase
             PRIMARY KEY (run_id, checkpoint_id)
         );
         CREATE INDEX IF NOT EXISTS ix_workflow_checkpoints_ordinal ON workflow_checkpoints (run_id, ordinal);
+        """;
+    using SqliteCommand command = connection.CreateCommand();
+    // Named decision (CA2100): the statement is a literal declared here, never user input.
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+    command.CommandText = sql;
+#pragma warning restore CA2100 // Review SQL query for security vulnerabilities
+    _ = command.ExecuteNonQuery();
+  }
+
+  /// <summary>V51 gives a workflow review a record of its own.
+  ///     <para>THE TABLE CARRIES NO <c>workspace_id</c>: a review is a child of a workflow, and the
+  ///     workflow already carries the workspace, so every statement joins through <c>workflows</c>
+  ///     and a review of another workspace's workflow is invisible. A duplicated column would be a
+  ///     second copy of one fact that could disagree with the first.</para>
+  ///     <para><c>findings_json</c> is the array of cited findings. JSON rather than a child table
+  ///     because the findings are read and written as ONE unit with the review and are never
+  ///     queried across reviews; a child table would add a join to every read and a second
+  ///     ordering to keep consistent for no query it enables.</para>
+  ///     <para>APPEND-ONLY: no update, no delete. A review is a historical fact about a version.
+  ///     </para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV51(SqliteConnection connection)
+  {
+    string sql = """
+        CREATE TABLE IF NOT EXISTS workflow_reviews (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            workflow_id INTEGER NOT NULL REFERENCES workflows(id),
+            workflow_version INTEGER NOT NULL,
+            verdict TEXT NOT NULL CHECK (verdict IN ('approve', 'deny', 'approve-with-conditions')),
+            reviewer_session_id TEXT NOT NULL,
+            reviewer_model TEXT,
+            requirement_coverage INTEGER NOT NULL CHECK (requirement_coverage >= 0),
+            testability INTEGER NOT NULL CHECK (testability >= 0),
+            blast_radius INTEGER NOT NULL CHECK (blast_radius >= 0),
+            step_design INTEGER NOT NULL CHECK (step_design >= 0),
+            findings_json TEXT NOT NULL,
+            notes TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_workflow_reviews_workflow ON workflow_reviews (workflow_id, id);
         """;
     using SqliteCommand command = connection.CreateCommand();
     // Named decision (CA2100): the statement is a literal declared here, never user input.

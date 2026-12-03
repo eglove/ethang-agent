@@ -52,7 +52,7 @@ public sealed class DeclarativeWorkflowYamlValidator : IWorkflowYamlValidator
     WorkflowDocument document = read.Document!;
     List<WorkflowValidationError> errors = [.. Check(document.Actions)];
     return errors.Count == 0
-        ? Result.Success(WorkflowValidationReport.Valid(document.Actions.Count))
+        ? Result.Success(WorkflowValidationReport.Valid(ShapeOf(document)))
         : Result.Success(WorkflowValidationReport.Invalid(errors));
   }
 
@@ -80,8 +80,30 @@ public sealed class DeclarativeWorkflowYamlValidator : IWorkflowYamlValidator
         yield return WorkflowValidationError.Node(label, WorkflowValidationErrorKind.UnknownActionKind,
             $"the action '{label}' names the kind '{Describe(action.Kind)}', which the runtime cannot resolve.");
       }
+
+      // AN ACTION OUTSIDE EVERY EXECUTABLE SCOPE NEVER RUNS. Measured: a document whose actions
+      // sit at its root builds one executor and executes none of them, with no error at all - so
+      // a document that looked complete would start a run that did nothing. The fix is the scope,
+      // not the action, and the message says so.
+      if (!action.InExecutableScope)
+      {
+        yield return WorkflowValidationError.Node(label, WorkflowValidationErrorKind.InvalidStructure,
+            $"the action '{label}' sits at the document's root, which the runtime never executes; "
+            + "declare it under beginDialog (kind: OnConversationStart) or under a trigger's actions.");
+      }
     }
   }
+
+  /// <summary>The document's own shape: its name and every action it declares, in document
+  ///     order.
+  ///     <para>THE SHAPE TRAVELS ON THE REPORT so a caller that needs the node list - a start
+  ///     refusing a document with nothing to run, a graph view, a checkpoint's node ids - reads
+  ///     what validation already parsed rather than reading the YAML a second time. The document
+  ///     has one reader.</para></summary>
+  /// <param name="document">The document that parsed as a workflow.</param>
+  private static WorkflowShape ShapeOf(WorkflowDocument document) =>
+      new(document.Name, [.. document.Actions.Select(action => new WorkflowNode(
+          action.Id, action.Kind, action.Position, action.AgentName, action.InExecutableScope))]);
 
   private static string Describe(string kind) => string.IsNullOrWhiteSpace(kind) ? "(no kind)" : kind;
 

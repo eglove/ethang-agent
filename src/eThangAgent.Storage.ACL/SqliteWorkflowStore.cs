@@ -210,9 +210,11 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
 
-      // The children go first: a run names its definition, and a node names its run.
+      // The children go first: a review names its definition, a run names it too, and a node
+      // names its run.
       foreach (string sql in (string[])
       [
+          "DELETE FROM workflow_reviews WHERE workflow_id=@id AND workflow_id IN (SELECT id FROM workflows WHERE id=@id AND workspace_id=@ws);",
           "DELETE FROM workflow_checkpoints WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws);",
           "DELETE FROM workflow_nodes WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws);",
           "DELETE FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws;",
