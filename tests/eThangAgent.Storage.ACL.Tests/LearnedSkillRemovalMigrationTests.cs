@@ -79,7 +79,7 @@ public sealed class LearnedSkillRemovalMigrationTests : IDisposable
     Assert.Equal(0L, Scalar(connection,
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('learned_skills','skill_versions','skill_usage','ix_skill_usage_name');"));
     Assert.Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='state_keys';"));
-    Assert.Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='plans';"));
+    Assert.Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='workflows';"));
   }
 
   [Fact]

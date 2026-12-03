@@ -1,8 +1,8 @@
-using eThangAgent.PlanDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
+using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.FileSystem.ACL.Tests;
 
@@ -71,9 +71,9 @@ public sealed class WorkspaceIdentityDurabilityTests : IDisposable
   [Fact]
   public async Task AMovedDirectory_IsANewWorkspace_AndTheOldRecordsStayWithTheOldPath()
   {
-    // The accepted cost of a path-only identity, pinned: the plan written under the old path
-    // is NOT reachable from the new one. Nothing was lost - it is still under the old id - but
-    // it does not follow the directory.
+    // The accepted cost of a path-only identity, pinned: the workflow written under the old
+    // path is NOT reachable from the new one. Nothing was lost - it is still under the old id -
+    // but it does not follow the directory.
     AppDatabase database = Database;
     string originalId = WorkspaceIdentity.For(_root);
     int planId = await CreatePlanAsync(database, originalId);
@@ -85,13 +85,13 @@ public sealed class WorkspaceIdentityDurabilityTests : IDisposable
       string movedId = WorkspaceIdentity.For(moved);
       Assert.NotEqual(originalId, movedId);
 
-      Result<Plan> underNewPath = await new SqlitePlanStore(database, movedId)
+      Result<WorkflowDefinition> underNewPath = await new SqliteWorkflowStore(database, movedId)
           .GetAsync(planId, TestContext.Current.CancellationToken).ConfigureAwait(true);
-      Assert.False(underNewPath.IsSuccess, "a moved directory must not inherit the old workspace's plans");
+      Assert.False(underNewPath.IsSuccess, "a moved directory must not inherit the old workspace's workflows");
 
-      Result<Plan> underOldPath = await new SqlitePlanStore(database, originalId)
+      Result<WorkflowDefinition> underOldPath = await new SqliteWorkflowStore(database, originalId)
           .GetAsync(planId, TestContext.Current.CancellationToken).ConfigureAwait(true);
-      Assert.True(underOldPath.IsSuccess, "the plan stays readable under the path it was written at");
+      Assert.True(underOldPath.IsSuccess, "the workflow stays readable under the path it was written at");
     }
     finally
     {
@@ -114,10 +114,11 @@ public sealed class WorkspaceIdentityDurabilityTests : IDisposable
 
   private static async Task<int> CreatePlanAsync(AppDatabase database, string workspaceId)
   {
-    Plan draft = Plan.New("Plan", "goal", sessionId: "session", now: DateTimeOffset.UtcNow);
-    Result<Plan> created = await new SqlitePlanStore(database, workspaceId)
+    WorkflowDefinition draft = WorkflowDefinition.New(
+        "deliver", "kind: Workflow\n", null, null, null, DateTimeOffset.UtcNow);
+    Result<WorkflowDefinition> created = await new SqliteWorkflowStore(database, workspaceId)
         .CreateAsync(draft, TestContext.Current.CancellationToken).ConfigureAwait(false);
-    Assert.True(created.IsSuccess, created.Error?.Message ?? "plan create must succeed");
+    Assert.True(created.IsSuccess, created.Error?.Message ?? "workflow create must succeed");
     return created.Value.Id;
   }
 }

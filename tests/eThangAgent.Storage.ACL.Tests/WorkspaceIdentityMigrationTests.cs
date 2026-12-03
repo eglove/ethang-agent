@@ -81,8 +81,8 @@ public sealed class WorkspaceIdentityMigrationTests : IDisposable
     // Raw string literals do NOT process escapes, so these are single backslashes - the same
     // form the assertions below spell in ordinary strings.
     Execute("""
-        INSERT INTO plans (workspace_id, session_id, title, goal, status, version, created_at, updated_at)
-            VALUES ('C:\ws\alpha', 's1', 'Plan', 'Goal', 'Active', 1, '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z');
+        INSERT INTO state_keys (workspace_id, ns, name, value, version, updated_at)
+            VALUES ('C:\ws\alpha', 'goal', 'check', '[]', 1, '2026-10-28T00:00:00Z');
         INSERT INTO state_keys (workspace_id, ns, name, value, version, updated_at)
             VALUES ('C:\ws\beta', 'goal', 'check', '[]', 1, '2026-10-28T00:00:00Z');
         """);
@@ -99,14 +99,14 @@ public sealed class WorkspaceIdentityMigrationTests : IDisposable
   [Fact]
   public void Migration_BindsEachIdOnce_EvenWhenSeveralTablesShareIt()
   {
-    // plans, chains, state_keys, and agents all carry the same workspace_id. INSERT OR IGNORE
-    // is what keeps one workspace from becoming four identity rows.
+    // state_keys, transitions and agents all carry the same workspace_id. INSERT OR IGNORE
+    // is what keeps one workspace from becoming three identity rows.
     SeedV24();
     Execute("""
-        INSERT INTO plans (workspace_id, session_id, title, goal, status, version, created_at, updated_at)
-            VALUES ('C:\ws\alpha', 's1', 'Plan', 'Goal', 'Active', 1, '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z');
         INSERT INTO state_keys (workspace_id, ns, name, value, version, updated_at)
             VALUES ('C:\ws\alpha', 'goal', 'check', '[]', 1, '2026-10-28T00:00:00Z');
+        INSERT INTO transitions (id, workspace_id, from_state, to_state, summary, evidence_json, status, created_at)
+            VALUES ('t1', 'C:\ws\alpha', 'coding', 'done', 'work', '[]', 'pending', '2026-10-28T00:00:00Z');
         INSERT INTO agents (id, parent_id, depth, model_used, status, task_prompt, created_at, workspace_id, provider)
             VALUES ('a1', NULL, 0, 'm', 0, 'prompt', '2026-10-28T00:00:00Z', 'C:\ws\alpha', 'openrouter');
         """);

@@ -20,7 +20,10 @@ public class DesktopHostDeadPreferenceSweepTests
     Environment.SetEnvironmentVariable("ETHANG_AGENT_DB", dbPath);
     try
     {
-      SqliteAppPreferenceStore seed = new(new AppDatabase());
+      // The path is named rather than inherited from ETHANG_AGENT_DB: a test that relies on a
+      // process-wide variable opens whatever another test left behind, and with none set it opens
+      // the user's real database.
+      SqliteAppPreferenceStore seed = new(new AppDatabase(dbPath));
       CancellationToken ct = TestContext.Current.CancellationToken;
       _ = await seed.SetAsync("smart_selection:openrouter:C:\\ws\\a", "{}", ct);
       _ = await seed.SetAsync("subagent_remote_host", "false", ct);
@@ -28,7 +31,7 @@ public class DesktopHostDeadPreferenceSweepTests
 
       _ = await DesktopHost.PrepareAsync();
 
-      SqliteAppPreferenceStore after = new(new AppDatabase());
+      SqliteAppPreferenceStore after = new(new AppDatabase(dbPath));
       Assert.Null(await after.GetAsync("smart_selection:openrouter:C:\\ws\\a", ct));
       Assert.Null(await after.GetAsync("subagent_remote_host", ct));
       Assert.Equal("openrouter", await after.GetAsync("active_provider", ct));

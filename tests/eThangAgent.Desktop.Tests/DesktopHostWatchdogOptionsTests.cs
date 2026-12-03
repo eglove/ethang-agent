@@ -20,7 +20,10 @@ public class DesktopHostWatchdogOptionsTests
     Environment.SetEnvironmentVariable("ETHANG_AGENT_DB", dbPath);
     try
     {
-      SqliteAppPreferenceStore seed = new(new AppDatabase());
+      // The path is named rather than inherited from ETHANG_AGENT_DB: a test that relies on a
+      // process-wide variable opens whatever another test left behind, and with none set it opens
+      // the user's real database.
+      SqliteAppPreferenceStore seed = new(new AppDatabase(dbPath));
       _ = await seed.SetAsync(AgentPreferenceKeys.WatchdogTickInterval, "00:00:30",
           TestContext.Current.CancellationToken);
       _ = await seed.SetAsync(AgentPreferenceKeys.WatchdogIdleThreshold, "00:05:00",

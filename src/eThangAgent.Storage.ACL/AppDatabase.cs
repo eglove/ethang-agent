@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 49;
+  public const int LatestSchemaVersion = 50;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -158,6 +158,7 @@ public sealed class AppDatabase
     (47, ApplyV47),
     (48, ApplyV48),
     (49, ApplyV49),
+    (50, ApplyV50),
   ];
 
   private void Migrate()
@@ -570,12 +571,21 @@ public sealed class AppDatabase
   /// <param name="connection">The connection the migration runs on.</param>
   private static void ApplyV49(SqliteConnection connection)
   {
-    AddColumnIfMissing(connection,
-        "SELECT COUNT(*) FROM pragma_table_info('plans') WHERE name = 'started_at';",
-        "ALTER TABLE plans ADD COLUMN started_at TEXT;");
-    AddColumnIfMissing(connection,
-        "SELECT COUNT(*) FROM pragma_table_info('plan_steps') WHERE name = 'session_id';",
-        "ALTER TABLE plan_steps ADD COLUMN session_id TEXT;");
+    // CONDITIONAL ON THE TABLES EXISTING: a database stamped below V13 never had them, and V50
+    // removes them, so a fixture rewound past V50 reaches this step with neither table present.
+    if (TableExists(connection, "plans"))
+    {
+      AddColumnIfMissing(connection,
+          "SELECT COUNT(*) FROM pragma_table_info('plans') WHERE name = 'started_at';",
+          "ALTER TABLE plans ADD COLUMN started_at TEXT;");
+    }
+
+    if (TableExists(connection, "plan_steps"))
+    {
+      AddColumnIfMissing(connection,
+          "SELECT COUNT(*) FROM pragma_table_info('plan_steps') WHERE name = 'session_id';",
+          "ALTER TABLE plan_steps ADD COLUMN session_id TEXT;");
+    }
   }
 
   /// <summary>V9 adds watchdog_events: the append-only audit trail of watchdog decisions
@@ -2172,4 +2182,103 @@ public sealed class AppDatabase
       ("workspace_identities", "UPDATE workspace_identities SET root=@target WHERE root=@source AND NOT EXISTS (SELECT 1 FROM workspace_identities t WHERE t.root=@target);"),
       ("workspace_identities", "DELETE FROM workspace_identities WHERE root=@source;"),
   ];
+
+  /// <summary>V50 replaces the plan tables with the workflow tables.
+  ///     <para>THE DROPS ARE CONDITIONAL, one table at a time: a migration runs against every
+  ///     historical shape of this database, and one stamped below V13 never had a plan table at
+  ///     all.</para>
+  ///     <para>THE HISTORICAL STEPS THAT CREATE THE PLAN TABLES STAY, so a fresh database walks
+  ///     the same path an existing one did and this is the only step that removes them.</para>
+  ///     <para>FOREIGN KEYS ARE OFF AROUND THE DROPS for the reason the V20/V21/V24 rebuilds do
+  ///     it: a child table names its parent, and the order the drops land in must not matter.
+  ///     </para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV50(SqliteConnection connection)
+  {
+    Execute(connection, "PRAGMA foreign_keys = OFF;");
+    try
+    {
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      foreach (string table in (string[])["plan_reviews", "plan_steps", "plans"])
+      {
+        if (!TableExists(connection, table))
+        {
+          continue;
+        }
+
+        using SqliteCommand drop = connection.CreateCommand();
+        drop.Transaction = transaction;
+        // Named decision (CA2100, S2077): the identifier comes from the literal list above,
+        // never from input, and SQLite does not accept a parameter as a table name.
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+#pragma warning disable S2077 // Use a parameterized query instead of string formatting
+        drop.CommandText = "DROP TABLE " + table + ";";
+#pragma warning restore S2077 // Use a parameterized query instead of string formatting
+#pragma warning restore CA2100 // Review SQL query for security vulnerabilities
+        _ = drop.ExecuteNonQuery();
+      }
+
+      transaction.Commit();
+    }
+    finally
+    {
+      Execute(connection, "PRAGMA foreign_keys = ON;");
+    }
+
+    string sql = """
+        CREATE TABLE IF NOT EXISTS workflows (
+            id              INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace_id    TEXT NOT NULL,
+            name            TEXT NOT NULL,
+            description     TEXT,
+            yaml            TEXT NOT NULL,
+            version         INTEGER NOT NULL,
+            evidence_json   TEXT,
+            max_concurrency INTEGER NOT NULL,
+            created_at      TEXT NOT NULL,
+            updated_at      TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_workflows_ws ON workflows (workspace_id, id);
+
+        CREATE TABLE IF NOT EXISTS workflow_runs (
+            id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+            workspace_id       TEXT NOT NULL,
+            workflow_id        INTEGER NOT NULL REFERENCES workflows(id),
+            definition_version INTEGER NOT NULL,
+            status             TEXT NOT NULL,
+            started_at         TEXT,
+            ended_at           TEXT,
+            checkpoint_id      TEXT,
+            session_id         TEXT
+        );
+        CREATE INDEX IF NOT EXISTS ix_workflow_runs_ws_workflow ON workflow_runs (workspace_id, workflow_id, id);
+
+        CREATE TABLE IF NOT EXISTS workflow_nodes (
+            run_id     INTEGER NOT NULL REFERENCES workflow_runs(id),
+            action_id  TEXT NOT NULL,
+            status     TEXT NOT NULL,
+            started_at TEXT,
+            ended_at   TEXT,
+            detail     TEXT,
+            PRIMARY KEY (run_id, action_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS workflow_checkpoints (
+            run_id        INTEGER NOT NULL REFERENCES workflow_runs(id),
+            checkpoint_id TEXT NOT NULL,
+            parent_id     TEXT,
+            ordinal       INTEGER NOT NULL,
+            payload_json  TEXT NOT NULL,
+            created_at    TEXT NOT NULL,
+            PRIMARY KEY (run_id, checkpoint_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_workflow_checkpoints_ordinal ON workflow_checkpoints (run_id, ordinal);
+        """;
+    using SqliteCommand command = connection.CreateCommand();
+    // Named decision (CA2100): the statement is a literal declared here, never user input.
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+    command.CommandText = sql;
+#pragma warning restore CA2100 // Review SQL query for security vulnerabilities
+    _ = command.ExecuteNonQuery();
+  }
 }

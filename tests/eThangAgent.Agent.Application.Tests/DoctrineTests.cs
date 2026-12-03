@@ -81,6 +81,9 @@ public sealed partial class DoctrineTests
   // A data: URL being BUILT: 'data:' and the ';base64' marker on one line. Deliberately loose
   // about what sits between them (an interpolated media type, a concatenation, a literal), and
   // deliberately not matched by the ';base64,' constant alone, which builds nothing.
+  [GeneratedRegex(@"\bnew\s+AppDatabase\s*\(([^)]*)\)")]
+  private static partial Regex AppDatabaseConstructionPattern();
+
   [GeneratedRegex(@"data:.*;base64")]
   private static partial Regex DataUrlPattern();
 
@@ -670,5 +673,52 @@ public sealed partial class DoctrineTests
     Assert.True(violations.Count == 0,
         "a control that starts a DispatcherTimer must also stop it on detach "
         + "(override OnDetachedFromVisualTree and call Stop): " + string.Join(", ", violations));
+  }
+
+  /// <summary>No test may open the app's REAL database. <c>new AppDatabase()</c> with no path
+  ///     resolves to the user's live file, and the constructor MIGRATES what it opens - so a test
+  ///     that forgot its path would rewrite the schema of the database the person is working in,
+  ///     and a migration that drops a table would destroy their work.
+  ///     <para>THE INVARIANT IS MECHANICAL, NOT REMEMBERED. It used to hold because every test
+  ///     file independently called <c>TemplateDatabase.Copy()</c>; a convention each new file has
+  ///     to re-earn is one that eventually is not.</para>
+  ///     <para>TWO SHAPES ARE REFUSED, and both are provably unsafe without knowing a variable's
+  ///     provenance. A PATHLESS construction has no argument that makes it safe, because the
+  ///     environment override is process-wide and another test can clear it. A construction from
+  ///     a STRING LITERAL names a fixed location, and no fixed location is a run-root path - the
+  ///     root is named for the process and carries a fresh GUID each run.</para>
+  ///     <para>A construction from a VARIABLE is allowed: the helpers that own one
+  ///     (<c>TemplateDatabase</c>, the two <c>TestAppDatabase</c> types) build it from the run
+  ///     root, and a check that tried to follow every variable would be guessing rather than
+  ///     checking.</para></summary>
+  [Fact]
+  public void Tests_NeverOpenTheLiveAppDatabase()
+  {
+    List<string> violations = [];
+    foreach (string file in SourceFiles("tests"))
+    {
+      string relative = Path.GetRelativePath(RepoRoot(), file).Replace('\\', '/');
+      // Comments are stripped first: a doc comment that NAMES the unsafe shape is describing the
+      // rule, not breaking it.
+      string code = string.Join('\n', File.ReadAllLines(file)
+          .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+      foreach (Match match in AppDatabaseConstructionPattern().Matches(code))
+      {
+        string arguments = match.Groups[1].Value.Trim();
+        if (string.IsNullOrWhiteSpace(arguments))
+        {
+          violations.Add(relative + " constructs AppDatabase with no path");
+        }
+        else if (arguments.StartsWith('"', StringComparison.Ordinal))
+        {
+          violations.Add(relative + " constructs AppDatabase from the literal " + arguments);
+        }
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "a test opening the app's real database (the constructor migrates it, so this rewrites "
+        + "the user's schema; use TemplateDatabase.Copy or a TestTempRoot path): "
+        + string.Join("; ", violations));
   }
 }

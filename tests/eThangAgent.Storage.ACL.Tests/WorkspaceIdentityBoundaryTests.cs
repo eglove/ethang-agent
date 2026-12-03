@@ -1,6 +1,6 @@
-using eThangAgent.PlanDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
+using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.Storage.ACL.Tests;
 
@@ -34,15 +34,11 @@ public sealed class WorkspaceIdentityBoundaryTests : IDisposable
   private AppDatabase Database() => new(_dbPath);
 
   [Fact]
-  public void PlanStore_OfASecondSpelling_RefusesToConstruct()
+  public void WorkflowStore_OfASecondSpelling_RefusesToConstruct()
   {
-    ArgumentException refused = Assert.Throws<ArgumentException>(() => new SqlitePlanStore(Database(), Respelled));
+    ArgumentException refused = Assert.Throws<ArgumentException>(() => new SqliteWorkflowStore(Database(), Respelled));
     Assert.Contains(Normalized, refused.Message, StringComparison.Ordinal);
   }
-
-  [Fact]
-  public void PlanReviewStore_OfASecondSpelling_RefusesToConstruct()
-      => _ = Assert.Throws<ArgumentException>(() => new SqlitePlanReviewStore(Database(), Respelled));
 
   [Fact]
   public void CommandRunStore_OfASecondSpelling_RefusesToConstruct()
@@ -68,16 +64,16 @@ public sealed class WorkspaceIdentityBoundaryTests : IDisposable
   ///     row written through one store is read by the next store opened on the same directory.
   ///     </summary>
   [Fact]
-  public async Task PlanStore_OfTheNormalizedSpelling_ReadsWhatThePreviousOneWrote()
+  public async Task WorkflowStore_OfTheNormalizedSpelling_ReadsWhatThePreviousOneWrote()
   {
     CancellationToken ct = TestContext.Current.CancellationToken;
-    SqlitePlanStore writer = new(Database(), Normalized);
-    Result<Plan> created = await writer.CreateAsync(
-        Plan.New("T", "G", "s", DateTimeOffset.UtcNow).AddStep("one", null), ct);
+    SqliteWorkflowStore writer = new(Database(), Normalized);
+    Result<WorkflowDefinition> created = await writer.CreateAsync(
+        WorkflowDefinition.New("T", "kind: Workflow\n", null, null, null, DateTimeOffset.UtcNow), ct);
     Assert.True(created.IsSuccess, created.Error?.Message ?? "expected success");
 
-    SqlitePlanStore reader = new(Database(), Normalized);
-    Result<Plan> back = await reader.GetAsync(created.Value.Id, ct);
-    Assert.True(back.IsSuccess, back.Error?.Message ?? "expected the plan to be visible");
+    SqliteWorkflowStore reader = new(Database(), Normalized);
+    Result<WorkflowDefinition> back = await reader.GetAsync(created.Value.Id, ct);
+    Assert.True(back.IsSuccess, back.Error?.Message ?? "expected the workflow to be visible");
   }
 }

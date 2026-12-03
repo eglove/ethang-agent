@@ -67,8 +67,8 @@ public sealed class WorkspaceRespellMigrationTests : IDisposable
     SeedV38();
     // Raw string literals do NOT process escapes, so these carry single backslashes.
     Execute("""
-        INSERT INTO plans (workspace_id, session_id, title, goal, status, version, created_at, updated_at)
-            VALUES ('C:\ws\alpha\', 's1', 'Plan', 'Goal', 'Active', 1, '2026-10-28T00:00:00Z', '2026-10-28T00:00:00Z');
+        INSERT INTO transitions (id, workspace_id, from_state, to_state, summary, evidence_json, status, created_at)
+            VALUES ('t1', 'C:\ws\alpha\', 'coding', 'done', 'work', '[]', 'pending', '2026-10-28T00:00:00Z');
         INSERT INTO state_keys (workspace_id, ns, name, value, version, updated_at)
             VALUES ('C:\ws\alpha\', 'goal', 'check', '[]', 1, '2026-10-28T00:00:00Z');
         INSERT INTO agents (id, parent_id, depth, model_used, status, task_prompt, created_at, workspace_id, provider)
@@ -80,8 +80,8 @@ public sealed class WorkspaceRespellMigrationTests : IDisposable
     _ = new AppDatabase(_dbPath);
 
     Assert.Equal(AppDatabase.LatestSchemaVersion, Scalar<long>("PRAGMA user_version;"));
-    Assert.Equal(0L, Scalar<long>($"SELECT COUNT(*) FROM plans WHERE workspace_id = '{Respelled}';"));
-    Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM plans WHERE workspace_id = '{Normalized}';"));
+    Assert.Equal(0L, Scalar<long>($"SELECT COUNT(*) FROM transitions WHERE workspace_id = '{Respelled}';"));
+    Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM transitions WHERE workspace_id = '{Normalized}';"));
     Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM state_keys WHERE workspace_id = '{Normalized}';"));
     Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM agents WHERE workspace_id = '{Normalized}';"));
     Assert.Equal(1L, Scalar<long>($"SELECT COUNT(*) FROM workspace_identities WHERE id = '{Normalized}' AND root = '{Normalized}';"));
