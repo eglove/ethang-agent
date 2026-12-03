@@ -51,6 +51,15 @@ public partial class Agent
   internal void DrainInboxForTurn(TurnState state)
   {
     ArgumentNullException.ThrowIfNull(state);
+    if (state.Pump is { } pump && state.Inbox is { } inbox)
+    {
+      // THE PUMP DELIVERS AS WELL AS RECORDS: it appends the message to the conversation, which is
+      // what the next request is built from, and enqueues it so the runtime's loop answers it. A
+      // drain that only appended would leave the steer unread until a later turn.
+      _ = pump.PumpAsync(inbox, CancellationToken.None);
+      return;
+    }
+
     _ = DrainInbox(state.Inbox);
   }
 

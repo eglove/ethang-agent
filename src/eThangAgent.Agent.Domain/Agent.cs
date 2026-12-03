@@ -379,6 +379,9 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     // The turn's steering input, drained at each iteration boundary: a message typed while the
     // previous call ran reaches the model on the next one.
     public IAgentInbox? Inbox { get; set; }
+    // The turn's pump, built once the runtime's agent exists: it records each drained message in
+    // the conversation and enqueues it so the runtime's loop runs again to answer it.
+    public InboxMessageInjector? Pump { get; set; }
   }
 
   /// <summary>The turn loop proper (everything <see cref="SendMessage"/> advertises in
@@ -522,10 +525,20 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     // this provider, which appends what the conversation does not already carry. Persistence is
     // the conversation's own transcript subscription, so no store is passed here.
     ConversationHistoryProvider history = new(Conversation, store: null, agentId: Id, _images);
+    // A TURN WITH AN INBOX CARRIES THE INJECTING STAGE, so a steer drained at a boundary is
+    // enqueued and the runtime's own loop runs again to answer it rather than ending the run on a
+    // message the model has not answered. A turn without one sends exactly the request it always
+    // did: the stage is absent, not merely idle.
+    bool steering = state.Inbox is not null;
     AIAgent agent = ChatClientAgentFactory.Create(
-        client, Id.ToString(), AdvertisedTools(), providers: null, invoker.Handler, history);
+        client, Id.ToString(), AdvertisedTools(), providers: null, invoker.Handler, history,
+        enableMessageInjection: steering);
+    AgentSession session = await agent.CreateSessionAsync(ct).ConfigureAwait(false);
+    state.Pump = new InboxMessageInjector(
+        agent.GetService<MessageInjectingChatClient>(), () => session, Conversation,
+        identities => PublishDrained([.. identities]));
     await foreach (AgentResponseUpdate update in agent
-        .RunStreamingAsync([], session: null, cancellationToken: ct).ConfigureAwait(false))
+        .RunStreamingAsync([], session, cancellationToken: ct).ConfigureAwait(false))
     {
       RecordRuntimeToolResult(update);
     }
@@ -1416,12 +1429,16 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
   private static double Jitter() => Random.Shared.NextDouble();
 
   /// <summary>Drains every queued steering message into the conversation as User messages,
-  /// preserving queue order, and returns how many it consumed. Safe points only: turn
-  /// entry, iteration boundaries, and the MID-STREAM point after a response that carried
-  /// no tool calls (issue #253 B2).
+  ///     preserving queue order, and returns how many it consumed. Safe points only: turn
+  ///     entry, iteration boundaries, and the MID-STREAM point after a response that carried
+  ///     no tool calls (issue #253 B2).
   ///     <para>The drain names the ids it consumed (issue #92): that fact is what turns a
   ///     sender's "enqueued" into "received", so the loop takes the messages WITH their
   ///     identities rather than only their text.</para>
+  ///     <para>THE PUMP IS THE DRAIN. It records each message under its own identity, so a steer
+  ///     delivered twice is one message, and it publishes the drain fact the same way this method
+  ///     always did. A turn whose runtime carries an injector also enqueues what it drained, which
+  ///     is what makes the runtime's own loop run again to answer the steer.</para>
   ///     <para>The COUNT is what the mid-stream safe point decides on: a non-zero return
   ///     means the user's message is now in the conversation and the turn must NOT finish,
   ///     because finishing would leave it unanswered until a later turn that a pure-text
@@ -1440,14 +1457,20 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
       drained.Add(messageId);
     }
 
+    PublishDrained(drained);
+    return drained.Count;
+  }
+
+  /// <summary>Publishes the drain fact a safe-point drain produced: the event a host's unread badge
+  ///     clears on. Nothing is published for an empty drain, so no phantom clear is reported.
+  ///     </summary>
+  /// <param name="drained">The identities the drain consumed.</param>
+  private void PublishDrained(List<Guid> drained)
+  {
     if (drained.Count > 0)
     {
-      // W4.4: the push signal a host's unread badge clears on — mailbox lifecycle,
-      // never run progress (the supervisor feed's pinned no-beat class).
       _events?.Publish(new MailboxDrainedEvent(Id, DateTimeOffset.UtcNow, drained));
     }
-
-    return drained.Count;
   }
 
   /// <summary>Closes the protocol gap an interruption can open: the trailing assistant

@@ -29,7 +29,9 @@ public static class ChatClientAgentFactory
   ///     surface; <paramref name="providers"/> is attached only when non-empty, so a turn with
   ///     no context providers sends a request with none; <paramref name="invoker"/> is installed
   ///     as the pipeline's per-invocation policy when supplied; <paramref name="history"/> is
-  ///     the history seam the runtime reports to after each model call when supplied.
+  ///     the history seam the runtime reports to after each model call when supplied;
+  ///     <paramref name="enableMessageInjection"/> adds the runtime's message-injecting stage when
+  ///     the turn has an inbox to deliver.
   ///     </summary>
   /// <param name="client">The model seam, with no loop stage of its own.</param>
   /// <param name="name">The agent's name.</param>
@@ -37,13 +39,15 @@ public static class ChatClientAgentFactory
   /// <param name="providers">Context providers to attach, or null for none.</param>
   /// <param name="invoker">The per-invocation policy, or null for the runtime's own.</param>
   /// <param name="history">The history seam, or null for the runtime's in-memory default.</param>
+  /// <param name="enableMessageInjection">Whether the pipeline carries the message-injecting stage.</param>
   public static AIAgent Create(
       IChatClient client,
       string name,
       IReadOnlyList<ITool> tools,
       IReadOnlyList<AIContextProvider>? providers = null,
       Func<FunctionInvocationContext, CancellationToken, ValueTask<object?>>? invoker = null,
-      ChatHistoryProvider? history = null)
+      ChatHistoryProvider? history = null,
+      bool enableMessageInjection = false)
   {
     ArgumentNullException.ThrowIfNull(client);
     ArgumentException.ThrowIfNullOrWhiteSpace(name);
@@ -58,6 +62,14 @@ public static class ChatClientAgentFactory
     if (providers is { Count: > 0 })
     {
       options.AIContextProviders = providers;
+    }
+
+    if (enableMessageInjection)
+    {
+      // WITHOUT THIS FLAG AN ENQUEUED MESSAGE IS DROPPED SILENTLY: the runtime only adds its
+      // message-injecting stage when asked, and a caller that enqueues into a pipeline without it
+      // gets no error and no delivery.
+      options.EnableMessageInjection = true;
     }
 
     if (history is not null)
