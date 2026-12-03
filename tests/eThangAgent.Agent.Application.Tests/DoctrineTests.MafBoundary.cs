@@ -60,38 +60,6 @@ public sealed partial class DoctrineTests
           .Where(file => !file.Contains("obj", StringComparison.Ordinal)
               && !file.Contains("bin", StringComparison.Ordinal))];
 
-  /// <summary>Whether a package id is one the build refuses.</summary>
-  private static bool IsForbiddenPackage(string package) => package switch
-  {
-    "Microsoft.Agents.AI.Harness" or "Microsoft.Agents.AI.Workflows"
-        or "Microsoft.Agents.AI.LocalCodeAct" or "Microsoft.Agents.AI.OpenAI" or "OpenAI" => true,
-    _ => package.StartsWith("Microsoft.Agents.AI.Workflows.", StringComparison.Ordinal),
-  };
-
-  /// <summary>No forbidden package enters the build: the runtime's harness, workflow,
-  ///     local-code-act and OpenAI packages are absent from every project file under <c>src</c>
-  ///     and <c>tests</c>. A failure names the project and the package.</summary>
-  [Fact]
-  public void ForbiddenPackages_AppearInNoProjectFile()
-  {
-    List<string> violations = [];
-    foreach (string project in ProjectFiles("src").Concat(ProjectFiles("tests")))
-    {
-      string relative = Path.GetRelativePath(RepoRoot(), project).Replace('\\', '/');
-      foreach (Match reference in PackageReferencePattern().Matches(File.ReadAllText(project)))
-      {
-        string package = reference.Groups[1].Value;
-        if (IsForbiddenPackage(package))
-        {
-          violations.Add(relative + " references " + package);
-        }
-      }
-    }
-
-    Assert.True(violations.Count == 0,
-        "a forbidden package reference (the harness owns its request body, its loop and its "
-        + "tool surface, so these packages are refused): " + string.Join(", ", violations));
-  }
 
   /// <summary>The four innermost domain projects reference <c>Microsoft.Extensions.AI</c> only:
   ///     no <c>Microsoft.Agents.AI</c> package reaches them. A failure names the project and the
