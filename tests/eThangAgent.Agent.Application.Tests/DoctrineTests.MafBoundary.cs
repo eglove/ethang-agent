@@ -14,6 +14,11 @@ public sealed partial class DoctrineTests
 
   private const string FactoryFile = "src/eThangAgent.Agent.Domain/ChatClientAgentFactory.cs";
 
+  /// <summary>The runtime's own options-merge site, named by file and method: it folds the
+  ///     options the runtime handed the call back into the request the wire carries, so it
+  ///     re-publishes the list the factory built rather than introducing a second source.</summary>
+  private const string MergeSite = "src/eThangAgent.Agent.Domain/Agent.cs::MergeRuntimeContext";
+
   /// <summary>The one declaration that builds the advertised tool surface.</summary>
   private const string AdvertisedToolsDeclaration =
       "List<AITool> advertised = [.. tools.Select(tool => (AITool)ToolFunctionFactory.Create(tool))];";
@@ -21,8 +26,18 @@ public sealed partial class DoctrineTests
   [GeneratedRegex(@"<PackageReference\s+Include=""([^""]+)""")]
   private static partial Regex PackageReferencePattern();
 
-  [GeneratedRegex(@"ChatOptions\s*\{[^{}]*\bTools\s*=(?!=)")]
+  /// <summary>A <c>ChatOptions</c> value being created that assigns <c>Tools</c> in its
+  ///     initializer, in either shape: a literal type name (<c>new ChatOptions { ... }</c>) and a
+  ///     target-typed <c>new() { ... }</c>, with or without a property block between the declared
+  ///     name and the assignment. The window stops at a semicolon, so it cannot run past the end
+  ///     of the initializer into the next statement.</summary>
+  [GeneratedRegex(@"\bChatOptions\s+(?:\w+\s*)?(?:\{[^{}]*\}\s*)?=\s*new\b[^;]*?\bTools\s*=(?!=)")]
   private static partial Regex ChatOptionsToolsPattern();
+
+  /// <summary>A member declaration at the class's own indentation - a method, a property, a
+  ///     field or a constant - so the member a match sits inside can be named.</summary>
+  [GeneratedRegex(@"^  (?:[a-z]+\s+)*[\w<>\[\],\.\?]+\s+(\w+)\s*(?:\(|\{|=>|=|;)")]
+  private static partial Regex MemberDeclarationPattern();
 
   [GeneratedRegex(@"MaximumIterationsPerRequest\s*=\s*([^;]+);")]
   private static partial Regex IterationCapAssignmentPattern();
@@ -161,7 +176,15 @@ public sealed partial class DoctrineTests
 
   /// <summary>The model is offered one top-level tool surface: the list assigned to
   ///     <c>ChatOptions.Tools</c> is the turn's own tools through <c>ToolFunctionFactory</c>,
-  ///     built in one place and used once. A failure names the file and the second source.</summary>
+  ///     built in one place and used once. A failure names the file and the second source.
+  ///     <para>THE MERGE SITE IS ALLOWED BY NAME, NOT BY FILE. <c>Agent.MergeRuntimeContext</c>
+  ///     folds the options the runtime handed the call back into the request the wire carries:
+  ///     it re-publishes the list the factory built, so it introduces no second source, and
+  ///     allowing the whole file would hide a genuine second source written beside it.</para>
+  ///     <para>BOTH INITIALIZER SHAPES ARE SEEN. A target-typed <c>new()</c> and a literal
+  ///     <c>new ChatOptions</c> match alike, because the codebase uses the target-typed form and
+  ///     a pattern that only saw the literal one would leave the rule held by construction
+  ///     rather than by this check.</para></summary>
   [Fact]
   public void TopLevelToolSurface_IsTheTurnsOwnTools()
   {
@@ -169,9 +192,19 @@ public sealed partial class DoctrineTests
     foreach (string file in SourceFiles("src"))
     {
       string relative = Path.GetRelativePath(RepoRoot(), file).Replace('\\', '/');
-      if (relative != FactoryFile && ChatOptionsToolsPattern().IsMatch(File.ReadAllText(file)))
+      if (relative == FactoryFile)
       {
-        violations.Add(relative + " populates ChatOptions.Tools");
+        continue;
+      }
+
+      string text = File.ReadAllText(file);
+      foreach (Match match in ChatOptionsToolsPattern().Matches(text))
+      {
+        string site = relative + "::" + EnclosingMember(text, match.Index);
+        if (site != MergeSite)
+        {
+          violations.Add(site + " populates ChatOptions.Tools");
+        }
       }
     }
 
@@ -194,8 +227,37 @@ public sealed partial class DoctrineTests
 
     Assert.True(violations.Count == 0,
         "a second source for the top-level tool surface (exec is the only top-level tool; the "
-        + "advertised list is the turn's own tools through ToolFunctionFactory, built once): "
+        + "advertised list is the turn's own tools through ToolFunctionFactory, built once, and "
+        + "the runtime's own merge site re-publishes it rather than adding to it): "
         + string.Join(", ", violations));
+  }
+
+  /// <summary>The name of the member a character offset sits inside, or the empty string when no
+  ///     member declaration precedes it.</summary>
+  private static string EnclosingMember(string text, int offset)
+  {
+    string[] lines = text.Split('\n');
+    int line = 0;
+    for (int i = 0, consumed = 0; i < lines.Length; i++)
+    {
+      consumed += lines[i].Length + 1;
+      line = i;
+      if (offset < consumed)
+      {
+        break;
+      }
+    }
+
+    for (int i = line; i >= 0; i--)
+    {
+      Match declaration = MemberDeclarationPattern().Match(lines[i]);
+      if (declaration.Success)
+      {
+        return declaration.Groups[1].Value;
+      }
+    }
+
+    return string.Empty;
   }
 
   /// <summary>No file-writing provider appears anywhere in <c>src</c>: the harness writes no file
