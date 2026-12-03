@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using eThangAgent.ToolDomain.Mcp;
+using Microsoft.Extensions.AI;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 
@@ -19,7 +20,15 @@ public sealed class SdkMcpClientSession(McpClient client) : IMcpClientSession
   {
     IList<McpClientTool> tools = await _client.ListToolsAsync(cancellationToken: ct).ConfigureAwait(false);
     return [.. tools.Select(t => new McpToolInfo(t.Name, t.Description,
-        t.ProtocolTool.Annotations?.ReadOnlyHint, t.ProtocolTool.Annotations?.DestructiveHint))];
+        t.ProtocolTool.Annotations?.ReadOnlyHint, t.ProtocolTool.Annotations?.DestructiveHint,
+        t.JsonSchema))];
+  }
+
+  /// <inheritdoc />
+  public async Task<IReadOnlyList<AIFunction>> ListClientToolsAsync(CancellationToken ct = default)
+  {
+    IList<McpClientTool> tools = await _client.ListToolsAsync(cancellationToken: ct).ConfigureAwait(false);
+    return [.. tools];
   }
 
   /// <inheritdoc />

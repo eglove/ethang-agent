@@ -155,7 +155,7 @@ public sealed class McpTool(IMcpServerAccess access, IMcpGrantScope? grants = nu
 
   private static ToolResult? RefuseCall(IMcpGrantScope grantScope, McpToolInput args)
   {
-    string resolvedId = $"mcp.{args.Server}.{args.Tool}";
+    string resolvedId = McpResolvedId.For(args.Server!, args.Tool!);
     return grantScope.RefusalFor(resolvedId) is { } refusal
         ? new ToolResult(refusal, true)
         : null;

@@ -1,3 +1,5 @@
+using Microsoft.Extensions.AI;
+
 namespace eThangAgent.ToolDomain.Mcp;
 
 /// <summary>One connected MCP server's client session (issue #104): the Tool Domain's
@@ -18,8 +20,14 @@ public interface IMcpClientSession : IAsyncDisposable
   string? StderrTail => null;
 
   /// <summary>Lists the server's tools. The result is the ACL's parsed view of the
-  ///     server's tool metadata (names plus descriptions).</summary>
+  ///     server's tool metadata (names, descriptions, and the schema the server declares).</summary>
   Task<IReadOnlyList<McpToolInfo>> ListToolsAsync(CancellationToken ct = default);
+
+  /// <summary>Lists the server's tools as the SDK's own tool objects, so a schema reaches the
+  ///     model as the server declared it rather than through a mapping the harness maintains.
+  ///     A transport that cannot produce them returns an empty list.</summary>
+  Task<IReadOnlyList<AIFunction>> ListClientToolsAsync(CancellationToken ct = default) =>
+      Task.FromResult<IReadOnlyList<AIFunction>>([]);
 
   /// <summary>Calls one tool with a JSON arguments object; the JSON is forwarded
   ///     verbatim. The result carries the server's rendered text content and its

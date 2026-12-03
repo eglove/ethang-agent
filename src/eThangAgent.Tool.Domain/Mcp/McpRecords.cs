@@ -12,8 +12,11 @@ namespace eThangAgent.ToolDomain.Mcp;
 /// <param name="Description">The server's description text, or null.</param>
 /// <param name="ReadOnlyHint">The server's declared read-only-ness, or null.</param>
 /// <param name="DestructiveHint">The server's declared destructive-ness, or null.</param>
+/// <param name="InputSchema">The JSON schema the server declares for the tool's arguments,
+///     or null when the server declared none. It is the server's own text, carried verbatim:
+///     the harness never rewrites a schema it did not author.</param>
 public sealed record McpToolInfo(string Name, string? Description,
-    bool? ReadOnlyHint = null, bool? DestructiveHint = null);
+    bool? ReadOnlyHint = null, bool? DestructiveHint = null, JsonElement? InputSchema = null);
 
 /// <summary>How a configured server's connection stands in the session pool.</summary>
 public enum McpConnectionState
