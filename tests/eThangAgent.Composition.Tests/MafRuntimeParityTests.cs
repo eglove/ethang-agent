@@ -337,31 +337,38 @@ public sealed class MafRuntimeParityTests
   ///     request carrying an unanswered call is rejected by the provider.</para>
   ///     <para>THE PARTIAL ANSWER IS THE SECOND HALF: the cancelled turn must add no assistant
   ///     message after the tool results, so nothing a user reads is presented as the answer to a
-  ///     turn that never finished.</para></summary>
+  ///     turn that never finished.</para>
+  ///     <para>THE INTERRUPTION IS ARRANGED THROUGH A GATE THE TEST OWNS, never a clock. The
+  ///     first call's script signals <c>started</c> on entry and blocks on <c>release</c>; the
+  ///     test waits for <c>started</c>, cancels, and only then sets <c>release</c>. So the first
+  ///     call is provably in flight when the cancellation is delivered and the second call has
+  ///     provably not begun, which is the state the assertions read.</para></summary>
   [Fact]
   public async Task InterruptedTurn_AnswersEveryToolCall_AndLeavesNoPartialAnswer()
   {
     await using Session session = await Session.StartAsync(Model).ConfigureAwait(true);
     using CancellationTokenSource cts = new();
+    using InterruptionGate gate = InterruptionGate.Create();
     int calls = 0;
     session.Provider.Responder = _ =>
     {
       calls++;
-      if (calls == 1)
-      {
-        CancelShortlyAfter(cts);
-        return MockAnswer.Ok(TwoFunctionCalls(
-            Exec("slow step", "System.Threading.Thread.Sleep(600); return \"slow done\";"),
-            Exec("fast step", "return \"fast done\";")));
-      }
-
-      return MockAnswer.Ok(MockProviderServer.Completion(null, "the answer that must not appear"));
+      return calls == 1
+          ? MockAnswer.Ok(TwoFunctionCalls(
+              Exec("slow step", gate.SlowStepProgram),
+              Exec("fast step", "return \"fast done\";")))
+          : MockAnswer.Ok(MockProviderServer.Completion(null, "the answer that must not appear"));
     };
 
-    Result<string> turn = await session.SendAsync("run two steps", ct: cts.Token).ConfigureAwait(true);
+    Task<Result<string>> turn = session.SendAsync("run two steps", ct: cts.Token);
+    await gate.Started.WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+    await cts.CancelAsync().ConfigureAwait(true);
+    gate.Release();
+    Result<string> settled = await turn.ConfigureAwait(true);
 
-    Assert.False(turn.IsSuccess, "a cancelled turn is a failure, never a success with no answer");
-    Assert.Equal(Ag.TurnCancelledCode, turn.Error.Code);
+    Assert.False(settled.IsSuccess, "a cancelled turn is a failure, never a success with no answer");
+    Assert.Equal(Ag.TurnCancelledCode, settled.Error.Code);
     IReadOnlyList<Message> messages = session.Conversation.Messages;
     Message call = Assert.Single(messages, m => m.Role is Role.Assistant && m.ToolCalls is { Count: > 0 });
     Assert.Equal(["call_a", "call_b"], call.ToolCalls!.Select(c => c.Id));
@@ -453,17 +460,88 @@ public sealed class MafRuntimeParityTests
     Assert.Equal(Enumerable.Range(0, 61), rows.Select(row => row.Iteration));
   }
 
-  /// <summary>Cancels <paramref name="cts"/> once the batch has had time to start, so the
-  ///     interruption lands while a tool is running rather than before the turn begins.
-  ///     <para>THE WAIT IS NOT A LATENCY CONTRACT: the tool it must land inside sleeps for 600
-  ///     ms, so 200 ms is comfortably inside it on any machine that runs the suite, and the
-  ///     test's own ceiling is what fails a run that never settles.</para></summary>
-  private static void CancelShortlyAfter(CancellationTokenSource cts) =>
-      _ = Task.Run(async () =>
+  /// <summary>The two named events one interrupted batch is arranged through: the first call's
+  ///     script signals <c>started</c> on entry and blocks on <c>release</c>, so the test knows
+  ///     the call is running before it cancels and the call cannot finish before it is told to.
+  ///     <para>THE NAMES CARRY A GUID because the events are process-wide and the suite runs
+  ///     several sessions at once; a fixed name would let one run's script release another's
+  ///     block. The script reaches them by name because a program sees only <c>Shell</c>,
+  ///     <c>Tools</c> and the BCL, never a field on this class.</para>
+  ///     <para>BOTH WAITS ARE BOUNDED: a script whose gate is never released gives up and returns
+  ///     its own text, and the test's wait for <c>started</c> is bounded by the ceiling, so a
+  ///     broken gate fails a fact instead of hanging the run.</para></summary>
+  private sealed class InterruptionGate : IDisposable
+  {
+    private readonly EventWaitHandle _started;
+    private readonly EventWaitHandle _release;
+    private readonly RegisteredWaitHandle _registration;
+
+    private InterruptionGate(EventWaitHandle started, EventWaitHandle release, string program,
+        Task startedTask, RegisteredWaitHandle registration)
+    {
+      _started = started;
+      _release = release;
+      _registration = registration;
+      Started = startedTask;
+      SlowStepProgram = program;
+    }
+
+    /// <summary>Completes once the first call's script has entered the gate, and faults when it
+    ///     never does.</summary>
+    public Task Started { get; }
+
+    /// <summary>The exec arguments for the call that blocks inside the gate.</summary>
+    public string SlowStepProgram { get; }
+
+    public static InterruptionGate Create()
+    {
+      string id = Guid.NewGuid().ToString("N");
+      string startedName = "eThangAgent.parity.started." + id;
+      string releaseName = "eThangAgent.parity.release." + id;
+      EventWaitHandle started = new(false, EventResetMode.ManualReset, startedName);
+      EventWaitHandle release = new(false, EventResetMode.ManualReset, releaseName);
+      TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+      RegisteredWaitHandle registration = ThreadPool.RegisterWaitForSingleObject(
+          started, Signalled, entered, TestCeiling.Value, executeOnlyOnce: true);
+      return new InterruptionGate(started, release, Program(startedName, releaseName),
+          entered.Task, registration);
+    }
+
+    /// <summary>Lets the blocked call finish; called only after the cancellation is delivered.
+    ///     </summary>
+    public void Release() => _release.Set();
+
+    public void Dispose()
+    {
+      _ = _registration.Unregister(null);
+      _started.Dispose();
+      _release.Dispose();
+    }
+
+    /// <summary>Completes the wait when the script enters the gate, and faults it when the gate
+    ///     was never entered inside the ceiling.</summary>
+    private static void Signalled(object? state, bool timedOut)
+    {
+      TaskCompletionSource entered = (TaskCompletionSource)state!;
+      if (timedOut)
       {
-        await Task.Delay(200, CancellationToken.None).ConfigureAwait(true);
-        await cts.CancelAsync().ConfigureAwait(true);
-      }, CancellationToken.None);
+        _ = entered.TrySetException(new TimeoutException(
+            "the first tool call never entered the interruption gate"));
+        return;
+      }
+
+      _ = entered.TrySetResult();
+    }
+
+    private static string Program(string startedName, string releaseName) =>
+        "System.Threading.EventWaitHandle started = new(false, "
+        + "System.Threading.EventResetMode.ManualReset, \"" + startedName + "\");\n"
+        + "started.Set();\n"
+        + "System.Threading.EventWaitHandle release = "
+        + "System.Threading.EventWaitHandle.OpenExisting(\"" + releaseName + "\");\n"
+        + "release.WaitOne(TimeSpan.FromSeconds(60));\n"
+        + "return \"slow done\";";
+  }
 }
 
 #pragma warning restore CA2007 // Consider calling ConfigureAwait on the awaited task
