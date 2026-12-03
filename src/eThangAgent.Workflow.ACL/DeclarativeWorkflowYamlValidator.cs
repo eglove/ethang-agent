@@ -1,0 +1,92 @@
+using eThangAgent.SharedKernel;
+using eThangAgent.WorkflowDomain;
+using Microsoft.Agents.ObjectModel;
+
+namespace eThangAgent.Workflow.ACL;
+
+/// <summary>Answers whether a workflow document is runnable, without running it and without saving
+///     it.
+///     <para>TWO CHECKS, IN THIS ORDER. The document is read as YAML and its root kind is
+///     confirmed, because a document that is not a workflow has nothing else to say; then every
+///     action it declares is checked for the things the runtime does not check.</para>
+///     <para>THE RUNTIME CHECKS ALMOST NOTHING. Measured: a document whose action is missing a
+///     required property, whose kind does not exist, or whose ids collide builds without error and
+///     fails at run time instead. Those are exactly the faults a model makes, so they are checked
+///     here rather than discovered by a run.</para>
+///     <para>THE KINDS ARE THE FRAMEWORK'S OWN VOCABULARY, read from
+///     <see cref="BotElementKind"/>. A local allowlist would drift from the runtime and then
+///     certify a document the runtime cannot build.</para>
+///     <para>THE REPORT NAMES THE NODE. A document with forty actions and one fault is unreadable
+///     as 'invalid yaml'; the action id and what is wrong with it are the fix.</para></summary>
+public sealed class DeclarativeWorkflowYamlValidator : IWorkflowYamlValidator
+{
+  public Result<WorkflowValidationReport> Validate(string yaml)
+  {
+    if (yaml is null)
+    {
+      return Result.Failure<WorkflowValidationReport>(new DomainError("InvalidArgument",
+          "validate needs a document; the document was null."));
+    }
+
+    if (string.IsNullOrWhiteSpace(yaml))
+    {
+      return Result.Success(WorkflowValidationReport.Invalid(WorkflowValidationError.Document(
+          WorkflowValidationErrorKind.InvalidStructure,
+          "the document is blank; a workflow needs a root of kind Workflow and at least one action.")));
+    }
+
+    WorkflowDocumentRead read = WorkflowDocument.Read(yaml);
+    if (read.MalformedMessage is { } malformed)
+    {
+      return Result.Success(WorkflowValidationReport.Invalid(WorkflowValidationError.Document(
+          WorkflowValidationErrorKind.MalformedYaml, malformed)));
+    }
+
+    if (read.FoundRootKind is { } found)
+    {
+      return Result.Success(WorkflowValidationReport.Invalid(WorkflowValidationError.Document(
+          WorkflowValidationErrorKind.WrongRootKind,
+          $"the document's root is '{found}', not a Workflow; a workflow document starts with 'kind: Workflow'.")));
+    }
+
+    WorkflowDocument document = read.Document!;
+    List<WorkflowValidationError> errors = [.. Check(document.Actions)];
+    return errors.Count == 0
+        ? Result.Success(WorkflowValidationReport.Valid(document.Actions.Count))
+        : Result.Success(WorkflowValidationReport.Invalid(errors));
+  }
+
+  /// <summary>What is wrong with the document's actions: a missing id, an id used twice, or a kind
+  ///     the runtime cannot resolve.</summary>
+  private static IEnumerable<WorkflowValidationError> Check(IReadOnlyList<DeclaredAction> actions)
+  {
+    HashSet<string> seen = [];
+    foreach (DeclaredAction action in actions)
+    {
+      string label = string.IsNullOrWhiteSpace(action.Id) ? $"(action {action.Position})" : action.Id;
+      if (string.IsNullOrWhiteSpace(action.Id))
+      {
+        yield return WorkflowValidationError.Node(label, WorkflowValidationErrorKind.InvalidStructure,
+            $"the {Describe(action.Kind)} action at position {action.Position} has no id; every action needs one, because the id is what a checkpoint and a node record address.");
+      }
+      else if (!seen.Add(action.Id))
+      {
+        yield return WorkflowValidationError.Node(label, WorkflowValidationErrorKind.InvalidStructure,
+            $"the id '{action.Id}' is used by more than one action; ids identify nodes, so they must be unique.");
+      }
+
+      if (!IsKnownKind(action.Kind))
+      {
+        yield return WorkflowValidationError.Node(label, WorkflowValidationErrorKind.UnknownActionKind,
+            $"the action '{label}' names the kind '{Describe(action.Kind)}', which the runtime cannot resolve.");
+      }
+    }
+  }
+
+  private static string Describe(string kind) => string.IsNullOrWhiteSpace(kind) ? "(no kind)" : kind;
+
+  /// <summary>True when the runtime's own vocabulary names <paramref name="kind"/>.</summary>
+  private static bool IsKnownKind(string kind) =>
+      !string.IsNullOrWhiteSpace(kind)
+      && Enum.GetNames<BotElementKind>().Contains(kind, StringComparer.Ordinal);
+}

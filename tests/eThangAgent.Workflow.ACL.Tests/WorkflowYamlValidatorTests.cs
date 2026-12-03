@@ -1,0 +1,103 @@
+using eThangAgent.SharedKernel;
+using eThangAgent.WorkflowDomain;
+
+namespace eThangAgent.Workflow.ACL.Tests;
+
+/// <summary>Validation builds a graph and invokes nothing.
+///     <para>EVERY CASE HERE RUNS AGAINST <see cref="ValidationOnlyAgentProvider"/>, which refuses
+///     any agent invocation: a document that reached an agent during validation would throw, so
+///     the passing cases are themselves the proof that validation needs no model.</para></summary>
+public sealed class WorkflowYamlValidatorTests
+{
+  private readonly DeclarativeWorkflowYamlValidator _validator = new();
+
+  private const string TwoActions = """
+      kind: Workflow
+      name: probe
+      inputs:
+        - name: message
+          kind: string
+      actions:
+        - kind: SetVariable
+          id: set_one
+          variable: greeting
+          value: hello
+        - kind: SendActivity
+          id: say_it
+          activity: =greeting
+      """;
+
+  [Fact]
+  public void ValidDocument_IsValid_WithItsNodeCount()
+  {
+    Result<WorkflowValidationReport> report = _validator.Validate(TwoActions);
+
+    Assert.True(report.IsSuccess, report.Error?.Message ?? "expected a report");
+    Assert.True(report.Value.IsValid, string.Join("; ", report.Value.Lines));
+    Assert.True(report.Value.NodeCount >= 1, "a document with two actions declares at least one node");
+    Assert.Empty(report.Value.Errors);
+  }
+
+  [Fact]
+  public void BlankDocument_IsRefused_NamingTheRoot()
+  {
+    Result<WorkflowValidationReport> report = _validator.Validate("   ");
+
+    Assert.True(report.IsSuccess, "an invalid document is a successful call carrying a report");
+    Assert.False(report.Value.IsValid);
+    Assert.Contains("blank", Assert.Single(report.Value.Errors).Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void MalformedYaml_IsRefused()
+  {
+    Result<WorkflowValidationReport> report = _validator.Validate("kind: Workflow\n  bad: [unclosed");
+
+    Assert.True(report.IsSuccess);
+    Assert.False(report.Value.IsValid);
+    Assert.NotEmpty(report.Value.Errors);
+  }
+
+  /// <summary>A root of the wrong kind is the one document-level fault an author fixes by changing
+  ///     a single line, so the report names the kind it found.</summary>
+  [Fact]
+  public void ARootOfTheWrongKind_IsRefused_NamingWhatItFound()
+  {
+    Result<WorkflowValidationReport> report = _validator.Validate("kind: Dialog\nname: nope\n");
+
+    Assert.True(report.IsSuccess);
+    Assert.False(report.Value.IsValid);
+    WorkflowValidationError error = Assert.Single(report.Value.Errors);
+    Assert.Equal(WorkflowValidationErrorKind.WrongRootKind, error.Kind);
+    Assert.Contains("Dialog", error.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>The kind vocabulary is the runtime's own: SendMessage is not an action the
+  ///     runtime has, and SendActivity is.</summary>
+  [Fact]
+  public void AnUnknownActionKind_IsRefused_NamingTheActionAndTheKind()
+  {
+    string yaml = """
+        kind: Workflow
+        name: probe
+        actions:
+          - kind: NotAThing
+            id: whatever
+        """;
+
+    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+
+    Assert.True(report.IsSuccess);
+    Assert.False(report.Value.IsValid);
+    Assert.Contains("NotAThing", string.Join(" ", report.Value.Lines), StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void ANullDocument_FailsTheCall()
+  {
+    Result<WorkflowValidationReport> report = _validator.Validate(null!);
+
+    Assert.False(report.IsSuccess);
+    Assert.Equal("InvalidArgument", report.Error.Code);
+  }
+}

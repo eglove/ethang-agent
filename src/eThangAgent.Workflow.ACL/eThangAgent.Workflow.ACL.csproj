@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Agents.AI.Abstractions" Version="1.28.0" />
+    <PackageReference Include="Microsoft.Agents.AI.Workflows" Version="1.28.0" />
+    <PackageReference Include="Microsoft.Agents.AI.Workflows.Declarative" Version="1.28.0" />
+    <PackageReference Include="YamlDotNet" Version="16.*" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
+    <ProjectReference Include="../eThangAgent.Workflow.Domain/eThangAgent.Workflow.Domain.csproj" />
+  </ItemGroup>
+</Project>
