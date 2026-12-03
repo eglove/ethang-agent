@@ -26,6 +26,7 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
   private readonly IWorkflowStore _store;
   private readonly IWorkflowYamlValidator _validator;
   private readonly ICheckpointStore<JsonElement> _checkpoints;
+  private readonly Func<int, ResponseAgentProvider> _agents;
   private readonly ConcurrentDictionary<int, RunChannel> _runs = new();
   private readonly CancellationTokenSource _lifetime = new();
   private bool _disposed;
@@ -36,13 +37,17 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
   /// <param name="validator">The validator, used to refuse a document before a run starts.
   ///     </param>
   /// <param name="checkpoints">The checkpoint store.</param>
+  /// <param name="agents">The agent provider each run is built against, keyed by run id, or null
+  ///     to build every run against a provider that refuses agent invocation. A provider holds a
+  ///     run's concurrency gate, so it is created per run rather than shared.</param>
   public DeclarativeWorkflowGraphRunner(IWorkflowStore store, IWorkflowYamlValidator validator,
-      ICheckpointStore<JsonElement> checkpoints)
+      ICheckpointStore<JsonElement> checkpoints, Func<int, ResponseAgentProvider>? agents = null)
   {
     _store = store ?? throw new ArgumentNullException(nameof(store));
     _validator = validator ?? throw new ArgumentNullException(nameof(validator));
     ArgumentNullException.ThrowIfNull(checkpoints);
     _checkpoints = checkpoints;
+    _agents = agents ?? (_ => new ValidationOnlyAgentProvider());
   }
 
   public async Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default)
@@ -78,8 +83,8 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
           $"workflow #{run.WorkflowId} cannot run: " + string.Join("; ", report.Value.Lines)));
     }
 
-    Microsoft.Agents.AI.Workflows.Workflow graph =
-        DeclarativeWorkflowBuilder.Build<string>(new StringReader(definition.Value.Yaml), Options());
+    Microsoft.Agents.AI.Workflows.Workflow graph = DeclarativeWorkflowBuilder.Build<string>(
+        new StringReader(definition.Value.Yaml), Options(runId));
     // THE RUN IS MARKED RUNNING BEFORE IT IS HANDED TO THE RUNTIME, so a second start is
     // refused rather than launching a second execution of the same run.
     Result<WorkflowRun> started = await _store.UpdateRunAsync(
@@ -122,8 +127,8 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
           $"run #{runId} has no checkpoint to resume from."));
     }
 
-    Microsoft.Agents.AI.Workflows.Workflow graph =
-        DeclarativeWorkflowBuilder.Build<string>(new StringReader(definition.Value.Yaml), Options());
+    Microsoft.Agents.AI.Workflows.Workflow graph = DeclarativeWorkflowBuilder.Build<string>(
+        new StringReader(definition.Value.Yaml), Options(runId));
     CheckpointInfo from = new(runId.ToString(System.Globalization.CultureInfo.InvariantCulture), checkpoint);
     RunChannel channel = _runs.GetOrAdd(runId, _ => new RunChannel());
     _ = Task.Run(() => DriveAsync(runId, graph, channel, from, ct), CancellationToken.None);
@@ -199,7 +204,7 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
     _runs.Clear();
   }
 
-  private static DeclarativeWorkflowOptions Options() => new(new ValidationOnlyAgentProvider());
+  private DeclarativeWorkflowOptions Options(int runId) => new(_agents(runId));
 
   /// <summary>Drives one run to its end, publishing every fact it produces.</summary>
   private async Task DriveAsync(int runId, Microsoft.Agents.AI.Workflows.Workflow graph,

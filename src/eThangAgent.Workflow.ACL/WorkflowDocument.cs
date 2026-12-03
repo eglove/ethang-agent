@@ -8,7 +8,11 @@ namespace eThangAgent.Workflow.ACL;
 /// <param name="Kind">The action's kind token, or the empty string when the document gives none.
 ///     </param>
 /// <param name="Position">The action's 1-based position in document order.</param>
-public sealed record DeclaredAction(string Id, string Kind, int Position);
+/// <param name="AgentName">The agent an agent action names, or the empty string when the action
+///     names none. The runtime invokes an agent by this name and never passes the action id to the
+///     invocation seam, so the name is the only handle that seam carries back to the action that
+///     asked for it.</param>
+public sealed record DeclaredAction(string Id, string Kind, int Position, string AgentName);
 
 /// <summary>The shape a workflow document declares: its root kind, its name, and its actions in
 ///     document order.
@@ -17,12 +21,18 @@ public sealed record DeclaredAction(string Id, string Kind, int Position);
 ///     extension data, so its typed surface reports no triggers and no actions - which means the
 ///     object model cannot answer what a document declares. A YAML reader can, and this is it.
 ///     </para>
+///     <para>EVERY SCOPE IS WALKED, NOT JUST THE ROOT. An action lives wherever its scope puts it:
+///     a conversation-start trigger, a loop body, a condition branch, an else branch. A reader that
+///     looked only at the document's top level would report a document of one action as empty and
+///     would never find the node a checkpoint is keyed by.</para>
 ///     <para>IT NEVER THROWS FOR A BAD DOCUMENT. A parse fault is a named failure carrying the
 ///     parser's own message, because the caller is a validator turning it into a report.</para>
 ///     </summary>
 public sealed class WorkflowDocument
 {
   private const string RootKind = "Workflow";
+
+  private static readonly string[] ActionKeys = ["actions", "elseActions"];
 
   private WorkflowDocument(string? name, IReadOnlyList<DeclaredAction> actions)
   {
@@ -65,19 +75,93 @@ public sealed class WorkflowDocument
     }
 
     List<DeclaredAction> actions = [];
-    if (root.Children.TryGetValue(new YamlScalarNode("actions"), out YamlNode? declared) && declared is YamlSequenceNode sequence)
+    Collect(root, actions);
+    CollectScopes(root, actions);
+    return WorkflowDocumentRead.Read(new WorkflowDocument(
+        Scalar(root, "name") is { Length: > 0 } name ? name : null, actions));
+  }
+
+  /// <summary>Collects the actions the document's own scopes declare: the conversation-start
+  ///     trigger, and every trigger in the trigger list. A document declares its actions inside
+  ///     those scopes, so a walk that skipped them would report no nodes at all.</summary>
+  private static void CollectScopes(YamlMappingNode root, List<DeclaredAction> actions)
+  {
+    if (root.Children.TryGetValue(new YamlScalarNode("beginDialog"), out YamlNode? begin)
+        && begin is YamlMappingNode beginDialog)
     {
-      foreach (YamlNode node in sequence.Children)
-      {
-        if (node is YamlMappingNode action)
-        {
-          actions.Add(new DeclaredAction(Scalar(action, "id"), Scalar(action, "kind"), actions.Count + 1));
-        }
-      }
+      Collect(beginDialog, actions);
     }
 
-    return WorkflowDocumentRead.Read(new WorkflowDocument(Scalar(root, "name") is { Length: > 0 } name ? name : null, actions));
+    if (!root.Children.TryGetValue(new YamlScalarNode("triggers"), out YamlNode? declared)
+        || declared is not YamlSequenceNode triggers)
+    {
+      return;
+    }
+
+    foreach (YamlNode trigger in triggers.Children)
+    {
+      if (trigger is YamlMappingNode mapping)
+      {
+        Collect(mapping, actions);
+      }
+    }
   }
+
+  /// <summary>Collects the actions a scope declares, then descends into each one, so a nested
+  ///     action is reported after the action that contains it.</summary>
+  private static void Collect(YamlMappingNode scope, List<DeclaredAction> actions)
+  {
+    foreach (string key in ActionKeys)
+    {
+      if (!scope.Children.TryGetValue(new YamlScalarNode(key), out YamlNode? declared)
+          || declared is not YamlSequenceNode sequence)
+      {
+        continue;
+      }
+
+      foreach (YamlNode node in sequence.Children)
+      {
+        if (node is not YamlMappingNode action)
+        {
+          continue;
+        }
+
+        actions.Add(new DeclaredAction(Scalar(action, "id"), Scalar(action, "kind"),
+            actions.Count + 1, AgentNameOf(action)));
+        Collect(action, actions);
+        CollectConditions(action, actions);
+      }
+    }
+  }
+
+  /// <summary>Collects the actions each condition branch declares. A condition group carries its
+  ///     branches under 'conditions', and each branch is its own scope.</summary>
+  private static void CollectConditions(YamlMappingNode action, List<DeclaredAction> actions)
+  {
+    if (!action.Children.TryGetValue(new YamlScalarNode("conditions"), out YamlNode? declared)
+        || declared is not YamlSequenceNode conditions)
+    {
+      return;
+    }
+
+    foreach (YamlNode node in conditions.Children)
+    {
+      if (node is YamlMappingNode branch)
+      {
+        Collect(branch, actions);
+      }
+    }
+  }
+
+  /// <summary>The agent name an action declares, or the empty string when it declares none.
+  ///     <para>THE NAME IS NESTED UNDER 'agent', so it is read from that mapping rather than from
+  ///     the action's own keys; an action that names no agent has nothing to resolve.</para>
+  ///     </summary>
+  private static string AgentNameOf(YamlMappingNode action) =>
+      action.Children.TryGetValue(new YamlScalarNode("agent"), out YamlNode? agent)
+          && agent is YamlMappingNode mapping
+              ? Scalar(mapping, "name")
+              : string.Empty;
 
   private static string Scalar(YamlMappingNode mapping, string key) =>
       mapping.Children.TryGetValue(new YamlScalarNode(key), out YamlNode? value) && value is YamlScalarNode scalar
