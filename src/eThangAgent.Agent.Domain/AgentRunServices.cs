@@ -46,6 +46,9 @@ namespace eThangAgent.AgentDomain;
 ///     its tokens and cost reads as null rather than being fabricated.</param>
 /// <param name="WorkspaceId">The workspace a child's usage rows belong to (issue #23).
 ///     Null (legacy wiring) records no workspace.</param>
+/// <param name="ContextProviders">Context providers the runtime asks for a child turn's
+///     instructions and tools, so a child sees the same skills its session does. Null
+///     (legacy wiring, tests) asks none.</param>
 public sealed record AgentRunServices(
     IModelProviderFactory Factory,
     IAgentStore Store,
@@ -62,5 +65,6 @@ public sealed record AgentRunServices(
     Func<string?, IImageStore?>? ImagesFor = null, bool ProviderRequired = false,
     IAgentEventLog? EventLog = null,
     IUsagePriceSource? UsagePrices = null,
-    string? WorkspaceId = null);
+    string? WorkspaceId = null,
+    Func<IReadOnlyList<Microsoft.Agents.AI.AIContextProvider>>? ContextProviders = null);
 

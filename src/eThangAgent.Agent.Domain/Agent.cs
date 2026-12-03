@@ -136,6 +136,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
   private readonly string? _workspaceId = options?.WorkspaceId;
   private readonly Func<TimeSpan, CancellationToken, Task>? _turnRetryDelay = options?.TurnRetryDelay;
   private readonly ModelWalkSource? _modelWalk = options?.ModelWalk;
+  private readonly IReadOnlyList<AIContextProvider>? _contextProviders = options?.ContextProviders;
   private readonly ToolRepeatGuard _repeatGuard = new();
   /// <summary>The turn's read-freshness ledger: one per agent, bound into every ledger-capable
   ///     tool at dispatch, so a child's read never elides against the root's memory.</summary>
@@ -534,7 +535,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     // did: the stage is absent, not merely idle.
     bool steering = state.Inbox is not null;
     AIAgent agent = ChatClientAgentFactory.Create(
-        client, Id.ToString(), AdvertisedTools(), providers: null, invoker.Handler, history,
+        client, Id.ToString(), AdvertisedTools(), _contextProviders, invoker.Handler, history,
         enableMessageInjection: steering);
     AgentSession session = await agent.CreateSessionAsync(ct).ConfigureAwait(false);
     state.Pump = new InboxMessageInjector(

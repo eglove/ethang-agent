@@ -5,4 +5,12 @@
   <ItemGroup>
     <EmbeddedResource Include="skills/**/*" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The skill source is an AgentSkillsSource, so the catalog reads the same discovery the
+         agent runtime advertises from. Abstractions is referenced explicitly so the seam this
+         project binds to cannot disappear through a transitive change. -->
+    <PackageReference Include="Microsoft.Agents.AI" Version="1.28.0" />
+    <PackageReference Include="Microsoft.Agents.AI.Abstractions" Version="1.28.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" Version="10.11.0" />
+  </ItemGroup>
 </Project>

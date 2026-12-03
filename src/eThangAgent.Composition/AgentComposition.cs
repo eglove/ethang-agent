@@ -657,7 +657,9 @@ public static class AgentComposition
         // directly keeps doing so; the skill tools and the bootstrap prompt
         // provider resolve ISkillCatalog and see the merged view.
         .AddSingleton<EmbeddedSkillCatalog>()
-        .AddSingleton<ISkillDirectorySource, DirectorySkillSource>()
+        // The catalog's file-skill read is the agent runtime's discovery, so a skill the model
+        // is told about and a skill skill_list reports are the same file read the same way.
+        .AddSingleton<ISkillDirectorySource, MafSkillCatalogSource>()
         .AddSingleton(sp => new CompositeSkillCatalog(
             sp.GetRequiredService<EmbeddedSkillCatalog>(),
             sp.GetRequiredService<ISkillDirectorySource>(),
@@ -774,7 +776,11 @@ public static class AgentComposition
             // Every run stamps the same prices and workspace as the root (issue #23);
             // a run's usage rows carry its own agent id, which is its session (#24).
             UsagePrices: sp.GetRequiredService<IUsagePriceSource>(),
-            WorkspaceId: sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
+            WorkspaceId: sp.GetRequiredService<IWorkspaceContext>().WorkspaceId,
+            // A child sees the same skill surface its session does: the provider is resolved
+            // per run, so a skill added mid-session is advertised on the next child's turn.
+            ContextProviders: sp.GetRequiredService<
+                Func<IReadOnlyList<Microsoft.Agents.AI.AIContextProvider>>>()))
         .AddSingleton(sp => new AgentRunLoop(
             sp.GetRequiredService<AgentRunServices>(),
             sp.GetRequiredService<SessionModelPreferences>(),
@@ -1017,8 +1023,6 @@ public static class AgentComposition
         [
             new SkillsBootstrapPromptProvider(sp.GetRequiredService<ISkillCatalog>(),
                 sp.GetRequiredService<ICommitStyleProvider>()),
-                new SkillsListingPromptProvider(sp.GetRequiredService<ISkillCatalog>(),
-                    sp.GetRequiredService<ResolvedSkillDirectories>().List),
                 new StaticPromptProvider(
                     "You are eThang Agent, an AI coding agent for Windows. Work in the current " +
                     "workspace, prefer the provided tools over guessing, and keep responses tight."),
@@ -1115,7 +1119,12 @@ public static class AgentComposition
                     sp.GetRequiredService<IModelProviderResolver>()),
                 // The catalog lookup the pressure phase plans a prune against, so a backup
                 // model that serves an attempt is pruned against ITS window.
-                WindowSource: sp.GetRequiredService<IContextWindowSource>()),
+                WindowSource: sp.GetRequiredService<IContextWindowSource>(),
+                // The session's skill surface: the runtime advertises the configured skills in
+                // the system prompt and serves load_skill from the same directories, so the
+                // harness's own listing provider is gone and a skill appears exactly once.
+                ContextProviders: sp.GetRequiredService<
+                    Func<IReadOnlyList<Microsoft.Agents.AI.AIContextProvider>>>()),
             // The persisted root session id keys OpenRouter sticky sessions (prompt
             // caching): read lazily — the factory sets RootSessionIdentity AFTER the
             // container builds, so a raw value here would always be null.
@@ -1199,6 +1208,14 @@ public static class AgentComposition
             settings.VerificationGateEnabled))
         .AddSingleton<SkillDirectoriesCarrier>()
         .AddSingleton(_ => new ResolvedSkillDirectories(ResolveSkillDirectoriesFromSettings(settings)))
+        // The agent runtime's skill surface: the configured directories, advertised in the
+        // system prompt by the provider itself and loadable by name. ONE provider per container,
+        // so a session's skills are read once and its advertisement cannot drift from the
+        // catalog skill_list reads.
+        .AddSingleton(sp => SkillProviders.Create(
+            [.. sp.GetRequiredService<ResolvedSkillDirectories>().List.Select(directory => directory.Path)]))
+        .AddSingleton<Func<IReadOnlyList<Microsoft.Agents.AI.AIContextProvider>>>(sp =>
+            () => [sp.GetRequiredService<Microsoft.Agents.AI.AIContextProvider>()])
         // Trusted directories (issue #96) ride EVERY container the same way skill
         // directories do: the factory fills the carrier from the workspace preference at
         // open/resume, and the RemoteHost block overlays that raw value onto the settings

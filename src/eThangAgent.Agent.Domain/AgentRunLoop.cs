@@ -86,6 +86,8 @@ public sealed class AgentRunLoop(AgentRunServices services, SessionModelPreferen
   private readonly Func<string?, IImageStore?>? _imagesFor = services.ImagesFor;
   private readonly Func<AgentId, AgentSupervisor?>? _supervisorFor = services.SupervisorFor;
   private readonly IAgentEvents? _events = services.Events;
+  private readonly Func<IReadOnlyList<Microsoft.Agents.AI.AIContextProvider>>? _contextProviders =
+      services.ContextProviders;
 
   private static readonly AsyncLocal<AgentRecord?> RunningChildCurrent = new();
 
@@ -277,6 +279,7 @@ public sealed class AgentRunLoop(AgentRunServices services, SessionModelPreferen
           new AgentOptions
           {
             SystemPrompt = _systemPrompt,
+            ContextProviders = _contextProviders?.Invoke(),
             Id = child.Id,
             ContextMonitor = new ContextAccountant(window),
             WindowSource = _windowSource,

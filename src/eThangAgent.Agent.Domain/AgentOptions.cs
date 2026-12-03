@@ -1,5 +1,6 @@
 using eThangAgent.ModelDomain;
 using eThangAgent.ToolDomain;
+using Microsoft.Agents.AI;
 
 namespace eThangAgent.AgentDomain;
 
@@ -88,4 +89,13 @@ public sealed record AgentOptions
   ///     from the vendor that entry names, so a list spanning two vendors is served by each
   ///     vendor's own transport within one turn.</para></summary>
   public ModelWalkSource? ModelWalk { get; init; }
+
+  /// <summary>Context providers the runtime asks for the turn's instructions and tools. Null or
+  ///     empty means the turn asks none, so its request carries exactly the harness prompt and
+  ///     the advertised tool surface and nothing else.
+  ///     <para>A PROVIDER'S TOOLS ARE NOT THE TURN'S TOOL SURFACE. The runtime advertises what a
+  ///     provider contributes alongside the turn's own tools, and the turn's invoker passes a
+  ///     provider's function straight through, because the harness's registry never holds it.
+  ///     </para></summary>
+  public IReadOnlyList<AIContextProvider>? ContextProviders { get; init; }
 }

@@ -174,8 +174,6 @@ public sealed class AnnouncedToolsSessionTests
       [
           new SkillsBootstrapPromptProvider(services.GetRequiredService<ISkillCatalog>(),
               services.GetRequiredService<ICommitStyleProvider>()),
-          new SkillsListingPromptProvider(services.GetRequiredService<ISkillCatalog>(),
-              services.GetRequiredService<ResolvedSkillDirectories>().List),
           new StaticPromptProvider(
               "You are eThang Agent, an AI coding agent for Windows. Work in the current " +
               "workspace, prefer the provided tools over guessing, and keep responses tight."),

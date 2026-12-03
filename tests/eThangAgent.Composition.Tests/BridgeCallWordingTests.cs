@@ -1,4 +1,3 @@
-using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
 
 namespace eThangAgent.Composition.Tests;
@@ -14,17 +13,6 @@ namespace eThangAgent.Composition.Tests;
 public class BridgeCallWordingTests
 {
   [Fact]
-  public async Task SkillsListingHeader_NamesSkillViewAsExecBridgeCall()
-  {
-    string text = await new SkillsListingPromptProvider(
-        new EmptyCatalog(), []).BuildAsync();
-
-    Assert.StartsWith(
-        "[skills listing — prefer a matching skill over improvising; load bodies with skill_view (an exec-bridge call: Tools.Invoke(\"skill_view\", new { name = \"<name>\" }) inside exec)]",
-        text, StringComparison.Ordinal);
-  }
-
-  [Fact]
   public void BootstrapToolsMapping_NamesItsActionsAsExecBridgeCalls()
   {
     string output = new SkillsBootstrapPromptProvider(new EmbeddedSkillCatalog()).Build();
@@ -33,17 +21,5 @@ public class BridgeCallWordingTests
     // really has.
     Assert.Contains("Tools.Invoke(\"skill_view\"", output, StringComparison.Ordinal);
     Assert.Contains("Tools.List()", output, StringComparison.Ordinal);
-  }
-
-  private sealed class EmptyCatalog : ISkillCatalog
-  {
-    public Task<Result<IReadOnlyList<SkillDefinition>>> ListAsync(CancellationToken ct = default)
-        => Task.FromResult(Result.Success<IReadOnlyList<SkillDefinition>>([One()]));
-
-    public Task<Result<SkillDefinition>> GetAsync(string name, CancellationToken ct = default)
-        => Task.FromResult(Result.Success(One()));
-
-    private static SkillDefinition One() => new(
-        "sample", "sample description", "sample body", 1, SkillSource.BuiltIn);
   }
 }

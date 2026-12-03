@@ -30,7 +30,11 @@ public sealed record RootDependencies(
     ModelWalkSource? ModelWalk = null,
     // The catalog lookup the pressure phase plans a prune against. Null (legacy wiring,
     // tests) falls back to the configured model's own window.
-    IContextWindowSource? WindowSource = null);
+    IContextWindowSource? WindowSource = null,
+    // Context providers the runtime asks for the turn's instructions and tools - the skill
+    // surface above all. Null (legacy wiring, tests) asks none, so the request carries exactly
+    // the harness prompt and the advertised tool surface.
+    Func<IReadOnlyList<Microsoft.Agents.AI.AIContextProvider>>? ContextProviders = null);
 
 /// <summary>Holds the root agent for a session and rebuilds it when its model changes.
 ///     The root agent is constructed lazily on the first message (see
@@ -127,8 +131,14 @@ public sealed class RootAgentHolder(
       WorkspaceId = workspace,
       ModelWalk = _dependencies?.ModelWalk,
       WindowSource = _dependencies?.WindowSource,
+      ContextProviders = ContextProviders(),
     };
   }
+
+  /// <summary>The turn's context providers, built fresh per agent so a rebuild after a model
+  ///     change reads the session's skill directories as they stand now.</summary>
+  private IReadOnlyList<Microsoft.Agents.AI.AIContextProvider>? ContextProviders()
+      => _dependencies?.ContextProviders?.Invoke();
 
   /// <summary>The usage ledger's two write-time dependencies (issue #23), read from the
   ///     optional dependency record: the price source and the workspace id. Both null in

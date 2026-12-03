@@ -66,7 +66,16 @@ public sealed class PolicyFunctionInvoker
     _callbacks?.OnToolCall?.Invoke(name, arguments, context.FunctionCallIndex + 1, context.FunctionCount);
     if (_policy.Resolve(name) is not { Tool: { } resolved })
     {
-      return Refuse(name, callId);
+      // A TOOL THE HARNESS BUILT IS THE HARNESS'S TO REFUSE; A FUNCTION IT DID NOT BUILD IS A
+      // CONTEXT PROVIDER'S, AND RUNS. The registry holds every tool this turn created, so an
+      // unresolved ToolFunction is a name the turn advertised and cannot dispatch - a typo, or
+      // an exec action reached for as a top-level tool - and it is refused in the words that
+      // teach the model the route. A function of any other type came from a context provider
+      // (a skill source's load_skill, for instance), which the registry cannot hold because the
+      // harness never created it.
+      return context.Function is AIFunction function and not ToolFunction
+          ? await PassThroughAsync(function, context, ct).ConfigureAwait(false)
+          : Refuse(name, callId);
     }
 
     ITool tool = _recorder.BindLedger(resolved);
@@ -74,6 +83,26 @@ public sealed class PolicyFunctionInvoker
     return result is null || ct.IsCancellationRequested
         ? Interrupt(callId, name)
         : Record(context, name, callId, arguments, tool, result);
+  }
+
+  /// <summary>Runs a function the turn did not advertise, which is a context provider's own
+  ///     tool. Its result is the value the model reads; the turn's conversation is not written
+  ///     here, because the runtime stores a provider tool's exchange itself.
+  ///     <para>NOTHING ESCAPES: a provider's function that throws comes back as the text the
+  ///     model reads, on the same rule every harness tool follows.</para></summary>
+  private static async ValueTask<object?> PassThroughAsync(AIFunction function,
+      FunctionInvocationContext context, CancellationToken ct)
+  {
+    try
+    {
+      return await function.InvokeAsync(context.Arguments, ct).ConfigureAwait(false);
+    }
+#pragma warning disable CA1031 // A throwing function fails the whole turn, so every failure becomes a result the model reads.
+    catch (Exception ex)
+#pragma warning restore CA1031
+    {
+      return ToolInvocationPolicy.Failure(ex);
+    }
   }
 
   /// <summary>The arguments this call carried, VERBATIM from the model: the turn's own record of
