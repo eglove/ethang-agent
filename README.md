@@ -97,7 +97,7 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
   dotnet test eThangAgent.slnx --max-parallel-test-modules 4 --filter-not-trait Category=Process
   ```
 
-  Measured on a 24-core machine with the build warm: 6,914 tests in 40 s, against 4 m 15 s for the whole suite. The tier is a boundary, not a label of convenience — a process test that lacks the trait runs on every edit, and a pure test that carries it silently stops running in the fast loop at all. `DoctrineTests` rejects both directions, so the boundary cannot drift: adding a test that spawns something fails the build until it is tagged, and tagging a test that spawns nothing fails it too.
+  Measured on a 24-core machine with the build warm: 7,659 tests in 31 s, against 4 m 15 s for the whole suite. The tier is a boundary, not a label of convenience — a process test that lacks the trait runs on every edit, and a pure test that carries it silently stops running in the fast loop at all. `DoctrineTests` rejects both directions, so the boundary cannot drift: adding a test that spawns something fails the build until it is tagged, and tagging a test that spawns nothing fails it too.
 - **The loaded shape is a documented command**: the suite runs as three commands, and CI runs each as its own job. `eThangAgent.Batch.slnf` is every test project except the two heavyweight ones, which run on their own so they stop competing with the other 24 modules for the machine:
 
   ```
@@ -106,7 +106,7 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
   dotnet test tests/eThangAgent.Storage.ACL.Tests
   ```
 
-  Module parallelism is pinned explicitly rather than left at the platform default, so the load a test's ceiling has to survive is a property of the harness instead of a guess inside each test. Measured on a 24-core machine, the whole suite in one process costs 2m 34s; the split's longest command is the batch, at 2m 00s, and Composition costs 1m 20s and Storage 9s on their own. The gain is not the arithmetic — three processes sharing one saturated machine measured no faster than one — it is that each command runs on its own runner in CI, where the two heavyweight projects stop competing with 24 other modules for cores. `DoctrineTests` holds the filter to the solution, so a new test project cannot join the suite without joining one of the three commands.
+  Module parallelism is pinned explicitly rather than left at the platform default, so the load a test's ceiling has to survive is a property of the harness instead of a guess inside each test. Measured on a 24-core machine, the whole suite in one process costs 2m 34s; the split's longest command is the batch, at 2m 32s, and Composition costs 2m 21s and Storage 12s on their own. The gain is not the arithmetic — three processes sharing one saturated machine measured no faster than one — it is that each command runs on its own runner in CI, where the two heavyweight projects stop competing with 24 other modules for cores. `DoctrineTests` holds the filter to the solution, so a new test project cannot join the suite without joining one of the three commands.
 - **A command is budgeted so a hang is visible**: every build, test, or format invocation is
   given a bounded time budget, and the budget is set from the documented measurements above
   rather than from a wish not to be interrupted. A single test project gets a few minutes; the
