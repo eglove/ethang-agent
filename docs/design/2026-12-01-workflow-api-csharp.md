@@ -185,7 +185,13 @@ Same discovery contract as skills.
 
 - [ ] `writing-workflows` rewritten from scratch for the C# API.
 - [ ] It teaches the API surface and nothing else — no vocabulary table, because there is none.
-- [ ] It teaches the determinism rule and why it exists.
+- [ ] It teaches the determinism rule, in plain terms: **do not read the world outside a
+      `Step`.** A workflow's progress is remembered by re-running the script from the top and
+      skipping calls already recorded. That only works if re-running produces the same calls in
+      the same order. So anything that can change between two runs — the clock, a random number,
+      a file on disk, an environment variable — must be read *inside* a `Step`, where its result
+      is recorded once and replayed thereafter. A script that reads the clock directly gets a
+      different value on resume, and its calls no longer line up with what was recorded.
 - [ ] It teaches when to use `Step` (deterministic) versus `Agent` (judgment).
 - [ ] It teaches `Parallel` and the deterministic-order guarantee.
 - [ ] It carries worked examples of the two supported shapes: a sequential pipeline and a
@@ -199,15 +205,31 @@ Same discovery contract as skills.
 
 ## 10. Removal
 
-- [ ] Delete `DeclarativeWorkflowGraphRunner`.
-- [ ] Delete `DeclarativeWorkflowYamlValidator` and `WorkflowDocument`.
-- [ ] Delete `SessionResponseAgentProvider` and `ValidationOnlyAgentProvider`.
+**Removal is not a phase at the end. It is a switch flipped at the close of each increment,**
+because the constitution requires every change to leave the build green and the tree clean, and
+"build everything new, then delete everything old" leaves two engines live for weeks.
+
+The seam already exists for this: `IWorkflowGraphRunner` is resolved through a carrier, so the
+composition root can point at either implementation and each increment ends with one of them
+live and the other deleted.
+
+- [ ] **Increment A, after the replay engine works:** switch the composition root to
+      `WorkflowScriptRunner`, then delete `DeclarativeWorkflowGraphRunner`,
+      `SessionResponseAgentProvider` and `ValidationOnlyAgentProvider` in the same change.
+- [ ] **Increment B, after scripts validate:** delete `DeclarativeWorkflowYamlValidator` and
+      `WorkflowDocument`, and remove `Microsoft.Agents.ObjectModel` usage.
+- [ ] **Increment C, after the capability provider speaks scripts:** remove the
+      `Microsoft.Agents.AI.Workflows.Declarative` package reference.
+- [ ] **Increment D, after the pane draws journals:** delete every test that pins declarative
+      behaviour.
 - [ ] Delete `WorkflowMcpToolHandler` if the MCP path moves into the API.
-- [ ] Remove the `Microsoft.Agents.AI.Workflows.Declarative` package reference.
-- [ ] Remove `Microsoft.Agents.ObjectModel` usage.
-- [ ] Delete every test that pins declarative behaviour.
-- [ ] Delete the superseded plan document.
+- [ ] Delete the four smoke-test definitions and their runs (see below).
 - [ ] Confirm the build is green and `git status --porcelain` is empty.
+
+**Nothing user-visible breaks before its replacement works.** The Workflows pane keeps drawing
+declarative graphs until journals render; the `workflow.*` tools keep accepting YAML until
+scripts are proven; the skill keeps teaching the old vocabulary until the new one is real. Each
+is a switch flipped at the end of its own increment.
 
 ## 11. Tests
 
@@ -265,7 +287,7 @@ Same discovery contract as skills.
 | 7. Surfaces | 2 days |
 | 8. Capability provider | 1 day |
 | 9. Skills | 1 day |
-| 10. Removal | 0.5 day |
+| 10. Removal (four switches, woven into the increments above) | 0.5 day |
 | 11. Tests | woven through, plus 2 days |
 | 12. Acceptance | 1.5 days |
 | **Total** | **~19.5 days** |
@@ -278,9 +300,11 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
 - **Replay correctness is the whole risk.** Everything else is wiring. A replay that re-runs a
   completed `Agent` spends money and duplicates work; a replay that skips an unrecorded step
   silently loses work. Section 2 is first for that reason.
-- **Determinism is a contract the author must keep.** A script that reads the clock before its
-  last checkpoint replays differently. This cannot be enforced mechanically; it can only be
-  stated, documented, and caught by the fingerprint check.
+- **Determinism is a contract the author must keep.** Resume works by re-running the script and
+  skipping recorded calls, so anything read from outside a `Step` can differ on the second run
+  and shift the sequence of calls out of alignment with the journal. This cannot be enforced
+  mechanically; it can only be stated in the skill, and caught when a resume misaligns. It is
+  the one rule a script author has to understand rather than obey.
 - **Trust widens.** A workflow file is code that runs again later, possibly written by a
   different session. That is a real change from a data document and the reason section 5 exists.
 - **The graph view degrades.** A declared graph can be drawn before it runs; a journal can only
@@ -306,17 +330,17 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   and magentic are deliberately out of scope: each is control flow a script writes in ten to
   fifteen lines, and shipping them as library functions would hide the flow and multiply the
   variants. They are not vocabulary to learn.
-- Database-backed definitions may be retired or kept as stored scripts; the catalog shows which.
+- Database-backed definitions are **retired, not migrated.** The only definitions that exist are
+  four smoke tests (`smoke-live`, ids 3-6, runs 4-7), and they are deleted. A script is a file; a
+  stored definition is the shape being removed.
+- **A script declares its name and description in a leading comment block**, which is the least
+  magical of the options and needs no parser.
+- **A workflow may not call another workflow.** Composition is the indirection that makes a
+  document unreadable, and a script that needs another script's work runs it as a step.
 
 ## Open decisions
 
-- **How a script declares its name and description.** A leading comment block is the obvious
-  answer and the least magical; an attribute is more structured and more to teach.
-- **Whether a workflow may call another workflow.** Composition is useful and is also the
-  indirection that makes documents unreadable. The previous plan refused it.
 - **Whether `Workflow.Agent`'s report is text only, or may be structured.** Text is what a
   session produces; structured output would need the session to write a file and the step to
   read it. Dropping the routing patterns removed the only case that *forced* this — a routing
   decision had to be machine-readable. It stays open as a convenience, not a blocker.
-- **Whether the old database definitions are migrated into scripts or left to rot.** Migration
-  is mechanical but touches every stored document.
