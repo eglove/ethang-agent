@@ -281,6 +281,25 @@ runner,
     return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
   }
 
+  /// <summary>Builds a workspace tab whose Workflows view reads a store the caller supplies,
+  ///     so a test can drive the view's own reads - the live log among them - rather than
+  ///     seeding a fixture the view never re-reads.</summary>
+  /// <param name="workflows">The workflow view the tab shows.</param>
+  internal static AgentTabViewModel CreateTabWithWorkflows(WorkflowsViewViewModel workflows)
+  {
+    ArgumentNullException.ThrowIfNull(workflows);
+    AgentSessionViewModel vm = CreateViewModel();
+
+    // OWNERSHIP TRANSFERS TO THE TAB, which is what CA2000 cannot see: the strip owns its
+    // views, the tab owns the strip, and the tab disposes it.
+#pragma warning disable CA2000 // Ownership is transferred to the tab, which disposes the strip.
+    WorkbenchViewModel workbench = new(
+        workflows,
+        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()),
+        new PullRequestPaneViewModel(vm.WorkspaceRoot, github: null, render => render()));
+#pragma warning restore CA2000
+    return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
+  }
   /// <summary>An in-memory workflow store the fixture seeds directly, so a render reads exactly
   ///     what the test declared.
   ///     <para>THE SEEDED IDS ARE THE DEFINITION'S OWN, so a run names the workflow it belongs to
@@ -361,6 +380,13 @@ runner,
     public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
         CancellationToken ct = default) =>
         Task.FromResult(Result.Success(WorkflowJournal.Empty));
+
+    public Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
+        CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>([]));
   }
 
   /// <summary>An in-memory ledger access for the UI fixtures: enough to render, never to mutate.

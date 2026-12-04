@@ -117,6 +117,13 @@ public class WorkflowRunnerTests
     public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
         CancellationToken ct = default) => throw new NotSupportedException();
 
+    public Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
+        CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>([]));
+
     private static WorkflowRun Run(int id, WorkflowRunStatus status) =>
         WorkflowRun.New(1, 1, null) with
         {
@@ -177,6 +184,13 @@ public class WorkflowRunnerTests
 
     public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
         CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
+        CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>([]));
   }
 
   /// <summary>A settlement observer that answers from a script rather than from a stream.

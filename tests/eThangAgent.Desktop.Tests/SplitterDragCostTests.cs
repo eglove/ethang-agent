@@ -10,22 +10,23 @@ using eThangAgent.Desktop.Views;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>Measures what a LIVE splitter drag costs as the transcript grows.
+/// <summary>Measures what a LIVE resize costs as the transcript grows.
 ///     <para>Live resize is what every surveyed desktop app does (VS Code, JetBrains, DevTools,
 ///     Blender, GIMP, Krita, Explorer), and NN/g's threshold for an interaction to feel
 ///     instantaneous is 0.1 s per frame. So the question is not 'live or deferred' in the
 ///     abstract - it is whether live stays inside that budget on a REAL transcript. This
 ///     measures per-step cost at increasing transcript sizes to answer it with numbers.</para>
-///     <para>The resize is applied to the workbench column and the chat width is asserted to
-///     have actually changed, because an earlier harness silently measured nothing when the
-///     column width did not propagate.</para></summary>
+///     <para>THE RESIZE IS THE WINDOW'S, because the rail's splitter is gone: the workspace is
+///     a strip of views over the agent grid, and the width a transcript is re-laid-out at now
+///     changes when the window does. The cost being measured is the same one - a live relayout
+///     of a growing conversation - so the budget and the sweep are unchanged.</para></summary>
 [Trait("Category", "Process")]
 public class SplitterDragCostTests
 {
   private const string Prose =
       "The grid panel answers a scroll viewer's infinite measure size with the resolved viewport " +
       "rather than its own arranged bounds, because a layout input the layout itself produces can " +
-      "never converge and the chat ends up overflowing under the rail forever.";
+      "never converge and the chat ends up overflowing forever.";
 
   private static (double MsPerStep, double ChatWidthBefore, double ChatWidthAfter, int Entries) Drag(int entries)
   {
@@ -45,16 +46,15 @@ public class SplitterDragCostTests
       Dispatcher.UIThread.RunJobs();
     }
 
-    Grid root = window.GetVisualDescendants().OfType<Grid>().First(g => g.Name == "TabRoot");
     ScrollViewer cells = window.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "CellScroll");
     double before = cells.Viewport.Width;
 
-    // 40 steps sweeping the rail 300..500 px, the way a real drag does.
+    // 40 steps sweeping the window 1500..1700 px, the way a real drag does.
     const int steps = 40;
     System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
     for (int i = 0; i < steps; i++)
     {
-      root.ColumnDefinitions[2].Width = new GridLength(300 + (i * 5 % 200));
+      window.Width = 1500 + (i * 5 % 200);
       Dispatcher.UIThread.RunJobs();
     }
     clock.Stop();

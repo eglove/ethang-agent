@@ -715,6 +715,101 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     return WorkflowJournal.Of(steps);
   }
 
+  public async Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId,
+      WorkflowRunLogEntry entry, CancellationToken ct = default)
+  {
+    ArgumentNullException.ThrowIfNull(entry);
+    try
+    {
+      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
+#pragma warning disable CA2007
+      await using SqliteConnection connection = _database.Open();
+      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+#pragma warning restore CA2007
+
+      if (!await RunExistsAsync(connection, transaction, runId, ct).ConfigureAwait(false))
+      {
+        await transaction.RollbackAsync(ct).ConfigureAwait(false);
+        return Result.Failure<WorkflowRunLogEntry>(RunNotFound(runId));
+      }
+
+      using (SqliteCommand insert = connection.CreateCommand())
+      {
+        insert.Transaction = transaction;
+        // APPENDED, NOT UPSERTED: the log is what a person reads, so a step that re-runs on a
+        // resume contributes a second line rather than overwriting the first.
+        insert.CommandText = """
+            INSERT INTO workflow_run_log (run_id, at, kind, text, step_id)
+            VALUES (@run, @at, @kind, @text, @step);
+            """;
+        Add(insert, "@run", runId);
+        Add(insert, "@at", Format(entry.At));
+        Add(insert, "@kind", entry.Kind.ToString());
+        Add(insert, "@text", entry.Text);
+        Add(insert, "@step", entry.StepId);
+        _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+      }
+
+      await transaction.CommitAsync(ct).ConfigureAwait(false);
+      return Result.Success(entry);
+    }
+    catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowRunLogEntry>(Unavailable(ex));
+    }
+  }
+
+  public async Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
+      CancellationToken ct = default)
+  {
+    try
+    {
+      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
+#pragma warning disable CA2007
+      await using SqliteConnection connection = _database.Open();
+#pragma warning restore CA2007
+      return Result.Success(await ReadRunLogAsync(connection, runId, ct).ConfigureAwait(false));
+    }
+    catch (SqliteException ex)
+    {
+      return Result.Failure<IReadOnlyList<WorkflowRunLogEntry>>(Unavailable(ex));
+    }
+  }
+
+  /// <summary>A run's log in the order it was written.
+  ///     <para>A ROW OUTSIDE ITS ENUM IS SKIPPED, not rendered as a number and not thrown over:
+  ///     one unreadable line must not blank the log a reader is looking at.</para></summary>
+  private static async Task<IReadOnlyList<WorkflowRunLogEntry>> ReadRunLogAsync(
+      SqliteConnection connection, int runId, CancellationToken ct)
+  {
+    using SqliteCommand command = connection.CreateCommand();
+    command.CommandText = """
+        SELECT at, kind, text, step_id
+        FROM workflow_run_log
+        WHERE run_id=@run
+        ORDER BY id;
+        """;
+    Add(command, "@run", runId);
+    List<WorkflowRunLogEntry> lines = [];
+    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    {
+      if (!TryParseLogKind(reader.GetString(1), out WorkflowRunLogKind kind))
+      {
+        continue;
+      }
+
+      DateTimeOffset at = ParseTimestamp(reader.GetString(0));
+      string text = reader.GetString(2);
+      string? stepId = await reader.IsDBNullAsync(3, ct).ConfigureAwait(false)
+          ? null
+          : reader.GetString(3);
+      lines.Add(new WorkflowRunLogEntry(at, kind, text, stepId));
+    }
+
+    return lines;
+  }
+
   private async Task<(WorkflowRow? Row, string? Reason)> ReadAsync(SqliteConnection connection,
       int id, CancellationToken ct)
   {
@@ -894,6 +989,17 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     }
 
     status = default;
+    return false;
+  }
+
+  private static bool TryParseLogKind(string value, out WorkflowRunLogKind kind)
+  {
+    if (Enum.TryParse(value, ignoreCase: false, out kind) && Enum.IsDefined(kind))
+    {
+      return true;
+    }
+
+    kind = default;
     return false;
   }
 

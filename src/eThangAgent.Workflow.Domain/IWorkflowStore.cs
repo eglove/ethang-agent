@@ -111,4 +111,21 @@ public interface IWorkflowStore
   /// <param name="runId">The run id.</param>
   /// <param name="ct">Cancellation.</param>
   Task<Result<WorkflowJournal>> ReadJournalAsync(int runId, CancellationToken ct = default);
+
+  /// <summary>Appends one line to a run's log. Fails with <c>RunNotFound</c>.
+  ///     <para>APPENDED, NEVER REPLACED. The journal replaces a row when its call re-runs because
+  ///     a replay must see where that call stands now; the log is what a person reads, so a
+  ///     second attempt is a second line rather than a correction of the first.</para></summary>
+  /// <param name="runId">The run the line belongs to.</param>
+  /// <param name="entry">The line to append.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
+      CancellationToken ct = default);
+
+  /// <summary>Lists a run's log in the order it was written. An unknown run id answers with an
+  ///     empty log rather than a failure.</summary>
+  /// <param name="runId">The run id.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
+      CancellationToken ct = default);
 }

@@ -4,112 +4,28 @@ using eThangAgent.Desktop.ViewModels;
 
 namespace eThangAgent.Desktop.Views;
 
-/// <summary>A workspace tab (issue #307 D1): the agent grid plus the workbench rail.
-///     <para>The grid's geometry comes from <see cref="AgentGridLayout"/> - a pure function -
-///     and is applied here on every layout pass, so the view never re-derives it and the
-///     arithmetic is testable without a window. The rail is the TAB's (D6), which is why this
-///     view owns the splitter, the strip, and the collapse/reopen controls rather than any
-///     one cell.</para>
+/// <summary>A workspace tab: a strip of workspace views across the top, and the selected one
+///     filling the tab beneath it.
+///     <para>THE STRIP REPLACED THE RAIL. The rail was a permanent column beside the agent grid
+///     with its own icon strip and a collapse control; the strip gives the grid the full width
+///     back and puts every workspace view one click away.</para>
+///     <para>The agent grid's geometry comes from <see cref="AgentGridLayout"/> - a pure
+///     function - and is applied on every layout pass, so the view never re-derives it and the
+///     arithmetic is testable without a window.</para>
 ///     <para>Each cell hosts an unchanged <see cref="AgentView"/>, so every agent renders
 ///     live (D3) and carries its own chat input (D4) with no per-cell special casing.</para></summary>
 internal partial class WorkspaceTabView : UserControl
 {
   private AgentTabViewModel? Vm => DataContext as AgentTabViewModel;
 
-  /// <summary>The tab whose workbench is currently observed. A view instance may see several
-  ///     DataContexts, so the previous tab is always unsubscribed first.</summary>
-  private AgentTabViewModel? _wiredTab;
+  public WorkspaceTabView() => InitializeComponent();
 
-  /// <summary>Workbench width while open. Wide enough for the icon strip plus a readable
-  ///     content pane; the splitter adjusts it from here.</summary>
-  private const double WorkbenchDefaultWidth = 354;
-
-  /// <summary>The width to restore when the workbench reopens. Collapsing sets the column to
-  ///     zero, so the column itself cannot be the memory: reading it back would restore 0 and
-  ///     the workbench would never reappear. The splitter's last width is captured here.
-  ///     <para>Captured per tab, so two tabs remember their own rail width.</para></summary>
-  private double _workbenchWidth = WorkbenchDefaultWidth;
-
-  public WorkspaceTabView()
+  /// <summary>Selects the workspace view one tab names. The view-model starts that view's
+  ///     realtime source and stops the one that was showing, so a pane nobody is looking at
+  ///     costs nothing.</summary>
+  private void OnWorkspaceTabClick(object? sender, RoutedEventArgs e)
   {
-    InitializeComponent();
-    DataContextChanged += OnDataContextChanged;
-  }
-
-  /// <summary>Re-wires the rail subscription to the incoming tab, unsubscribing the previous
-  ///     one first (the same leak fix the cell view carries).</summary>
-  private void OnDataContextChanged(object? sender, EventArgs e)
-  {
-    _wiredTab?.Workbench.PropertyChanged -= OnWorkbenchPropertyChanged;
-    _wiredTab = null;
-
-    _workbenchWidth = WorkbenchDefaultWidth;
-    if (Vm is not { } vm)
-    {
-      return;
-    }
-
-    _wiredTab = vm;
-    vm.Workbench.PropertyChanged += OnWorkbenchPropertyChanged;
-    ApplyWorkbenchLayout(vm.Workbench.IsOpen);
-  }
-
-  /// <summary>Sizes the workbench column from the workbench's OPEN state (issue #8, design
-  ///     D5). The column is a pixel width while open - a GridSplitter resizes a column
-  ///     definition, so an Auto column would leave the splitter inert - and zero while
-  ///     collapsed, so the grid reclaims the full width.</summary>
-  private void OnWorkbenchPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
-  {
-    if (e.PropertyName == nameof(WorkbenchViewModel.IsOpen) && sender is WorkbenchViewModel workbench)
-    {
-      ApplyWorkbenchLayout(workbench.IsOpen);
-    }
-  }
-
-  private void ApplyWorkbenchLayout(bool isOpen)
-  {
-    Grid? root = this.FindControl<Grid>("TabRoot");
-    if (root is null || root.ColumnDefinitions.Count < 3)
-    {
-      return;
-    }
-
-    // Only a LIVE (non-zero) width is worth remembering: it is what the splitter left.
-    GridLength current = root.ColumnDefinitions[2].Width;
-    if (current.IsAbsolute && current.Value > 0)
-    {
-      _workbenchWidth = current.Value;
-    }
-
-    root.ColumnDefinitions[2].Width = isOpen ? new GridLength(_workbenchWidth) : new GridLength(0);
-  }
-
-  /// <summary>Collapses the workbench (design D5). The workbench never hides itself on
-  ///     content, so this deliberate click is the only thing that closes it; the grid then
-  ///     reclaims the full width.</summary>
-  private void OnWorkbenchCollapseClick(object? sender, RoutedEventArgs e)
-  {
-    if (Vm is { } vm)
-    {
-      vm.Workbench.IsOpen = false;
-    }
-  }
-
-  /// <summary>Reopens the workbench (design D5): the complement of
-  ///     <see cref="OnWorkbenchCollapseClick"/>, so collapsing is reversible.</summary>
-  private void OnWorkbenchReopenClick(object? sender, RoutedEventArgs e)
-  {
-    if (Vm is { } vm)
-    {
-      vm.Workbench.IsOpen = true;
-    }
-  }
-
-  /// <summary>Workbench icon click (issue #8): selects that view. The view-model ignores a
-  ///     view it has not built, so an unavailable icon is inert without the view checking.</summary>
-  private void OnWorkbenchIconClick(object? sender, RoutedEventArgs e)
-  {
-    if (sender is Button { Tag: WorkbenchView view } && Vm is { } vm)
+    if (sender is Button { Tag: WorkspaceView view } && Vm is { } vm)
     {
       vm.Workbench.Select(view);
     }

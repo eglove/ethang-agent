@@ -22,8 +22,12 @@ namespace eThangAgent.Desktop.Tests;
 [Trait("Category", "Process")]
 public class TranscriptLayoutTests
 {
-  /// <summary>One scrollbar's worth of slack for the measure-after-scrollbar-appears lag.</summary>
-  private const double ScrollBarAllowance = 48;
+  /// <summary>Slack for the measure-after-scrollbar-appears lag, plus the inset the markdown
+  ///     column carries: a paragraph is measured inside the transcript's own padding and drawn
+  ///     against the column it fills, so the two differ by the padding as well as by a
+  ///     scrollbar. The defect this test exists for was a gap of roughly half the width, which
+  ///     no amount of chrome explains.</summary>
+  private const double ScrollBarAllowance = 64;
 
   private const string Paragraph =
       "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor " +
@@ -55,6 +59,9 @@ public class TranscriptLayoutTests
       Assert.True(paragraph.DesiredSize.Width >= paragraph.Bounds.Width - ScrollBarAllowance,
           $"a paragraph must be measured at the width it is drawn at, but measured " +
           $"{paragraph.DesiredSize.Width:F0} and drew {paragraph.Bounds.Width:F0}");
+      Assert.True(paragraph.DesiredSize.Width >= paragraph.Bounds.Width * 0.9,
+          $"a paragraph measured at less than 90% of the width it drew at is the defect this " +
+          $"test exists for: measured {paragraph.DesiredSize.Width:F0}, drew {paragraph.Bounds.Width:F0}");
     }
 
     window.Close();

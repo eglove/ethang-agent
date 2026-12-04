@@ -70,6 +70,18 @@ internal sealed partial class WorkflowsViewViewModel(
   ///     files; the definitions below are what a run is addressed by.</para></summary>
   public ObservableCollection<WorkflowScriptRowViewModel> Scripts { get; } = [];
 
+  /// <summary>The selected run's log: what the run reported as it advanced, oldest first.
+  ///     <para>IT IS READ FROM THE STORE, NOT ACCUMULATED FROM EVENTS. A line published while
+  ///     this tab was not the selected one - or while the app was closed - is still part of what
+  ///     the run said, and a view that only appended what it happened to hear would show a
+  ///     partial log that reads like the whole one.</para></summary>
+  public ObservableCollection<WorkflowLogRowViewModel> Log { get; } = [];
+
+  /// <summary>True when the selected run has written no line yet, which is a fact about the run
+  ///     rather than a failure to read it.</summary>
+  [ObservableProperty]
+  public partial bool HasNoLog { get; private set; } = true;
+
   /// <summary>The selected run's graph. Replaced whole on every render rather than mutated, so a
   ///     step that moved cannot leave a stale box behind.</summary>
   [ObservableProperty]
@@ -209,6 +221,34 @@ internal sealed partial class WorkflowsViewViewModel(
     IReadOnlyList<WorkflowRun> listed = runs.IsSuccess ? runs.Value : [];
     string? failure = runs.IsSuccess ? null : runs.Error.Message;
     Apply(() => RenderSelection(loaded.Value, listed, failure));
+
+    // THE LOG IS RE-READ AFTER EVERY REFRESH, which is what makes the tab live: a fact the
+    // run published wakes this view, and the lines that fact produced are already stored.
+    if (SelectedRunId is { } open)
+    {
+      await RefreshLogAsync(open, ct).ConfigureAwait(false);
+    }
+  }
+
+  /// <summary>Re-reads one run's log and renders it, keeping what is already shown.</summary>
+  /// <param name="runId">The run whose log to read.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task RefreshLogAsync(int runId, CancellationToken ct)
+  {
+    if (_store is null)
+    {
+      return;
+    }
+
+    Result<IReadOnlyList<WorkflowRunLogEntry>> log =
+        await _store.ReadRunLogAsync(runId, ct).ConfigureAwait(false);
+    if (!log.IsSuccess)
+    {
+      return;
+    }
+
+    IReadOnlyList<WorkflowRunLogEntry> lines = log.Value;
+    Apply(() => RenderLog(lines));
   }
 
   /// <summary>Opens one run of the selected workflow: its graph is what the view draws.
@@ -235,11 +275,15 @@ internal sealed partial class WorkflowsViewViewModel(
 
     WorkflowRun run = loaded.Value;
     Result<WorkflowDefinition> definition = await _store.GetAsync(run.WorkflowId, ct).ConfigureAwait(false);
+    Result<IReadOnlyList<WorkflowRunLogEntry>> log =
+        await _store.ReadRunLogAsync(runId, ct).ConfigureAwait(false);
+    IReadOnlyList<WorkflowRunLogEntry> lines = log.IsSuccess ? log.Value : [];
     Apply(() =>
     {
       SelectedRunId = run.Id;
       Graph = WorkflowGraphViewModel.For(run.Journal, WaitingOn(run));
       Script = definition.IsSuccess ? definition.Value.Script : Script;
+      RenderLog(lines);
     });
   }
 
@@ -323,6 +367,23 @@ internal sealed partial class WorkflowsViewViewModel(
     return listed.IsSuccess
         ? (listed.Value, null)
         : (WorkflowScriptCatalog.Empty, listed.Error.Message);
+  }
+
+  /// <summary>Renders one run's log, keeping the scroll position a reader is holding.
+  ///     <para>THE LINES ARE APPENDED, NOT REPLACED. A refresh arrives on every fact the run
+  ///     publishes, and clearing the collection would reset the reader's place in a log they are
+  ///     watching - the one thing a live view must not do.</para>
+  ///     <para>IT RECONCILES BY POSITION because the log is append-only: a stored line never
+  ///     changes, so the lines already shown are a prefix of the lines now stored.</para></summary>
+  /// <param name="lines">The run's stored log, oldest first.</param>
+  private void RenderLog(IReadOnlyList<WorkflowRunLogEntry> lines)
+  {
+    for (int at = Log.Count; at < lines.Count; at++)
+    {
+      Log.Add(WorkflowLogRowViewModel.For(lines[at]));
+    }
+
+    HasNoLog = Log.Count == 0;
   }
 
   /// <summary>Renders one workflow's runs, its script and its graph. A run is opened when the

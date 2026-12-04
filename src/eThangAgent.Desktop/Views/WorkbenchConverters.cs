@@ -33,6 +33,13 @@ internal static class WorkbenchConverters
   public static readonly IValueConverter LiveRunOpacity =
       new FuncValueConverter<bool, double>(live => live ? 1.0 : 0.55);
 
+  /// <summary>A script's own progress line renders at full strength and a step boundary is
+  ///     dimmed, so the narrative the workflow wrote stands out from the bookkeeping around it.
+  ///     <para>OPACITY IS THE SECOND CUE: the kind is printed on the same row, so a reader who
+  ///     cannot distinguish the weight still gets the fact.</para></summary>
+  public static readonly IValueConverter MessageOpacity =
+      new FuncValueConverter<bool, double>(isMessage => isMessage ? 0.95 : 0.62);
+
   /// <summary>The ledger line colour (issue #318 D3): a REFUTED verdict is amber-red, because it
   ///     is the highest-value record in a ledger - it is what stops the next session spending
   ///     budget on something already disproved - and it must be scannable rather than buried in

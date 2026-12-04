@@ -33,6 +33,11 @@
     <Style Selector="Border#WorkflowNodeBox.skipped">
       <Setter Property="Opacity" Value="0.55"/>
     </Style>
+    <!-- A FAILED LINE IN THE LOG CARRIES ITS OWN BACKGROUND, so the one line a reader is
+         looking for is findable in a log of hundreds without reading them. -->
+    <Style Selector="Border.log-failure">
+      <Setter Property="Background" Value="#2EFF6B6B"/>
+    </Style>
   </UserControl.Styles>
 
   <DockPanel Margin="8,8,8,0">
@@ -129,6 +134,36 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
 
+        <!-- THE LOG: what the run reported as it advanced, oldest first, in the order it
+             reported it. This is the live half of the tab - a fact the run publishes wakes
+             the view, and the lines that fact produced are already stored, so a line that
+             arrived while this tab was closed is still here.
+             A MESSAGE THE SCRIPT WROTE is set apart from a step boundary, because the two
+             are different kinds of fact and a reader scanning the log has to tell them
+             apart without reading every line. -->
+        <TextBlock Text="LOG" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                   Margin="0,8,0,3"
+                   IsVisible="{Binding Log.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
+        <TextBlock Text="This run has written no line yet." Opacity="0.55" Margin="0,4"
+                   IsVisible="{Binding HasNoLog, Mode=OneWay}"/>
+        <ItemsControl x:Name="WorkflowLogList" ItemsSource="{Binding Log, Mode=OneWay}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorkflowLogRowViewModel">
+              <Border Padding="4,2" Margin="0,0,0,1" CornerRadius="3" Background="Transparent"
+                      Classes.log-failure="{Binding IsFailure}">
+                <Grid ColumnDefinitions="Auto,Auto,*">
+                  <TextBlock Grid.Column="0" Text="{Binding Time}" FontFamily="Consolas, Courier New"
+                             FontSize="10" Opacity="0.5" Margin="0,0,6,0" VerticalAlignment="Top"/>
+                  <TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="9.5" Opacity="0.45"
+                             Width="76" Margin="0,0,6,0" VerticalAlignment="Top"/>
+                  <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" FontSize="11"
+                                       TextWrapping="Wrap"
+                                       Opacity="{Binding IsMessage, Converter={x:Static views:WorkbenchConverters.MessageOpacity}}"/>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
         <!-- THE GRAPH: every step the run's journal recorded, in the order the script reached
              them, with its duration and a preview of what it produced. Read-only, and it says
              why when there is nothing to draw rather than rendering an empty canvas. -->

@@ -15,6 +15,7 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
   private readonly Dictionary<int, WorkflowRun> _runs = [];
   private readonly Dictionary<int, List<WorkflowNodeState>> _nodes = [];
   private readonly Dictionary<int, List<WorkflowStepState>> _journal = [];
+  private readonly Dictionary<int, List<WorkflowRunLogEntry>> _log = [];
   private readonly List<CorruptWorkflowRow> _corrupt = [];
   private int _nextWorkflowId = 1;
   private int _nextRunId = 1;
@@ -188,6 +189,30 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
       Task.FromResult(Result.Success(_journal.TryGetValue(runId, out List<WorkflowStepState>? steps)
           ? WorkflowJournal.Of(steps)
           : WorkflowJournal.Empty));
+
+  public Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
+      CancellationToken ct = default)
+  {
+    ArgumentNullException.ThrowIfNull(entry);
+    if (!_runs.ContainsKey(runId))
+    {
+      return Task.FromResult(Result.Failure<WorkflowRunLogEntry>(RunNotFound(runId)));
+    }
+
+    if (!_log.TryGetValue(runId, out List<WorkflowRunLogEntry>? lines))
+    {
+      lines = [];
+      _log[runId] = lines;
+    }
+
+    lines.Add(entry);
+    return Task.FromResult(Result.Success(entry));
+  }
+
+  public Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
+      CancellationToken ct = default) =>
+      Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>(
+          _log.TryGetValue(runId, out List<WorkflowRunLogEntry>? lines) ? [.. lines] : []));
 
   /// <summary>The journal a run has recorded, as the run's own record carries it.</summary>
   /// <param name="runId">The run whose journal to read.</param>

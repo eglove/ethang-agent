@@ -66,7 +66,7 @@ public sealed class WorkflowsViewRenderingTests
     Dispatcher.UIThread.RunJobs();
     WorkspaceTabView surface = (WorkspaceTabView)window.Content;
 
-    tab.Workbench.Select(WorkbenchView.Workflows);
+    tab.Workbench.Select(WorkspaceView.Workflows);
     Dispatcher.UIThread.RunJobs();
     view.SelectAsync(1, TestContext.Current.CancellationToken).GetAwaiter().GetResult();
     view.SelectRunAsync(1, TestContext.Current.CancellationToken).GetAwaiter().GetResult();
@@ -100,7 +100,7 @@ public sealed class WorkflowsViewRenderingTests
     Dispatcher.UIThread.RunJobs();
     WorkspaceTabView surface = (WorkspaceTabView)window.Content;
 
-    tab.Workbench.Select(WorkbenchView.Workflows);
+    tab.Workbench.Select(WorkspaceView.Workflows);
     Dispatcher.UIThread.RunJobs();
     view.SelectAsync(1, TestContext.Current.CancellationToken).GetAwaiter().GetResult();
     Dispatcher.UIThread.RunJobs();
@@ -112,10 +112,11 @@ public sealed class WorkflowsViewRenderingTests
     window.Close();
   }
 
-  /// <summary>The Workflows icon is AVAILABLE and its tooltip reads Workflows: a dimmed icon is
-  ///     how the rail says a view is not built, and D5 built this one.</summary>
+  /// <summary>The Workflows tab is on the strip and selecting it shows the pane: the strip is
+  ///     how a workspace view is reached, so a view with no tab is a view nobody can open.
+  ///     </summary>
   [AvaloniaFact]
-  public void TheWorkflowsIcon_ReadsWorkflows_AndIsSelectable()
+  public void TheWorkflowsTab_IsOnTheStrip_AndSelectable()
   {
     (AgentTabViewModel tab, _) = BuildTab();
     Window window = new()
@@ -127,14 +128,14 @@ public sealed class WorkflowsViewRenderingTests
     window.Show();
     Dispatcher.UIThread.RunJobs();
 
-    WorkbenchIconViewModel icon = tab.Workbench.Icons[0];
-    Assert.Equal("Workflows", icon.Tooltip);
-    Assert.True(icon.IsAvailable, "the Workflows view is built, so its icon must not be dimmed");
+    WorkspaceTabStripItem strip = tab.Workbench.Tabs.First(item => item.View == WorkspaceView.Workflows);
+    Assert.Equal("Workflows", strip.Title);
 
-    tab.Workbench.Select(WorkbenchView.Git);
-    tab.Workbench.Select(WorkbenchView.Workflows);
-    Assert.Equal(WorkbenchView.Workflows, tab.Workbench.SelectedView);
+    tab.Workbench.Select(WorkspaceView.Git);
+    tab.Workbench.Select(WorkspaceView.Workflows);
+    Assert.Equal(WorkspaceView.Workflows, tab.Workbench.SelectedView);
     Assert.True(tab.Workbench.IsWorkflowsSelected);
+    Assert.True(strip.IsSelected, "the selected view's tab must say it is the selected one");
     window.Close();
   }
 }

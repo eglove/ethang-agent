@@ -146,22 +146,83 @@ public sealed class WorkflowChangePublisher(IWorkflowGraphRunner inner, IWorkflo
     }
   }
 
-  /// <summary>Writes one fact into the run's record: a node's status.</summary>
+  /// <summary>Writes one fact into the run's record: a node's status, and the log line a person
+  ///     reads. A fact that is neither is a message, which has no node status and still belongs in
+  ///     the log.</summary>
   /// <param name="runId">The run the fact belongs to.</param>
   /// <param name="fact">The fact to record.</param>
   /// <param name="ct">Cancellation.</param>
   private async Task RecordAsync(int runId, WorkflowGraphEvent fact, CancellationToken ct)
   {
-    if (fact.ActionId is not { } actionId || StatusOf(fact.Kind) is not { } status)
+    if (fact.ActionId is { } actionId && StatusOf(fact.Kind) is { } status)
+    {
+      DateTimeOffset now = _clock();
+      bool started = fact.Kind == WorkflowGraphEventKind.NodeStarted;
+      _ = await _store.RecordNodeAsync(runId, WorkflowNodeState.Checked(actionId, status,
+          started ? now : null, started ? null : now, fact.Detail), ct).ConfigureAwait(false);
+    }
+
+    if (LogKindOf(fact.Kind) is not { } kind)
     {
       return;
     }
 
-    DateTimeOffset now = _clock();
-    bool started = fact.Kind == WorkflowGraphEventKind.NodeStarted;
-    _ = await _store.RecordNodeAsync(runId, WorkflowNodeState.Checked(actionId, status,
-        started ? now : null, started ? null : now, fact.Detail), ct).ConfigureAwait(false);
+    // THE LINE IS WRITTEN EVEN WHEN THE NODE STATE IS NOT. A message has no node status, and
+    // the whole reason this write exists is that the script's own progress lines reached
+    // nobody: a fact that carried only text used to be dropped here.
+    _ = await _store.AppendRunLogAsync(runId,
+        WorkflowRunLogEntry.Checked(fact.At, kind, TextOf(fact), fact.ActionId), ct)
+        .ConfigureAwait(false);
   }
+
+  /// <summary>The log kind a graph fact becomes, or null when the fact is not a log line.
+  ///     </summary>
+  /// <param name="kind">The fact's kind.</param>
+  private static WorkflowRunLogKind? LogKindOf(WorkflowGraphEventKind kind) =>
+      LogKinds.TryGetValue(kind, out WorkflowRunLogKind mapped) ? mapped : null;
+
+  /// <summary>What one fact says in the log. A fact with no detail still says what happened, so
+  ///     a settled step is never a blank line.</summary>
+  /// <param name="fact">The fact to render.</param>
+  private static string TextOf(WorkflowGraphEvent fact) =>
+      fact.Detail is { Length: > 0 } detail ? detail : Describe(fact.Kind);
+
+  /// <summary>The words a fact with no detail uses for itself.</summary>
+  /// <param name="kind">The fact's kind.</param>
+  private static string Describe(WorkflowGraphEventKind kind) =>
+      Said.TryGetValue(kind, out string? said) ? said : "a run fact was recorded.";
+
+  /// <summary>What each fact says when it carries no detail of its own.</summary>
+  private static readonly Dictionary<WorkflowGraphEventKind, string> Said =
+      new()
+      {
+        [WorkflowGraphEventKind.RunStarted] = "run started.",
+        [WorkflowGraphEventKind.NodeStarted] = "started.",
+        [WorkflowGraphEventKind.NodeSucceeded] = "succeeded.",
+        [WorkflowGraphEventKind.NodeFailed] = "failed.",
+        [WorkflowGraphEventKind.NodeSkipped] = "skipped.",
+        [WorkflowGraphEventKind.NodeSpoke] = "the step spoke.",
+        [WorkflowGraphEventKind.RunCompleted] = "run completed.",
+        [WorkflowGraphEventKind.RunFailed] = "run failed.",
+        [WorkflowGraphEventKind.RunPaused] = "run paused.",
+        [WorkflowGraphEventKind.RunCancelled] = "run cancelled.",
+      };
+
+  /// <summary>The log kind each graph fact becomes.</summary>
+  private static readonly Dictionary<WorkflowGraphEventKind, WorkflowRunLogKind> LogKinds =
+      new()
+      {
+        [WorkflowGraphEventKind.RunStarted] = WorkflowRunLogKind.RunStarted,
+        [WorkflowGraphEventKind.NodeStarted] = WorkflowRunLogKind.StepStarted,
+        [WorkflowGraphEventKind.NodeSucceeded] = WorkflowRunLogKind.StepSucceeded,
+        [WorkflowGraphEventKind.NodeFailed] = WorkflowRunLogKind.StepFailed,
+        [WorkflowGraphEventKind.NodeSkipped] = WorkflowRunLogKind.StepSkipped,
+        [WorkflowGraphEventKind.NodeSpoke] = WorkflowRunLogKind.Message,
+        [WorkflowGraphEventKind.RunCompleted] = WorkflowRunLogKind.RunCompleted,
+        [WorkflowGraphEventKind.RunFailed] = WorkflowRunLogKind.RunFailed,
+        [WorkflowGraphEventKind.RunPaused] = WorkflowRunLogKind.RunPaused,
+        [WorkflowGraphEventKind.RunCancelled] = WorkflowRunLogKind.RunCancelled,
+      };
 
   /// <summary>The node status a graph fact reports, or null when the fact is not about a node's
   ///     status.</summary>

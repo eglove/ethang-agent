@@ -153,6 +153,13 @@ public class WorkflowScriptExecutionTests
     public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId, CancellationToken ct = default) =>
         Task.FromResult(Result.Success(Journal));
 
+    public Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
+        CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>([]));
+
     public Task<Result<WorkflowDefinition>> CreateAsync(WorkflowDefinition draft,
         CancellationToken ct = default) => throw new NotSupportedException();
 

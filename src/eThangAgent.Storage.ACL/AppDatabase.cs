@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 55;
+  public const int LatestSchemaVersion = 56;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -164,6 +164,7 @@ public sealed class AppDatabase
     (53, ApplyV53),
     (54, ApplyV54),
     (55, ApplyV55),
+    (56, ApplyV56),
   ];
 
   private void Migrate()
@@ -2465,5 +2466,36 @@ public sealed class AppDatabase
     // returning them, so without this the file keeps the space as freelist pages forever - the
     // opposite of what the strip migrations exist to guarantee.
     Execute(connection, "VACUUM;");
+  }
+
+  /// <summary>V56 gives a run a LOG: the lines it reported as it advanced, in the order it
+  ///     reported them, kept after the process that wrote them is gone.
+  ///     <para>ITS OWN TABLE, AND NOT THE JOURNAL. <c>workflow_steps</c> is the replay's input -
+  ///     one row per settled call, replaced when that call re-runs - and it exists so a resume
+  ///     can skip work. A log line is what a person reads: it keeps every message the script
+  ///     wrote, including the ones a replay never consults, and a step that re-runs contributes
+  ///     a second line rather than overwriting the first.</para>
+  ///     <para>THE ID IS THE ORDER. Rows are appended and read back by it, so two lines written
+  ///     in the same millisecond keep the sequence they were written in - which a timestamp
+  ///     alone cannot promise.</para>
+  ///     <para>A DATABASE STAMPED BELOW V52 HAS NO <c>workflow_runs</c> TABLE, so the foreign
+  ///     key is declared only when that table exists; the log is unreachable in that shape
+  ///     either way, and a migration that failed on a missing table would strand the database.
+  ///     </para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV56(SqliteConnection connection)
+  {
+    bool hasRuns = TableExists(connection, "workflow_runs");
+    string reference = hasRuns ? " REFERENCES workflow_runs(id)" : string.Empty;
+    string sql = "CREATE TABLE IF NOT EXISTS workflow_run_log ("
+        + "id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        + "run_id INTEGER NOT NULL" + reference + ","
+        + "at TEXT NOT NULL,"
+        + "kind TEXT NOT NULL,"
+        + "text TEXT NOT NULL,"
+        + "step_id TEXT"
+        + ");"
+        + "CREATE INDEX IF NOT EXISTS ix_workflow_run_log_run ON workflow_run_log (run_id, id);";
+    Execute(connection, sql);
   }
 }

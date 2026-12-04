@@ -127,6 +127,13 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
         CancellationToken ct = default) =>
         Task.FromResult(Result.Success(Runs.FirstOrDefault(run => run.Id == runId)?.Journal
             ?? WorkflowJournal.Empty));
+
+    public Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
+        CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>([]));
   }
 
   private WorkflowsViewViewModel Build(FakeWorkflowStore store, IChangeSignal? signal = null,
