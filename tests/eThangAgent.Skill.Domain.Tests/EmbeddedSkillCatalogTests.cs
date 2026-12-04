@@ -13,10 +13,10 @@ public class EmbeddedSkillCatalogTests
         "commit-style-none", "dispatching-parallel-agents", "ethang-tools-mapping",
         "experiment-driven-development",
         "finishing-a-development-branch", "grill",
-        "receiving-code-review", "requesting-code-review", "reviewing-plans", "scientific-method",
+        "receiving-code-review", "requesting-code-review", "reviewing-workflows", "scientific-method",
         "systematic-debugging",
         "test-driven-development", "using-git-worktrees", "using-skills",
-        "verification-before-completion", "writing-plans",
+        "verification-before-completion", "writing-workflows",
     ];
 
   [Fact]
@@ -86,10 +86,10 @@ public class EmbeddedSkillCatalogTests
     Assert.True(r.IsSuccess);
     string body = r.Value.Body;
 
-    string contract = FencedSection(body, "## What a step's session owes the record");
+    string contract = FencedSection(body, "## What a node's session owes the record");
     // The tool's real parameter names, in backticks: it rejects unknown keys strictly, so a
     // described parameter invites {"reason": ...} and an InvalidParameterValue.
-    string ledger = Section(body, "### The ledger is plan scope");
+    string ledger = Section(body, "### The ledger is workflow scope");
     Assert.Contains("`slug`", ledger, StringComparison.Ordinal);
     Assert.Contains("`id`", ledger, StringComparison.Ordinal);
     Assert.Contains("`text`", ledger, StringComparison.Ordinal);
@@ -112,7 +112,7 @@ public class EmbeddedSkillCatalogTests
     // Three numbered items mean three verdicts, and the ledger audit names the count the finish
     // gate keys off, so a claimed skip and an open prediction are both caught rather than
     // trusted.
-    string audit = Section(body, "## What a step's session owes the record");
+    string audit = Section(body, "## What a node's session owes the record");
     Assert.Contains("LEDGER AUDIT", audit, StringComparison.Ordinal);
     Assert.Contains("NEEDS_CONTEXT, not a pass", audit, StringComparison.Ordinal);
     Assert.Contains("open-prediction count", audit, StringComparison.Ordinal);
@@ -137,20 +137,20 @@ public class EmbeddedSkillCatalogTests
     Result<SkillDefinition> r = await _catalog.GetAsync("experiment-driven-development",
         ct: TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess);
-    string ledger = Section(r.Value.Body, "### The ledger is plan scope");
+    string ledger = Section(r.Value.Body, "### The ledger is workflow scope");
 
     // The restatement: refutations are readable across chains, conclusions are not. The old
     // sentence claimed another chain's keys were never yours to read OR WRITE, which the
     // shared refutations namespace now contradicts — so the contradiction is what this pins.
-    Assert.Contains("do not wander into another plan's work", ledger, StringComparison.Ordinal);
+    Assert.Contains("do not wander into another workflow's work", ledger, StringComparison.Ordinal);
     Assert.Contains("What IS yours to read is\nevery REFUTATION", ledger, StringComparison.Ordinal);
     Assert.Contains("`refutations/` namespace", ledger, StringComparison.Ordinal);
-    Assert.DoesNotContain("another plan's keys are never yours to read or write", ledger,
+    Assert.DoesNotContain("another workflow's keys are never yours to read or write", ledger,
         StringComparison.Ordinal);
 
     // The section is the durable pointer: a bare line number would be stale by the next
     // paragraph.
-    Assert.Contains("### The ledger is plan scope", ledger, StringComparison.Ordinal);
+    Assert.Contains("### The ledger is workflow scope", ledger, StringComparison.Ordinal);
   }
 
   /// <summary>The refutations namespace is readable across plans, and the skill that names it says
@@ -164,7 +164,7 @@ public class EmbeddedSkillCatalogTests
     string body = r.Value.Body;
 
     Assert.Contains("`refutations/` namespace", body, StringComparison.Ordinal);
-    Assert.Contains("search it with `state.find` before you", body, StringComparison.OrdinalIgnoreCase);
+    Assert.Contains("search it with `state.find`", body, StringComparison.OrdinalIgnoreCase);
     // It must NOT tell a session to write the namespace by hand: the tool writes it.
     Assert.Contains("never write to it by hand", body, StringComparison.Ordinal);
   }
@@ -188,7 +188,7 @@ public class EmbeddedSkillCatalogTests
     Assert.Contains("`review` judges the IMPLEMENTATION", body, StringComparison.Ordinal);
     // Refine returns nothing; review does. The two sentences that make the roles distinguishable.
     Assert.Contains("returns no verdict", body, StringComparison.Ordinal);
-    Assert.Contains("A REVIEW STEP ALWAYS LAUNCHES A NEW AGENT", body, StringComparison.Ordinal);
+    Assert.Contains("A REVIEW NODE ALWAYS LAUNCHES A NEW AGENT", body, StringComparison.Ordinal);
   }
 
   /// <summary>The reviewer's own skill states a verdict a reviewer can actually record: the
@@ -206,7 +206,7 @@ public class EmbeddedSkillCatalogTests
     Assert.Contains("verdict: pass | fail", body, StringComparison.Ordinal);
     Assert.Contains("A review step always launches", body, StringComparison.Ordinal);
     // The plan-review tool records a PLAN verdict, which is a different judgment.
-    Assert.Contains("Plan work is a different role", body, StringComparison.Ordinal);
+    Assert.Contains("Workflow work is a different role", body, StringComparison.Ordinal);
     Assert.DoesNotContain("deny", body, StringComparison.Ordinal);
     Assert.DoesNotContain("approve-with-conditions", body, StringComparison.Ordinal);
   }
@@ -251,11 +251,11 @@ public class EmbeddedSkillCatalogTests
   private static readonly (string Skill, string LegHeader, string Anchor)[] PipelineLegHeaders =
   [
       ("grill", "This is the observation leg of the scientific loop", "Interview the user relentlessly"),
-      ("writing-plans", "This is the prediction leg of the scientific loop", "Write comprehensive implementation plans"),
-      ("experiment-driven-development", "This carries the experiment and external-verdict legs", "Execute a plan by STARTING IT"),
+      ("writing-workflows", "This is the prediction leg of the scientific loop", "Write comprehensive implementation workflows"),
+      ("experiment-driven-development", "This carries the experiment and external-verdict legs", "Execute a workflow by STARTING IT"),
       ("requesting-code-review", "This is the external-verdict leg", "A review is an INDEPENDENT SESSION"),
       ("receiving-code-review", "This is the analysis leg", "Code review requires technical evaluation"),
-      ("reviewing-plans", "This is the external-verdict leg", "a verdict nobody can act on is not a verdict"),
+      ("reviewing-workflows", "This is the external-verdict leg", "a verdict nobody can act on is not a verdict"),
   ];
 
   [Fact]
@@ -293,7 +293,7 @@ public class EmbeddedSkillCatalogTests
     Assert.Contains("An untested prediction is a belief, not a result", body, StringComparison.Ordinal);
     // The slug is read from the plan's own records, never guessed: a guessed slug reads
     // a different ledger and an empty one cannot be told from an absent one.
-    Assert.Contains("Confirm the slug against the plan's own records", body, StringComparison.Ordinal);
+    Assert.Contains("Confirm the slug against the workflow's own records", body, StringComparison.Ordinal);
     // Ordering, pinned positionally (the file's own precedent): a gate that drifted below
     // the continuation line would still contain every phrase above while blocking nothing.
     int gateIndex = body.IndexOf("### The ledger gate", StringComparison.Ordinal);

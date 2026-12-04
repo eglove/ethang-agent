@@ -10,7 +10,7 @@ any hypothesis is stated.
 Interview the user relentlessly until you reach a shared understanding. Map their
 request as a **design tree**: every decision branches into the decisions that hang
 off it. This skill runs whenever the input is thin — a bare
-question, a one-line request — because a plan built on an unexamined ask wastes
+question, a one-line request — because a workflow built on an unexamined ask wastes
 the whole downstream process.
 
 ## Speaking to the user
@@ -19,7 +19,7 @@ Every message addressed TO THE USER speaks to them as a user/stakeholder, not a
 developer — plain language, user-visible consequences, no code vocabulary. Where a
 decision genuinely requires technical framing, present it as a recommendation the
 user approves or rejects rather than a technical question. This governs messages to
-the user only: plans, task specs, and handoff prompts stay technical.
+the user only: workflows, task specs, and handoff prompts stay technical.
 
 Work the tree in **rounds**. The **frontier** is every decision whose prerequisites
 are already settled: the questions you can ask _now_ without guessing at answers
@@ -54,5 +54,5 @@ The _decisions_ are the user's: put each to them and wait.
 
 The session is done when the frontier is empty: every branch of the design tree
 visited, nothing left silently assumed. Do not act on the request until the user
-confirms you have reached a shared understanding — then hand off to writing-plans
+confirms you have reached a shared understanding — then hand off to writing-workflows
 for an unbounded request, or straight to work when it turned out to be bounded.

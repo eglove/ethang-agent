@@ -56,44 +56,15 @@ public sealed record MailboxDrainedEvent(AgentId Id, DateTimeOffset At, IReadOnl
   public int Count => MessageIds.Count;
 }
 
-/// <summary>A durable PLAN record changed (issue #8 follow-up): created, a step added/
-///     updated/removed, or a status moved. This is what makes the workbench's Plans view
-///     INSTANT - one subscribable for every reader of plan work.
-///     <para><paramref name="Id"/> is the AUTHORING agent: the agent whose run wrote
-///     the plan. A watcher filtering on plan work therefore sees which agent did it.
-///     <paramref name="Change"/> is a short tag (created | steps | status) and
-///     <paramref name="Status"/> names the new status
-///     for a status change, null otherwise - metadata only (D5), never plan content.</para>
-///     <para>Published by the Composition's <c>PlanChangePublisher</c> over the Plan
-///     Domain's own events: the Plan Domain cannot reference this assembly, so the
-///     translation lives at the composition root (the same shape the state-change
-///     adapter uses).</para>
-///     <para><paramref name="StepChange"/> names WHAT a step change was
-///     (added | moved | updated | removed), and is null for every other change. The tag
-///     alone says a plan's steps moved, which is true of a step being ADDED and of a step
-///     being marked Done - two facts a chain reader must never confuse, because only the
-///     second is a completion.</para></summary>
-public sealed record PlanChangedEvent(AgentId Id, DateTimeOffset At, int PlanId, string Change, string? Status,
-    string? StepChange = null)
-    : AgentEvent(Id, At);
-
 /// <summary>A durable CHAIN record changed (issue #312): created, a step claimed/settled/
 ///     reopened, or a status moved (including a PARK, which is the fact a human must see).
-///     <para>WHY A SECOND DURABLE-RECORD FACT BESIDE <see cref="PlanChangedEvent"/>: a plan is
-///     the design and a chain is its execution, so they are different artifacts with different
-///     lifetimes (#312 D5). One event carrying both would force every reader to ask which record
-///     it was looking at, and the rail renders them as two views.</para>
-///     <para><paramref name="Id"/> is the AUTHORING agent, exactly as the plan fact's is.
+///     <para><paramref name="Id"/> is the AUTHORING agent.
 ///     <paramref name="Change"/> is a short tag (created | step | status) and <paramref name="Status"/>
 ///     names the new chain status for a status move, null otherwise - metadata only (D5).</para>
 ///     <para>THE PARK REASON AND THE PARKED STEP ARE DELIBERATELY NOT CARRIED. They are on the
 ///     record, and the record is what a reader renders: duplicating them here would give a view
 ///     two sources for one sentence, and the one that arrives first would win by accident. The
-///     fact says something moved; the store says what it moved to.</para>
-///     <para>Published by the Composition's <c>ChainChangePublisher</c> over the Agent Domain's
-///     own events - the <see cref="PlanChangedEvent"/> shape, for the same reason: the fact must
-///     ride the stream the ChildHost already forwards, or a chain the model writes in the host
-///     process would never reach the app.</para></summary>
+///     fact says something moved; the store says what it moved to.</para></summary>
 public sealed record ChainChangedEvent(AgentId Id, DateTimeOffset At, int ChainId, string Change, string? Status)
     : AgentEvent(Id, At);
 
@@ -102,11 +73,10 @@ public sealed record ChainChangedEvent(AgentId Id, DateTimeOffset At, int ChainI
 ///     is IN-PROCESS and session-scoped, and every production turn runs in the ChildHost
 ///     process - so a rail view subscribing the APP container's bus subscribes to a bus that
 ///     nobody publishes on, and it would stay silently stale forever while every unit test
-///     passed. That is the exact defect <see cref="PlanChangedEvent"/> and
-///     <see cref="ChainChangedEvent"/> exist to close, and the ledger view needs the same
-///     treatment for the same reason.</para>
-///     <para><paramref name="Id"/> is the AUTHORING agent, as the plan and chain facts'
-///     is. <paramref name="Key"/> is the namespaced key (e.g. <c>sci.my-plan/ledger</c>) and
+///     passed. That is the exact defect <see cref="ChainChangedEvent"/> exists to close, and the
+///     ledger view needs the same treatment for the same reason.</para>
+///     <para><paramref name="Id"/> is the AUTHORING agent, as the chain fact's is.
+///     <paramref name="Key"/> is the namespaced key (e.g. <c>sci.my-plan/ledger</c>) and
 ///     <paramref name="Change"/> is a short tag (set | append | delete) - metadata only
 ///     (D5), NEVER the stored value. A view told a key moved re-reads it; the record says
 ///     what it now holds.</para>
@@ -126,7 +96,7 @@ public sealed record AgentStreamStalledEvent(AgentId Id, DateTimeOffset At, Time
 ///     run's status moved.
 ///     <para>THE WORKFLOW DOMAIN'S OWN EVENTS CANNOT RIDE THIS STREAM. It references neither this
 ///     assembly nor the runtime, so the translation lives at the composition root - the same split
-///     <see cref="PlanChangedEvent"/> and <see cref="StateChangedEvent"/> honour.</para>
+///     <see cref="StateChangedEvent"/> honours.</para>
 ///     <para>IT IS ALSO THE HANDOVER. A conversation host cannot open a session cell, so a run it
 ///     is asked to start is published here and executed by the app, which is the only process
 ///     that can. <paramref name="Change"/> is a short tag (started | resumed | node | status |

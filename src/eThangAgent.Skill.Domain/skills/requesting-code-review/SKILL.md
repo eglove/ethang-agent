@@ -16,10 +16,10 @@ A review is an INDEPENDENT SESSION that judges your work. You start it yourself:
 sibling with a prompt naming what to judge, and it records a verdict. You do not judge your own
 work, and nothing starts a reviewer for you.
 
-**A review judges implementation, not a plan.** It looks at work that already exists and answers one
-question: may this stand? Plan work is a different role — `refine` — which makes a plan executable
+**A review judges implementation, not a workflow.** It looks at work that already exists and answers one
+question: may this stand? Workflow work is a different role — `refine` — which makes a workflow executable
 before anything is built. Do not confuse the two: a refiner returns no verdict, and a reviewer does
-not rewrite the plan.
+not rewrite the document.
 
 **A session cannot review itself into an external verdict.** A review step always launches a new
 agent; if you cannot launch one, say so plainly rather than grading your own work.
@@ -28,7 +28,7 @@ agent; if you cannot launch one, say so plainly rather than grading your own wor
 
 **Mandatory:**
 
-- Before a plan completes and its work is integrated.
+- Before a run completes and its work is integrated.
 - After a step whose change is large enough that a reviewer could meaningfully reject it.
 
 **Optional but valuable:**
@@ -38,14 +38,14 @@ agent; if you cannot launch one, say so plainly rather than grading your own wor
 
 ## What the reviewer receives
 
-The reviewer receives the prompt you write. It names the step, the plan's goal, the plan's ledger
+The reviewer receives the prompt you write. It names the node, the workflow's goal, the run's ledger
 key, and the work it judges — and it never includes your session's history. A reviewer that reads
 your reasoning inherits your framing, which is the self-grading the external verdict exists to
 prevent.
 
 ## What the reviewer returns
 
-A verdict recorded in the ledger and the plan record — not prose in a transcript:
+A verdict recorded in the ledger and the run record — not prose in a transcript:
 
 ```text
 verdict: pass | fail
@@ -54,17 +54,17 @@ findings: [{text: <what is wrong>, citation: <requirement id, file, test, or ste
 
 | Verdict | What happens |
 | --- | --- |
-| `pass` | The judged step is marked Done and the plan moves on. |
+| `pass` | The judged node is recorded Succeeded and the run moves on. |
 | `fail` | The judged step reopens for a fix session seeded with the findings and their citations. |
 
 A fail is capped at three round trips per step. Past the cap the disagreement needs a human, not a
-fourth round: a third fail of the same work means the plan is wrong.
+fourth round: a third fail of the same work means the document is wrong.
 
 ## If you are the reviewer
 
 Two rules that matter most:
 
-- **Never read the implementer's session history.** Judge the work, the plan's requirement, and the
+- **Never read the implementer's session history.** Judge the work, the workflow's requirement, and the
   evidence that the work runs.
 - **Never fix what you review.** A reviewer that edits the work to make it pass has replaced the
   independent verdict with its own.
@@ -95,7 +95,7 @@ it works, and record the ruling in the ledger.
 
 ## Related skills
 
-- `reviewing-plans` — the rubric for a PLAN review, which is a different judgment entirely.
+- `reviewing-workflows` — the rubric for a WORKFLOW review, which is a different judgment entirely.
 - `receiving-code-review` — what to do with feedback you get.
 
 ---

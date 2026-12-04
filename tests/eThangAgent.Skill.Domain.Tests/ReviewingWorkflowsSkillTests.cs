@@ -3,7 +3,7 @@ using eThangAgent.SkillDomain;
 
 namespace eThangAgent.Skill.Domain.Tests;
 
-/// <summary>The <c>reviewing-plans</c> skill (issue #217): the reviewer's prompt, rubric, and
+/// <summary>The <c>reviewing-workflows</c> skill (issue #217): the reviewer's prompt, rubric, and
 ///     verdict contract, shipped as an embedded skill.
 ///     <para>WHY THE CONTRACT IS PINNED RATHER THAN DESCRIBED: the brief a review step is
 ///     seeded with (#306) tells the reviewer to load this skill and apply its rubric, so the
@@ -11,12 +11,12 @@ namespace eThangAgent.Skill.Domain.Tests;
 ///     that changed spelling, or a citation rule that softened would each be invisible in the
 ///     brief and wrong in the verdict.</para>
 ///     <para>THE TOKEN CROSS-CHECK LIVES ELSEWHERE (Composition.Tests), because it needs the
-///     Plan Domain's codec and this project references only the Skill Domain. What is pinned
+///     Workflow Domain's codec and this project references only the Skill Domain. What is pinned
 ///     here is the skill's own text; what is pinned there is that the text and the record
 ///     agree.</para></summary>
-public class ReviewingPlansSkillTests
+public class ReviewingWorkflowsSkillTests
 {
-  private const string SkillName = "reviewing-plans";
+  private const string SkillName = "reviewing-workflows";
 
   private static async Task<SkillDefinition> LoadAsync()
   {
@@ -34,7 +34,7 @@ public class ReviewingPlansSkillTests
     SkillDefinition skill = await LoadAsync();
 
     Assert.Equal(SkillSource.BuiltIn, skill.Source);
-    Assert.Contains("review a plan before implementation", skill.Description,
+    Assert.Contains("review a workflow before implementation", skill.Description,
         StringComparison.OrdinalIgnoreCase);
     Assert.False(skill.Manual);
   }
@@ -54,17 +54,17 @@ public class ReviewingPlansSkillTests
   }
 
   [Fact]
-  public async Task TheInputs_AreThePlanTheRequirementsAndTheRubric_AndNeverThePlannersHistory()
+  public async Task TheInputs_AreTheWorkflowTheRequirementsAndTheRubric_AndNeverTheAuthorsHistory()
   {
     // B2/D2: the code-review skill's rule, applied harder here. A reviewer that reads the
     // planner's reasoning inherits the planner's framing, which is the self-grading the
     // external verdict exists to prevent.
     SkillDefinition skill = await LoadAsync();
 
-    Assert.Contains("**The plan**", skill.Body, StringComparison.Ordinal);
+    Assert.Contains("**The workflow**", skill.Body, StringComparison.Ordinal);
     Assert.Contains("**The requirements**", skill.Body, StringComparison.Ordinal);
     Assert.Contains("**The rubric**", skill.Body, StringComparison.Ordinal);
-    Assert.Contains("Never read the planner's session history", skill.Body, StringComparison.Ordinal);
+    Assert.Contains("Never read the author's session history", skill.Body, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -72,7 +72,7 @@ public class ReviewingPlansSkillTests
   {
     // B3/D3: the chain cursor parses the verdict before anything else, so a machine-readable
     // first line is what keeps the contract cheap. The three spellings are the record's
-    // (PlanReviewVerdictCodec.Tokens); this pins that the skill publishes them.
+    // (WorkflowReviewVerdictCodec.Tokens); this pins that the skill publishes them.
     string contract = Contract(await LoadAsync());
 
     Assert.StartsWith("verdict:", contract, StringComparison.Ordinal);
@@ -111,10 +111,10 @@ public class ReviewingPlansSkillTests
     SkillDefinition skill = await LoadAsync();
     string row = Assert.Single(RubricRows(skill), r => r.StartsWith("Step design", StringComparison.Ordinal));
 
-    Assert.Contains("every step states its behaviors, examples, and acceptance criteria", row,
+    Assert.Contains("every node states its behaviors, examples, and acceptance criteria", row,
         StringComparison.Ordinal);
-    Assert.Contains("a step dictates the implementation", row, StringComparison.Ordinal);
-    Assert.Contains("**A step that dictates the implementation.**", skill.Body, StringComparison.Ordinal);
+    Assert.Contains("a node dictates the implementation", row, StringComparison.Ordinal);
+    Assert.Contains("**A node that dictates the implementation.**", skill.Body, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -125,7 +125,7 @@ public class ReviewingPlansSkillTests
     // (#216), so the skill has to state it or a conforming reviewer is refused.
     SkillDefinition skill = await LoadAsync();
 
-    Assert.Contains("**Every finding cites a requirement id or a step position.**", skill.Body,
+    Assert.Contains("**Every finding cites a requirement id or a node action id.**", skill.Body,
         StringComparison.Ordinal);
     Assert.Contains("**A finding with no citation.**", skill.Body, StringComparison.Ordinal);
   }
@@ -137,10 +137,10 @@ public class ReviewingPlansSkillTests
     // shaped for a human instead of for the harness.
     SkillDefinition skill = await LoadAsync();
 
-    Assert.Contains("The plan is executed as written.", skill.Body, StringComparison.Ordinal);
-    Assert.Contains("The plan is revised against your findings and their citations", skill.Body,
+    Assert.Contains("The workflow is executed as written.", skill.Body, StringComparison.Ordinal);
+    Assert.Contains("The workflow is revised against your findings and their citations", skill.Body,
         StringComparison.Ordinal);
-    Assert.Contains("the conditions travel into the prompts the steps are handed off with", skill.Body,
+    Assert.Contains("the conditions travel into the prompts the nodes are handed off with", skill.Body,
         StringComparison.Ordinal);
   }
 

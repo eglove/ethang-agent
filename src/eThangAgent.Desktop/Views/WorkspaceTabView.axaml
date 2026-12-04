@@ -230,7 +230,7 @@
           </Panel>
 
 
-          <!-- SCIENTIFIC-METHOD LEDGER (issue #318): its OWN rail view BESIDE Plans (Q18).
+          <!-- SCIENTIFIC-METHOD LEDGER (issue #318): its OWN rail view BESIDE Workflows (Q18).
                The plan is the design and the ledger is what was LEARNED - two artifacts with two
                lifetimes, so each gets its own entry.
                READ-ONLY (D1): the ledger is written by sessions through the experiment tool, and

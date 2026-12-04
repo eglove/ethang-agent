@@ -30,8 +30,8 @@ but never recorded.
 
 ### The ledger gate
 
-Then check the experiment ledger for this plan. The slug is the plan's own namespace — the
-same `<slug>` this flow's briefs and reports are keyed under, and the one in the plan's
+Then check the experiment ledger for this workflow. The slug is the workflow's own namespace — the
+same `<slug>` this flow's briefs and reports are keyed under, and the one in the workflow's
 ledger key `sci.<slug>/ledger` as recorded in the session's own ledger. You already know it
 from the flow you ran, so read it from those records instead of inventing one: a guessed
 slug reads a different ledger and answers a question nobody asked.
@@ -43,8 +43,8 @@ and each one means something different.
 [experiment] sci.<slug>/ledger: empty
 ```
 
-The key exists and holds no records — or the slug names a ledger that is not this plan's.
-Confirm the slug against the plan's own records before reading anything into this line. When
+The key exists and holds no records — or the slug names a ledger that is not this workflow's.
+Confirm the slug against the workflow's own records before reading anything into this line. When
 the slug is confirmed and the ledger is empty, the branch made no prediction to leave open
 and the gate is satisfied. When the slug cannot be confirmed, say so plainly — "I could not
 find the ledger for sci.<slug>" — and stop there rather than presenting the menu.
@@ -94,7 +94,7 @@ This determines which menu to show and how cleanup works:
 ## Step 3: Determine Base Branch
 
 The base branch is whatever this work forked from — usually named in the
-plan, the conversation, or the branch's upstream. If it is not already
+workflow, the conversation, or the branch's upstream. If it is not already
 known, ask: "This branch split from <your best guess> - is that correct?"
 Confirm before merging: merging into the wrong base is expensive to undo.
 
@@ -207,7 +207,7 @@ Via exec:
   Shell("git", "worktree", "prune")   // self-healing: clears stale registrations
 
 **If removal is refused** (`contains modified or untracked files`): the
-worktree holds files that exist nowhere else — uncommitted plans, notes,
+worktree holds files that exist nowhere else — uncommitted work, notes,
 or scratch work. Never `--force` on your own initiative. Show your human
 partner what is at stake and ask:
 

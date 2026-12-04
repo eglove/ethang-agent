@@ -17,7 +17,7 @@ public sealed record SkillToolReferenceFinding(string Skill, int Line, string Re
 ///     again; a test that reads the LIVE registry cannot drift, because it has no copy of the
 ///     list to fall out of date.</para>
 ///     <para>TWO REFERENCE FORMS, because the skills use both. A dotted name
-///     (<c>plan.update-step</c>) is an action reference and must resolve. A</para>
+///     (<c>workflow.start</c>) is an action reference and must resolve. A</para>
 ///     <c>Tools.&lt;name&gt;</c> form is a dispatch and must be a real action — except the two
 ///     documented meta-methods <c>Tools.List</c> and <c>Tools.Describe</c>, which are script
 ///     locals the exec engine exposes to enumerate the surface, not actions on it.
@@ -36,6 +36,16 @@ public static partial class SkillToolReferenceScanner
   ///     Named explicitly because they are the only documented exceptions; anything else in
   ///     <c>Tools.*</c> form must be a real action.</summary>
   public static readonly IReadOnlyList<string> ScriptLocals = ["List", "Describe", "Invoke"];
+
+  /// <summary>Provider prefixes the harness has RETIRED. A reference into one is always a
+  ///     violation, because the provider cannot come back: the whole surface is gone.
+  ///     <para>THIS LIST EXISTS BECAUSE THE LIVE REGISTRY CANNOT CATCH A RETIRED PROVIDER. The
+  ///     scanner only checks a reference whose first segment names a provider we still have,
+  ///     which is what keeps ordinary prose like <c>package.json</c> out of the findings. That
+  ///     rule silently passes a skill naming a provider that was deleted outright - the one
+  ///     case where the reference is unambiguously stale and the registry has nothing left to
+  ///     compare against.</para></summary>
+  public static readonly IReadOnlyList<string> RetiredProviders = ["plan"];
 
   /// <summary>A dotted action reference: <c>provider.action</c>, bounded so it does not
   ///     swallow a longer identifier, a file extension, or a URL. Provider and action are
@@ -79,6 +89,7 @@ public static partial class SkillToolReferenceScanner
 
     List<SkillToolReferenceFinding> findings = [];
     ScanDotted(skill, body, isKnownProvider, hasAction, findings);
+    ScanRetired(skill, body, findings);
     ScanDispatch(skill, body, hasTopLevelAction, findings);
     return findings;
   }
@@ -98,6 +109,25 @@ public static partial class SkillToolReferenceScanner
       findings.Add(new SkillToolReferenceFinding(skill, LineOf(body, match.Index),
           $"{provider}.{action}",
           $"'{provider}' has no action '{action}'. Run Tools.List() for the live surface."));
+    }
+  }
+
+  /// <summary>Reports every reference into a provider the harness has retired, whatever the
+  ///     action. The action name is not checked because there is nothing left to check it
+  ///     against: the provider is gone, so every one of its actions is gone with it.</summary>
+  private static void ScanRetired(string skill, string body, List<SkillToolReferenceFinding> findings)
+  {
+    foreach (Match match in Dotted().Matches(body))
+    {
+      string provider = match.Groups[1].Value;
+      if (!RetiredProviders.Contains(provider, StringComparer.Ordinal))
+      {
+        continue;
+      }
+
+      findings.Add(new SkillToolReferenceFinding(skill, LineOf(body, match.Index),
+          $"{provider}.{match.Groups[2].Value}",
+          $"'{provider}' is a retired provider; its actions no longer exist. Run Tools.List() for the live surface."));
     }
   }
 

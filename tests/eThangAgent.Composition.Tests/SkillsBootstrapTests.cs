@@ -50,7 +50,7 @@ public class SkillsBootstrapTests
     foreach (string? key in new[]
              {
                      "read", "write", "edit", "exec",
-                     "agent.launch", "plan", "skill_view", "skill_list", "lsp",
+                     "agent.launch", "workflow.start", "skill_view", "skill_list", "lsp",
                  })
     {
       Assert.Contains(key, output, StringComparison.Ordinal);

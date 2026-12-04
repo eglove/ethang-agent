@@ -275,7 +275,7 @@ public sealed class LedgerViewViewModelTests : IDisposable
   ///     in the family, and re-reading the ledgers on each one would make the poll the primary
   ///     mechanism by accident.</summary>
   [Fact]
-  public async Task APlanChangedEvent_DoesNotRefreshTheLedgerView()
+  public async Task AWorkflowChangedEvent_DoesNotRefreshTheLedgerView()
   {
     FakeLedgerAccess access = new();
     FakeEvents events = new();
@@ -284,8 +284,8 @@ public sealed class LedgerViewViewModelTests : IDisposable
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
 
     access.Ledgers["sci.new/ledger"] = SampleLedger;
-    events.Publish(new PlanChangedEvent(new AgentId(Guid.NewGuid()), DateTimeOffset.UtcNow,
-        1, "steps", null));
+    events.Publish(new WorkflowChangedEvent(new AgentId(Guid.NewGuid()), DateTimeOffset.UtcNow,
+        1, null, "node", null));
     await Task.Delay(100, TestContext.Current.CancellationToken);
 
     Assert.Empty(vm.Ledgers);

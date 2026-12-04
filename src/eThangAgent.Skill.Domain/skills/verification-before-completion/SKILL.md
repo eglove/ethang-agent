@@ -103,7 +103,7 @@ one.
 
 **Requirements:**
 ```text
-✅ Re-read plan → Create checklist → Verify each → Report gaps or completion
+✅ Re-read the node → Create checklist → Verify each → Report gaps or completion
 ❌ "Tests pass, phase complete"
 ```
 

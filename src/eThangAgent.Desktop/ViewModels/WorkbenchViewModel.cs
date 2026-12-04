@@ -78,7 +78,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 
   /// <summary>The scientific-method ledger view (issue #318): the workspace's experiment ledgers,
   ///     each with its open-prediction count, and the records inside one. Its OWN rail entry
-  ///     beside Plans (Q18) - two artifacts, two lifetimes.
+  ///     beside Workflows (Q18) - two artifacts, two lifetimes.
   ///     <para>Read-only (D1): the ledger is written by sessions through the experiment tool, and
   ///     the view has no writer to offer.</para></summary>
   public LedgerViewViewModel Ledgers { get; }

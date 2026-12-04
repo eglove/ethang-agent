@@ -533,8 +533,8 @@ public sealed class ChildHostServer(string settingsPath, string databasePath)
       // The ROOT container's event forwarder attaches HERE, the moment the runner
       // exists (issue #8 follow-up). It used to attach only from ResolveRootInbox,
       // which runs on the first root-steer envelope - so a host that was never
-      // steered forwarded NOTHING, and every plan-change fact the root loop published
-      // died in this process. The app's Plans view then had only its poller, and the
+      // steered forwarded NOTHING, and every workflow-change fact the root loop published
+      // died in this process. The app's Workflows view then had only its poller, and the
       // user saw a stale list until they switched workbench views (2026-10-25).
       if (_rootHost is { } runner)
       {

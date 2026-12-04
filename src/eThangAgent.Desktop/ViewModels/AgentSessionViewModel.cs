@@ -174,10 +174,10 @@ internal sealed record AgentSessionViewModelOptions
 
   public IChangeSignal? ChangeSignal { get; init; }
 
-  /// <summary>The session's agent event stream: the workbench's Plans view subscribes it
-  ///     for <see cref="PlanChangedEvent"/> facts, which is the
-  ///     INSTANT refresh path (the host forwards them over the wire, so a plan the model
-  ///     writes in the host process reaches this view with no polling). Null = the view
+  /// <summary>The session's agent event stream: the workbench's Workflows view subscribes it
+  ///     for <see cref="WorkflowChangedEvent"/> facts, which is the
+  ///     INSTANT refresh path (the host forwards them over the wire, so a run the model
+  ///     starts in the host process reaches this view with no polling). Null = the view
   ///     falls back to its poller alone (headless stubs).</summary>
   public IAgentEvents? Events { get; init; }
 

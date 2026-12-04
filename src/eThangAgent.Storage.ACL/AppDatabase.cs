@@ -1289,7 +1289,7 @@ public sealed class AppDatabase
   ///     out-of-enum verdict past the domain's own validation. That is the V20/V21/V23
   ///     precedent applied to a column a model writes.</para>
   ///     <para>THE THREE SCORES ARE PLAIN INTEGERS with a non-negative CHECK, deliberately
-  ///     NOT a pinned 1..5 range: the scale belongs to the <c>reviewing-plans</c> rubric
+  ///     NOT a pinned 1..5 range: the scale belongs to the <c>reviewing-workflows</c> rubric
   ///     (#217), and pinning it here would make the record the authority on a rule it does
   ///     not own - a later 1..10 rubric would then need a migration to be recordable.</para>
   ///     <para><c>findings_json</c> is the array of cited findings (D4). JSON rather than a
@@ -1811,7 +1811,7 @@ public sealed class AppDatabase
   ///     <para>EXISTING ROWS BECOME 0. A review recorded before this dimension existed genuinely
   ///     has no value for it, and 0 is the only number that says so without fabricating a
   ///     mid-scale measurement no reviewer wrote. The WRITE path is where a missing score is
-  ///     refused: <c>plan.review</c> names <c>stepDesign</c> as required, so the default is
+  ///     refused: <c>workflow.review</c> names <c>stepDesign</c> as required, so the default is
   ///     reachable only by a row that predates the column.</para>
   ///     <para>CONDITIONAL ON <c>plan_reviews</c> EXISTING, because a migration runs against every
   ///     historical shape of this database and one stamped below V27 does not have the table yet

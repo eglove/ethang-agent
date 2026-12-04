@@ -24,10 +24,10 @@ So parallel work has two shapes here, and picking the wrong one is the common fa
 | Shape | When | How |
 | --- | --- | --- |
 | **One session per problem** (the default) | The problems are genuinely disjoint. | `agent.launch` one sibling per domain, each with a prompt naming its scope. |
-| **One session works them in order** | The problems share a repository, a test suite, or a file. | Work the plan yourself, one step at a time. |
+| **One session works them in order** | The problems share a repository, a test suite, or a file. | Work the workflow yourself, one node at a time. |
 
 **Sequential is the honest default when the work is coupled.** This codebase's work usually is:
-every step touches the same solution and the same test suite. A plan whose steps are "fix test file
+every node touches the same solution and the same test suite. A workflow whose nodes are "fix test file
 A, fix test file B, fix test file C" looks parallel and is not - all three write to the same tree,
 and the second one's build sees the first one's half-finished edit.
 
@@ -78,7 +78,7 @@ Group the failures by what is broken, not by which file the test lives in:
 - "batch completion behavior" - a domain
 - "abort functionality" - a domain
 
-Each domain is a plan STEP. Fixing tool approval does not change the abort tests, so a reviewer can
+Each domain is a workflow NODE. Fixing tool approval does not change the abort tests, so a reviewer can
 judge each step on its own - which is the test for whether the split is real. Where the whole group's
 merged result deserves one verdict, declare a single review step after the reconciler rather than
 one per member.
@@ -93,14 +93,14 @@ memory of what you tried. Each prompt must carry:
 - **The goal:** what passing means
 - **Constraints:** what not to touch
 - **What to return:** the outcome, and the evidence for it
-- **The plan step it owns**, if it owns one: the plan id and the step position, with the instruction
+- **The workflow node it owns**, if it owns one: the workflow id and the node's action id, with the instruction
   to mark it InProgress on start and Done or Skipped when it settles
 
 ### 3. Launch them
 
 ```text
 Tools.Invoke("agent.launch", new { timeoutSeconds = 30,
-    prompt = "Plan #12, step 2 - fix the abort timing failures. ...",
+    prompt = "Workflow #12, node 'abort' - fix the abort timing failures. ...",
     label = "abort timing" })
 → id=<guid> status=running
 ```
@@ -112,7 +112,7 @@ your own later acts, never a wait.
 
 ### 4. Read the record, then integrate
 
-When every step is Done or Skipped (`plan.show <id>`):
+When every node has settled (`workflow.show <id>`):
 
 - Read each step's outcome and the ledger's conclusions.
 - Check for conflicts the steps could not see - they ran at once, and they edited one tree.
@@ -134,7 +134,7 @@ When every step is Done or Skipped (`plan.show <id>`):
 **✅ Specific:** "Return the root cause and the change, with the test output."
 
 **❌ Parallel simulation on one tree:** launching siblings that all edit the same files.
-**✅ Sequential when coupled:** work the plan yourself, one step at a time.
+**✅ Sequential when coupled:** work the workflow yourself, one node at a time.
 
 ## A real example
 
@@ -149,12 +149,12 @@ When every step is Done or Skipped (`plan.show <id>`):
 **Decision:** three independent domains, but one shared tree - so one session worked them in order,
 one step at a time, rather than three siblings racing the same files.
 
-**Result:** each step fixed its own file and left the others alone; the plan completed; the full
+**Result:** each node fixed its own file and left the others alone; the run completed; the full
 suite ran once at the end and passed.
 
 ## Verification
 
-After the plan completes:
+After the run completes:
 
 1. **Read each outcome** - what changed and why.
 2. **Check for conflicts** - did two steps touch the same code?
@@ -163,5 +163,5 @@ After the plan completes:
 
 ## Related skills
 
-- `experiment-driven-development` - how a plan is worked, and how a step is handed off.
-- `writing-plans` - the step detail that reaches the session.
+- `experiment-driven-development` - how a workflow is worked, and how a node is handed off.
+- `writing-workflows` - the node detail that reaches the session.

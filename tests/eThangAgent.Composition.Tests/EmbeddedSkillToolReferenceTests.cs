@@ -98,18 +98,38 @@ public class EmbeddedSkillToolReferenceTests
   [Fact]
   public void A_Retired_Action_Is_Reported_Rather_Than_Ignored()
   {
-    // plan.update-step is real today; the predicate below pretends it was retired.
-    const string body = "Mark it done: plan.update-step id=1 position=2 status=Done";
+    // workflow.start is real today; the predicate below pretends it was retired.
+    const string body = "Begin the run: workflow.start id=1";
 
     IReadOnlyList<SkillToolReferenceFinding> findings = SkillToolReferenceScanner.Scan(
         "sample", body,
-        isKnownProvider: name => name == "plan",
-        hasAction: (_, action) => action != "update-step",
+        isKnownProvider: name => name == "workflow",
+        hasAction: (_, action) => action != "start",
         hasTopLevelAction: _ => true);
 
     SkillToolReferenceFinding finding = Assert.Single(findings);
-    Assert.Equal("plan.update-step", finding.Reference);
+    Assert.Equal("workflow.start", finding.Reference);
     Assert.Equal(1, finding.Line);
+  }
+
+  /// <summary>A reference into a RETIRED provider is reported even though the registry has no
+  ///     entry to compare it against. Without this, deleting a provider would silently bless every
+  ///     skill that still names it - the provider stops being 'known', so the dotted check skips
+  ///     it, and the corpus passes while teaching a surface that does not exist.</summary>
+  [Fact]
+  public void A_Reference_Into_A_Retired_Provider_Is_Reported()
+  {
+    const string body = "Save it: plan.create name=x";
+
+    List<SkillToolReferenceFinding> findings = [.. SkillToolReferenceScanner.Scan(
+        "sample", body,
+        isKnownProvider: _ => false,
+        hasAction: (_, _) => false,
+        hasTopLevelAction: _ => true)];
+
+    SkillToolReferenceFinding finding = Assert.Single(findings);
+    Assert.Equal("plan.create", finding.Reference);
+    Assert.Contains("retired", finding.Reason, StringComparison.Ordinal);
   }
 
   private static int CountReferences(string body, HashSet<string> providers)

@@ -9,12 +9,12 @@ namespace eThangAgent.Skill.Domain.Tests;
 ///     guard that cries wolf gets deleted and then nothing is checked at all.</para></summary>
 public class SkillToolReferenceScannerTests
 {
-  private static readonly HashSet<string> Providers = ["agent", "plan", "state", "chain"];
+  private static readonly HashSet<string> Providers = ["agent", "workflow", "state", "chain"];
 
   private static readonly Dictionary<string, string[]> Actions = new(StringComparer.Ordinal)
   {
     ["agent"] = ["status", "result", "cancel"],
-    ["plan"] = ["create", "show", "update-step"],
+    ["workflow"] = ["create", "show", "edit-document"],
     ["state"] = ["get", "set", "find"],
     ["chain"] = ["start"],
   };
@@ -31,7 +31,7 @@ public class SkillToolReferenceScannerTests
   [Fact]
   public void Scan_ResolvableReferences_YieldNoFindings()
   {
-    const string body = "Use plan.update-step, then state.checkgoal is NOT checked here. " +
+    const string body = "Use workflow.edit-document, then state.checkgoal is NOT checked here. " +
         "Read with Tools.read( and dispatch with Tools.Invoke(\"skill_view\", args).";
 
     // state.checkgoal is absent from this fixture's surface, so that one IS a finding.
@@ -54,12 +54,12 @@ public class SkillToolReferenceScannerTests
   [Fact]
   public void Scan_RetiredAction_NamesTheActionAndItsLine()
   {
-    // plan.review is a real action that this fixture's surface deliberately omits, which is
+    // workflow.review is a real action that this fixture's surface deliberately omits, which is
     // what a retirement looks like from the scanner's side.
-    const string body = "line one\nline two\nRecord the verdict with plan.review now";
+    const string body = "line one\nline two\nRecord the verdict with workflow.review now";
 
     SkillToolReferenceFinding finding = Assert.Single(Scan(body));
-    Assert.Equal("plan.review", finding.Reference);
+    Assert.Equal("workflow.review", finding.Reference);
     Assert.Equal(3, finding.Line);
     Assert.Equal("sample", finding.Skill);
     Assert.Contains("no action 'review'", finding.Reason, StringComparison.Ordinal);

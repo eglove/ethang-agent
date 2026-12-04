@@ -64,7 +64,6 @@ public sealed record AgentEventEnvelope(Guid AgentId, string EventKind, string E
     [nameof(AgentStreamStalledEvent)] = typeof(AgentStreamStalledEvent),
     [nameof(MessageDeliveredEvent)] = typeof(MessageDeliveredEvent),
     [nameof(MailboxDrainedEvent)] = typeof(MailboxDrainedEvent),
-    [nameof(PlanChangedEvent)] = typeof(PlanChangedEvent),
     [nameof(ChainChangedEvent)] = typeof(ChainChangedEvent),
     [nameof(StateChangedEvent)] = typeof(StateChangedEvent),
     [nameof(WorkflowChangedEvent)] = typeof(WorkflowChangedEvent),
