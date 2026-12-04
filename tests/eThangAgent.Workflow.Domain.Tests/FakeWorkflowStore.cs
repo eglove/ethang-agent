@@ -110,7 +110,7 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
 
   public Task<Result<WorkflowRun>> GetRunAsync(int id, CancellationToken ct = default) =>
       Task.FromResult(_runs.TryGetValue(id, out WorkflowRun? found)
-          ? Result.Success(found with { Nodes = [.. _nodes[id]] })
+          ? Result.Success(found with { Nodes = [.. _nodes[id]], Journal = JournalOf(id) })
           : Result.Failure<WorkflowRun>(RunNotFound(id)));
 
   public Task<Result<IReadOnlyList<WorkflowRun>>> ListRunsAsync(int workflowId,
@@ -119,7 +119,7 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
     IReadOnlyList<WorkflowRun> runs = [.. _runs.Values
         .Where(run => run.WorkflowId == workflowId)
         .OrderByDescending(run => run.Id)
-        .Select(run => run with { Nodes = [.. _nodes[run.Id]] })];
+        .Select(run => run with { Nodes = [.. _nodes[run.Id]], Journal = JournalOf(run.Id) })];
     return Task.FromResult(Result.Success(runs));
   }
 
@@ -129,7 +129,7 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
     IReadOnlyList<WorkflowRun> runs = [.. _runs.Values
         .Where(run => !run.IsTerminal)
         .OrderByDescending(run => run.Id)
-        .Select(run => run with { Nodes = [.. _nodes[run.Id]] })];
+        .Select(run => run with { Nodes = [.. _nodes[run.Id]], Journal = JournalOf(run.Id) })];
     return Task.FromResult(Result.Success(runs));
   }
 
@@ -188,6 +188,13 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
       Task.FromResult(Result.Success(_journal.TryGetValue(runId, out List<WorkflowStepState>? steps)
           ? WorkflowJournal.Of(steps)
           : WorkflowJournal.Empty));
+
+  /// <summary>The journal a run has recorded, as the run's own record carries it.</summary>
+  /// <param name="runId">The run whose journal to read.</param>
+  private WorkflowJournal JournalOf(int runId) =>
+      _journal.TryGetValue(runId, out List<WorkflowStepState>? steps)
+          ? WorkflowJournal.Of(steps)
+          : WorkflowJournal.Empty;
 
   private WorkflowRunStatus? NewestRunStatus(int workflowId) =>
       _runs.Values.Where(run => run.WorkflowId == workflowId)

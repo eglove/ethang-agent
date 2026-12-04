@@ -2,15 +2,16 @@ using eThangAgent.AgentDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.StateDomain;
 using eThangAgent.Storage.ACL;
-using eThangAgent.ToolDomain.Mcp;
+using eThangAgent.ToolDomain;
 using eThangAgent.Workflow.ACL;
 using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Composition;
 
-/// <summary>The workflow stack a container resolves: the store, the validator, the graph runner,
-///     the session launcher, the change publisher and the capability provider the model calls.
+/// <summary>The workflow stack a container resolves: the store, the script validator, the script
+///     runner, the session launcher, the change publisher and the capability provider the model
+///     calls.
 ///     <para>THE RUNNER IS RESOLVED THROUGH THE OWNER, NOT REGISTERED AS ONE. A container that
 ///     owns no run hands its commands over; the app installs a runner that performs them. Both
 ///     answer <see cref="IWorkflowGraphRunner"/>, so the capability provider is built once and
@@ -18,9 +19,10 @@ namespace eThangAgent.Composition;
 ///     <para>THE PROVIDER'S RUNNER IS A DELEGATE, NOT A RESOLVED INSTANCE. The owner is installed
 ///     after the container builds - a tab exists only once a session does - so a runner captured
 ///     at construction would be the handover forever.</para>
-///     <para>THE AGENT PROVIDER IS BUILT PER RUN. It holds the run's concurrency gate and the
-///     actions its document declares, so two runs of one workflow must not share one.</para>
-///     </summary>
+///     <para>THE SCRIPT RUNNER IS BUILT PER RESOLUTION, NOT AS A SINGLETON. It holds no run state
+///     of its own that a second resolution would duplicate: its driven-run map is per instance,
+///     so a singleton is what keeps two drivers of one run from both believing they are the
+///     first.</para></summary>
 public static class WorkflowServices
 {
   /// <summary>Registers the workflow stack on <paramref name="services"/>.</summary>
@@ -35,24 +37,23 @@ public static class WorkflowServices
         .AddSingleton<IWorkflowReviewStore>(sp => new SqliteWorkflowReviewStore(
             sp.GetRequiredService<AppDatabase>(),
             sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
-        .AddSingleton<IWorkflowYamlValidator, DeclarativeWorkflowYamlValidator>()
-        .AddSingleton(sp => new SqliteWorkflowCheckpointStore(sp.GetRequiredService<AppDatabase>()))
+        .AddSingleton<IWorkflowScriptValidator>(sp =>
+            new ScriptWorkflowValidator(sp.GetRequiredService<IExecEngine>()))
         .AddSingleton<WorkflowOwnerCarrier>()
         .AddSingleton(sp => new WorkflowHandoverRunner(
             sp.GetRequiredService<IWorkflowStore>(),
             sp.GetRequiredService<IAgentEvents>(),
             Author(sp)))
-        .AddSingleton(sp => new DeclarativeWorkflowGraphRunner(
+        .AddSingleton(sp => new WorkflowScriptRunner(
             sp.GetRequiredService<IWorkflowStore>(),
-            sp.GetRequiredService<IWorkflowYamlValidator>(),
-            sp.GetRequiredService<SqliteWorkflowCheckpointStore>(),
-            (runId, definition) => AgentProvider(sp, runId, definition),
-            new WorkflowToolInvoker(sp.GetRequiredService<IMcpServerAccess>())))
+            sp.GetRequiredService<IExecEngine>(),
+            sp.GetRequiredService<IWorkflowSessionRunner>(),
+            sp.GetService<IWorkflowCompletionGate>()))
         // THE PUBLISHER DECORATES THE RUNNER, so every command and every fact passes through one
         // place: a publisher a caller had to remember to notify stops recording the first time a
         // new call site forgets it.
         .AddSingleton(sp => new WorkflowChangePublisher(
-            sp.GetRequiredService<DeclarativeWorkflowGraphRunner>(),
+            sp.GetRequiredService<WorkflowScriptRunner>(),
             sp.GetRequiredService<IWorkflowStore>(),
             sp.GetRequiredService<IAgentEvents>(),
             Author(sp)))
@@ -72,7 +73,7 @@ public static class WorkflowServices
             sp.GetRequiredService<WorkflowSessionRunner>()))
         .AddSingleton(sp => new WorkflowCapabilityProvider(
             sp.GetRequiredService<IWorkflowStore>(),
-            sp.GetRequiredService<IWorkflowYamlValidator>(),
+            sp.GetRequiredService<IWorkflowScriptValidator>(),
             sp.GetRequiredService<IWorkflowGraphRunner>(),
             sp.GetRequiredService<IWorkflowReviewStore>(),
             () => sp.GetRequiredService<RootSessionIdentity>().Id?.ToString(),
@@ -86,35 +87,6 @@ public static class WorkflowServices
       () => AgentRunLoop.RunningChild?.Id
           ?? sp.GetRequiredService<RootSessionIdentity>().Id
           ?? AgentId.NewId();
-
-  /// <summary>The agent provider one run is built against: the run's own concurrency gate, the
-  ///     actions its document declares, and the completion gate the host wired.
-  ///     <para>THE DOCUMENT IS READ, NOT RE-PARSED. The validator produces the shape, and the
-  ///     shape is what resolves an agent name back to the action id that declared it.</para>
-  ///     <para>THE GATE IS OWNED BY THE PROVIDER for the run's lifetime, which is why it is
-  ///     created here rather than resolved: one run, one limit.</para>
-  ///     </summary>
-  /// <param name="sp">The container.</param>
-  /// <param name="runId">The run being built.</param>
-  /// <param name="definition">The definition it executes.</param>
-  private static SessionResponseAgentProvider AgentProvider(IServiceProvider sp, int runId,
-      WorkflowDefinition definition)
-  {
-    ArgumentNullException.ThrowIfNull(definition);
-    WorkflowShape shape = sp.GetRequiredService<IWorkflowYamlValidator>().Validate(definition.Yaml)
-        is { IsSuccess: true } report ? report.Value.Shape : WorkflowShape.Empty;
-    IReadOnlyList<DeclaredAction> actions = [.. shape.Nodes
-        .Select(node => new DeclaredAction(node.ActionId, node.Kind, node.Position, node.AgentName,
-            node.Reachable))];
-    return new SessionResponseAgentProvider(
-        sp.GetRequiredService<IWorkflowSessionRunner>(),
-        null,
-        definition.MaxConcurrency,
-        actions,
-        sp.GetService<IWorkflowCompletionGate>(),
-        definition.Name,
-        runId);
-  }
 
   /// <summary>The graph runner a container uses: the installed owner's when one is installed, the
   ///     handover otherwise.

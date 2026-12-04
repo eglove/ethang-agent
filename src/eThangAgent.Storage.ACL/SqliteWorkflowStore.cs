@@ -47,7 +47,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         Add(insert, "@ws", _workspaceId);
         Add(insert, "@name", draft.Name);
         Add(insert, "@description", draft.Description);
-        Add(insert, "@yaml", draft.Yaml);
+        Add(insert, "@yaml", draft.Script);
         Add(insert, "@version", WorkflowDefinition.FirstVersion);
         Add(insert, "@evidence", draft.EvidenceJson);
         Add(insert, "@concurrency", draft.MaxConcurrency);
@@ -169,7 +169,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
           """;
       Add(update, "@name", workflow.Name);
       Add(update, "@description", workflow.Description);
-      Add(update, "@yaml", workflow.Yaml);
+      Add(update, "@yaml", workflow.Script);
       Add(update, "@evidence", workflow.EvidenceJson);
       Add(update, "@concurrency", workflow.MaxConcurrency);
       Add(update, "@updated", Format(workflow.UpdatedAt));
@@ -269,8 +269,9 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         insert.Transaction = transaction;
         insert.CommandText = """
             INSERT INTO workflow_runs (workspace_id, workflow_id, definition_version, status,
-                started_at, ended_at, checkpoint_id, session_id)
-            VALUES (@ws, @workflow, @version, @status, @started, @ended, @checkpoint, @session);
+                started_at, ended_at, checkpoint_id, session_id, script_fingerprint, exit_value)
+            VALUES (@ws, @workflow, @version, @status, @started, @ended, @checkpoint, @session,
+                @fingerprint, @exit);
             """;
         Add(insert, "@ws", _workspaceId);
         Add(insert, "@workflow", run.WorkflowId);
@@ -280,6 +281,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         Add(insert, "@ended", run.EndedAt is { } ended ? Format(ended) : null);
         Add(insert, "@checkpoint", run.CheckpointId);
         Add(insert, "@session", run.SessionId);
+        Add(insert, "@fingerprint", run.ScriptFingerprint);
+        Add(insert, "@exit", run.ExitValue);
         _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
       }
 
@@ -322,7 +325,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       }
 
       IReadOnlyList<WorkflowNodeState> nodes = await ReadNodesAsync(connection, id, ct).ConfigureAwait(false);
-      return Result.Success(row.ToRun(nodes));
+      WorkflowJournal journal = await ReadJournalAsync(connection, id, ct).ConfigureAwait(false);
+      return Result.Success(row.ToRun(nodes, journal));
     }
     catch (SqliteException ex)
     {
@@ -341,7 +345,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
 #pragma warning restore CA2007
       using SqliteCommand command = connection.CreateCommand();
       command.CommandText = """
-          SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id, session_id
+          SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id,
+              session_id, script_fingerprint, exit_value
           FROM workflow_runs
           WHERE workspace_id=@ws AND workflow_id=@workflow
           ORDER BY id DESC;
@@ -369,7 +374,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       {
         IReadOnlyList<WorkflowNodeState> nodes = await ReadNodesAsync(connection, row.Id, ct)
             .ConfigureAwait(false);
-        runs.Add(row.ToRun(nodes));
+        WorkflowJournal journal = await ReadJournalAsync(connection, row.Id, ct).ConfigureAwait(false);
+        runs.Add(row.ToRun(nodes, journal));
       }
 
       return Result.Success<IReadOnlyList<WorkflowRun>>(runs);
@@ -391,7 +397,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
 #pragma warning restore CA2007
       using SqliteCommand command = connection.CreateCommand();
       command.CommandText = """
-          SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id, session_id
+          SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id,
+              session_id, script_fingerprint, exit_value
           FROM workflow_runs
           WHERE workspace_id=@ws AND status NOT IN (@completed, @failed, @cancelled)
           ORDER BY id DESC;
@@ -421,7 +428,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       {
         IReadOnlyList<WorkflowNodeState> nodes = await ReadNodesAsync(connection, row.Id, ct)
             .ConfigureAwait(false);
-        runs.Add(row.ToRun(nodes));
+        WorkflowJournal journal = await ReadJournalAsync(connection, row.Id, ct).ConfigureAwait(false);
+        runs.Add(row.ToRun(nodes, journal));
       }
 
       return Result.Success<IReadOnlyList<WorkflowRun>>(runs);
@@ -444,7 +452,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       using SqliteCommand update = connection.CreateCommand();
       update.CommandText = """
           UPDATE workflow_runs
-          SET status=@status, started_at=@started, ended_at=@ended, checkpoint_id=@checkpoint, session_id=@session
+          SET status=@status, started_at=@started, ended_at=@ended, checkpoint_id=@checkpoint,
+              session_id=@session, script_fingerprint=@fingerprint, exit_value=@exit
           WHERE id=@id AND workspace_id=@ws;
           """;
       Add(update, "@status", run.Status.ToString());
@@ -452,6 +461,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       Add(update, "@ended", run.EndedAt is { } ended ? Format(ended) : null);
       Add(update, "@checkpoint", run.CheckpointId);
       Add(update, "@session", run.SessionId);
+      Add(update, "@fingerprint", run.ScriptFingerprint);
+      Add(update, "@exit", run.ExitValue);
       Add(update, "@id", run.Id);
       Add(update, "@ws", _workspaceId);
       return await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0
@@ -726,7 +737,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
   {
     using SqliteCommand command = connection.CreateCommand();
     command.CommandText = """
-        SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id, session_id
+        SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id,
+            session_id, script_fingerprint, exit_value
         FROM workflow_runs
         WHERE id=@id AND workspace_id=@ws;
         """;
@@ -846,7 +858,9 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         reader.IsDBNull(4) ? null : ParseTimestamp(reader.GetString(4)),
         reader.IsDBNull(5) ? null : ParseTimestamp(reader.GetString(5)),
         reader.IsDBNull(6) ? null : reader.GetString(6),
-        reader.IsDBNull(7) ? null : reader.GetString(7));
+        reader.IsDBNull(7) ? null : reader.GetString(7),
+        reader.IsDBNull(8) ? null : reader.GetString(8),
+        reader.IsDBNull(9) ? null : reader.GetString(9));
     reason = null;
     return true;
   }
@@ -921,9 +935,16 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
 
   /// <summary>Internal read model mirroring the workflow_runs row before hydration.</summary>
   private sealed record RunRow(int Id, int WorkflowId, int DefinitionVersion, WorkflowRunStatus Status,
-      DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, string? CheckpointId, string? SessionId)
+      DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, string? CheckpointId, string? SessionId,
+      string? ScriptFingerprint, string? ExitValue)
   {
-    public WorkflowRun ToRun(IReadOnlyList<WorkflowNodeState> nodes) => new(Id, WorkflowId,
-        DefinitionVersion, Status, StartedAt, EndedAt, CheckpointId, SessionId, nodes);
+    public WorkflowRun ToRun(IReadOnlyList<WorkflowNodeState> nodes, WorkflowJournal journal) =>
+        new(Id, WorkflowId, DefinitionVersion, Status, StartedAt, EndedAt, CheckpointId, SessionId,
+            nodes)
+        {
+          ScriptFingerprint = ScriptFingerprint,
+          ExitValue = ExitValue,
+          Journal = journal,
+        };
   }
 }

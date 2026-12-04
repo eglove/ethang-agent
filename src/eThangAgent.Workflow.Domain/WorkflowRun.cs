@@ -1,8 +1,8 @@
 namespace eThangAgent.WorkflowDomain;
 
 /// <summary>One execution of one workflow version: which definition it ran, the version it
-///     started from, where it stands, the checkpoint it can resume from, the session that owns
-///     it, and the state of every node reached so far.
+///     started from, where it stands, the script it ran, the session that owns it, and the state
+///     of every node reached so far.
 ///     <para>THE DEFINITION VERSION IS FROZEN AT START. Editing the workflow afterwards
 ///     increments the definition's version and changes nothing here, so a run always reports the
 ///     document it actually executed.</para>
@@ -32,6 +32,28 @@ public sealed record WorkflowRun(
     string? SessionId,
     IReadOnlyList<WorkflowNodeState> Nodes)
 {
+  /// <summary>The fingerprint of the script this run started with, or null on a run recorded
+  ///     before scripts carried one.
+  ///     <para>IT IS WHAT MAKES A RESUME SAFE. A replay re-executes the script from the top and
+  ///     matches each call to its journal row by id, so a script edited between two runs would
+  ///     replay a journal that no longer describes it - and the mismatch would surface as a
+  ///     silently skipped step rather than as a refusal. A resume compares this with the script as
+  ///     it now stands and refuses a difference.</para>
+  ///     <para>NULL IS THE OLD SHAPE, NOT A MISSING VALUE. A run recorded before scripts were
+  ///     fingerprinted carries none, which reads as 'readable but not resumable' rather than as a
+  ///     corrupt record.</para></summary>
+  public string? ScriptFingerprint { get; init; }
+
+  /// <summary>What the script produced when it reached its end, or null while it has not.
+  ///     <para>IT IS THE SCRIPT'S OUTPUT AS THE EXEC ENGINE REPORTS IT: every line it printed plus
+  ///     the value it returned. Splitting the two apart would be a guess about a boundary the
+  ///     engine does not mark.</para></summary>
+  public string? ExitValue { get; init; }
+
+  /// <summary>True when this run was recorded before scripts carried a fingerprint, so its journal
+  ///     cannot be trusted to describe the script that produced it.</summary>
+  public bool IsLegacy => ScriptFingerprint is null;
+
   /// <summary>The calls this run has settled, which is what a replay reads to decide which calls
   ///     to skip and which to execute.
   ///     <para>IT IS THE REPLAY'S WHOLE INPUT. A run's node list says where the graph stood; the
@@ -98,6 +120,20 @@ public sealed record WorkflowRun(
   /// <summary>Records the session that owns the run.</summary>
   /// <param name="sessionId">The session id, or null to clear it.</param>
   public WorkflowRun WithSession(string? sessionId) => this with { SessionId = sessionId };
+
+  /// <summary>Records the fingerprint of the script the run executes.</summary>
+  /// <param name="fingerprint">The fingerprint; non-blank.</param>
+  public WorkflowRun WithScriptFingerprint(string? fingerprint) =>
+      this with
+      {
+        ScriptFingerprint = string.IsNullOrWhiteSpace(fingerprint)
+            ? throw new WorkflowInputException("a script fingerprint cannot be blank.")
+            : fingerprint,
+      };
+
+  /// <summary>Records what the script produced.</summary>
+  /// <param name="exitValue">The script's output, or null when it produced none.</param>
+  public WorkflowRun WithExitValue(string? exitValue) => this with { ExitValue = exitValue };
 
   /// <summary>Records a settled call, replacing any row already recorded for its id.</summary>
   /// <param name="step">The call state to record.</param>

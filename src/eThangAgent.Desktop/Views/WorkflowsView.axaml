@@ -159,8 +159,8 @@
              through the workflow tool, which validates the document before it is saved. -->
         <TextBlock Text="YAML" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
                    Margin="0,8,0,3"
-                   IsVisible="{Binding Yaml, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-        <SelectableTextBlock x:Name="WorkflowYamlText" Text="{Binding Yaml, Mode=OneWay}"
+                   IsVisible="{Binding Script, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+        <SelectableTextBlock x:Name="WorkflowScriptText" Text="{Binding Script, Mode=OneWay}"
                              FontFamily="Consolas, Courier New" FontSize="10.5"
                              TextWrapping="Wrap" Margin="0,0,0,8"/>
       </StackPanel>

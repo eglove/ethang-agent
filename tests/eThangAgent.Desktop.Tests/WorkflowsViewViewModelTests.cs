@@ -3,7 +3,6 @@ using eThangAgent.AgentDomain;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
-using eThangAgent.Workflow.ACL;
 using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.Desktop.Tests;
@@ -120,17 +119,25 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
         Task.FromResult(Result.Success<IReadOnlyList<WorkflowNodeState>>([]));
 
     public Task<Result<WorkflowStepState>> RecordStepAsync(int runId,
-        WorkflowStepState recorded, CancellationToken ct = default) =>
-        Task.FromResult(Result.Success(recorded));
+        WorkflowStepState recorded, CancellationToken ct = default)
+    {
+      WorkflowRun? run = Runs.FirstOrDefault(candidate => candidate.Id == runId);
+      if (run is not null)
+      {
+        Runs[Runs.IndexOf(run)] = run.WithStep(recorded);
+      }
+
+      return Task.FromResult(Result.Success(recorded));
+    }
 
     public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
         CancellationToken ct = default) =>
-        Task.FromResult(Result.Success(WorkflowJournal.Empty));
+        Task.FromResult(Result.Success(Runs.FirstOrDefault(run => run.Id == runId)?.Journal
+            ?? WorkflowJournal.Empty));
   }
 
   private WorkflowsViewViewModel Build(FakeWorkflowStore store, IChangeSignal? signal = null) =>
-      Own(new WorkflowsViewViewModel(store, new DeclarativeWorkflowYamlValidator(), signal,
-          render => render()));
+      Own(new WorkflowsViewViewModel(store, signal, render => render()));
 
   private static WorkflowDefinition Definition(string yaml, string name = "probe") =>
       WorkflowDefinition.New(name, yaml, null, null, null, DateTimeOffset.UtcNow);
@@ -144,11 +151,11 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     return result.Value;
   }
 
-  /// <summary>The list renders every workflow with its node count read from the document, so
-  ///     the list and the graph cannot disagree about how many nodes a workflow declares.
-  ///     </summary>
+  /// <summary>The list renders every workflow with its version and its declared concurrency.
+  ///     <para>NO STEP COUNT IS SHOWN. A script declares no node list - its steps are whatever
+  ///     its calls produce - so a count here would be a number nobody computed.</para></summary>
   [Fact]
-  public async Task Refresh_RendersWorkflows_WithTheDocumentsNodeCount()
+  public async Task Refresh_RendersWorkflows_WithTheirVersionAndLimit()
   {
     FakeWorkflowStore store = new();
     _ = await store.CreateAsync(Definition(TwoNodeYaml), TestContext.Current.CancellationToken);
@@ -158,7 +165,8 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
 
     WorkflowCardViewModel card = Assert.Single(vm.Workflows);
     Assert.Contains("probe", card.Title, StringComparison.Ordinal);
-    Assert.Contains("2 node(s)", card.Subtitle, StringComparison.Ordinal);
+    Assert.Contains("v1", card.Subtitle, StringComparison.Ordinal);
+    Assert.Contains("1 at a time", card.Subtitle, StringComparison.Ordinal);
     Assert.False(vm.IsEmpty);
     Assert.Null(vm.LoadError);
   }
@@ -220,7 +228,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
 
     Assert.Equal(workflowId, vm.SelectedWorkflowId);
     Assert.Equal([2, 1], [.. vm.Runs.Select(run => run.RunId)]);
-    Assert.Equal(TwoNodeYaml, vm.Yaml);
+    Assert.Equal(TwoNodeYaml, vm.Script);
     Assert.True(vm.HasSelection);
   }
 
@@ -242,18 +250,25 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     Assert.Null(vm.LoadError);
   }
 
-  /// <summary>The selected run renders every node the document declares and marks the one in
-  ///     flight, with the nodes it has not reached drawn as unreached.</summary>
+  /// <summary>The selected run renders the steps its journal recorded, in the order the script
+  ///     reached them.
+  ///     <para>A SCRIPT DECLARES NO NODE LIST, so the graph is the journal and nothing else: a
+  ///     step the run never reached does not exist to draw.</para></summary>
   [Fact]
-  public async Task TheSelectedRun_RendersEveryNodeTheDocumentDeclares()
+  public async Task TheSelectedRun_RendersTheStepsItsJournalRecorded()
   {
     FakeWorkflowStore store = new();
     int workflowId = Value(await store.CreateAsync(Definition(TwoNodeYaml),
         TestContext.Current.CancellationToken)).Id;
     int runId = Value(await store.CreateRunAsync(
-        WorkflowRun.New(workflowId, 1, "s1").WithNode(
-            WorkflowNodeState.Checked("set_one", WorkflowNodeStatus.Running, null, null, null)),
+        WorkflowRun.New(workflowId, 1, "s1"),
         TestContext.Current.CancellationToken)).Id;
+    _ = await store.RecordStepAsync(runId, WorkflowStepState.Checked("set_one",
+        WorkflowStepKind.Step, WorkflowNodeStatus.Succeeded, "\"a\"", null, null, "a"),
+        TestContext.Current.CancellationToken);
+    _ = await store.RecordStepAsync(runId, WorkflowStepState.Checked("say_it",
+        WorkflowStepKind.Agent, WorkflowNodeStatus.Running, null, null, null, null),
+        TestContext.Current.CancellationToken);
     WorkflowsViewViewModel vm = Build(store);
 
     await vm.SelectAsync(workflowId, TestContext.Current.CancellationToken);
@@ -261,8 +276,8 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
 
     Assert.Equal(runId, vm.SelectedRunId);
     Assert.Equal(2, vm.Graph.NodeCount);
-    Assert.True(vm.Graph.Nodes[0].IsRunning);
-    Assert.True(vm.Graph.Nodes[1].IsUnreached);
+    Assert.True(vm.Graph.Nodes[0].IsSucceeded);
+    Assert.True(vm.Graph.Nodes[1].IsRunning);
     Assert.Equal(1, vm.Graph.EdgeCount);
   }
 
@@ -275,7 +290,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     _ = await store.CreateAsync(Definition(TwoNodeYaml), TestContext.Current.CancellationToken);
     FakeEvents events = new();
     WorkflowsViewViewModel vm = Own(new WorkflowsViewViewModel(store,
-        new DeclarativeWorkflowYamlValidator(), signal: null, render => render(), events: events));
+        signal: null, render => render(), events: events));
     vm.Start();
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
     _ = Assert.Single(vm.Workflows);

@@ -2,13 +2,13 @@ namespace eThangAgent.WorkflowDomain.Tests;
 
 public class WorkflowDefinitionTests
 {
-  private const string Yaml = "kind: Workflow\nid: demo\nactions: []";
+  private const string Script = "return 1;";
 
   private static readonly DateTimeOffset Now = new(2026, 12, 3, 20, 4, 36, TimeSpan.Zero);
 
-  private static WorkflowDefinition New(string? name = "demo", string? yaml = Yaml,
+  private static WorkflowDefinition New(string? name = "demo", string? script = Script,
       int? maxConcurrency = null) =>
-      WorkflowDefinition.New(name, yaml, null, maxConcurrency, null, Now);
+      WorkflowDefinition.New(name, script, null, maxConcurrency, null, Now);
 
   [Fact]
   public void New_StartsAtTheFirstVersion_WithAnUnassignedId()
@@ -35,10 +35,10 @@ public class WorkflowDefinitionTests
   [InlineData(null)]
   [InlineData("")]
   [InlineData("  \n  ")]
-  public void New_WithBlankYaml_IsRefusedNamingTheField(string? yaml)
+  public void New_WithABlankScript_IsRefusedNamingTheField(string? script)
   {
-    WorkflowInputException refusal = Assert.Throws<WorkflowInputException>(() => New(yaml: yaml));
-    Assert.Contains("yaml", refusal.Message, StringComparison.OrdinalIgnoreCase);
+    WorkflowInputException refusal = Assert.Throws<WorkflowInputException>(() => New(script: script));
+    Assert.Contains("script", refusal.Message, StringComparison.OrdinalIgnoreCase);
   }
 
   [Theory]
@@ -70,7 +70,7 @@ public class WorkflowDefinitionTests
   public void EachEdit_ProducesTheNextVersion()
   {
     WorkflowDefinition first = New();
-    WorkflowDefinition second = first.WithYaml("kind: Workflow\nid: edited", Now.AddMinutes(1));
+    WorkflowDefinition second = first.WithScript("kind: Workflow\nid: edited", Now.AddMinutes(1));
     WorkflowDefinition third = second.WithName("renamed", Now.AddMinutes(2));
     Assert.Equal(1, first.Version);
     Assert.Equal(2, second.Version);
@@ -89,10 +89,10 @@ public class WorkflowDefinitionTests
   }
 
   [Fact]
-  public void WithYaml_WithBlankYaml_IsRefused_AndLeavesTheVersionAlone()
+  public void WithScript_WithABlankScript_IsRefused_AndLeavesTheVersionAlone()
   {
     WorkflowDefinition definition = New();
-    _ = Assert.Throws<WorkflowInputException>(() => definition.WithYaml("  ", Now.AddMinutes(1)));
+    _ = Assert.Throws<WorkflowInputException>(() => definition.WithScript("  ", Now.AddMinutes(1)));
     Assert.Equal(1, definition.Version);
   }
 
@@ -117,11 +117,11 @@ public class WorkflowDefinitionTests
   [Fact]
   public void ABlankDescriptionAndEvidence_AreStoredAsNull()
   {
-    WorkflowDefinition definition = WorkflowDefinition.New("demo", Yaml, "  ", null, "  ", Now);
+    WorkflowDefinition definition = WorkflowDefinition.New("demo", Script, "  ", null, "  ", Now);
     Assert.Null(definition.Description);
     Assert.Null(definition.EvidenceJson);
   }
 
   [Fact]
-  public void TheYamlIsCarriedVerbatim() => Assert.Equal(Yaml, New().Yaml);
+  public void TheScriptIsCarriedVerbatim() => Assert.Equal(Script, New().Script);
 }

@@ -1,6 +1,4 @@
 using eThangAgent.Roslyn.ACL;
-using eThangAgent.SharedKernel;
-using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.Workflow.ACL.Tests;
 
@@ -273,58 +271,5 @@ public class WorkflowReplayEngineTests
     /// <summary>A second harness over the journal the first one wrote, which is what a resume is.
     ///     </summary>
     public Harness Resume() => new(this);
-  }
-
-  /// <summary>A store that keeps the journal in memory and nothing else, so a test observes the
-  ///     replay engine rather than the database.</summary>
-  private sealed class InMemoryJournalStore : IWorkflowStore
-  {
-    public WorkflowJournal Journal { get; private set; } = WorkflowJournal.Empty;
-
-    public Task<Result<WorkflowStepState>> RecordStepAsync(int runId, WorkflowStepState recorded,
-        CancellationToken ct = default)
-    {
-      Journal = Journal.Record(recorded);
-      return Task.FromResult(Result.Success(recorded));
-    }
-
-    public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId, CancellationToken ct = default) =>
-        Task.FromResult(Result.Success(Journal));
-
-    public Task<Result<WorkflowDefinition>> CreateAsync(WorkflowDefinition draft,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowDefinition>> GetAsync(int id, CancellationToken ct = default) =>
-        throw new NotSupportedException();
-
-    public Task<Result<WorkflowCatalog>> ListAsync(WorkflowRunStatus? status,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowDefinition>> UpdateAsync(WorkflowDefinition workflow,
-        int expectedVersion, CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<bool>> DeleteAsync(int id, CancellationToken ct = default) =>
-        throw new NotSupportedException();
-
-    public Task<Result<WorkflowRun>> CreateRunAsync(WorkflowRun run, CancellationToken ct = default) =>
-        throw new NotSupportedException();
-
-    public Task<Result<WorkflowRun>> GetRunAsync(int id, CancellationToken ct = default) =>
-        throw new NotSupportedException();
-
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListRunsAsync(int workflowId,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default) =>
-        throw new NotSupportedException();
-
-    public Task<Result<WorkflowNodeState>> RecordNodeAsync(int runId, WorkflowNodeState node,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(int runId,
-        CancellationToken ct = default) => throw new NotSupportedException();
   }
 }

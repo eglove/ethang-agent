@@ -2668,7 +2668,6 @@ internal sealed partial class MainViewModel : ObservableObject
   private static WorkbenchViewModel BuildWorkbench(AgentSession session) => new(
       new WorkflowsViewViewModel(
           session.Services.GetService<IWorkflowStore>(),
-          session.Services.GetService<IWorkflowYamlValidator>(),
           session.Services.GetService<IChangeSignal>(),
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
           events: session.Services.GetService<IAgentEvents>()),
@@ -2814,7 +2813,6 @@ internal sealed partial class MainViewModel : ObservableObject
           // cross-process change signal. A container missing either (a headless stub)
           // renders the view's unavailable state, never a blank pane.
           Workflows = session.Services.GetService<IWorkflowStore>(),
-          WorkflowValidator = session.Services.GetService<IWorkflowYamlValidator>(),
           ChangeSignal = session.Services.GetService<IChangeSignal>(),
           // The INSTANT path for the Workflows view: workflow-change facts ride the
           // session's event stream, which the ChildHost forwards over the wire.

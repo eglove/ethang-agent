@@ -2,30 +2,28 @@ using eThangAgent.SharedKernel;
 
 namespace eThangAgent.WorkflowDomain.Tests;
 
-/// <summary>A YAML validator that answers from a script rather than parsing anything.
-///     <para>IT RECORDS EVERY DOCUMENT IT WAS ASKED ABOUT, because the provider's central promise
+/// <summary>A script validator that answers from a script rather than compiling anything.
+///     <para>IT RECORDS EVERY SCRIPT IT WAS ASKED ABOUT, because the provider's central promise
 ///     is that validation happens BEFORE a save - and a promise about ordering is only observable
 ///     in the order the calls were made.</para></summary>
-internal sealed class FakeWorkflowYamlValidator : IWorkflowYamlValidator
+internal sealed class FakeWorkflowScriptValidator : IWorkflowScriptValidator
 {
   private readonly List<string> _asked = [];
 
   /// <summary>The report every call answers with.</summary>
-  public WorkflowValidationReport Report { get; set; } =
-      WorkflowValidationReport.Valid(new WorkflowShape("probe",
-          [new WorkflowNode("only", "SetVariable", 1, string.Empty, true)]));
+  public WorkflowScriptReport Report { get; set; } = WorkflowScriptReport.Valid;
 
   /// <summary>A fault in the call itself, or null when the call answers with a report.</summary>
   public DomainError? Error { get; set; }
 
-  /// <summary>Every document the provider asked about, in order.</summary>
+  /// <summary>Every script the provider asked about, in order.</summary>
   public IReadOnlyList<string> Asked => _asked;
 
-  public Result<WorkflowValidationReport> Validate(string yaml)
+  public Result<WorkflowScriptReport> Validate(string script)
   {
-    _asked.Add(yaml ?? string.Empty);
+    _asked.Add(script ?? string.Empty);
     return Error is not null
-        ? Result.Failure<WorkflowValidationReport>(Error)
+        ? Result.Failure<WorkflowScriptReport>(Error)
         : Result.Success(Report);
   }
 }

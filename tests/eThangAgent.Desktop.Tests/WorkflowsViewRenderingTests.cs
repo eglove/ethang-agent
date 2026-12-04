@@ -9,9 +9,8 @@ using eThangAgent.WorkflowDomain;
 namespace eThangAgent.Desktop.Tests;
 
 /// <summary>D5, asserted against the REAL RENDERED TREE rather than the view-model: the
-///     Workflows pane must draw every node the document declares, mark the node in flight
-///     differently from a settled one, and draw an unreached node as unreached rather than
-///     omitting it.
+///     Workflows pane must draw the steps a run recorded, mark the step in flight differently
+///     from a settled one, and render the script verbatim beside the graph.
 ///     <para>A view-model flag alone never proved a box drew, and the classes are what the
 ///     difference is made of - so both halves are checked here.</para>
 ///     <para>PROCESS TIER: the suite drives a real Avalonia UI thread, which is what the trait
@@ -19,48 +18,42 @@ namespace eThangAgent.Desktop.Tests;
 [Trait("Category", "Process")]
 public sealed class WorkflowsViewRenderingTests
 {
-  private const string TwoNodeYaml = """
-      kind: Workflow
-      name: probe
-      beginDialog:
-        kind: OnConversationStart
-        id: main
-        actions:
-          - kind: SetVariable
-            id: set_one
-            variable: Topic.greeting
-            value: hello
-          - kind: SendActivity
-            id: say_it
-            activity: "{Topic.greeting}"
+  private const string TwoSteps = """
+      var first = Workflow.Step("set_one", () => "hello");
+      var second = Workflow.Step("say_it", () => first + " again");
+      return second;
       """;
 
   /// <summary>Builds a tab whose rail lists one workflow with one run, and opens both so the
   ///     graph has something to draw.
+  ///     <para>THE RUN'S JOURNAL IS THE GRAPH. A script declares no node list, so the two steps
+  ///     drawn here are the two the run recorded - one settled and one in flight.</para>
   ///     </summary>
   private static (AgentTabViewModel Tab, WorkflowsViewViewModel View) BuildTab()
   {
     WorkflowDefinition definition =
-        WorkflowDefinition.New("probe", TwoNodeYaml, null, null, null, DateTimeOffset.UtcNow)
+        WorkflowDefinition.New("probe", TwoSteps, null, null, null, DateTimeOffset.UtcNow)
         with
         { Id = 1 };
     WorkflowRun run = WorkflowRun.New(1, 1, "s1") with
     {
       Id = 1,
-      Nodes =
+      Journal = WorkflowJournal.Of(
       [
-        WorkflowNodeState.Checked("set_one", WorkflowNodeStatus.Running, null, null, null),
-      ],
+        WorkflowStepState.Checked("set_one", WorkflowStepKind.Step,
+            WorkflowNodeStatus.Succeeded, "\"hello\"", null, null, "hello"),
+        WorkflowStepState.Checked("say_it", WorkflowStepKind.Step,
+            WorkflowNodeStatus.Running, null, null, null, null),
+      ]),
     };
     AgentTabViewModel tab = TestFixtures.CreateTabWithWorkflows([(definition, [run])]);
     return (tab, tab.Workbench.Workflows);
   }
 
-  /// <summary>The graph draws one box per node the document declares, and the node in flight
-  ///     carries the running class while the node the run has not reached carries the unreached
-  ///     one.</summary>
+  /// <summary>The graph draws one box per step the run recorded, and the step in flight carries
+  ///     the running class while the settled one carries the succeeded class.</summary>
   [AvaloniaFact]
-  public void TheGraph_DrawsEveryNode_AndMarksTheRunningOne()
+  public void TheGraph_DrawsEveryRecordedStep_AndMarksTheRunningOne()
   {
     (AgentTabViewModel tab, WorkflowsViewViewModel view) = BuildTab();
     Window window = new()
@@ -84,18 +77,17 @@ public sealed class WorkflowsViewRenderingTests
     Assert.Equal(2, boxes.Count);
 
     Border running = Assert.Single(boxes, box => box.Classes.Contains("running"));
-    Assert.Equal("set_one", ((WorkflowNodeViewModel)running.DataContext!).ActionId);
-    Assert.DoesNotContain(boxes, box => box.Classes.Contains("succeeded"));
+    Assert.Equal("say_it", ((WorkflowNodeViewModel)running.DataContext!).ActionId);
 
-    Border unreached = Assert.Single(boxes, box => box.Classes.Contains("unreached"));
-    Assert.Equal("say_it", ((WorkflowNodeViewModel)unreached.DataContext!).ActionId);
+    Border succeeded = Assert.Single(boxes, box => box.Classes.Contains("succeeded"));
+    Assert.Equal("set_one", ((WorkflowNodeViewModel)succeeded.DataContext!).ActionId);
     window.Close();
   }
 
-  /// <summary>The YAML renders beside the graph, verbatim and selectable, so a reader can take
+  /// <summary>The script renders beside the graph, verbatim and selectable, so a reader can take
   ///     the artifact away rather than reconstructing it from the boxes.</summary>
   [AvaloniaFact]
-  public void TheYaml_RendersVerbatim_BesideTheGraph()
+  public void TheScript_RendersVerbatim_BesideTheGraph()
   {
     (AgentTabViewModel tab, WorkflowsViewViewModel view) = BuildTab();
     Window window = new()
@@ -113,10 +105,10 @@ public sealed class WorkflowsViewRenderingTests
     view.SelectAsync(1, TestContext.Current.CancellationToken).GetAwaiter().GetResult();
     Dispatcher.UIThread.RunJobs();
 
-    SelectableTextBlock yaml = surface.GetVisualDescendants().OfType<SelectableTextBlock>()
-        .First(block => block.Name == "WorkflowYamlText");
-    Assert.Equal(TwoNodeYaml, yaml.Text);
-    Assert.True(yaml.IsEffectivelyVisible, "the YAML must render beside the graph");
+    SelectableTextBlock script = surface.GetVisualDescendants().OfType<SelectableTextBlock>()
+        .First(block => block.Name == "WorkflowScriptText");
+    Assert.Equal(TwoSteps, script.Text);
+    Assert.True(script.IsEffectivelyVisible, "the script must render beside the graph");
     window.Close();
   }
 

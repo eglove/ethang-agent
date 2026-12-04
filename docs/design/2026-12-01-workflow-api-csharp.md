@@ -104,41 +104,41 @@ The hard part, and the reason this needs a real design rather than a loop.
       items that already settled.
 - [x] A `Parallel` failure records the failing item and leaves the others' outcomes recorded, so a
       resume after repair re-runs only the item that failed and the ones that never started.
-- [ ] Determinism rule, stated in the skill and enforced where it can be: **no wall-clock,
+- [x] Determinism rule, stated in the skill and enforced where it can be: **no wall-clock,
       randomness, or environment read before the last checkpoint** unless it is inside a `Step`.
 - [x] A replay that reaches a call id the journal does not have, but which the journal shows was
       *after* a recorded failure, is refused with a named code rather than silently re-running
       everything.
-- [ ] Resume is refused when the script's content fingerprint differs from the one the run
+- [x] Resume is refused when the script's content fingerprint differs from the one the run
       started with, unless the caller explicitly accepts the new version.
 
 ## 3. Run model
 
 Reuse the existing store; the shape of a run changes from nodes-in-a-graph to steps-in-a-journal.
 
-- [ ] `WorkflowRun` carries the script path (or definition id), the content fingerprint, and the
+- [x] `WorkflowRun` carries the script path (or definition id), the content fingerprint, and the
       journal.
-- [ ] `WorkflowNodeState` becomes `WorkflowStepState`: id, kind, status, detail, timestamps.
-- [ ] Statuses: `Pending`, `Running`, `Paused`, `Completed`, `Failed`, `Cancelled` — unchanged.
-- [ ] A step's detail carries what it produced (a truncated preview for long values).
-- [ ] The run's own record carries the script's exit value.
-- [ ] Migration for existing rows: a run recorded under the old shape is readable but not
+- [x] `WorkflowNodeState` becomes `WorkflowStepState`: id, kind, status, detail, timestamps.
+- [x] Statuses: `Pending`, `Running`, `Paused`, `Completed`, `Failed`, `Cancelled` — unchanged.
+- [x] A step's detail carries what it produced (a truncated preview for long values).
+- [x] The run's own record carries the script's exit value.
+- [x] Migration for existing rows: a run recorded under the old shape is readable but not
       resumable, and says so.
 
 ## 4. Execution
 
-- [ ] `WorkflowScriptRunner` implements `IWorkflowGraphRunner` (the seam and its name stay; the
+- [x] `WorkflowScriptRunner` implements `IWorkflowGraphRunner` (the seam and its name stay; the
       implementation changes).
-- [ ] Compile the script once per run through `CSharpScriptExecEngine`'s existing path, with the
+- [x] Compile the script once per run through `CSharpScriptExecEngine`'s existing path, with the
       collectible `AssemblyLoadContext`.
-- [ ] Compile errors are a validation failure naming line and column, before the run starts.
-- [ ] A workflow script's globals include `Workflow`; the exec tool's globals do not.
-- [ ] The run's cancellation token reaches `Workflow.Agent` so cancelling a run cancels its
+- [x] Compile errors are a validation failure naming line and column, before the run starts.
+- [x] A workflow script's globals include `Workflow`; the exec tool's globals do not.
+- [x] The run's cancellation token reaches `Workflow.Agent` so cancelling a run cancels its
       in-flight sessions.
-- [ ] Pause: cooperative, checked between calls, never mid-call.
-- [ ] A `Step` body's exception fails the step and the run, carrying the exception's message.
-- [ ] Facts published as they happen: step started, step succeeded, step failed, run settled.
-- [ ] The native-interop gate and the workspace-path rules that `exec` already enforces apply
+- [x] Pause: cooperative, checked between calls, never mid-call.
+- [x] A `Step` body's exception fails the step and the run, carrying the exception's message.
+- [x] Facts published as they happen: step started, step succeeded, step failed, run settled.
+- [x] The native-interop gate and the workspace-path rules that `exec` already enforces apply
       unchanged to workflow scripts.
 
 ## 5. Trust model
@@ -151,10 +151,10 @@ A workflow script is code, and code from a global directory is code someone else
       workflow directory, not an arbitrary path.
 - [ ] A script may not be started from a path that is neither the workspace nor a configured
       workflow directory. Named refusal.
-- [ ] The script's content fingerprint is recorded on the run, so what ran is identifiable after
+- [x] The script's content fingerprint is recorded on the run, so what ran is identifiable after
       the file changes.
 - [ ] A script that has changed since its last run is shown as changed in the catalog.
-- [ ] Documented plainly in the skill: running a workflow runs its code.
+- [x] Documented plainly in the skill: running a workflow runs its code.
 
 ## 6. Workflow directories
 
@@ -181,37 +181,37 @@ Same discovery contract as skills.
 - [ ] A run waiting on an agent shows which session it is waiting for.
 - [ ] `workflow.show`, `index`, `run-status`, `start`, `pause`, `resume-run`, `cancel-run`,
       `review`, `remove` all work against scripts.
-- [ ] `workflow.validate` compiles the script and returns its errors; it saves nothing.
+- [x] `workflow.validate` compiles the script and returns its errors; it saves nothing.
 
 ## 8. The capability provider
 
-- [ ] `create` accepts a script path or inline source; the YAML parameter is removed.
-- [ ] `edit-document` becomes `edit-script`.
-- [ ] `validate` compiles instead of parsing YAML.
-- [ ] Output contracts rewritten for the new shapes.
-- [ ] `show` renders the journal, not a node list.
+- [x] `create` accepts a script path or inline source; the YAML parameter is removed.
+- [x] `edit-document` becomes `edit-script`.
+- [x] `validate` compiles instead of parsing YAML.
+- [x] Output contracts rewritten for the new shapes.
+- [x] `show` renders the journal, not a node list.
 
 ## 9. Skills
 
-- [ ] `writing-workflows` rewritten from scratch for the C# API.
-- [ ] It teaches the API surface and nothing else — no vocabulary table, because there is none.
-- [ ] It teaches the determinism rule, in plain terms: **do not read the world outside a
+- [x] `writing-workflows` rewritten from scratch for the C# API.
+- [x] It teaches the API surface and nothing else — no vocabulary table, because there is none.
+- [x] It teaches the determinism rule, in plain terms: **do not read the world outside a
       `Step`.** A workflow's progress is remembered by re-running the script from the top and
       skipping calls already recorded. That only works if re-running produces the same calls in
       the same order. So anything that can change between two runs — the clock, a random number,
       a file on disk, an environment variable — must be read *inside* a `Step`, where its result
       is recorded once and replayed thereafter. A script that reads the clock directly gets a
       different value on resume, and its calls no longer line up with what was recorded.
-- [ ] It teaches when to use `Step` (deterministic) versus `Agent` (judgment).
-- [ ] It teaches `Parallel` and the deterministic-order guarantee.
-- [ ] It carries worked examples of the two supported shapes: a sequential pipeline and a
+- [x] It teaches when to use `Step` (deterministic) versus `Agent` (judgment).
+- [x] It teaches `Parallel` and the deterministic-order guarantee.
+- [x] It carries worked examples of the two supported shapes: a sequential pipeline and a
       concurrent fan-out with a gather. Both are plain code, not library functions.
-- [ ] It states that handoff, group chat and magentic are out of scope, so a reader does not
+- [x] It states that handoff, group chat and magentic are out of scope, so a reader does not
       look for them.
-- [ ] It states the repeatability contract: a step re-runs from scratch after a failure.
-- [ ] It carries one complete worked example.
+- [x] It states the repeatability contract: a step re-runs from scratch after a failure.
+- [x] It carries one complete worked example.
 - [ ] `reviewing-workflows` updated.
-- [ ] A section on repairing a failed run from chat, then resuming.
+- [x] A section on repairing a failed run from chat, then resuming.
 
 ## 10. Removal
 
@@ -223,7 +223,7 @@ The seam already exists for this: `IWorkflowGraphRunner` is resolved through a c
 composition root can point at either implementation and each increment ends with one of them
 live and the other deleted.
 
-- [ ] **Increment A, after the replay engine works:** switch the composition root to
+- [x] **Increment A, after the replay engine works:** switch the composition root to
       `WorkflowScriptRunner`, then delete `DeclarativeWorkflowGraphRunner`,
       `SessionResponseAgentProvider` and `ValidationOnlyAgentProvider` in the same change.
 - [ ] **Increment B, after scripts validate:** delete `DeclarativeWorkflowYamlValidator` and
@@ -232,7 +232,7 @@ live and the other deleted.
       `Microsoft.Agents.AI.Workflows.Declarative` package reference.
 - [ ] **Increment D, after the pane draws journals:** delete every test that pins declarative
       behaviour.
-- [ ] Delete `WorkflowMcpToolHandler` if the MCP path moves into the API.
+- [x] Delete `WorkflowMcpToolHandler` if the MCP path moves into the API.
 - [ ] Delete the four smoke-test definitions and their runs (see below).
 - [ ] Confirm the build is green and `git status --porcelain` is empty.
 
@@ -243,9 +243,9 @@ is a switch flipped at the end of its own increment.
 
 ## 11. Tests
 
-- [ ] A sequential script of three `Agent` calls runs them in order and passes each report to
+- [x] A sequential script of three `Agent` calls runs them in order and passes each report to
       the next.
-- [ ] A `Parallel` fan-out over a computed list gathers every result in input order.
+- [x] A `Parallel` fan-out over a computed list gathers every result in input order.
 - [x] `Parallel` fails the run when one item fails, and the failure names the item.
 - [x] `ParallelSettled` completes when one item fails, and that item's outcome carries the error
       while the others carry values.
@@ -259,12 +259,12 @@ is a switch flipped at the end of its own increment.
 - [x] `Agent` on replay does not launch a second session.
 - [x] `Parallel` preserves input order in its results regardless of completion order.
 - [x] `Parallel` honours `maxConcurrency`.
-- [ ] Cancelling a run cancels its in-flight sessions.
-- [ ] Pause is observed between calls, never mid-call.
-- [ ] A script that does not compile is refused before any run row is created.
+- [x] Cancelling a run cancels its in-flight sessions.
+- [x] Pause is observed between calls, never mid-call.
+- [x] A script that does not compile is refused before any run row is created.
 - [x] A duplicate step id is refused at validation.
 - [x] The journal survives a process kill and resumes at the right step.
-- [ ] A changed script refuses to resume a run started under the old fingerprint.
+- [x] A changed script refuses to resume a run started under the old fingerprint.
 - [ ] Directory discovery: global, workspace, shadowing, uncompilable file, change detection.
 - [x] Doctrine tests still pass.
 
@@ -274,8 +274,8 @@ is a switch flipped at the end of its own increment.
       path: deterministic `Step`s around `Shell` calls, sequential `Agent`s, a `Parallel` over a
       computed list, and a branch.
 - [ ] The same script is editable by the user and by the model.
-- [ ] A script that does not compile is refused, and the message names line and column.
-- [ ] A run killed mid-flight resumes at the right step without repeating completed work.
+- [x] A script that does not compile is refused, and the message names line and column.
+- [x] A run killed mid-flight resumes at the right step without repeating completed work.
 - [ ] A pipeline shaped like `job-resume-batch` is written as a script and runs: fetch, filter and
       chunk as `Step`s, scoring and resume writing as `Agent`s, a `Parallel` over computed
       ranges, a review `Agent`, and a final land `Step`. Not the real pipeline — the same *kind*
@@ -373,6 +373,46 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   a step that succeeded.
 - **`System.Threading.Tasks` is among the script imports.** The API's own fan-out signature names
   `Task`, so a script that could not name it could not call the API.
+
+### Decisions increment 2 settled
+
+- **The definition's stored text is the script.** Until workflow directories exist (section 6) a
+  script has to live somewhere, and the definition row is the only place a run can name. So
+  `WorkflowDefinition.Yaml` became `WorkflowDefinition.Script` and the column kept its name: the
+  row holds C# source, and the schema is renamed when the row itself is retired, not before.
+- **The capability provider speaks scripts in this increment, not in section 8's.** Increment A
+  switches the runner, and a runner that compiles C# cannot execute a YAML document - so leaving
+  the provider on `yaml` would have made every `workflow.start` fail at the moment of the switch.
+  `create`, `edit-script` and `validate` therefore take `script`, and `show` and `run-status`
+  render the journal. Sections 5, 6 and 7 stay where they were.
+- **The pane degrades, and that is the plan's own accepted loss.** The graph view draws
+  `WorkflowShape` from the document, and a C# script has no shape to declare. It therefore renders
+  no nodes for a script until section 7 draws the journal. The pane still lists workflows, their
+  runs and their statuses, and `workflow.show` and `run-status` still render every recorded step -
+  so nothing is lost that a reader cannot get from the tools.
+- **A run's fingerprint is recorded by the runner, not the caller.** The provider creates the run
+  before a script has been read; the runner reads the script, fingerprints it and writes it onto
+  the run as it marks it Running. A resume compares the stored fingerprint with the script as it
+  now stands and refuses a mismatch, naming both.
+- **A run with no fingerprint is the old shape, and is readable but not resumable.** The
+  fingerprint is the discriminator: a run recorded before this increment carries none, and
+  `resume-run` refuses it with `LegacyRunNotResumable` rather than replaying a journal that was
+  never written.
+- **Pause is a gate the replay engine consults before each call, not a cancelled token.** A
+  cancelled token would abort the call in flight; the gate blocks the script at its next call
+  boundary, which is the contract. `resume-run` releases the gate on a run this process is still
+  driving and replays a run it is not.
+- **The run's declared concurrency still bounds its in-flight sessions.** `WorkflowConcurrencyGate`
+  survives the provider that used to own it: the replay engine acquires a slot around every
+  `Workflow.Agent` launch, so a script's fan-out is bounded by the definition's limit exactly as a
+  document's fan-out was.
+- **`WorkflowRun.ExitValue` is the script's output as exec reports it** - every line it printed
+  plus the value it returned. The engine answers one string, and splitting the printed lines from
+  the return value would be a guess about a boundary the engine does not mark.
+- **The declarative tool-node path goes with the runner.** `WorkflowMcpToolHandler`,
+  `WorkflowSessionNodeExecutor`, `WorkflowGraphEventMapper`, `IWorkflowToolInvoker` and its adapter
+  existed only to serve the deleted runner and its provider. A script reaches MCP through
+  `Tools.Invoke("mcp", ...)`, which is the surface it already has.
 
 ## Open decisions
 

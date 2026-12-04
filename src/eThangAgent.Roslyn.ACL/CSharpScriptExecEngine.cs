@@ -17,7 +17,8 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     Func<string>? workspaceRoot = null, Func<IVerificationLedger>? verificationSink = null,
     IWorkspaceSnapshotAccess? snapshots = null,
     Func<bool>? handoffTurn = null,
-    Func<ScriptGlobalsContext, ScriptGlobals>? globals = null) : IExecEngine
+    Func<ScriptGlobalsContext, ScriptGlobals>? globals = null,
+    Type? globalsType = null) : IExecEngine
 {
   private readonly Func<ICapabilityRegistry> _registry = registry ?? throw new ArgumentNullException(nameof(registry));
   private readonly Func<string> _workspaceRoot = workspaceRoot ?? ThrowMissingWorkspace;
@@ -27,6 +28,12 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   // that supplies a subclass widens the surface its own scripts compile against and no other
   // host's. Null builds the plain ScriptGlobals, which is every existing call site.
   private readonly Func<ScriptGlobalsContext, ScriptGlobals> _globals = globals ?? (static context => context.Default());
+
+  // THE TYPE VALIDATION COMPILES AGAINST. A run derives it from the instance it built; a
+  // validation builds no instance, so the host that widened the surface states the type once and
+  // both paths compile against the same members - otherwise a host's own scripts would fail
+  // validation for a member its execution provides.
+  private readonly Type _globalsType = globalsType ?? typeof(ScriptGlobals);
 
   // The change report (issue #283). Optional: a host that supplies no snapshot seam
   // produces byte-identical results to before, so every existing fake and test host
@@ -51,6 +58,24 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       Func<string>? workspaceRoot = null, Func<IVerificationLedger>? verificationSink = null,
       IWorkspaceSnapshotAccess? snapshots = null)
       : this(() => registry, workspaceRoot, verificationSink, snapshots) { }
+
+  /// <summary>This engine with a different globals factory, sharing every other seam.
+  ///     <para>A WORKFLOW RUN NEEDS ITS OWN GLOBALS AND ITS OWN ENGINE. The script's globals carry
+  ///     the run's replay engine, which is per-run state, while the registry, the workspace, the
+  ///     verification sink and the snapshot seam are per-host. Rebuilding the engine from those
+  ///     pieces at every call site would put a second copy of the host's wiring in the tree; this
+  ///     copies the engine and replaces the one part that differs.</para></summary>
+  /// <param name="globals">The factory this engine's scripts get their globals from.</param>
+  /// <param name="globalsType">The type validation compiles against, which must be the type the
+  ///     factory answers.</param>
+  public CSharpScriptExecEngine WithGlobals(Func<ScriptGlobalsContext, ScriptGlobals> globals,
+      Type globalsType)
+  {
+    ArgumentNullException.ThrowIfNull(globals);
+    ArgumentNullException.ThrowIfNull(globalsType);
+    return new CSharpScriptExecEngine(_registry, _workspaceRoot, _verificationSink, _snapshots,
+        _handoffTurn, globals, globalsType);
+  }
 
   /// <summary>Executes against the ambient workspace identity when the host supplies
   ///     none. The scripts' globals must name the agent's own workspace root; without
@@ -82,7 +107,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       ExecProgram program, CancellationToken ct = default)
   {
     ArgumentNullException.ThrowIfNull(program);
-    Script<object> script = CSharpScript.Create(program.Text, ScriptOpts, typeof(ScriptGlobals));
+    Script<object> script = CSharpScript.Create(program.Text, ScriptOpts, _globalsType);
     Compilation compilation = script.GetCompilation();
     ImmutableArray<Diagnostic> diagnostics = compilation.GetDiagnostics(ct);
     List<ExecParseError> errors = [.. diagnostics

@@ -18,20 +18,10 @@ namespace eThangAgent.Composition.Tests;
 [Trait("Category", "Process")]
 public class WorkflowWiringTests
 {
-  private const string TwoNodes = """
-      kind: Workflow
-      name: probe
-      beginDialog:
-        kind: OnConversationStart
-        id: main
-        actions:
-          - kind: SetVariable
-            id: set_one
-            variable: Topic.greeting
-            value: hello from the workflow
-          - kind: SendActivity
-            id: say_it
-            activity: "{Topic.greeting}"
+  private const string TwoSteps = """
+      var first = Workflow.Step("set_one", () => "hello from the workflow");
+      Workflow.Log("said: " + first);
+      return first;
       """;
 
   private static ServiceProvider Build()
@@ -112,13 +102,13 @@ public class WorkflowWiringTests
     Assert.Equal(WorkflowRunStatus.Pending, run.Value.Status);
   }
 
-  /// <summary>A container that has installed an owner RUNS the document: the same command, the
-  ///     same seam, and the run reaches its end with the checkpoint a resume would start from.
+  /// <summary>A container that has installed an owner RUNS the script: the same command, the same
+  ///     seam, and the run reaches its end with the journal a resume would replay.
   ///     <para>THE RUN IS OBSERVED ON ITS OWN STREAM, which is what a graph view reads: the wait
   ///     is the completion fact, bounded by the ceiling, and the record is asserted afterwards so
-  ///     the checkpoint is proven to have been written.</para></summary>
+  ///     the journal and the fingerprint are proven to have been written.</para></summary>
   [Fact]
-  public async Task AContainerWithAnOwner_RunsATwoNodeDocument_ToCompletion()
+  public async Task AContainerWithAnOwner_RunsATwoStepScript_ToCompletion()
   {
     using ServiceProvider services = Build();
     IWorkflowStore store = services.GetRequiredService<IWorkflowStore>();
@@ -152,15 +142,18 @@ public class WorkflowWiringTests
     Result<WorkflowRun> settled = await store.GetRunAsync(runId, ct).ConfigureAwait(true);
     Assert.True(settled.IsSuccess, settled.Error?.Message);
     Assert.Equal(WorkflowRunStatus.Completed, settled.Value.Status);
-    Assert.False(string.IsNullOrWhiteSpace(settled.Value.CheckpointId),
-        "a completed run carries the checkpoint a resume would start from");
+    Assert.False(string.IsNullOrWhiteSpace(settled.Value.ScriptFingerprint),
+        "a completed run carries the fingerprint a resume compares against");
+    Assert.True(settled.Value.Journal.IsReplayable("set_one"),
+        "the step the script settled is in the run's journal");
+    Assert.Contains("hello from the workflow", settled.Value.ExitValue, StringComparison.Ordinal);
   }
 
-  /// <summary>Stores the two-node document and a Pending run of it, answering the run id.</summary>
+  /// <summary>Stores the two-step script and a Pending run of it, answering the run id.</summary>
   private static async Task<int> SeedRunAsync(IWorkflowStore store, CancellationToken ct)
   {
     Result<WorkflowDefinition> created = await store.CreateAsync(
-        WorkflowDefinition.New("probe", TwoNodes, null, null, null, DateTimeOffset.UtcNow), ct)
+        WorkflowDefinition.New("probe", TwoSteps, null, null, null, DateTimeOffset.UtcNow), ct)
         .ConfigureAwait(true);
     Assert.True(created.IsSuccess, created.Error?.Message);
     Result<WorkflowRun> run = await store.CreateRunAsync(

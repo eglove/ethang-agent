@@ -44,11 +44,11 @@ public class WorkflowStoreContractTests
     Assert.Equal(1, created.Version);
 
     WorkflowDefinition first = Ok(await store.UpdateAsync(
-        created.WithYaml("kind: Workflow\nid: one", Now.AddMinutes(1)), created.Version, Ct));
+        created.WithScript("kind: Workflow\nid: one", Now.AddMinutes(1)), created.Version, Ct));
     Assert.Equal(2, first.Version);
 
     WorkflowDefinition second = Ok(await store.UpdateAsync(
-        first.WithYaml("kind: Workflow\nid: two", Now.AddMinutes(2)), first.Version, Ct));
+        first.WithScript("kind: Workflow\nid: two", Now.AddMinutes(2)), first.Version, Ct));
     Assert.Equal(3, second.Version);
   }
 
@@ -75,7 +75,7 @@ public class WorkflowStoreContractTests
     FakeWorkflowStore store = new();
     WorkflowDefinition created = Ok(await store.CreateAsync(Draft(), Ct));
     WorkflowDefinition second = Ok(await store.UpdateAsync(
-        created.WithYaml("kind: Workflow\nid: v2", Now.AddMinutes(1)), created.Version, Ct));
+        created.WithScript("kind: Workflow\nid: v2", Now.AddMinutes(1)), created.Version, Ct));
     Assert.Equal(2, second.Version);
 
     WorkflowRun run = Ok(await store.CreateRunAsync(
@@ -83,7 +83,7 @@ public class WorkflowStoreContractTests
     Assert.Equal(2, run.DefinitionVersion);
 
     WorkflowDefinition third = Ok(await store.UpdateAsync(
-        second.WithYaml("kind: Workflow\nid: v3", Now.AddMinutes(2)), second.Version, Ct));
+        second.WithScript("kind: Workflow\nid: v3", Now.AddMinutes(2)), second.Version, Ct));
     Assert.Equal(3, third.Version);
 
     WorkflowRun reread = Ok(await store.GetRunAsync(run.Id, Ct));

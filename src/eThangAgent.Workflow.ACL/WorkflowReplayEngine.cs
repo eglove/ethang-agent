@@ -43,6 +43,15 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   private readonly Lock _gateLock = new();
   private WorkflowJournal _journal = journal ?? throw new ArgumentNullException(nameof(journal));
 
+  /// <summary>The run's pause and cancellation state, or null on a host that drives no run - a
+  ///     test engine then never pauses and never cancels.</summary>
+  public WorkflowRunScope? Scope { get; init; }
+
+  /// <summary>How many session launches may be in flight at once, or null to bound nothing. A
+  ///     workflow that declares a limit passes its gate here, so a script's fan-out is bounded by
+  ///     the definition's own number.</summary>
+  public WorkflowConcurrencyGate? Slots { get; init; }
+
 
   /// <summary>The journal as it now stands, including every call this script settled.</summary>
   public WorkflowJournal Journal
@@ -60,6 +69,7 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   public async Task<object?> StepAsync(string stepId, Func<Task<object?>> body, CancellationToken ct)
   {
     ArgumentNullException.ThrowIfNull(body);
+    AtCallBoundary();
     if (Replay(stepId) is { } recorded)
     {
       return new RecordedValue(recorded.Value ?? string.Empty);
@@ -95,6 +105,7 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   public async Task<string> AgentAsync(string stepId, string prompt, string? label, string? model,
       CancellationToken ct)
   {
+    AtCallBoundary();
     if (Replay(stepId) is { } recorded)
     {
       return Read<string>(recorded.Value) ?? string.Empty;
@@ -102,36 +113,56 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
 
     DateTimeOffset startedAt = _clock();
     Publish(WorkflowGraphEvent.Node(runId, WorkflowGraphEventKind.NodeStarted, stepId, null, startedAt));
-    WorkflowSessionRequest request = WorkflowSessionRequest.New(prompt, label ?? stepId, null,
-        WorkflowDefinition.DefaultMaxConcurrency);
-    Result<WorkflowSessionOutcome> settled = await _sessions.RunAsync(request, ct).ConfigureAwait(false);
-    if (!settled.IsSuccess)
-    {
-      await SettleFailedAsync(stepId, WorkflowStepKind.Agent, settled.Error.Message, startedAt, ct)
-          .ConfigureAwait(false);
-      throw new InvalidOperationException(
-          $"the session step '{stepId}' could not launch: {settled.Error.Message}");
-    }
-
-    WorkflowSessionOutcome outcome = settled.Value;
-    if (!outcome.IsSuccess)
-    {
-      string reason = $"the session step '{stepId}' failed in session '{outcome.SessionId}': "
-          + (string.IsNullOrWhiteSpace(outcome.Report) ? "the session reported nothing." : outcome.Report);
-      await SettleFailedAsync(stepId, WorkflowStepKind.Agent, reason, startedAt, ct).ConfigureAwait(false);
-      throw new InvalidOperationException(reason);
-    }
-
-    if (await GateRefusalAsync(stepId, outcome.SessionId, ct).ConfigureAwait(false) is { } refusal)
+    Launch launched = await LaunchAsync(stepId, prompt, label ?? stepId, ct).ConfigureAwait(false);
+    if (launched.Refusal is { } refusal)
     {
       await SettleFailedAsync(stepId, WorkflowStepKind.Agent, refusal, startedAt, ct).ConfigureAwait(false);
       throw new InvalidOperationException(refusal);
     }
 
-    string report = outcome.Report ?? string.Empty;
+    string report = launched.Report ?? string.Empty;
     await SettleAsync(stepId, WorkflowStepKind.Agent, report, startedAt, ct).ConfigureAwait(false);
     return report;
   }
+
+  /// <summary>Launches the session one call asks for, answering its report or why it could not
+  ///     count as done.
+  ///     <para>THE RUN'S DECLARED LIMIT BOUNDS ITS IN-FLIGHT SESSIONS. A script's fan-out is
+  ///     concurrent, so without this a workflow that declared two sessions at a time would launch
+  ///     all of them.</para></summary>
+  /// <param name="stepId">The call's id.</param>
+  /// <param name="prompt">What the session is asked to do.</param>
+  /// <param name="label">The cell label.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<Launch> LaunchAsync(string stepId, string prompt, string label, CancellationToken ct)
+  {
+    WorkflowSessionRequest request = WorkflowSessionRequest.New(prompt, label, null,
+        Slots?.MaxConcurrency ?? WorkflowDefinition.DefaultMaxConcurrency);
+    using IDisposable? slot = Slots is null ? null : await Slots.AcquireAsync(ct).ConfigureAwait(false);
+    Result<WorkflowSessionOutcome> settled = await _sessions.RunAsync(request, ct).ConfigureAwait(false);
+    if (!settled.IsSuccess)
+    {
+      return new Launch(null, $"the session step '{stepId}' could not launch: {settled.Error.Message}");
+    }
+
+    WorkflowSessionOutcome outcome = settled.Value;
+    if (!outcome.IsSuccess)
+    {
+      return new Launch(null, $"the session step '{stepId}' failed in session '{outcome.SessionId}': "
+          + (string.IsNullOrWhiteSpace(outcome.Report) ? "the session reported nothing." : outcome.Report));
+    }
+
+    string? refusal = await GateRefusalAsync(stepId, outcome.SessionId, ct).ConfigureAwait(false);
+    return new Launch(outcome.Report ?? string.Empty, refusal);
+  }
+
+  /// <summary>What one launch produced: the session's report, and why it may not count as done when
+  ///     it may not.
+  ///     <para>THE TWO TRAVEL TOGETHER because a caller that read one without the other would record
+  ///     a report for a call the gate refused.</para></summary>
+  /// <param name="Report">The session's report, or null when it never settled.</param>
+  /// <param name="Refusal">Why the call cannot count as done, or null when it can.</param>
+  private sealed record Launch(string? Report, string? Refusal);
 
   /// <summary>Why a settled session may not count as done, or null when it may.
   ///     <para>THE GATE IS CONSULTED ONLY FOR A SESSION THAT SETTLED AS DONE, and only when the
@@ -167,6 +198,7 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   {
     ArgumentNullException.ThrowIfNull(items);
     ArgumentNullException.ThrowIfNull(body);
+    AtCallBoundary();
     IReadOnlyList<T> input = [.. items];
 
     // A FAN-OUT WHOSE EVERY ITEM IS ALREADY RECORDED REPLAYS WHOLE, and one that is partly
@@ -197,6 +229,7 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   {
     ArgumentNullException.ThrowIfNull(items);
     ArgumentNullException.ThrowIfNull(body);
+    AtCallBoundary();
     IReadOnlyList<T> input = [.. items];
     ConcurrentDictionary<int, WorkflowItemRecord> settled = RecordedItems(stepId);
     List<int> pending = [.. Enumerable.Range(0, input.Count).Where(index => !settled.ContainsKey(index))];
@@ -406,6 +439,22 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
 
   /// <summary>Publishes one fact, or does nothing when the host keeps none.</summary>
   private void Publish(WorkflowGraphEvent fact) => _events?.Invoke(fact);
+
+  /// <summary>Stops the script at a call boundary when the run has been asked to pause, or when it
+  ///     has been cancelled.
+  ///     <para>IT RUNS BEFORE THE REPLAY CHECK, so a paused run stops at the call it had reached
+  ///     rather than after answering the next one - and a resume replays from a journal that
+  ///     describes exactly what had settled.</para></summary>
+  private void AtCallBoundary()
+  {
+    if (Scope is null)
+    {
+      return;
+    }
+
+    Scope.Token.ThrowIfCancellationRequested();
+    Scope.ThrowIfPaused();
+  }
 
   /// <summary>Projects a recorded value onto the type the script asked for.
   ///     <para>A RECORDED VALUE IS JSON, so it comes back as the projected shape rather than the

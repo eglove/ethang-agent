@@ -8,7 +8,6 @@ using eThangAgent.Desktop.Streaming;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
-using eThangAgent.Workflow.ACL;
 using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -275,8 +274,7 @@ runner,
     // the tab owns the rail, and the tab disposes it - the MainViewModel.BuildWorkbench shape.
 #pragma warning disable CA2000 // Ownership is transferred to the tab, which disposes the rail.
     WorkbenchViewModel workbench = new(
-        new WorkflowsViewViewModel(store, new DeclarativeWorkflowYamlValidator(), signal: null,
-            render => render()),
+        new WorkflowsViewViewModel(store, signal: null, render => render()),
         new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()),
         new PullRequestPaneViewModel(vm.WorkspaceRoot, github: null, render => render()));
 #pragma warning restore CA2000

@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 52;
+  public const int LatestSchemaVersion = 53;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -161,6 +161,7 @@ public sealed class AppDatabase
     (50, ApplyV50),
     (51, ApplyV51),
     (52, ApplyV52),
+    (53, ApplyV53),
   ];
 
   private void Migrate()
@@ -2359,5 +2360,29 @@ public sealed class AppDatabase
     command.CommandText = sql;
 #pragma warning restore CA2100 // Review SQL query for security vulnerabilities
     _ = command.ExecuteNonQuery();
+  }
+
+  /// <summary>V53 records what a run executed and what it produced: the fingerprint of the script
+  ///     it started with, and the value the script returned.
+  ///     <para>THE FINGERPRINT IS WHAT MAKES A RESUME SAFE. A replay re-executes the script from
+  ///     the top and matches each call to its journal row by id, so a script edited between two
+  ///     runs would replay a journal that no longer describes it. A run recorded before this
+  ///     column existed carries null, which reads as 'readable but not resumable' rather than as a
+  ///     corrupt record - so the column is nullable and no backfill is possible or wanted.</para>
+  ///     <para><c>exit_value</c> is the script's output as the exec engine reports it: every line
+  ///     it printed plus the value it returned.</para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV53(SqliteConnection connection)
+  {
+    // EACH COLUMN IS ADDED ONLY WHEN IT IS MISSING. ALTER TABLE is the one statement a migration
+    // cannot re-run, and the runner re-reads user_version before every step precisely so a
+    // partially-applied migration resumes - which a bare ALTER would turn into a duplicate-column
+    // failure on the second attempt.
+    AddColumnIfMissing(connection,
+        "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='script_fingerprint';",
+        "ALTER TABLE workflow_runs ADD COLUMN script_fingerprint TEXT;");
+    AddColumnIfMissing(connection,
+        "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='exit_value';",
+        "ALTER TABLE workflow_runs ADD COLUMN exit_value TEXT;");
   }
 }

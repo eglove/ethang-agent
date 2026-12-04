@@ -8,28 +8,27 @@ namespace eThangAgent.WorkflowDomain;
 
 /// <summary>The model-facing capability door over workflows: twelve actions with strict JSON
 ///     argument parsing, validation before every save, and verbatim output contracts.
+///     <para>A WORKFLOW IS A C# SCRIPT. <c>create</c> and <c>edit-script</c> take source text,
+///     <c>validate</c> compiles it, and a run's record is its journal - the ordered list of
+///     calls it settled - rather than a list of declared nodes.</para>
 ///     <para>VALIDATION PRECEDES PERSISTENCE, ALWAYS. A create or an edit that saved first and
-///     validated afterwards would leave a row behind for a document the runtime cannot build, and
-///     the row would then be the thing every later reader has to defend against. The refusal
-///     happens before the write, so a refused call changes nothing.</para>
-///     <para>THE DOCUMENT'S SHAPE COMES FROM THE VALIDATOR. A start that has to know whether a
-///     document declares anything runnable, and a show that has to name its nodes, read the shape
-///     the validator already parsed rather than reading the YAML a second time - one reader for
-///     the document, so a document cannot be valid to one and empty to the other.</para>
+///     validated afterwards would leave a row behind for a script that does not compile, and the
+///     row would then be the thing every later reader has to defend against. The refusal happens
+///     before the write, so a refused call changes nothing.</para>
 ///     <para>PARSE FAILURES RENDER 'Error [InvalidActionInput]'; an unknown action renders
 ///     'Error [UnknownAction]'; every other refusal renders its own code verbatim so a caller can
 ///     branch on the name rather than on the sentence.</para></summary>
-/// <param name="store">The definitions, runs and node states.</param>
-/// <param name="validator">The YAML validator, consulted before every save and before every
+/// <param name="store">The definitions, runs and journals.</param>
+/// <param name="validator">The script validator, consulted before every save and before every
 ///     start.</param>
-/// <param name="runner">The graph runner that starts, pauses, resumes and cancels a run.</param>
+/// <param name="runner">The runner that starts, pauses, resumes and cancels a run.</param>
 /// <param name="reviewStore">The review record, or null on a host that cannot record one.</param>
 /// <param name="sessionId">The session authoring the call, or null when the host has none.
 ///     </param>
 /// <param name="clock">The clock.</param>
 public sealed class WorkflowCapabilityProvider(
     IWorkflowStore store,
-    IWorkflowYamlValidator validator,
+    IWorkflowScriptValidator validator,
     IWorkflowGraphRunner runner,
     IWorkflowReviewStore? reviewStore = null,
     Func<string?>? sessionId = null,
@@ -42,7 +41,7 @@ public sealed class WorkflowCapabilityProvider(
   private const string IdParam = "id";
   private const string RunIdParam = "runId";
   private const string NameParam = "name";
-  private const string YamlParam = "yaml";
+  private const string ScriptParam = "script";
   private const string DescriptionParam = "description";
   private const string MaxConcurrencyParam = "maxConcurrency";
   private const string EvidenceParam = "evidence";
@@ -54,17 +53,18 @@ public sealed class WorkflowCapabilityProvider(
 
   private const string InvalidActionInputCode = "InvalidActionInput";
   private const string InvalidTransitionCode = "InvalidTransition";
-  private const string InvalidWorkflowYamlCode = "InvalidWorkflowYaml";
+  private const string InvalidWorkflowScriptCode = "InvalidWorkflowScript";
   private const string ReviewUnsupportedCode = "ReviewUnsupported";
   private const string NotStarted = "not started";
   private const string NotEnded = "not ended";
-  private const string NoCheckpoint = "none";
+  private const string NoExitValue = "none";
+  private const string Unfingerprinted = "unfingerprinted";
 
   private static readonly string[] CreateParameters =
-      [NameParam, YamlParam, DescriptionParam, MaxConcurrencyParam, EvidenceParam];
+      [NameParam, ScriptParam, DescriptionParam, MaxConcurrencyParam, EvidenceParam];
 
   private readonly IWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
-  private readonly IWorkflowYamlValidator _validator =
+  private readonly IWorkflowScriptValidator _validator =
       validator ?? throw new ArgumentNullException(nameof(validator));
   private readonly IWorkflowGraphRunner _runner = runner ?? throw new ArgumentNullException(nameof(runner));
   private readonly IWorkflowReviewStore? _reviewStore = reviewStore;
@@ -75,52 +75,52 @@ public sealed class WorkflowCapabilityProvider(
 
   public IReadOnlyList<ActionDescriptor> Actions { get; } =
   [
-      new("create", "Create a workflow from a YAML document, validating it first.",
-          "VALIDATION PRECEDES THE SAVE: a document the runtime cannot build is refused and NO ROW IS CREATED, so the catalog never holds a definition that cannot run. yaml must declare its actions under beginDialog (kind: OnConversationStart) or a trigger; an action at the document's root is refused, because the runtime builds no executor for it and the action would never run. Output contract: '[workflow] created #<id>' and nothing else - show renders the definition, its nodes and its runs. Errors: InvalidActionInput (bad params), InvalidWorkflowYaml (the document was refused; the message names the root kind, the action id, or the rule it broke).",
+      new("create", "Create a workflow from a C# script, compiling it first.",
+          "VALIDATION PRECEDES THE SAVE: a script that does not compile is refused and NO ROW IS CREATED, so the catalog never holds a definition that cannot run. The script is C# executed by the harness's own exec engine: it sees Workspace, Tools, Shell, Output, State and Workflow, and every Workflow.Step, Workflow.Agent and Workflow.Parallel call is a checkpoint a resume replays. Output contract: '[workflow] created #<id>' and nothing else - show renders the definition, its journal and its runs. Errors: InvalidActionInput (bad params), InvalidWorkflowScript (the script did not compile; the message names line and column).",
           [
             new ActionParameter(NameParam, ActionParameterTypes.StringType, "Required. Non-empty catalog name."),
-            new ActionParameter(YamlParam, ActionParameterTypes.StringType, "Required. The whole YAML document, non-empty."),
+            new ActionParameter(ScriptParam, ActionParameterTypes.StringType, "Required. The whole C# script, non-empty."),
             new ActionParameter(DescriptionParam, ActionParameterTypes.StringType, "Optional. Prose for the catalog."),
-            new ActionParameter(MaxConcurrencyParam, ActionParameterTypes.IntegerType, "Optional. How many session nodes may run at once; at least 1. Omit for 1."),
-            new ActionParameter(EvidenceParam, ActionParameterTypes.StringType, "Optional. JSON declaring the evidence a session node must produce before it counts as done."),
+            new ActionParameter(MaxConcurrencyParam, ActionParameterTypes.IntegerType, "Optional. How many Workflow.Agent calls may be in flight at once; at least 1. Omit for 1."),
+            new ActionParameter(EvidenceParam, ActionParameterTypes.StringType, "Optional. JSON declaring the evidence a session step must produce before it counts as done."),
           ],
-          [NameParam, YamlParam]),
-      new("validate", "Validate a YAML document and report what is wrong with it, saving nothing.",
-          "VALIDATE WITHOUT SAVING is the call to make while a document is still being written: nothing is stored, no row is touched, and the answer is the same report create and edit apply. Output contract: '[workflow] valid: <n> node(s)' when the document is runnable; otherwise '[workflow] invalid: <n> error(s)' followed by one line per fault, two-space indented, each naming the action id it belongs to when the fault belongs to one. Errors: InvalidActionInput (bad params). An invalid document is NOT an error: it is a successful call carrying the report.",
-          [new ActionParameter(YamlParam, ActionParameterTypes.StringType, "Required. The whole YAML document to check.")],
-          [YamlParam]),
-      new("show", "Display one workflow: its definition, its nodes, its runs, and each run's node states.",
-          "Output contract:\n[workflow #<id> v<version> | <maxConcurrency> session(s) at a time | updated <timestamp>] <name>\n<description, or 'no description'>\n<n> node(s):\n  <position>. [ <kind> ] <actionId>\n<r> run(s):\n  run #<runId> [ <status> ] v<definitionVersion> started <timestamp|'not started'> ended <timestamp|'not ended'> checkpoint <id|'none'>\n    <actionId> [ <nodeStatus> ] <detail>\nyaml:\n<the document, verbatim>\nA workflow with no nodes prints '0 node(s):' and no node lines; one with no runs prints '0 run(s):'. A run's node lines are two-space indented under it and appear in the order the run reached them. Errors: InvalidActionInput (bad params), WorkflowNotFound.",
+          [NameParam, ScriptParam]),
+      new("validate", "Compile a C# script and report what is wrong with it, saving nothing.",
+          "VALIDATE WITHOUT SAVING is the call to make while a script is still being written: nothing is stored, no row is touched, and the answer is the same report create and edit-script apply. Output contract: '[workflow] valid: compiles' when the script compiles; otherwise '[workflow] invalid: <n> error(s)' followed by one line per fault, two-space indented, each naming its line and column. Errors: InvalidActionInput (bad params). A script that does not compile is NOT an error: it is a successful call carrying the report.",
+          [new ActionParameter(ScriptParam, ActionParameterTypes.StringType, "Required. The whole C# script to compile.")],
+          [ScriptParam]),
+      new("show", "Display one workflow: its definition, its runs, and each run's journal.",
+          "Output contract:\n[workflow #<id> v<version> | <maxConcurrency> session(s) at a time | updated <timestamp>] <name>\n<description, or 'no description'>\n<r> run(s):\n  run #<runId> [ <status> ] v<definitionVersion> started <timestamp|'not started'> ended <timestamp|'not ended'> script <fingerprint|'unfingerprinted'> exit <value|'none'>\n    <stepId> [ <stepKind>/<stepStatus> ] <detail>\nscript:\n<the script, verbatim>\nA workflow with no runs prints '0 run(s):'. A run's step lines are four-space indented under it and appear in the order the script reached them. Errors: InvalidActionInput (bad params), WorkflowNotFound.",
           [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1.")],
           [IdParam]),
       new("index", "List workflows, optionally filtered by the status of their newest run.",
-          "Output contract: header '[workflow] <n> workflow(s)' then one line per workflow:\n#<id> [ <newest-run-status|none> ] <name> (<n> node(s), v<version>, <maxConcurrency> at a time)\nAn empty list prints only the header. A row that cannot be read is NOT fatal: it is skipped and reported on its own line '#<id> [ CorruptWorkflowRow ] <reason>' after the healthy workflows, so one bad row never blanks the catalog. status, when present, must be exactly Pending|Running|Paused|Completed|Failed|Cancelled and filters on each workflow's newest run. Errors: InvalidActionInput (bad params).",
+          "Output contract: header '[workflow] <n> workflow(s)' then one line per workflow:\n#<id> [ <newest-run-status|none> ] <name> (v<version>, <maxConcurrency> at a time)\nAn empty list prints only the header. A row that cannot be read is NOT fatal: it is skipped and reported on its own line '#<id> [ CorruptWorkflowRow ] <reason>' after the healthy workflows, so one bad row never blanks the catalog. status, when present, must be exactly Pending|Running|Paused|Completed|Failed|Cancelled and filters on each workflow's newest run. Errors: InvalidActionInput (bad params).",
           [new ActionParameter(StatusParam, ActionParameterTypes.StringType, "Optional. Exactly Pending|Running|Paused|Completed|Failed|Cancelled; omit for every workflow.")]),
-      new("edit-document", "Replace a workflow's YAML document, validating it first.",
-          "VALIDATION PRECEDES THE SAVE: a refused document leaves the stored version, name and description exactly as they were, so a bad edit costs nothing. A successful edit increments the definition's version, which is what makes a run started before the edit keep reporting the document it actually executed. Output contract: '[workflow] edited #<id> to v<version>'. Errors: InvalidActionInput (bad params), InvalidWorkflowYaml (the document was refused), WorkflowNotFound, VersionConflict (re-get with show, reconcile, retry).",
+      new("edit-script", "Replace a workflow's C# script, compiling it first.",
+          "VALIDATION PRECEDES THE SAVE: a script that does not compile leaves the stored version, name and description exactly as they were, so a bad edit costs nothing. A successful edit increments the definition's version, which is what makes a run started before the edit keep reporting the script it actually executed. Output contract: '[workflow] edited #<id> to v<version>'. Errors: InvalidActionInput (bad params), InvalidWorkflowScript (the script did not compile), WorkflowNotFound, VersionConflict (re-get with show, reconcile, retry).",
           [
             new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1."),
-            new ActionParameter(YamlParam, ActionParameterTypes.StringType, "Required. The whole replacement document, non-empty."),
+            new ActionParameter(ScriptParam, ActionParameterTypes.StringType, "Required. The whole replacement C# script, non-empty."),
           ],
-          [IdParam, YamlParam]),
-      new("start", "Create a run of a workflow and hand it to the graph runner.",
-          "STARTING IS WHAT MAKES A WORKFLOW EXECUTE: it creates a run at the definition's current version and hands it to the runner, which advances it node by node and launches a harness session for every session node. A STARTING RUN IS THE ONLY ONE: a workflow whose newest run is still Running is refused rather than run twice. Output contract: '[workflow] started run #<runId> of #<id> v<version>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (the document declares no runnable node, the document is not runnable, or the workflow is already running - the message names which).",
+          [IdParam, ScriptParam]),
+      new("start", "Create a run of a workflow and hand it to the runner.",
+          "STARTING IS WHAT MAKES A WORKFLOW EXECUTE: it creates a run at the definition's current version and hands it to the runner, which compiles the script and executes it. Every Workflow.Agent call in the script launches a harness session. A STARTING RUN IS THE ONLY ONE: a workflow whose newest run is still Running is refused rather than run twice. Output contract: '[workflow] started run #<runId> of #<id> v<version>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (the script does not compile, or the workflow is already running - the message names which).",
           [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1.")],
           [IdParam]),
-      new("pause", "Pause a running run at its next node boundary.",
-          "The run finishes the node it is in and stops with its checkpoint intact, so resume continues from there rather than from the beginning. Output contract: '[workflow] run #<runId> is <status>'. Errors: InvalidActionInput (bad params), RunNotFound, InvalidTransition (only a Running run can pause).",
+      new("pause", "Pause a running run at its next step boundary.",
+          "The run finishes the step it is in and stops with its journal intact, so resume continues from there rather than from the beginning. Output contract: '[workflow] run #<runId> is <status>'. Errors: InvalidActionInput (bad params), RunNotFound, InvalidTransition (only a Running run can pause).",
           [new ActionParameter(RunIdParam, ActionParameterTypes.IntegerType, "Required. Run id, >= 1.")],
           [RunIdParam]),
-      new("resume-run", "Resume a paused run from its last checkpoint.",
-          "RESUMING DOES NOT RE-RUN THE NODES THE CHECKPOINT COVERS: the run continues from the boundary it stopped at, so a paused run's completed work is not repeated. Output contract: '[workflow] run #<runId> is <status>'. Errors: InvalidActionInput (bad params), RunNotFound, InvalidTransition (only a Paused or Running run can resume, and a run with no checkpoint has nothing to resume from).",
+      new("resume-run", "Resume a paused run by replaying its script against its journal.",
+          "RESUMING DOES NOT RE-RUN THE STEPS THE JOURNAL COVERS: the script re-executes from the top and every call already recorded as succeeded answers from its row without running its body, so a paused run's completed work is not repeated. A run recorded before scripts carried a fingerprint is readable but NOT resumable, and says so. A script edited since the run started is refused rather than replayed against a journal that no longer describes it. Output contract: '[workflow] run #<runId> is <status>'. Errors: InvalidActionInput (bad params), RunNotFound, InvalidTransition (only a Paused or Running run can resume), LegacyRunNotResumable, ScriptChangedSinceRunStarted.",
           [new ActionParameter(RunIdParam, ActionParameterTypes.IntegerType, "Required. Run id, >= 1.")],
           [RunIdParam]),
       new("cancel-run", "Cancel a run and its in-flight sessions.",
           "CANCELLING IS TERMINAL: the run stops, its sessions are cancelled, and it cannot be resumed afterwards. Output contract: '[workflow] run #<runId> is <status>'. Errors: InvalidActionInput (bad params), RunNotFound, InvalidTransition (a terminal run cannot be cancelled).",
           [new ActionParameter(RunIdParam, ActionParameterTypes.IntegerType, "Required. Run id, >= 1.")],
           [RunIdParam]),
-      new("run-status", "Render one run's nodes in order with their statuses.",
-          "Output contract:\n[workflow run #<runId> of #<workflowId> | <status> | v<definitionVersion> | checkpoint <id|none>]\nstarted <timestamp|'not started'> ended <timestamp|'not ended'>\n<n> node(s) reached:\n  <actionId> [ <nodeStatus> ] <detail>\nA run that has reached no node prints '0 node(s) reached:' and no node lines. Node lines appear in the order the run reached them, which is the order a re-run node was last recorded at. Errors: InvalidActionInput (bad params), RunNotFound.",
+      new("run-status", "Render one run's journal in the order the script reached its steps.",
+          "Output contract:\n[workflow run #<runId> of #<workflowId> | <status> | v<definitionVersion> | script <fingerprint|'unfingerprinted'>]\nstarted <timestamp|'not started'> ended <timestamp|'not ended'>\nexit <the script's output|'none'>\n<n> step(s) recorded:\n  <stepId> [ <stepKind>/<stepStatus> ] <detail>\nA run that has recorded no step prints '0 step(s) recorded:' and no step lines. Step lines appear in the order the script reached them, which is the order a re-run step keeps. Errors: InvalidActionInput (bad params), RunNotFound.",
           [new ActionParameter(RunIdParam, ActionParameterTypes.IntegerType, "Required. Run id, >= 1.")],
           [RunIdParam]),
       new("review", "Record a review of a workflow version: a verdict, four rubric scores, and cited findings.",
@@ -129,12 +129,12 @@ public sealed class WorkflowCapabilityProvider(
             new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1."),
             new ActionParameter(VerdictParam, ActionParameterTypes.StringType, "Required. Exactly approve|deny|approve-with-conditions."),
             new ActionParameter(ScoresParam, "Object", "Required. { 'requirementCoverage', 'testability', 'blastRadius', 'stepDesign' } - non-negative integers."),
-            new ActionParameter(FindingsParam, "Array", "Required. Findings: [{ 'text' (non-empty), 'citation' (non-empty: a requirement id or a node action id) }]. An empty array is legal for a clean approve."),
+            new ActionParameter(FindingsParam, "Array", "Required. Findings: [{ 'text' (non-empty), 'citation' (non-empty: a requirement id or a step id) }]. An empty array is legal for a clean approve."),
             new ActionParameter(NotesParam, ActionParameterTypes.StringType, "Optional. Free-text context from the reviewer."),
           ],
           [IdParam, VerdictParam, ScoresParam, FindingsParam]),
       new("remove", "Remove a workflow and every run recorded against it.",
-          "A WORKFLOW WITH A RUNNING RUN IS REFUSED: deleting it would leave a run advancing a definition that no longer exists. Pause or cancel the run first. Output contract: '[workflow] deleted #<id>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (a run is Running).",
+          "A WORKFLOW WITH A RUNNING RUN IS REFUSED: deleting it would leave a run advancing a script that no longer exists. Pause or cancel the run first. Output contract: '[workflow] deleted #<id>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (a run is Running).",
           [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1.")],
           [IdParam]),
   ];
@@ -178,7 +178,7 @@ public sealed class WorkflowCapabilityProvider(
       CancellationToken ct) => actionName switch
       {
         "create" => CreateAsync(json, ct),
-        "edit-document" => EditAsync(json, ct),
+        "edit-script" => EditAsync(json, ct),
         "start" => StartAsync(json, ct),
         "pause" => TransitionAsync(json, RunAction.Pause, ct),
         "resume-run" => TransitionAsync(json, RunAction.Resume, ct),
@@ -191,13 +191,13 @@ public sealed class WorkflowCapabilityProvider(
 
   // ---- validation ----------------------------------------------------------
 
-  /// <summary>Validates a document and renders the report. Nothing is saved.</summary>
+  /// <summary>Compiles a script and renders the report. Nothing is saved.</summary>
   /// <param name="json">The raw arguments.</param>
   private CapabilityInvocationResult Validate(string json)
   {
-    Dictionary<string, JsonElement> args = WorkflowActionArguments.Parse(json, YamlParam);
-    string yaml = WorkflowActionArguments.RequireString(args, YamlParam);
-    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+    Dictionary<string, JsonElement> args = WorkflowActionArguments.Parse(json, ScriptParam);
+    string script = WorkflowActionArguments.RequireString(args, ScriptParam);
+    Result<WorkflowScriptReport> report = _validator.Validate(script);
     return report.IsSuccess
         ? CapabilityInvocationResult.Ok(RenderReport(report.Value))
         : Gutter(report.Error);
@@ -205,15 +205,15 @@ public sealed class WorkflowCapabilityProvider(
 
   /// <summary>The report as a caller reads it: one line when valid, a header and one line per
   ///     fault when not.
-  ///     <para>AN INVALID DOCUMENT IS A SUCCESSFUL CALL. Validation always answers with a report;
-  ///     making it an error would leave a caller unable to tell 'your document is wrong' from
-  ///     'the tool broke'.</para></summary>
+  ///     <para>A SCRIPT THAT DOES NOT COMPILE IS A SUCCESSFUL CALL. Validation always answers with
+  ///     a report; making it an error would leave a caller unable to tell 'your script is wrong'
+  ///     from 'the tool broke'.</para></summary>
   /// <param name="report">The report to render.</param>
-  private static string RenderReport(WorkflowValidationReport report)
+  private static string RenderReport(WorkflowScriptReport report)
   {
     if (report.IsValid)
     {
-      return string.Create(CultureInfo.InvariantCulture, $"[workflow] valid: {report.NodeCount} node(s)");
+      return "[workflow] valid: compiles";
     }
 
     StringBuilder sb = new();
@@ -227,11 +227,11 @@ public sealed class WorkflowCapabilityProvider(
     return sb.ToString();
   }
 
-  /// <summary>The refusal a document earns when it cannot be saved: the report's own lines, so
-  ///     the message names the root kind, the action id, or the rule the document broke.</summary>
-  /// <param name="report">The report that refused the document.</param>
-  private static CapabilityInvocationResult RefuseDocument(WorkflowValidationReport report) =>
-      Fail(InvalidWorkflowYamlCode, string.Join("; ", report.Lines));
+  /// <summary>The refusal a script earns when it cannot be saved: the report's own lines, so the
+  ///     message names the line and column of every fault.</summary>
+  /// <param name="report">The report that refused the script.</param>
+  private static CapabilityInvocationResult RefuseScript(WorkflowScriptReport report) =>
+      Fail(InvalidWorkflowScriptCode, string.Join("; ", report.Lines));
 
   // ---- create and edit -----------------------------------------------------
 
@@ -239,11 +239,11 @@ public sealed class WorkflowCapabilityProvider(
   {
     Dictionary<string, JsonElement> args = WorkflowActionArguments.Parse(json, CreateParameters);
     string name = WorkflowActionArguments.RequireString(args, NameParam);
-    string yaml = WorkflowActionArguments.RequireString(args, YamlParam);
+    string script = WorkflowActionArguments.RequireString(args, ScriptParam);
     string? description = WorkflowActionArguments.OptionalString(args, DescriptionParam);
     int? maxConcurrency = WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam);
     string? evidence = WorkflowActionArguments.OptionalString(args, EvidenceParam);
-    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+    Result<WorkflowScriptReport> report = _validator.Validate(script);
     if (!report.IsSuccess)
     {
       return Gutter(report.Error);
@@ -251,11 +251,11 @@ public sealed class WorkflowCapabilityProvider(
 
     if (!report.Value.IsValid)
     {
-      return RefuseDocument(report.Value);
+      return RefuseScript(report.Value);
     }
 
     Result<WorkflowDefinition> created = await _store.CreateAsync(
-        WorkflowDefinition.New(name, yaml, description, maxConcurrency, evidence, _clock()), ct)
+        WorkflowDefinition.New(name, script, description, maxConcurrency, evidence, _clock()), ct)
         .ConfigureAwait(false);
     return created.IsSuccess
         ? CapabilityInvocationResult.Ok(
@@ -265,16 +265,16 @@ public sealed class WorkflowCapabilityProvider(
 
   private async Task<CapabilityInvocationResult> EditAsync(string json, CancellationToken ct)
   {
-    Dictionary<string, JsonElement> args = WorkflowActionArguments.Parse(json, IdParam, YamlParam);
+    Dictionary<string, JsonElement> args = WorkflowActionArguments.Parse(json, IdParam, ScriptParam);
     int id = WorkflowActionArguments.RequireId(args, IdParam);
-    string yaml = WorkflowActionArguments.RequireString(args, YamlParam);
+    string script = WorkflowActionArguments.RequireString(args, ScriptParam);
     Result<WorkflowDefinition> loaded = await _store.GetAsync(id, ct).ConfigureAwait(false);
     if (!loaded.IsSuccess)
     {
       return Gutter(loaded.Error);
     }
 
-    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+    Result<WorkflowScriptReport> report = _validator.Validate(script);
     if (!report.IsSuccess)
     {
       return Gutter(report.Error);
@@ -282,11 +282,11 @@ public sealed class WorkflowCapabilityProvider(
 
     if (!report.Value.IsValid)
     {
-      return RefuseDocument(report.Value);
+      return RefuseScript(report.Value);
     }
 
     Result<WorkflowDefinition> saved = await _store.UpdateAsync(
-        loaded.Value.WithYaml(yaml, _clock()), loaded.Value.Version, ct).ConfigureAwait(false);
+        loaded.Value.WithScript(script, _clock()), loaded.Value.Version, ct).ConfigureAwait(false);
     return saved.IsSuccess
         ? CapabilityInvocationResult.Ok(string.Create(CultureInfo.InvariantCulture,
             $"[workflow] edited #{saved.Value.Id} to v{saved.Value.Version}"))
@@ -296,7 +296,7 @@ public sealed class WorkflowCapabilityProvider(
   // ---- start, pause, resume, cancel ----------------------------------------
 
   /// <summary>Creates a run at the definition's current version and hands it to the runner.
-  ///     <para>A DOCUMENT WITH NOTHING TO RUN IS REFUSED BEFORE A RUN EXISTS, so a start that
+  ///     <para>A SCRIPT THAT DOES NOT COMPILE IS REFUSED BEFORE A RUN EXISTS, so a start that
   ///     cannot do anything leaves no row behind. The refusal is an InvalidTransition because the
   ///     workflow is in a state that cannot be started, not because the caller's arguments were
   ///     wrong.</para>
@@ -314,7 +314,7 @@ public sealed class WorkflowCapabilityProvider(
     }
 
     WorkflowDefinition definition = loaded.Value;
-    Result<WorkflowValidationReport> report = _validator.Validate(definition.Yaml);
+    Result<WorkflowScriptReport> report = _validator.Validate(definition.Script);
     if (!report.IsSuccess)
     {
       return Gutter(report.Error);
@@ -326,12 +326,6 @@ public sealed class WorkflowCapabilityProvider(
           $"workflow #{id} cannot start: " + string.Join("; ", report.Value.Lines));
     }
 
-    if (!report.Value.Shape.HasRunnableNode)
-    {
-      return Fail(InvalidTransitionCode,
-          $"workflow #{id} cannot start: the document declares no runnable node, so a run would do nothing. Every action needs an id and a kind, and the document declares none.");
-    }
-
     Result<IReadOnlyList<WorkflowRun>> runs = await _store.ListRunsAsync(id, ct).ConfigureAwait(false);
     if (!runs.IsSuccess)
     {
@@ -341,7 +335,7 @@ public sealed class WorkflowCapabilityProvider(
     if (runs.Value.FirstOrDefault(run => run.Status == WorkflowRunStatus.Running) is { } running)
     {
       return Fail(InvalidTransitionCode,
-          $"workflow #{id} is already running as run #{running.Id}; pause or cancel it before starting another. Running it twice would execute one document as two runs.");
+          $"workflow #{id} is already running as run #{running.Id}; pause or cancel it before starting another. Running it twice would execute one script as two runs.");
     }
 
     Result<WorkflowRun> created = await _store.CreateRunAsync(
@@ -367,7 +361,7 @@ public sealed class WorkflowCapabilityProvider(
   }
 
   /// <summary>Pauses, resumes or cancels a run and reports the status it ended at.
-  ///     <para>THE STATUS IS READ BACK RATHER THAN ASSUMED. A pause lands at the next node
+  ///     <para>THE STATUS IS READ BACK RATHER THAN ASSUMED. A pause lands at the next step
   ///     boundary, so the status the run holds when the command returns is the runner's answer,
   ///     not the caller's request - and that is what the caller needs to know.</para></summary>
   private async Task<CapabilityInvocationResult> TransitionAsync(string json, RunAction action,
@@ -408,7 +402,7 @@ public sealed class WorkflowCapabilityProvider(
 
     Result<IReadOnlyList<WorkflowRun>> runs = await _store.ListRunsAsync(id, ct).ConfigureAwait(false);
     return runs.IsSuccess
-        ? CapabilityInvocationResult.Ok(RenderWorkflow(loaded.Value, ShapeOf(loaded.Value), runs.Value))
+        ? CapabilityInvocationResult.Ok(RenderWorkflow(loaded.Value, runs.Value))
         : Gutter(runs.Error);
   }
 
@@ -433,7 +427,7 @@ public sealed class WorkflowCapabilityProvider(
           ? runs.Value[0].Status.ToString()
           : "none";
       _ = sb.Append(CultureInfo.InvariantCulture,
-          $"\n#{workflow.Id} [ {newest} ] {workflow.Name} ({NodeCountOf(workflow)} node(s), v{workflow.Version}, {workflow.MaxConcurrency} at a time)");
+          $"\n#{workflow.Id} [ {newest} ] {workflow.Name} (v{workflow.Version}, {workflow.MaxConcurrency} at a time)");
     }
 
     foreach (CorruptWorkflowRow row in listed.Value.Corrupt)
@@ -525,7 +519,7 @@ public sealed class WorkflowCapabilityProvider(
     if (runs.Value.FirstOrDefault(run => run.Status == WorkflowRunStatus.Running) is { } running)
     {
       return Fail(InvalidTransitionCode,
-          $"workflow #{id} has run #{running.Id} Running; pause or cancel it before deleting the workflow, or the run would advance a document that no longer exists.");
+          $"workflow #{id} has run #{running.Id} Running; pause or cancel it before deleting the workflow, or the run would advance a script that no longer exists.");
     }
 
     Result<bool> deleted = await _store.DeleteAsync(id, ct).ConfigureAwait(false);
@@ -537,27 +531,19 @@ public sealed class WorkflowCapabilityProvider(
 
   // ---- rendering -----------------------------------------------------------
 
-  private static string RenderWorkflow(WorkflowDefinition workflow, WorkflowShape shape,
-      IReadOnlyList<WorkflowRun> runs)
+  private static string RenderWorkflow(WorkflowDefinition workflow, IReadOnlyList<WorkflowRun> runs)
   {
     StringBuilder sb = new();
     _ = sb.Append(CultureInfo.InvariantCulture,
         $"[workflow #{workflow.Id} v{workflow.Version} | {workflow.MaxConcurrency} session(s) at a time | updated {workflow.UpdatedAt:u}] {workflow.Name}\n");
     _ = sb.Append(workflow.Description ?? "no description").Append('\n');
-    _ = sb.Append(CultureInfo.InvariantCulture, $"{shape.Nodes.Count} node(s):\n");
-    foreach (WorkflowNode node in shape.Nodes)
-    {
-      _ = sb.Append(CultureInfo.InvariantCulture,
-          $"  {node.Position}. [ {node.Kind} ] {node.ActionId}\n");
-    }
-
     _ = sb.Append(CultureInfo.InvariantCulture, $"{runs.Count} run(s):\n");
     foreach (WorkflowRun run in runs)
     {
       AppendRun(sb, run);
     }
 
-    _ = sb.Append("yaml:\n").Append(workflow.Yaml);
+    _ = sb.Append("script:\n").Append(workflow.Script);
     return sb.ToString();
   }
 
@@ -565,13 +551,14 @@ public sealed class WorkflowCapabilityProvider(
   {
     string started = Moment(run.StartedAt, NotStarted);
     string ended = Moment(run.EndedAt, NotEnded);
-    string checkpoint = run.CheckpointId ?? NoCheckpoint;
+    string fingerprint = run.ScriptFingerprint ?? Unfingerprinted;
+    string exit = run.ExitValue ?? NoExitValue;
     _ = sb.Append(CultureInfo.InvariantCulture,
-        $"  run #{run.Id} [ {run.Status} ] v{run.DefinitionVersion} started {started} ended {ended} checkpoint {checkpoint}\n");
-    foreach (WorkflowNodeState node in run.Nodes)
+        $"  run #{run.Id} [ {run.Status} ] v{run.DefinitionVersion} started {started} ended {ended} script {fingerprint} exit {exit}\n");
+    foreach (WorkflowStepState step in run.Journal.Steps)
     {
       _ = sb.Append(CultureInfo.InvariantCulture,
-          $"    {node.ActionId} [ {node.Status} ]{DetailSuffix(node.Detail)}\n");
+          $"    {step.StepId} [ {step.Kind}/{step.Status} ]{DetailSuffix(step.Detail)}\n");
     }
   }
 
@@ -580,15 +567,16 @@ public sealed class WorkflowCapabilityProvider(
     StringBuilder sb = new();
     string started = Moment(run.StartedAt, NotStarted);
     string ended = Moment(run.EndedAt, NotEnded);
-    string checkpoint = run.CheckpointId ?? NoCheckpoint;
+    string fingerprint = run.ScriptFingerprint ?? Unfingerprinted;
     _ = sb.Append(CultureInfo.InvariantCulture,
-        $"[workflow run #{run.Id} of #{run.WorkflowId} | {run.Status} | v{run.DefinitionVersion} | checkpoint {checkpoint}]\n");
+        $"[workflow run #{run.Id} of #{run.WorkflowId} | {run.Status} | v{run.DefinitionVersion} | script {fingerprint}]\n");
     _ = sb.Append(CultureInfo.InvariantCulture, $"started {started} ended {ended}\n");
-    _ = sb.Append(CultureInfo.InvariantCulture, $"{run.Nodes.Count} node(s) reached:\n");
-    foreach (WorkflowNodeState node in run.Nodes)
+    _ = sb.Append(CultureInfo.InvariantCulture, $"exit {run.ExitValue ?? NoExitValue}\n");
+    _ = sb.Append(CultureInfo.InvariantCulture, $"{run.Journal.Steps.Count} step(s) recorded:\n");
+    foreach (WorkflowStepState step in run.Journal.Steps)
     {
       _ = sb.Append(CultureInfo.InvariantCulture,
-          $"  {node.ActionId} [ {node.Status} ]{DetailSuffix(node.Detail)}\n");
+          $"  {step.StepId} [ {step.Kind}/{step.Status} ]{DetailSuffix(step.Detail)}\n");
     }
 
     return sb.ToString();
@@ -607,17 +595,6 @@ public sealed class WorkflowCapabilityProvider(
 
     return sb.ToString();
   }
-
-  /// <summary>The document's shape, read through the validator so the render and the start agree
-  ///     about what a document declares.</summary>
-  /// <param name="workflow">The definition to read.</param>
-  private WorkflowShape ShapeOf(WorkflowDefinition workflow)
-  {
-    Result<WorkflowValidationReport> report = _validator.Validate(workflow.Yaml);
-    return report.IsSuccess ? report.Value.Shape : WorkflowShape.Empty;
-  }
-
-  private int NodeCountOf(WorkflowDefinition workflow) => ShapeOf(workflow).Nodes.Count;
 
   private static string Moment(DateTimeOffset? moment, string absent) =>
       moment is { } at ? at.ToString("u", CultureInfo.InvariantCulture) : absent;

@@ -7,7 +7,7 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     stands.</summary>
 /// <param name="WorkflowId">The definition id.</param>
 /// <param name="Title">The catalog line.</param>
-/// <param name="Subtitle">The version, the concurrency limit and the node count.</param>
+/// <param name="Subtitle">The version and the concurrency limit.</param>
 /// <param name="CorruptReason">Why the row could not be read, or null for a readable one.
 ///     </param>
 internal sealed record WorkflowCardViewModel(int WorkflowId, string Title, string Subtitle,
@@ -17,16 +17,15 @@ internal sealed record WorkflowCardViewModel(int WorkflowId, string Title, strin
   ///     </summary>
   public bool IsCorrupt => CorruptReason is not null;
 
-  /// <summary>Renders one definition. The node count comes from the shape the validator read,
-  ///     so the list and the graph cannot disagree about how many nodes a workflow declares.
-  ///     </summary>
+  /// <summary>Renders one definition.
+  ///     <para>NO STEP COUNT IS SHOWN. A script declares no node list - its steps are whatever its
+  ///     calls produce - so a count here would be a number nobody computed.</para></summary>
   /// <param name="workflow">The definition.</param>
-  /// <param name="nodeCount">How many nodes its document declares.</param>
-  public static WorkflowCardViewModel For(WorkflowDefinition workflow, int nodeCount)
+  public static WorkflowCardViewModel For(WorkflowDefinition workflow)
   {
     ArgumentNullException.ThrowIfNull(workflow);
     string subtitle = string.Create(CultureInfo.InvariantCulture,
-        $"v{workflow.Version} \u00B7 {nodeCount} node(s) \u00B7 {workflow.MaxConcurrency} at a time");
+        $"v{workflow.Version} \u00B7 {workflow.MaxConcurrency} at a time");
     return new WorkflowCardViewModel(workflow.Id,
         string.Create(CultureInfo.InvariantCulture, $"#{workflow.Id} \u00B7 {workflow.Name}"),
         subtitle, CorruptReason: null);

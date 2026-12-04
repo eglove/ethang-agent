@@ -6,12 +6,11 @@ namespace eThangAgent.Skill.Domain.Tests;
 /// <summary>The <c>writing-workflows</c> skill: what a model reads before it authors a workflow.
 ///     <para>WHY EACH PARAGRAPH IS PINNED: a skill is the model's only instruction, so a section
 ///     that quietly disappeared would not fail anything — the model would simply author a
-///     document the runtime refuses, or one that cannot re-run. These assertions are the
-///     difference between a skill that teaches and one that used to.
-///     </para>
-///     <para>THE DOCUMENT SHAPE IS NOT RE-DERIVED HERE. Its block-scalar behaviour was measured
-///     against the real runtime when it was written; what is pinned is that the shape and the
-///     validate-before-save rule are still taught.</para></summary>
+///     script that does not compile, or one whose resume misaligns. These assertions are the
+///     difference between a skill that teaches and one that used to.</para>
+///     <para>THE API SURFACE IS NOT RE-DERIVED HERE. A script that calls a member the API does
+///     not have fails to compile, which the runner reports by name and line; what is pinned is
+///     that the skill still names the members and the determinism rule.</para></summary>
 public class WritingWorkflowsSkillTests
 {
   private static async Task<SkillDefinition> LoadAsync()
@@ -22,75 +21,101 @@ public class WritingWorkflowsSkillTests
     return r.Value;
   }
 
+  /// <summary>Every checkpoint the API offers is named, because a model that does not know a
+  ///     member invents one and the script fails to compile.</summary>
   [Fact]
-  public async Task TheSkill_TeachesTheClosedNodeVocabulary()
+  public async Task TheSkill_NamesEveryCheckpoint()
   {
-    // A model that does not know the kinds invents one, and the validator refuses the document
-    // with a message about a kind it could not resolve - which is a fix the model then has to
-    // guess at.
     string body = (await LoadAsync()).Body;
 
-    Assert.Contains("## The node vocabulary is closed", body, StringComparison.Ordinal);
-    foreach (string kind in (string[])["SetVariable", "SendActivity", "ConditionGroup", "Foreach",
-        "InvokeAzureAgent", "InvokeMcpTool"])
+    Assert.Contains("## The API", body, StringComparison.Ordinal);
+    foreach (string member in (string[])["Workflow.Step", "Workflow.Agent", "Workflow.Parallel",
+        "Workflow.ParallelSettled", "Workflow.Value", "Workflow.Log", "Workflow.Fail"])
     {
-      Assert.Contains("`" + kind + "`", body, StringComparison.Ordinal);
+      Assert.Contains(member, body, StringComparison.Ordinal);
     }
 
-    // The two properties a model gets wrong without being told: there is no parallel branch,
-    // and an id is a node's identity rather than a label.
-    Assert.Contains("There is no parallel branch", body, StringComparison.Ordinal);
-    Assert.Contains("A checkpoint addresses a node by its id", body, StringComparison.Ordinal);
+    // The id is a call's identity in the journal, which is what makes a replay possible.
+    Assert.Contains("used twice is refused", body, StringComparison.Ordinal);
   }
 
+  /// <summary>The determinism rule is the one thing a script author must understand rather than
+  ///     obey, so the skill states it and shows both the wrong and the right shape.</summary>
   [Fact]
-  public async Task TheSkill_SaysHowAHarnessCapabilityEntersANode()
-  {
-    // The brief's three forms, each answered the way the runtime actually behaves.
-    string body = (await LoadAsync()).Body;
-
-    Assert.Contains("## How a harness capability enters a node", body, StringComparison.Ordinal);
-    Assert.Contains("**A registered function**", body, StringComparison.Ordinal);
-    Assert.Contains("**An MCP tool**", body, StringComparison.Ordinal);
-    Assert.Contains("**An agent call**", body, StringComparison.Ordinal);
-    Assert.Contains("`serverLabel`", body, StringComparison.Ordinal);
-    Assert.Contains("the one kind that launches a harness session", body, StringComparison.Ordinal);
-  }
-
-  [Fact]
-  public async Task TheSkill_SaysANodeMayBeAsCoarseAsOneSentence()
+  public async Task TheSkill_StatesTheDeterminismRule()
   {
     string body = (await LoadAsync()).Body;
 
-    Assert.Contains("**A node may be as coarse as one sentence.**", body, StringComparison.Ordinal);
+    Assert.Contains("do not read the world outside a `Step`", body, StringComparison.Ordinal);
+    Assert.Contains("re-running the script from the top and skipping the", body, StringComparison.Ordinal);
+    Assert.Contains("cannot be enforced mechanically", body, StringComparison.Ordinal);
+    Assert.Contains("// WRONG:", body, StringComparison.Ordinal);
+    Assert.Contains("// RIGHT:", body, StringComparison.Ordinal);
   }
 
+  /// <summary>A fan-out chooses what a failure does, and the two shapes are the whole of the
+  ///     orchestration vocabulary.</summary>
   [Fact]
-  public async Task TheSkill_StatesTheRepeatabilityContract()
+  public async Task TheSkill_TeachesTheTwoFanOutsAndTheirGuarantee()
   {
-    // D8, and the one contract a session node cannot discover for itself: an interrupted node
-    // re-runs from scratch, so a node that assumed its partial work survived resumes into a
-    // state that does not exist.
     string body = (await LoadAsync()).Body;
 
-    Assert.Contains("## A session node must be repeatable", body, StringComparison.Ordinal);
-    Assert.Contains("An interrupted node re-runs from scratch", body, StringComparison.Ordinal);
-    Assert.Contains("safe to do twice", body, StringComparison.Ordinal);
+    Assert.Contains("## `Parallel` or `ParallelSettled`", body, StringComparison.Ordinal);
+    Assert.Contains("fails the run on the first item that fails", body, StringComparison.Ordinal);
+    Assert.Contains("captures each item's failure as that item's outcome", body, StringComparison.Ordinal);
+    Assert.Contains("results in **input order**", body, StringComparison.Ordinal);
   }
 
+  /// <summary>The two supported shapes are shown as plain code, and the ones that are not
+  ///     supported are named so a reader does not look for them.</summary>
   [Fact]
-  public async Task TheSkill_KeepsTheDocumentShapeAndTheValidateBeforeSaveRule()
+  public async Task TheSkill_ShowsBothShapes_AndNamesWhatIsOutOfScope()
   {
-    // Measured when it was written: a block scalar delivers every line verbatim, a bare '='
-    // makes the runtime evaluate the detail as PowerFx instead. Both facts are what make the
-    // taught document build, so neither may be lost.
     string body = (await LoadAsync()).Body;
 
-    Assert.Contains("messages: |", body, StringComparison.Ordinal);
-    Assert.Contains("a bare `=` makes the", body, StringComparison.Ordinal);
+    Assert.Contains("## Two shapes, and only two", body, StringComparison.Ordinal);
+    Assert.Contains("**Sequential**", body, StringComparison.Ordinal);
+    Assert.Contains("**Concurrent**", body, StringComparison.Ordinal);
+    Assert.Contains("Handoff, group chat and magentic are out of scope", body, StringComparison.Ordinal);
+  }
+
+  /// <summary>The repeatability contract and the repair-then-resume path are the two things a
+  ///     step's author cannot discover from the API alone.</summary>
+  [Fact]
+  public async Task TheSkill_StatesTheRepeatabilityContractAndHowToResume()
+  {
+    string body = (await LoadAsync()).Body;
+
+    Assert.Contains("## When a step re-runs", body, StringComparison.Ordinal);
+    Assert.Contains("safe to run twice", body, StringComparison.Ordinal);
+    Assert.Contains("## Repairing a failed run, then resuming", body, StringComparison.Ordinal);
+    Assert.Contains("`workflow.resume-run`", body, StringComparison.Ordinal);
+    Assert.Contains("readable but not resumable", body, StringComparison.Ordinal);
+  }
+
+  /// <summary>The script header, the validate-before-save rule, and the trust statement are what
+  ///     make the authored artifact storable and honest.</summary>
+  [Fact]
+  public async Task TheSkill_TeachesTheHeaderTheValidateRuleAndTheTrustStatement()
+  {
+    string body = (await LoadAsync()).Body;
+
+    Assert.Contains("## The script header", body, StringComparison.Ordinal);
     Assert.Contains("`workflow.validate`", body, StringComparison.Ordinal);
-    Assert.Contains("it saves nothing", body, StringComparison.Ordinal);
-    Assert.Contains("must declare its actions under `beginDialog`", body, StringComparison.Ordinal);
+    Assert.Contains("it compiles the script", body, StringComparison.Ordinal);
+    Assert.Contains("Running a workflow runs its code", body, StringComparison.Ordinal);
+  }
+
+  /// <summary>One complete worked example, so a reader has a shape to copy rather than a list
+  ///     of rules to assemble.</summary>
+  [Fact]
+  public async Task TheSkill_CarriesOneCompleteWorkedExample()
+  {
+    string body = (await LoadAsync()).Body;
+
+    Assert.Contains("## A complete worked example", body, StringComparison.Ordinal);
+    Assert.Contains("var job = Workflow.Step", body, StringComparison.Ordinal);
+    Assert.Contains("Workflow.ParallelSettled", body, StringComparison.Ordinal);
   }
 
   [Fact]

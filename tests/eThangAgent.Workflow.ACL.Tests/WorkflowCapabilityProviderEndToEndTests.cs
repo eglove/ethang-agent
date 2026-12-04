@@ -1,4 +1,5 @@
 using eThangAgent.CapabilityDomain;
+using eThangAgent.Roslyn.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
@@ -6,42 +7,25 @@ using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.Workflow.ACL.Tests;
 
-/// <summary>The workflow capability provider against the REAL validator and the REAL store.
+/// <summary>The workflow capability provider against the REAL script validator and the REAL store.
 ///     <para>THE PROVIDER'S CENTRAL PROMISE IS AN ORDERING, and an ordering is only observable
-///     end to end: a document the runtime cannot build is refused BEFORE a row exists, so the
-///     catalog never holds a definition that cannot run. A fake validator would let a case pass
-///     while proving nothing about the document the model actually writes.</para>
-///     <para>THE DOCUMENTS HERE ARE THE SHAPES THE RUNTIME MEASURABLY TREATS DIFFERENTLY: one
-///     that declares its actions under beginDialog and executes, and one that lists them at the
-///     root and executes nothing.</para></summary>
+///     end to end: a script that does not compile is refused BEFORE a row exists, so the catalog
+///     never holds a definition that cannot run. A fake validator would let a case pass while
+///     proving nothing about the script the model actually writes.</para>
+///     <para>THE SCRIPTS HERE ARE THE SHAPES THE COMPILER TREATS DIFFERENTLY: one that compiles
+///     and one that does not, with the refusal naming line and column.</para></summary>
 public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
 {
   private const string Workspace = "C:\\ws\\alpha";
 
   private const string Runnable = """
-      kind: Workflow
-      name: probe
-      beginDialog:
-        kind: OnConversationStart
-        id: main
-        actions:
-          - kind: SetVariable
-            id: set_one
-            variable: Topic.greeting
-            value: hello
-          - kind: SendActivity
-            id: say_it
-            activity: "{Topic.greeting}"
+      var first = Workflow.Step("first", () => 21);
+      Workflow.Log("first is " + first);
+      return first * 2;
       """;
 
-  private const string Orphaned = """
-      kind: Workflow
-      name: probe
-      actions:
-        - kind: SetVariable
-          id: set_one
-          variable: Topic.greeting
-          value: hello
+  private const string DoesNotCompile = """
+      var broken = ;
       """;
 
   private readonly string _dbPath = TemplateDatabase.Copy();
@@ -53,7 +37,7 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
   {
     _database = new AppDatabase(_dbPath);
     _store = new SqliteWorkflowStore(_database, Workspace);
-    _provider = new WorkflowCapabilityProvider(_store, new DeclarativeWorkflowYamlValidator(),
+    _provider = new WorkflowCapabilityProvider(_store, Validator(),
         new RefusingGraphRunner(), new SqliteWorkflowReviewStore(_database, Workspace),
         () => "root-session-1");
   }
@@ -72,6 +56,15 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
     }
 #pragma warning restore CA1031, S108
   }
+
+  /// <summary>The real validator over a real exec engine, which is what compiles a script.
+  ///     <para>THE ENGINE IS THE HARNESS'S OWN, so a script is validated by exactly the compiler
+  ///     that will run it. A stub validator here would certify text the runner then refused.
+  ///     </para></summary>
+  private static ScriptWorkflowValidator Validator() =>
+      new(new CSharpScriptExecEngine(() => CapabilityRegistry.Create([]),
+          workspaceRoot: () => AppContext.BaseDirectory,
+          globalsType: typeof(WorkflowScriptGlobals)));
 
   /// <summary>A runner that refuses every command, so a case that reached one fails loudly
   ///     rather than quietly starting a run this project's subject is not about.</summary>
@@ -103,13 +96,13 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
             "this case must not start a run.")));
   }
 
-  /// <summary>The arguments a validate call takes: the document and nothing else.</summary>
-  private static string Json(string yaml) =>
-      System.Text.Json.JsonSerializer.Serialize(new { yaml });
+  /// <summary>The arguments a validate call takes: the script and nothing else.</summary>
+  private static string Json(string script) =>
+      System.Text.Json.JsonSerializer.Serialize(new { script });
 
-  /// <summary>The arguments a create call takes: a catalog name and the document.</summary>
-  private static string CreateJson(string yaml) =>
-      System.Text.Json.JsonSerializer.Serialize(new { name = "probe", yaml });
+  /// <summary>The arguments a create call takes: a catalog name and the script.</summary>
+  private static string CreateJson(string script) =>
+      System.Text.Json.JsonSerializer.Serialize(new { name = "probe", script });
 
   /// <summary>The arguments a show call takes: the workflow id.</summary>
   private static string ShowJson(int id) =>
@@ -129,7 +122,7 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
           blastRadius = 2,
           stepDesign = 5,
         },
-        findings = new[] { new { text = "node 2 has no acceptance criterion", citation = "say_it" } },
+        findings = new[] { new { text = "the fan-out has no acceptance criterion", citation = "fan" } },
       });
 
   private Task<CapabilityInvocationResult> Call(string action, string json) =>
@@ -143,38 +136,25 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
     return listed.Value.Workflows.Count;
   }
 
-  /// <summary>A root of the wrong kind is refused, and the catalog stays empty: the row count is
-  ///     the assertion, because a create that saved first would leave one behind.</summary>
+  /// <summary>A script that does not compile is refused, and the catalog stays empty: the row
+  ///     count is the assertion, because a create that saved first would leave one behind.
+  ///     </summary>
   [Fact]
-  public async Task Create_WithADialogRoot_IsRefused_AndLeavesTheCatalogEmpty()
+  public async Task Create_WithAScriptThatDoesNotCompile_IsRefused_AndLeavesTheCatalogEmpty()
   {
-    CapabilityInvocationResult refused = await Call("create", CreateJson("kind: Dialog\nname: nope\n"))
+    CapabilityInvocationResult refused = await Call("create", CreateJson(DoesNotCompile))
         .ConfigureAwait(true);
 
     Assert.True(refused.IsError);
-    Assert.StartsWith("Error [InvalidWorkflowYaml]:", refused.Content, StringComparison.Ordinal);
-    Assert.Contains("Dialog", refused.Content, StringComparison.Ordinal);
+    Assert.StartsWith("Error [InvalidWorkflowScript]:", refused.Content, StringComparison.Ordinal);
+    Assert.Contains("line 1", refused.Content, StringComparison.Ordinal);
     Assert.Equal(0, await StoredCountAsync().ConfigureAwait(true));
     CapabilityInvocationResult index = await Call("index", "{}").ConfigureAwait(true);
     Assert.Equal("[workflow] 0 workflow(s)", index.Content);
   }
 
-  /// <summary>A document whose actions sit at its root declares work the runtime never executes.
-  ///     Measured: it builds, runs nothing, and reports no error - so it is refused with the scope
-  ///     named rather than certified as runnable.</summary>
   [Fact]
-  public async Task Create_WithActionsAtTheDocumentsRoot_IsRefused_NamingTheScope()
-  {
-    CapabilityInvocationResult refused = await Call("create", CreateJson(Orphaned)).ConfigureAwait(true);
-
-    Assert.True(refused.IsError);
-    Assert.StartsWith("Error [InvalidWorkflowYaml]:", refused.Content, StringComparison.Ordinal);
-    Assert.Contains("beginDialog", refused.Content, StringComparison.Ordinal);
-    Assert.Equal(0, await StoredCountAsync().ConfigureAwait(true));
-  }
-
-  [Fact]
-  public async Task Create_OfARunnableDocument_Saves_AndValidateReportsItsNodes()
+  public async Task Create_OfAScriptThatCompiles_Saves_AndValidateReportsIt()
   {
     CapabilityInvocationResult created = await Call("create", CreateJson(Runnable)).ConfigureAwait(true);
 
@@ -182,67 +162,54 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
     Assert.Equal("[workflow] created #1", created.Content);
     CapabilityInvocationResult validated = await Call("validate", Json(Runnable)).ConfigureAwait(true);
     Assert.False(validated.IsError, validated.Content);
-    Assert.Equal("[workflow] valid: 2 node(s)", validated.Content);
+    Assert.Equal("[workflow] valid: compiles", validated.Content);
   }
 
-  /// <summary>The brief's own example: an unknown kind is refused, and the line names both the
-  ///     action and the kind it could not resolve.</summary>
+  /// <summary>A refusal names the line and the column, which is the whole point of validating a
+  ///     script rather than a document.</summary>
   [Fact]
-  public async Task Validate_OfAnUnknownActionKind_NamesTheActionAndTheKind()
+  public async Task Validate_OfAScriptThatDoesNotCompile_NamesLineAndColumn()
   {
-    const string Unknown = """
-        kind: Workflow
-        name: probe
-        beginDialog:
-          kind: OnConversationStart
-          id: main
-          actions:
-            - kind: NotAThing
-              id: whatever
-        """;
-
-    CapabilityInvocationResult validated = await Call("validate", Json(Unknown)).ConfigureAwait(true);
+    CapabilityInvocationResult validated = await Call("validate", Json(DoesNotCompile))
+        .ConfigureAwait(true);
 
     Assert.False(validated.IsError);
-    Assert.StartsWith("[workflow] invalid: 1 error(s)", validated.Content, StringComparison.Ordinal);
-    Assert.Contains("whatever", validated.Content, StringComparison.Ordinal);
-    Assert.Contains("NotAThing", validated.Content, StringComparison.Ordinal);
+    Assert.StartsWith("[workflow] invalid: ", validated.Content, StringComparison.Ordinal);
+    Assert.Contains("line 1, column ", validated.Content, StringComparison.Ordinal);
   }
 
-  /// <summary>A refused edit leaves the stored version where it was, so a bad document costs
+  /// <summary>A refused edit leaves the stored version where it was, so a bad script costs
   ///     nothing and a run that recorded its version keeps that number.</summary>
   [Fact]
-  public async Task Edit_OfADocumentThatDoesNotRun_IsRefused_AndLeavesTheVersionAlone()
+  public async Task Edit_OfAScriptThatDoesNotCompile_IsRefused_AndLeavesTheVersionAlone()
   {
     _ = await Call("create", CreateJson(Runnable)).ConfigureAwait(true);
 
-    CapabilityInvocationResult refused = await Call("edit-document",
-        System.Text.Json.JsonSerializer.Serialize(new { id = 1, yaml = Orphaned }))
+    CapabilityInvocationResult refused = await Call("edit-script",
+        System.Text.Json.JsonSerializer.Serialize(new { id = 1, script = DoesNotCompile }))
         .ConfigureAwait(true);
 
     Assert.True(refused.IsError);
-    Assert.StartsWith("Error [InvalidWorkflowYaml]:", refused.Content, StringComparison.Ordinal);
+    Assert.StartsWith("Error [InvalidWorkflowScript]:", refused.Content, StringComparison.Ordinal);
     Result<WorkflowDefinition> stored = await _store.GetAsync(1,
         TestContext.Current.CancellationToken).ConfigureAwait(true);
     Assert.True(stored.IsSuccess);
     Assert.Equal(WorkflowDefinition.FirstVersion, stored.Value.Version);
-    Assert.Equal(Runnable, stored.Value.Yaml);
+    Assert.Equal(Runnable, stored.Value.Script);
   }
 
-  /// <summary>show renders the document's own nodes, read from the validator the provider already
-  ///     consulted - so the render and the start cannot disagree about what a document declares.
-  ///     </summary>
+  /// <summary>show renders the script verbatim and the run's journal, because a script declares
+  ///     no node list for it to render instead.</summary>
   [Fact]
-  public async Task Show_RendersTheDocumentsNodes()
+  public async Task Show_RendersTheScriptVerbatim()
   {
     _ = await Call("create", CreateJson(Runnable)).ConfigureAwait(true);
 
     CapabilityInvocationResult shown = await Call("show", ShowJson(1)).ConfigureAwait(true);
 
     Assert.False(shown.IsError, shown.Content);
-    Assert.Contains("2 node(s):", shown.Content, StringComparison.Ordinal);
-    Assert.Contains("  1. [ SetVariable ] set_one", shown.Content, StringComparison.Ordinal);
-    Assert.Contains("  2. [ SendActivity ] say_it", shown.Content, StringComparison.Ordinal);
+    Assert.Contains("0 run(s):", shown.Content, StringComparison.Ordinal);
+    Assert.Contains("script:\n" + Runnable, shown.Content, StringComparison.Ordinal);
   }
 
   /// <summary>A review recorded through the provider reaches the store, carrying the version the
@@ -256,7 +223,7 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
     Assert.False(recorded.IsError, recorded.Content);
     Assert.StartsWith("[workflow] recorded approve-with-conditions review #1 of #1 v1",
         recorded.Content, StringComparison.Ordinal);
-    Assert.Contains("[cites: say_it]", recorded.Content, StringComparison.Ordinal);
+    Assert.Contains("[cites: fan]", recorded.Content, StringComparison.Ordinal);
     SqliteWorkflowReviewStore reviews = new(_database, Workspace);
     Result<WorkflowReview?> latest = await reviews.LatestForWorkflowAsync(1,
         TestContext.Current.CancellationToken).ConfigureAwait(true);

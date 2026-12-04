@@ -62,7 +62,7 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
     WorkflowDefinition back = Must(await _store.GetAsync(created.Id,
         TestContext.Current.CancellationToken));
     Assert.Equal("deliver", back.Name);
-    Assert.Equal(Yaml, back.Yaml);
+    Assert.Equal(Yaml, back.Script);
     Assert.Equal(WorkflowDefinition.DefaultMaxConcurrency, back.MaxConcurrency);
   }
 
@@ -97,14 +97,14 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
         TestContext.Current.CancellationToken));
     string edited = "kind: Workflow\ninputs: []\nactions: []\n# edited\n";
 
-    WorkflowDefinition saved = Must(await _store.UpdateAsync(created.WithYaml(edited,
+    WorkflowDefinition saved = Must(await _store.UpdateAsync(created.WithScript(edited,
         DateTimeOffset.UtcNow), created.Version, TestContext.Current.CancellationToken));
 
     Assert.Equal(2, saved.Version);
     WorkflowDefinition back = Must(await _store.GetAsync(created.Id,
         TestContext.Current.CancellationToken));
     Assert.Equal(2, back.Version);
-    Assert.Equal(edited, back.Yaml);
+    Assert.Equal(edited, back.Script);
   }
 
   [Fact]

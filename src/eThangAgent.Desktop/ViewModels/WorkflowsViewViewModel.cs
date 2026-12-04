@@ -9,11 +9,12 @@ using eThangAgent.WorkflowDomain;
 namespace eThangAgent.Desktop.ViewModels;
 
 /// <summary>The workbench's Workflows view: the workspace's workflow definitions, the selected
-///     one's runs, the selected run's graph, and the YAML the graph is a rendering of.
-///     <para>THE YAML IS THE ARTIFACT AND THE GRAPH IS A READ-ONLY RENDERING OF IT (D5). The
-///     graph's shape is read from the document through the validator seam - the same reader a
-///     start uses - so a render and a run cannot disagree about what a document declares. The
-///     run's node states only decorate that shape.</para>
+///     one's runs, the selected run's graph, and the script the graph is a rendering of.
+///     <para>THE SCRIPT IS THE ARTIFACT AND THE GRAPH IS A READ-ONLY RENDERING OF IT (D5). A
+///     script declares no node list - its steps are whatever its calls produce - so the graph
+///     draws nothing until a run records its journal, and the run's steps are then what it
+///     shows. A workflow that has never run therefore has no graph, and the pane says so rather
+///     than drawing an empty canvas that reads as a broken script.</para>
 ///     <para>EVENT-DRIVEN, WITH THE OTHER RAIL VIEWS' SHAPE. The primary source is
 ///     <see cref="WorkflowChangedEvent"/> on the session's agent event stream, which the host
 ///     forwards over the wire - so a node that settles in a host process reaches this view with
@@ -27,14 +28,12 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     row that needs fixing.</para></summary>
 internal sealed partial class WorkflowsViewViewModel(
     IWorkflowStore? store,
-    IWorkflowYamlValidator? validator,
     IChangeSignal? signal,
     Action<Action> marshal,
     TimeSpan? pollInterval = null,
     IAgentEvents? events = null) : ObservableObject, IDisposable
 {
   private readonly IWorkflowStore? _store = store;
-  private readonly IWorkflowYamlValidator? _validator = validator;
   private readonly IAgentEvents? _events = events;
   private readonly IChangeSignal? _signal = signal;
   private readonly Action<Action> _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
@@ -53,7 +52,7 @@ internal sealed partial class WorkflowsViewViewModel(
   ///     <para>A METHOD, NOT A SHARED INSTANCE: the view is disposed with the rail that owns it,
   ///     so one shared instance would be killed by the first tab that closed.</para></summary>
   public static WorkflowsViewViewModel CreateUnavailable() =>
-      new(store: null, validator: null, signal: null, marshal: static render => render());
+      new(store: null, signal: null, marshal: static render => render());
 
   /// <summary>The workspace's workflows, newest id first.</summary>
   public ObservableCollection<WorkflowCardViewModel> Workflows { get; } = [];
@@ -96,11 +95,11 @@ internal sealed partial class WorkflowsViewViewModel(
   [ObservableProperty]
   public partial int? SelectedRunId { get; private set; }
 
-  /// <summary>The selected workflow's YAML, verbatim, or null when none is open.
+  /// <summary>The selected workflow's script, verbatim, or null when none is open.
   ///     <para>VERBATIM, NEVER RE-RENDERED (D5). The graph is a rendering of this text, so a
   ///     view that reformatted it would be showing a second document.</para></summary>
   [ObservableProperty]
-  public partial string? Yaml { get; private set; }
+  public partial string? Script { get; private set; }
 
   /// <summary>True once a workflow is open, so the detail panes replace the 'select one' hint.
   ///     </summary>
@@ -218,12 +217,11 @@ internal sealed partial class WorkflowsViewViewModel(
 
     WorkflowRun run = loaded.Value;
     Result<WorkflowDefinition> definition = await _store.GetAsync(run.WorkflowId, ct).ConfigureAwait(false);
-    WorkflowShape shape = definition.IsSuccess ? ShapeOf(definition.Value) : WorkflowShape.Empty;
     Apply(() =>
     {
       SelectedRunId = run.Id;
-      Graph = WorkflowGraphViewModel.For(shape, run.Nodes);
-      Yaml = definition.IsSuccess ? definition.Value.Yaml : Yaml;
+      Graph = WorkflowGraphViewModel.For(ShapeOf(run), StatesOf(run));
+      Script = definition.IsSuccess ? definition.Value.Script : Script;
     });
   }
 
@@ -252,7 +250,7 @@ internal sealed partial class WorkflowsViewViewModel(
 
     List<WorkflowCardViewModel> cards = [.. listed.Value.Workflows
         .OrderByDescending(workflow => workflow.Id)
-        .Select(workflow => WorkflowCardViewModel.For(workflow, ShapeOf(workflow).Nodes.Count))];
+        .Select(WorkflowCardViewModel.For)];
     cards.AddRange(listed.Value.Corrupt.Select(WorkflowCardViewModel.Corrupt));
 
     int count = listed.Value.Workflows.Count;
@@ -285,7 +283,7 @@ internal sealed partial class WorkflowsViewViewModel(
       string? failure)
   {
     SelectedWorkflowId = workflow.Id;
-    Yaml = workflow.Yaml;
+    Script = workflow.Script;
     Runs.Clear();
     foreach (WorkflowRun run in runs.OrderByDescending(run => run.Id))
     {
@@ -307,24 +305,25 @@ internal sealed partial class WorkflowsViewViewModel(
     }
 
     SelectedRunId = selected.Id;
-    Graph = WorkflowGraphViewModel.For(ShapeOf(workflow), selected.Nodes);
+    Graph = WorkflowGraphViewModel.For(ShapeOf(selected), StatesOf(selected));
   }
 
-  /// <summary>The document's shape, read through the validator so the list, the graph and a
-  ///     start agree about what a document declares.
-  ///     <para>AN UNREADABLE DOCUMENT HAS NO SHAPE, and the graph says so rather than drawing an
-  ///     empty canvas: 'this document is broken' and 'this document declares nothing' are
-  ///     different facts.</para></summary>
-  private WorkflowShape ShapeOf(WorkflowDefinition workflow)
-  {
-    if (_validator is null)
-    {
-      return WorkflowShape.Empty;
-    }
+  /// <summary>The shape this view draws: the run's own journal, in the order the script reached
+  ///     its steps.
+  ///     <para>A SCRIPT DECLARES NO NODE LIST. Its steps are whatever its calls produce, so the
+  ///     only honest shape is the one a run recorded - which is why a workflow that has never run
+  ///     draws nothing and says so, and why the graph grows as the run advances.</para></summary>
+  /// <param name="run">The run to draw.</param>
+  private static WorkflowShape ShapeOf(WorkflowRun run) =>
+      new(null, [.. run.Journal.Steps.Select((step, index) => new WorkflowNode(
+          step.StepId, step.Kind.ToString(), index + 1, string.Empty, true))]);
 
-    Result<WorkflowValidationReport> report = _validator.Validate(workflow.Yaml);
-    return report.IsSuccess ? report.Value.Shape : WorkflowShape.Empty;
-  }
+  /// <summary>The state each drawn node carries, which is the journal row the shape was built from.
+  ///     </summary>
+  /// <param name="run">The run to draw.</param>
+  private static IReadOnlyList<WorkflowNodeState> StatesOf(WorkflowRun run) =>
+      [.. run.Journal.Steps.Select(step => WorkflowNodeState.Checked(step.StepId, step.Status,
+          step.StartedAt, step.EndedAt, step.Detail))];
 
   /// <summary>Applies a render on the UI thread. Every mutation of the observable collections
   ///     goes through here: refreshes complete on pool threads.</summary>

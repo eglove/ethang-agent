@@ -167,11 +167,6 @@ internal sealed record AgentSessionViewModelOptions
   ///     and a run cannot disagree about what a document declares.</para></summary>
   public IWorkflowStore? Workflows { get; init; }
 
-  /// <summary>The document validator the Workflows view reads a definition's shape through.
-  ///     Null = the view draws no node and says so, rather than guessing at a document's
-  ///     contents.</summary>
-  public IWorkflowYamlValidator? WorkflowValidator { get; init; }
-
   public IChangeSignal? ChangeSignal { get; init; }
 
   /// <summary>The session's agent event stream: the workbench's Workflows view subscribes it
@@ -786,7 +781,6 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   private static WorkbenchViewModel BuildWorkbench(AgentSessionViewModelOptions options) => new(
       new WorkflowsViewViewModel(
           options.Workflows,
-          options.WorkflowValidator,
           options.ChangeSignal,
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
           events: options.Events),

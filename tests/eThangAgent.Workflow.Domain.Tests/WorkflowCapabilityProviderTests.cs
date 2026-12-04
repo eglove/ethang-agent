@@ -14,11 +14,11 @@ public sealed class WorkflowCapabilityProviderTests
   private static readonly DateTimeOffset Clock = new(2026, 12, 3, 9, 0, 0, TimeSpan.Zero);
 
   private static WorkflowCapabilityProvider New(out FakeWorkflowStore store,
-      out FakeWorkflowYamlValidator validator, out FakeWorkflowGraphRunner runner,
+      out FakeWorkflowScriptValidator validator, out FakeWorkflowGraphRunner runner,
       out FakeWorkflowReviewStore reviews)
   {
     store = new FakeWorkflowStore();
-    validator = new FakeWorkflowYamlValidator();
+    validator = new FakeWorkflowScriptValidator();
     runner = new FakeWorkflowGraphRunner();
     reviews = new FakeWorkflowReviewStore();
     return new WorkflowCapabilityProvider(store, validator, runner, reviews,
@@ -26,7 +26,7 @@ public sealed class WorkflowCapabilityProviderTests
   }
 
   private static WorkflowCapabilityProvider New(out FakeWorkflowStore store,
-      out FakeWorkflowYamlValidator validator, out FakeWorkflowGraphRunner runner) =>
+      out FakeWorkflowScriptValidator validator, out FakeWorkflowGraphRunner runner) =>
       New(out store, out validator, out runner, out _);
 
   private static Task<CapabilityInvocationResult> Call(WorkflowCapabilityProvider provider,
@@ -36,7 +36,7 @@ public sealed class WorkflowCapabilityProviderTests
   private static async Task<int> SeedAsync(WorkflowCapabilityProvider provider)
   {
     CapabilityInvocationResult created = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"yaml\": \"kind: Workflow\\n\" }")
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"return 1;\" }")
         .ConfigureAwait(true);
     Assert.False(created.IsError, created.Content);
     return 1;
@@ -54,7 +54,7 @@ public sealed class WorkflowCapabilityProviderTests
 
     Assert.Equal("workflow", provider.Id);
     Assert.Equal(
-        ["create", "validate", "show", "index", "edit-document", "start", "pause",
+        ["create", "validate", "show", "index", "edit-script", "start", "pause",
          "resume-run", "cancel-run", "run-status", "review", "remove"],
         [.. provider.Actions.Select(action => action.Name)]);
     Assert.All(provider.Actions, action =>
@@ -92,7 +92,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "validate",
-        /*lang=json,strict*/"{ \"yaml\": \"kind: Workflow\", \"bogus\": 1 }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"script\": \"kind: Workflow\", \"bogus\": 1 }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.Contains("bogus", result.Content, StringComparison.Ordinal);
@@ -106,10 +106,10 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "validate",
-        /*lang=json,strict*/"{ \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     Assert.False(result.IsError);
-    Assert.Equal("[workflow] valid: 1 node(s)", result.Content);
+    Assert.Equal("[workflow] valid: compiles", result.Content);
   }
 
   /// <summary>An invalid document is a SUCCESSFUL call carrying the report: the caller has to be
@@ -117,18 +117,17 @@ public sealed class WorkflowCapabilityProviderTests
   [Fact]
   public async Task Validate_OfAnInvalidDocument_ReportsEachFaultOnItsOwnLine()
   {
-    WorkflowCapabilityProvider provider = New(out _, out FakeWorkflowYamlValidator validator, out _);
-    validator.Report = WorkflowValidationReport.Invalid(
-        WorkflowValidationError.Node("whatever", WorkflowValidationErrorKind.UnknownActionKind,
-            "the action 'whatever' names the kind 'NotAThing', which the runtime cannot resolve."));
+    WorkflowCapabilityProvider provider = New(out _, out FakeWorkflowScriptValidator validator, out _);
+    validator.Report = WorkflowScriptReport.Invalid(
+        new WorkflowScriptError(2, 7, "';' expected"));
 
     CapabilityInvocationResult result = await Call(provider, "validate",
-        /*lang=json,strict*/"{ \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     Assert.False(result.IsError);
     Assert.StartsWith("[workflow] invalid: 1 error(s)", result.Content, StringComparison.Ordinal);
-    Assert.Contains("whatever", result.Content, StringComparison.Ordinal);
-    Assert.Contains("NotAThing", result.Content, StringComparison.Ordinal);
+    Assert.Contains("line 2, column 7", result.Content, StringComparison.Ordinal);
+    Assert.Contains("';' expected", result.Content, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -137,7 +136,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     _ = await Call(provider, "validate",
-        /*lang=json,strict*/"{ \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     Assert.Equal(0, store.WorkflowCount);
   }
@@ -150,7 +149,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     Assert.False(result.IsError, result.Content);
     Assert.Equal("[workflow] created #1", result.Content);
@@ -158,23 +157,22 @@ public sealed class WorkflowCapabilityProviderTests
   }
 
   /// <summary>A REFUSED CREATE LEAVES NO ROW. Saving first and validating afterwards would leave
-  ///     a definition the runtime cannot build in the catalog, and every later reader would have to
-  ///     defend against it.</summary>
+  ///     a definition the runtime cannot compile in the catalog, and every later reader would have
+  ///     to defend against it.</summary>
   [Fact]
-  public async Task Create_OfAnInvalidDocument_IsRefused_AndLeavesNoRow()
+  public async Task Create_OfAScriptThatDoesNotCompile_IsRefused_AndLeavesNoRow()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store,
-        out FakeWorkflowYamlValidator validator, out _);
-    validator.Report = WorkflowValidationReport.Invalid(WorkflowValidationError.Document(
-        WorkflowValidationErrorKind.WrongRootKind,
-        "the document's root is 'Dialog', not a Workflow; a workflow document starts with 'kind: Workflow'."));
+        out FakeWorkflowScriptValidator validator, out _);
+    validator.Report = WorkflowScriptReport.Invalid(
+        new WorkflowScriptError(1, 13, "';' expected"));
 
     CapabilityInvocationResult result = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"yaml\": \"kind: Dialog\" }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"var broken = ;\" }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
-    Assert.StartsWith("Error [InvalidWorkflowYaml]:", result.Content, StringComparison.Ordinal);
-    Assert.Contains("Dialog", result.Content, StringComparison.Ordinal);
+    Assert.StartsWith("Error [InvalidWorkflowScript]:", result.Content, StringComparison.Ordinal);
+    Assert.Contains("line 1, column 13", result.Content, StringComparison.Ordinal);
     Assert.Equal(0, store.WorkflowCount);
   }
 
@@ -182,10 +180,10 @@ public sealed class WorkflowCapabilityProviderTests
   public async Task Create_ValidatesBeforeItSaves()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store,
-        out FakeWorkflowYamlValidator validator, out _);
+        out FakeWorkflowScriptValidator validator, out _);
 
     _ = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     _ = Assert.Single(validator.Asked);
     Assert.Equal(1, store.WorkflowCount);
@@ -197,7 +195,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"  \", \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"name\": \"  \", \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.StartsWith("Error [InvalidActionInput]:", result.Content, StringComparison.Ordinal);
@@ -210,7 +208,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"yaml\": \"kind: Workflow\", \"maxConcurrency\": 0 }")
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"kind: Workflow\", \"maxConcurrency\": 0 }")
         .ConfigureAwait(true);
 
     Assert.True(result.IsError);
@@ -226,8 +224,8 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
     int id = await SeedAsync(provider).ConfigureAwait(true);
 
-    CapabilityInvocationResult result = await Call(provider, "edit-document",
-        /*lang=json,strict*/"{ \"id\": 1, \"yaml\": \"kind: Workflow\\nname: renamed\" }")
+    CapabilityInvocationResult result = await Call(provider, "edit-script",
+        /*lang=json,strict*/"{ \"id\": 1, \"script\": \"kind: Workflow\\nname: renamed\" }")
         .ConfigureAwait(true);
 
     Assert.False(result.IsError, result.Content);
@@ -240,16 +238,16 @@ public sealed class WorkflowCapabilityProviderTests
   public async Task Edit_OfAnInvalidDocument_IsRefused_AndLeavesTheVersionAlone()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store,
-        out FakeWorkflowYamlValidator validator, out _);
+        out FakeWorkflowScriptValidator validator, out _);
     int id = await SeedAsync(provider).ConfigureAwait(true);
-    validator.Report = WorkflowValidationReport.Invalid(WorkflowValidationError.Document(
-        WorkflowValidationErrorKind.MalformedYaml, "line 2: mapping values are not allowed here."));
+    validator.Report = WorkflowScriptReport.Invalid(
+        new WorkflowScriptError(2, 3, "';' expected"));
 
-    CapabilityInvocationResult result = await Call(provider, "edit-document",
-        /*lang=json,strict*/"{ \"id\": 1, \"yaml\": \"kind: Workflow\\n  bad\" }").ConfigureAwait(true);
+    CapabilityInvocationResult result = await Call(provider, "edit-script",
+        /*lang=json,strict*/"{ \"id\": 1, \"script\": \"kind: Workflow\\n  bad\" }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
-    Assert.StartsWith("Error [InvalidWorkflowYaml]:", result.Content, StringComparison.Ordinal);
+    Assert.StartsWith("Error [InvalidWorkflowScript]:", result.Content, StringComparison.Ordinal);
     Result<WorkflowDefinition> stored = await store.GetAsync(id, TestContext.Current.CancellationToken)
         .ConfigureAwait(true);
     Assert.True(stored.IsSuccess);
@@ -261,8 +259,8 @@ public sealed class WorkflowCapabilityProviderTests
   {
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
-    CapabilityInvocationResult result = await Call(provider, "edit-document",
-        /*lang=json,strict*/"{ \"id\": 99, \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
+    CapabilityInvocationResult result = await Call(provider, "edit-script",
+        /*lang=json,strict*/"{ \"id\": 99, \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.StartsWith("Error [WorkflowNotFound]:", result.Content, StringComparison.Ordinal);
@@ -281,10 +279,8 @@ public sealed class WorkflowCapabilityProviderTests
 
     Assert.False(result.IsError, result.Content);
     Assert.Contains("[workflow #1 v1 | 1 session(s) at a time", result.Content, StringComparison.Ordinal);
-    Assert.Contains("1 node(s):", result.Content, StringComparison.Ordinal);
-    Assert.Contains("  1. [ SetVariable ] only", result.Content, StringComparison.Ordinal);
     Assert.Contains("0 run(s):", result.Content, StringComparison.Ordinal);
-    Assert.Contains("yaml:\nkind: Workflow", result.Content, StringComparison.Ordinal);
+    Assert.Contains("script:\nreturn 1;", result.Content, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -319,7 +315,7 @@ public sealed class WorkflowCapabilityProviderTests
     CapabilityInvocationResult result = await Call(provider, "index", "{}").ConfigureAwait(true);
 
     Assert.False(result.IsError);
-    Assert.Contains("#1 [ none ] probe (1 node(s), v1, 1 at a time)", result.Content,
+    Assert.Contains("#1 [ none ] probe (v1, 1 at a time)", result.Content,
         StringComparison.Ordinal);
   }
 
@@ -330,13 +326,13 @@ public sealed class WorkflowCapabilityProviderTests
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
     _ = await SeedAsync(provider).ConfigureAwait(true);
-    store.AddCorruptRow(4, "the yaml column is not text");
+    store.AddCorruptRow(4, "the script column is not text");
 
     CapabilityInvocationResult result = await Call(provider, "index", "{}").ConfigureAwait(true);
 
     Assert.False(result.IsError);
     Assert.Contains("#1 [ none ] probe", result.Content, StringComparison.Ordinal);
-    Assert.Contains("#4 [ CorruptWorkflowRow ] the yaml column is not text", result.Content,
+    Assert.Contains("#4 [ CorruptWorkflowRow ] the script column is not text", result.Content,
         StringComparison.Ordinal);
   }
 
@@ -369,45 +365,44 @@ public sealed class WorkflowCapabilityProviderTests
     Assert.Equal(["start 1"], runner.Calls);
   }
 
-  /// <summary>A DOCUMENT WITH NOTHING TO RUN IS REFUSED BEFORE A RUN EXISTS, so a start that
+  /// <summary>A SCRIPT THAT NO LONGER COMPILES IS REFUSED BEFORE A RUN EXISTS, so a start that
   ///     cannot do anything leaves no row behind.</summary>
   [Fact]
-  public async Task Start_OfADocumentWithNoRunnableNode_IsRefused_AndCreatesNoRun()
+  public async Task Start_OfAScriptThatDoesNotCompile_IsRefused_AndCreatesNoRun()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store,
-        out FakeWorkflowYamlValidator validator, out FakeWorkflowGraphRunner runner);
-    int id = await SeedAsync(provider).ConfigureAwait(true);
-    validator.Report = WorkflowValidationReport.Valid(new WorkflowShape("probe", []));
+        out FakeWorkflowScriptValidator validator, out FakeWorkflowGraphRunner runner);
+    _ = await SeedAsync(provider).ConfigureAwait(true);
+    validator.Report = WorkflowScriptReport.Invalid(new WorkflowScriptError(1, 5, "';' expected"));
 
     CapabilityInvocationResult result = await Call(provider, "start",
         /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.StartsWith("Error [InvalidTransition]:", result.Content, StringComparison.Ordinal);
-    Assert.Contains("no runnable node", result.Content, StringComparison.Ordinal);
+    Assert.Contains("line 1, column 5", result.Content, StringComparison.Ordinal);
     Assert.Equal(0, store.RunCount);
     Assert.Empty(runner.Calls);
-    _ = id;
   }
 
-  /// <summary>A document that does not validate is refused as a transition rather than as a bad
-  ///     document: the caller's arguments were fine, and the workflow is in a state that cannot be
+  /// <summary>A script that does not compile is refused as a transition rather than as a bad
+  ///     script: the caller's arguments were fine, and the workflow is in a state that cannot be
   ///     started.</summary>
   [Fact]
-  public async Task Start_OfADocumentThatDoesNotValidate_IsRefusedAsATransition()
+  public async Task Start_OfAScriptThatDoesNotCompile_NamesTheReason()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store,
-        out FakeWorkflowYamlValidator validator, out _);
+        out FakeWorkflowScriptValidator validator, out _);
     _ = await SeedAsync(provider).ConfigureAwait(true);
-    validator.Report = WorkflowValidationReport.Invalid(WorkflowValidationError.Document(
-        WorkflowValidationErrorKind.InvalidStructure, "the document is blank."));
+    validator.Report = WorkflowScriptReport.Invalid(
+        new WorkflowScriptError(0, 0, "the script is blank; a workflow script needs at least one statement."));
 
     CapabilityInvocationResult result = await Call(provider, "start",
         /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.StartsWith("Error [InvalidTransition]:", result.Content, StringComparison.Ordinal);
-    Assert.Contains("the document is blank.", result.Content, StringComparison.Ordinal);
+    Assert.Contains("the script is blank", result.Content, StringComparison.Ordinal);
     Assert.Equal(0, store.RunCount);
   }
 
@@ -486,7 +481,7 @@ public sealed class WorkflowCapabilityProviderTests
   }
 
   [Fact]
-  public async Task Status_RendersTheRunsNodesInOrder()
+  public async Task Status_RendersTheRunsJournalInOrder()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
     _ = await SeedAsync(provider).ConfigureAwait(true);
@@ -496,18 +491,19 @@ public sealed class WorkflowCapabilityProviderTests
     Assert.True(run.IsSuccess);
     _ = await store.UpdateRunAsync(run.Value.Start(Clock), TestContext.Current.CancellationToken)
         .ConfigureAwait(true);
-    _ = await store.RecordNodeAsync(1,
-        WorkflowNodeState.Checked("set_one", WorkflowNodeStatus.Succeeded, Clock, Clock, "hello"),
+    _ = await store.RecordStepAsync(1,
+        WorkflowStepState.Checked("set_one", WorkflowStepKind.Step, WorkflowNodeStatus.Succeeded,
+            "\"hello\"", Clock, Clock, "hello"),
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     CapabilityInvocationResult result = await Call(provider, "run-status",
         /*lang=json,strict*/"{ \"runId\": 1 }").ConfigureAwait(true);
 
     Assert.False(result.IsError, result.Content);
-    Assert.Contains("[workflow run #1 of #1 | Running | v1 | checkpoint none]", result.Content,
+    Assert.Contains("[workflow run #1 of #1 | Running | v1 | script unfingerprinted]", result.Content,
         StringComparison.Ordinal);
-    Assert.Contains("1 node(s) reached:", result.Content, StringComparison.Ordinal);
-    Assert.Contains("  set_one [ Succeeded ] hello", result.Content, StringComparison.Ordinal);
+    Assert.Contains("1 step(s) recorded:", result.Content, StringComparison.Ordinal);
+    Assert.Contains("  set_one [ Step/Succeeded ] hello", result.Content, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -597,10 +593,10 @@ public sealed class WorkflowCapabilityProviderTests
   public async Task Review_OnAHostWithNoReviewStore_IsRefused()
   {
     FakeWorkflowStore store = new();
-    WorkflowCapabilityProvider provider = new(store, new FakeWorkflowYamlValidator(),
+    WorkflowCapabilityProvider provider = new(store, new FakeWorkflowScriptValidator(),
         new FakeWorkflowGraphRunner(), reviewStore: null, () => "root-session-1", () => Clock);
     _ = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     CapabilityInvocationResult result = await Call(provider, "review", GoodReview).ConfigureAwait(true);
 
