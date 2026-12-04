@@ -5,10 +5,10 @@
              x:Class="eThangAgent.Desktop.Views.WorkflowsView"
              x:DataType="vm:WorkflowsViewViewModel">
   <UserControl.Styles>
-    <!-- D5: THE GRAPH IS A READ-ONLY RENDERING. Every status class here is a difference a
-         reader has to be able to see without reading the status word, and none of them is an
-         affordance: there is no hover, no drag handle, and no editable field anywhere in the
-         graph. -->
+    <!-- THE GRAPH IS A READ-ONLY RENDERING OF THE JOURNAL. Every status class here is a
+         difference a reader has to be able to see without reading the status word, and none of
+         them is an affordance: there is no hover, no drag handle, and no editable field anywhere
+         in the graph. -->
     <Style Selector="Border#WorkflowNodeBox">
       <Setter Property="Background" Value="#1AFFFFFF"/>
       <Setter Property="BorderBrush" Value="#33888888"/>
@@ -16,13 +16,8 @@
       <Setter Property="Padding" Value="6,4"/>
       <Setter Property="CornerRadius" Value="4"/>
     </Style>
-    <!-- A NODE THE RUN HAS NOT REACHED IS DIMMED, NOT OMITTED: the document declares it, so
-         the graph draws it and says where it stands. -->
-    <Style Selector="Border#WorkflowNodeBox.unreached">
-      <Setter Property="Opacity" Value="0.45"/>
-    </Style>
-    <!-- THE RUNNING NODE IS THE ONE THING ON THIS PANE THAT MOVES, so it is the one thing
-         that gets a bright frame. -->
+    <!-- THE RUNNING STEP IS THE ONE THING ON THIS PANE THAT MOVES, so it is the one thing that
+         gets a bright frame. -->
     <Style Selector="Border#WorkflowNodeBox.running">
       <Setter Property="BorderBrush" Value="#CC4C8CFF"/>
       <Setter Property="BorderThickness" Value="2"/>
@@ -37,17 +32,6 @@
     </Style>
     <Style Selector="Border#WorkflowNodeBox.skipped">
       <Setter Property="Opacity" Value="0.55"/>
-    </Style>
-    <!-- AN UNTAKEN BRANCH IS DRAWN AND DIMMED (D5). Hiding it would make the graph claim the
-         document declares less than it does, which is exactly the lie a reader consults the
-         graph to avoid. -->
-    <Style Selector="Border#WorkflowNodeBox.untaken">
-      <Setter Property="Opacity" Value="0.35"/>
-    </Style>
-    <!-- A NODE OUTSIDE EVERY EXECUTABLE SCOPE IS DECLARED AND NEVER RUN, so it is marked
-         rather than silently drawn like the rest. -->
-    <Style Selector="Border#WorkflowNodeBox.unreachable">
-      <Setter Property="BorderBrush" Value="#66FFB454"/>
     </Style>
   </UserControl.Styles>
 
@@ -65,9 +49,44 @@
         <SelectableTextBlock Text="{Binding LoadError, Mode=OneWay}"
                              Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
                              IsVisible="{Binding LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-        <TextBlock Text="No workflows yet." Opacity="0.55" Margin="0,4"
+        <TextBlock Text="No workflows or scripts yet." Opacity="0.55" Margin="0,4"
                    IsVisible="{Binding IsEmpty, Mode=OneWay}"/>
 
+        <!-- THE SCRIPTS THE CONFIGURED DIRECTORIES HOLD. A file is what a reader starts; the
+             definitions below are the records its runs are addressed by. -->
+        <TextBlock Text="SCRIPTS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                   Margin="0,0,0,3"
+                   IsVisible="{Binding HasScripts, Mode=OneWay}"/>
+        <ItemsControl x:Name="WorkflowScriptList" ItemsSource="{Binding Scripts, Mode=OneWay}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorkflowScriptRowViewModel">
+              <Border Padding="6,4" Margin="0,0,0,6" CornerRadius="4" Background="#1AFFFFFF">
+                <StackPanel>
+                  <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold"
+                                       TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding Subtitle}" Opacity="0.6" FontSize="11"
+                             TextWrapping="Wrap"/>
+                  <!-- A SCRIPT THAT DOES NOT COMPILE SHOWS ITS FIRST ERROR, so the file that
+                       cannot run says why instead of being silently omitted. -->
+                  <SelectableTextBlock Text="{Binding CompileError}" Foreground="#FF8A80"
+                                       FontSize="11" TextWrapping="Wrap"
+                                       IsVisible="{Binding IsBroken}"/>
+                  <SelectableTextBlock Text="{Binding Path}" Opacity="0.45" FontSize="10"
+                                       TextWrapping="Wrap" Margin="0,2,0,0"/>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <!-- A shadowed copy, an unreadable directory and an unreadable file are NAMED rather
+             than dropped: a collision a reader cannot see is a script they cannot find. -->
+        <SelectableTextBlock Text="{Binding ScriptDiagnostics, Mode=OneWay}" Opacity="0.5"
+                             FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,6"
+                             IsVisible="{Binding ScriptDiagnostics, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+
+        <TextBlock Text="DEFINITIONS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                   Margin="0,6,0,3"
+                   IsVisible="{Binding Workflows.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
         <ItemsControl x:Name="WorkflowCardList" ItemsSource="{Binding Workflows, Mode=OneWay}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:WorkflowCardViewModel">
@@ -102,7 +121,7 @@
               <Button Padding="2,1" Margin="0" HorizontalAlignment="Stretch"
                       HorizontalContentAlignment="Left" Background="Transparent"
                       Tag="{Binding RunId}" Click="OnRunOpenClick"
-                      ToolTip.Tip="Draw this run's graph">
+                      ToolTip.Tip="Draw this run's journal">
                 <TextBlock Text="{Binding Display}" FontSize="11.5" TextWrapping="Wrap"
                            Opacity="{Binding IsLive, Converter={x:Static views:WorkbenchConverters.LiveRunOpacity}}"/>
               </Button>
@@ -110,54 +129,51 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- THE GRAPH: every node the document declares, in document order, with the run's
-             state decorating each one. Read-only, and it says so when there is nothing to
-             draw rather than rendering an empty canvas. -->
+        <!-- THE GRAPH: every step the run's journal recorded, in the order the script reached
+             them, with its duration and a preview of what it produced. Read-only, and it says
+             why when there is nothing to draw rather than rendering an empty canvas. -->
         <TextBlock Text="GRAPH" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
                    Margin="0,8,0,3"
                    IsVisible="{Binding Graph.HasNodes, Mode=OneWay}"/>
+        <!-- A RUN BLOCKED ON A SESSION NAMES IT, so a slow session does not read as a stuck
+             run. -->
+        <SelectableTextBlock Text="{Binding Graph.Waiting, Mode=OneWay}" Foreground="#CC4C8CFF"
+                             FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"
+                             IsVisible="{Binding Graph.Waiting, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         <SelectableTextBlock Text="{Binding Graph.Message, Mode=OneWay}" Opacity="0.55"
                              TextWrapping="Wrap" Margin="0,4"
                              IsVisible="{Binding Graph.IsEmpty, Mode=OneWay}"/>
         <ItemsControl x:Name="WorkflowNodeList" ItemsSource="{Binding Graph.Nodes, Mode=OneWay}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:WorkflowNodeViewModel">
-              <StackPanel>
-                <!-- The edge INTO this node, drawn as its own line: a connection the reader
-                     can follow without a canvas, and one that survives a narrow pane. -->
-                <TextBlock Text="{Binding Incoming}" FontFamily="Consolas, Courier New"
-                           FontSize="10" Opacity="0.4" Margin="6,0,0,0"
-                           IsVisible="{Binding Incoming, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                <Border Name="WorkflowNodeBox" Margin="0,0,0,2"
-                        Classes.unreached="{Binding IsUnreached}"
-                        Classes.running="{Binding IsRunning}"
-                        Classes.succeeded="{Binding IsSucceeded}"
-                        Classes.failed="{Binding IsFailed}"
-                        Classes.untaken="{Binding IsUntakenBranch}"
-                        Classes.unreachable="{Binding IsUnreachable}">
-                  <StackPanel>
-                    <DockPanel LastChildFill="False">
-                      <SelectableTextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
-                                           FontSize="11.5" TextWrapping="Wrap"/>
-                      <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
-                                 Text="{Binding StatusText}" FontSize="10" Opacity="0.7"/>
-                    </DockPanel>
-                    <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Opacity="0.55"
-                               TextWrapping="Wrap"/>
-                    <SelectableTextBlock Text="{Binding Detail}" FontSize="10.5" Opacity="0.7"
-                                         TextWrapping="Wrap"
-                                         IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                  </StackPanel>
-                </Border>
-              </StackPanel>
+              <Border Name="WorkflowNodeBox" Margin="0,0,0,2"
+                      Classes.running="{Binding IsRunning}"
+                      Classes.succeeded="{Binding IsSucceeded}"
+                      Classes.failed="{Binding IsFailed}"
+                      Classes.skipped="{Binding IsUnreached}">
+                <StackPanel>
+                  <DockPanel LastChildFill="False">
+                    <SelectableTextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
+                                         FontSize="11.5" TextWrapping="Wrap"/>
+                    <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                               Text="{Binding StatusText}" FontSize="10" Opacity="0.7"/>
+                  </DockPanel>
+                  <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Opacity="0.55"
+                             TextWrapping="Wrap"/>
+                  <!-- THE VALUE PREVIEW: what the step produced, bounded. -->
+                  <SelectableTextBlock Text="{Binding Detail}" FontSize="10.5" Opacity="0.7"
+                                       TextWrapping="Wrap"
+                                       IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                </StackPanel>
+              </Border>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- THE YAML, BESIDE THE GRAPH (D5): the artifact the graph renders, selectable and
+        <!-- THE SCRIPT, BESIDE THE GRAPH: the artifact the graph renders, selectable and
              copyable so a reader can take it away. It is never edited here - editing happens
-             through the workflow tool, which validates the document before it is saved. -->
-        <TextBlock Text="YAML" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+             through the workflow tool, which compiles it before it is saved. -->
+        <TextBlock Text="SCRIPT" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
                    Margin="0,8,0,3"
                    IsVisible="{Binding Script, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         <SelectableTextBlock x:Name="WorkflowScriptText" Text="{Binding Script, Mode=OneWay}"

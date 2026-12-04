@@ -43,6 +43,35 @@ internal sealed record WorkflowCardViewModel(int WorkflowId, string Title, strin
   }
 }
 
+/// <summary>One script a configured directory holds, as the view's list shows it: where it is,
+///     what it calls itself, which directory it came from, and what its last run did.
+///     <para>A SCRIPT THAT DOES NOT COMPILE IS LISTED, not omitted: the file that cannot run is
+///     the one its author needs to find, and the first compiler error is what tells them why.
+///     </para></summary>
+/// <param name="Path">The absolute file path.</param>
+/// <param name="Name">The name the script's header declares.</param>
+/// <param name="Title">The catalog line.</param>
+/// <param name="Subtitle">The origin and what the last run did.</param>
+/// <param name="CompileError">The first compiler error, or null when it compiles.</param>
+internal sealed record WorkflowScriptRowViewModel(string Path, string Name, string Title,
+    string Subtitle, string? CompileError)
+{
+  /// <summary>True when the script does not compile, which the view marks so a broken file does
+  ///     not read like a runnable one.</summary>
+  public bool IsBroken => CompileError is not null;
+
+  /// <summary>Renders one catalog entry.</summary>
+  /// <param name="script">The entry.</param>
+  public static WorkflowScriptRowViewModel For(WorkflowScriptEntry script)
+  {
+    ArgumentNullException.ThrowIfNull(script);
+    string origin = script.Scope == WorkflowDirectoryScope.Global ? "global" : "workspace";
+    return new WorkflowScriptRowViewModel(script.Path, script.Name, script.Name,
+        string.Create(CultureInfo.InvariantCulture, $"{origin} \u00B7 {script.RunState}"),
+        script.CompileError);
+  }
+}
+
 /// <summary>One run of the selected workflow, as the view's run list shows it.</summary>
 /// <param name="RunId">The run id.</param>
 /// <param name="Display">The run's line: its id, status and version.</param>

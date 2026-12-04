@@ -64,14 +64,18 @@ public sealed class WorkflowScriptCatalogService(
     foreach ((int index, WorkflowDirectory directory, WorkflowScriptFile file) in candidates)
     {
       WorkflowScriptEntry entry = await EntryAsync(file, directory.Scope, ct).ConfigureAwait(false);
-      if (winnerByName.TryGetValue(entry.Name, out int winner))
+      if (winnerByName.TryGetValue(entry.Name, out int shadowed))
       {
+        // THE LATER DIRECTORY SHADOWS THE EARLIER ONE, which is what makes a workspace script win
+        // over a global one of the same name: the scan walks global first and workspace last, so
+        // the entry that replaces is the one the user configured most locally.
         if (reported.Add(entry.Name))
         {
-          collisions.Add((index, $"[collision] {entry.Name} ({Label(directory.Scope)}) shadowed by "
-              + $"{Label(winners[winner].Scope)}"));
+          collisions.Add((index, $"[collision] {entry.Name} ({Label(winners[shadowed].Scope)}) shadowed by "
+              + $"{Label(entry.Scope)}"));
         }
 
+        winners[shadowed] = entry;
         continue;
       }
 

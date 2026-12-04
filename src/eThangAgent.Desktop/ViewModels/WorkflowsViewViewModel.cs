@@ -31,9 +31,11 @@ internal sealed partial class WorkflowsViewViewModel(
     IChangeSignal? signal,
     Action<Action> marshal,
     TimeSpan? pollInterval = null,
-    IAgentEvents? events = null) : ObservableObject, IDisposable
+    IAgentEvents? events = null,
+    WorkflowScriptLocator? scripts = null) : ObservableObject, IDisposable
 {
   private readonly IWorkflowStore? _store = store;
+  private readonly WorkflowScriptLocator? _scripts = scripts;
   private readonly IAgentEvents? _events = events;
   private readonly IChangeSignal? _signal = signal;
   private readonly Action<Action> _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
@@ -61,6 +63,13 @@ internal sealed partial class WorkflowsViewViewModel(
   ///     what the 'select a workflow' hint renders against.</summary>
   public ObservableCollection<WorkflowRunRowViewModel> Runs { get; } = [];
 
+  /// <summary>The scripts the configured directories hold: what a reader consults to find a
+  ///     workflow it has never started.
+  ///     <para>THE FILES COME FIRST, THE DEFINITIONS SECOND. A script is the artifact and a
+  ///     definition is the record of its runs, so a reader looking for work to start reads the
+  ///     files; the definitions below are what a run is addressed by.</para></summary>
+  public ObservableCollection<WorkflowScriptRowViewModel> Scripts { get; } = [];
+
   /// <summary>The selected run's graph. Replaced whole on every render rather than mutated, so a
   ///     node that moved cannot leave a stale box behind.</summary>
   [ObservableProperty]
@@ -72,10 +81,19 @@ internal sealed partial class WorkflowsViewViewModel(
   [ObservableProperty]
   public partial string StatusLine { get; private set; } = "live";
 
-  /// <summary>True when the workspace holds no workflows and there is no failure to report.
-  ///     </summary>
+  /// <summary>True when the workspace holds no workflows and no scripts, and there is no failure
+  ///     to report.</summary>
   [ObservableProperty]
   public partial bool IsEmpty { get; private set; } = true;
+
+  /// <summary>The script catalog's diagnostics: collisions, unreadable directories and unreadable
+  ///     files. Rendered beneath the list so a shadowed copy is named rather than dropped.
+  ///     </summary>
+  [ObservableProperty]
+  public partial string? ScriptDiagnostics { get; private set; }
+
+  /// <summary>True when the configured directories hold at least one script.</summary>
+  public bool HasScripts => Scripts.Count > 0;
 
   /// <summary>Non-null when the last refresh failed; renders instead of the empty state. A
   ///     storage failure is not 'no workflows' - the two must never look the same.</summary>
@@ -220,7 +238,7 @@ internal sealed partial class WorkflowsViewViewModel(
     Apply(() =>
     {
       SelectedRunId = run.Id;
-      Graph = WorkflowGraphViewModel.For(ShapeOf(run), StatesOf(run));
+      Graph = WorkflowGraphViewModel.For(run.Journal, WaitingOn(run));
       Script = definition.IsSuccess ? definition.Value.Script : Script;
     });
   }
@@ -252,6 +270,8 @@ internal sealed partial class WorkflowsViewViewModel(
         .OrderByDescending(workflow => workflow.Id)
         .Select(WorkflowCardViewModel.For)];
     cards.AddRange(listed.Value.Corrupt.Select(WorkflowCardViewModel.Corrupt));
+    (WorkflowScriptCatalog scriptCatalog, string? scriptFailure) = await ScriptsAsync(ct)
+        .ConfigureAwait(false);
 
     int count = listed.Value.Workflows.Count;
     Apply(() =>
@@ -262,10 +282,20 @@ internal sealed partial class WorkflowsViewViewModel(
         Workflows.Add(card);
       }
 
+      Scripts.Clear();
+      foreach (WorkflowScriptEntry script in scriptCatalog.Scripts)
+      {
+        Scripts.Add(WorkflowScriptRowViewModel.For(script));
+      }
+
+      ScriptDiagnostics = scriptCatalog.Diagnostics.Count == 0
+          ? null
+          : string.Join("\n", scriptCatalog.Diagnostics);
       HasCorruptRows = listed.Value.Corrupt.Count > 0;
-      LoadError = null;
-      StatusLine = string.Create(CultureInfo.InvariantCulture, $"live \u00B7 {count} workflow(s)");
-      IsEmpty = Workflows.Count == 0;
+      LoadError = scriptFailure is null ? null : $"scripts unavailable: {scriptFailure}";
+      StatusLine = string.Create(CultureInfo.InvariantCulture,
+          $"live \u00B7 {count} workflow(s) \u00B7 {Scripts.Count} script(s)");
+      IsEmpty = Workflows.Count == 0 && Scripts.Count == 0;
     });
 
     // THE OPEN WORKFLOW IS RE-READ, so a node that settled updates the graph in place instead of
@@ -276,8 +306,27 @@ internal sealed partial class WorkflowsViewViewModel(
     }
   }
 
-  /// <summary>Renders one workflow's runs, YAML and graph. A run is opened when the workflow
-  ///     gains one and none was selected, so a first run appears without a second click.
+  /// <summary>The script catalog as it now stands, and why it could not be read when it could
+  ///     not.
+  ///     <para>A HOST THAT READS NO DIRECTORY ANSWERS AN EMPTY CATALOG, which is a different
+  ///     fact from a directory that failed to read - so the two travel apart.</para></summary>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<(WorkflowScriptCatalog Catalog, string? Failure)> ScriptsAsync(
+      CancellationToken ct)
+  {
+    if (_scripts is null)
+    {
+      return (WorkflowScriptCatalog.Empty, null);
+    }
+
+    Result<WorkflowScriptCatalog> listed = await _scripts.ListAsync(ct).ConfigureAwait(false);
+    return listed.IsSuccess
+        ? (listed.Value, null)
+        : (WorkflowScriptCatalog.Empty, listed.Error.Message);
+  }
+
+  /// <summary>Renders one workflow's runs, its script and its graph. A run is opened when the
+  ///     workflow gains one and none was selected, so a first run appears without a second click.
   ///     </summary>
   private void RenderSelection(WorkflowDefinition workflow, IReadOnlyList<WorkflowRun> runs,
       string? failure)
@@ -305,25 +354,19 @@ internal sealed partial class WorkflowsViewViewModel(
     }
 
     SelectedRunId = selected.Id;
-    Graph = WorkflowGraphViewModel.For(ShapeOf(selected), StatesOf(selected));
+    Graph = WorkflowGraphViewModel.For(selected.Journal, WaitingOn(selected));
   }
 
-  /// <summary>The shape this view draws: the run's own journal, in the order the script reached
-  ///     its steps.
-  ///     <para>A SCRIPT DECLARES NO NODE LIST. Its steps are whatever its calls produce, so the
-  ///     only honest shape is the one a run recorded - which is why a workflow that has never run
-  ///     draws nothing and says so, and why the graph grows as the run advances.</para></summary>
-  /// <param name="run">The run to draw.</param>
-  private static WorkflowShape ShapeOf(WorkflowRun run) =>
-      new(null, [.. run.Journal.Steps.Select((step, index) => new WorkflowNode(
-          step.StepId, step.Kind.ToString(), index + 1, string.Empty, true))]);
-
-  /// <summary>The state each drawn node carries, which is the journal row the shape was built from.
-  ///     </summary>
-  /// <param name="run">The run to draw.</param>
-  private static IReadOnlyList<WorkflowNodeState> StatesOf(WorkflowRun run) =>
-      [.. run.Journal.Steps.Select(step => WorkflowNodeState.Checked(step.StepId, step.Status,
-          step.StartedAt, step.EndedAt, step.Detail))];
+  /// <summary>The session the run's in-flight step is waiting for, or null when nothing is in
+  ///     flight.
+  ///     <para>THE SESSION IS THE OWNING ONE, because a script's agent step launches a session and
+  ///     waits for its turn; the run records the session that created it, and an agent step's
+  ///     launched session is what its own journal detail names. Nothing else in the record can
+  ///     say which session a blocked run is blocked on.</para></summary>
+  /// <param name="run">The run to inspect.</param>
+  private static string? WaitingOn(WorkflowRun run) =>
+      run.Journal.Steps.FirstOrDefault(step => step.Status == WorkflowNodeStatus.Running)
+          is { Kind: WorkflowStepKind.Agent } ? run.SessionId : null;
 
   /// <summary>Applies a render on the UI thread. Every mutation of the observable collections
   ///     goes through here: refreshes complete on pool threads.</summary>

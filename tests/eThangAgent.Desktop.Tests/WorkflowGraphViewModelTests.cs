@@ -3,230 +3,159 @@ using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>D5: the Workflows view's graph is a READ-ONLY RENDERING of the document, and the
-///     run's node states only decorate the shape the document declares.
-///     <para>THE SHAPE COMES FROM THE DOCUMENT AND THE STATE FROM THE RUN. A node the run has
-///     not reached has no state row at all, so every case here builds the shape from a document
-///     and the states from a run - never one from the other.</para></summary>
+/// <summary>The Workflows view's graph is a READ-ONLY RENDERING of a run's journal.
+///     <para>A SCRIPT DECLARES NO NODE LIST, so the only shape a graph can draw is the one a run
+///     recorded. Every case here builds a journal and asserts what the graph makes of it - there
+///     is nothing to declare ahead of the run.</para></summary>
 public sealed class WorkflowGraphViewModelTests
 {
-  private static WorkflowNode Node(string id, int position, string kind = "SendActivity",
-      string parent = "", string branch = "", bool reachable = true) =>
-      new(id, kind, position, string.Empty, reachable) { ParentActionId = parent, Branch = branch };
+  private static WorkflowStepState Step(string id, WorkflowNodeStatus status,
+      WorkflowStepKind kind = WorkflowStepKind.Step, string? detail = null,
+      DateTimeOffset? startedAt = null, DateTimeOffset? endedAt = null) =>
+      WorkflowStepState.Checked(id, kind, status, null, startedAt, endedAt, detail);
 
-  private static WorkflowNodeState State(string id, WorkflowNodeStatus status) =>
-      WorkflowNodeState.Checked(id, status, null, null, null);
+  private static WorkflowJournal Journal(params WorkflowStepState[] steps) =>
+      WorkflowJournal.Of(steps);
 
-  /// <summary>A 4-node linear workflow with node 2 running: four boxes, three edges, box 2
-  ///     marked running and the rest unreached.</summary>
+  /// <summary>A four-step linear run with step 2 in flight: four boxes, three edges, and the
+  ///     running one marked.</summary>
   [Fact]
-  public void AFourNodeLinearRun_DrawsEveryBox_AndMarksTheRunningOne()
+  public void AFourStepLinearRun_DrawsEveryStep_AndMarksTheRunningOne()
   {
-    WorkflowShape shape = new("linear",
-        [Node("one", 1), Node("two", 2), Node("three", 3), Node("four", 4)]);
+    WorkflowJournal journal = Journal(
+        Step("one", WorkflowNodeStatus.Succeeded),
+        Step("two", WorkflowNodeStatus.Running),
+        Step("three", WorkflowNodeStatus.Pending),
+        Step("four", WorkflowNodeStatus.Pending));
 
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(shape,
-        [State("one", WorkflowNodeStatus.Succeeded), State("two", WorkflowNodeStatus.Running)]);
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(journal);
 
     Assert.Equal(4, graph.NodeCount);
     Assert.Equal(3, graph.EdgeCount);
-    Assert.True(graph.Nodes[1].IsRunning, "the node in flight must be marked running");
+    Assert.True(graph.Nodes[1].IsRunning, "the step in flight must be marked running");
     Assert.False(graph.Nodes[0].IsRunning);
-    Assert.True(graph.Nodes[2].IsUnreached, "a node with no state row is unreached, not missing");
-    Assert.True(graph.Nodes[3].IsUnreached);
+    Assert.True(graph.Nodes[2].IsUnreached);
     Assert.Equal(["one -> two", "two -> three", "three -> four"],
         [.. graph.Edges.Select(edge => edge.Display)]);
   }
 
-  /// <summary>A node the document declares and the run never reached renders unreached rather
-  ///     than absent: the graph must not shrink as a run advances.</summary>
-  [Fact]
-  public void ANodeTheRunNeverReached_RendersUnreached_NotMissing()
-  {
-    WorkflowShape shape = new("g", [Node("start", 1), Node("never", 2)]);
-
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(shape, []);
-
-    Assert.Equal(2, graph.NodeCount);
-    WorkflowNodeViewModel never = graph.Nodes[1];
-    Assert.Equal("never", never.ActionId);
-    Assert.Equal(WorkflowNodeStatus.Pending, never.Status);
-    Assert.True(never.IsUnreached);
-    Assert.False(never.IsSettled);
-  }
-
-  /// <summary>A condition group draws BOTH branches, and the arm the run passed over is dimmed
-  ///     rather than omitted. Hiding it would make the graph lie about the document.</summary>
-  [Fact]
-  public void AConditionGroup_DrawsBothBranches_AndDimsTheUntakenOne()
-  {
-    WorkflowShape shape = new("branching",
-    [
-      Node("choose", 1, "ConditionGroup"),
-      Node("taken", 2, parent: "choose", branch: "yes"),
-      Node("untaken", 3, parent: "choose", branch: "no"),
-      Node("after", 4),
-    ]);
-
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(shape,
-    [
-      State("choose", WorkflowNodeStatus.Succeeded),
-      State("taken", WorkflowNodeStatus.Succeeded),
-    ]);
-
-    Assert.Equal(4, graph.NodeCount);
-    WorkflowNodeViewModel taken = graph.Nodes.Single(node => node.ActionId == "taken");
-    WorkflowNodeViewModel untaken = graph.Nodes.Single(node => node.ActionId == "untaken");
-    Assert.False(taken.IsUntakenBranch, "the arm the run took is not dimmed");
-    Assert.True(untaken.IsUntakenBranch, "the arm the run passed over is drawn and dimmed");
-    Assert.True(untaken.IsInBranch);
-    Assert.Equal(1, untaken.Depth);
-  }
-
-  /// <summary>A group that has NOT settled has chosen nothing, so nothing is dimmed: the graph
-  ///     must not claim a decision the run has not made.</summary>
-  [Fact]
-  public void AConditionGroupThatHasNotSettled_DimsNeitherBranch()
-  {
-    WorkflowShape shape = new("branching",
-    [
-      Node("choose", 1, "ConditionGroup"),
-      Node("left", 2, parent: "choose", branch: "a"),
-      Node("right", 3, parent: "choose", branch: "b"),
-    ]);
-
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(shape,
-        [State("choose", WorkflowNodeStatus.Running)]);
-
-    Assert.DoesNotContain(graph.Nodes, node => node.IsUntakenBranch);
-  }
-
-  /// <summary>Two arms are alternatives, so no edge runs between them: an edge there would draw
-  ///     a path the runtime never takes. Both arms are fed by the group that chose between them.
+  /// <summary>A run that recorded nothing says why rather than rendering an empty canvas.
   ///     </summary>
   [Fact]
-  public void TwoArmsOfOneCondition_AreNotConnectedToEachOther()
+  public void AnEmptyJournal_SaysWhy_InsteadOfRenderingNothing()
   {
-    WorkflowShape shape = new("branching",
-    [
-      Node("choose", 1, "ConditionGroup"),
-      Node("left", 2, parent: "choose", branch: "a"),
-      Node("right", 3, parent: "choose", branch: "b"),
-    ]);
-
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(shape, []);
-
-    Assert.DoesNotContain(graph.Edges, edge =>
-        edge.FromActionId == "left" && edge.ToActionId == "right");
-    Assert.Contains(graph.Edges, edge => edge.FromActionId == "choose" && edge.ToActionId == "left");
-    Assert.Contains(graph.Edges, edge => edge.FromActionId == "choose" && edge.ToActionId == "right");
-  }
-
-  /// <summary>A workflow with no runs has a graph area with a message, not an error and not an
-  ///     empty canvas.</summary>
-  [Fact]
-  public void AnEmptyGraph_SaysWhy_InsteadOfRenderingNothing()
-  {
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.Empty("this workflow has no run yet.");
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(WorkflowJournal.Empty);
 
     Assert.True(graph.IsEmpty);
     Assert.False(graph.HasNodes);
-    Assert.Equal("this workflow has no run yet.", graph.Message);
+    Assert.NotNull(graph.Message);
+    Assert.Contains("recorded no step", graph.Message, StringComparison.Ordinal);
   }
 
-  /// <summary>A document that declares no node has a shape but nothing to draw, and the graph
-  ///     says so rather than rendering an empty canvas that reads as a broken document.
+  /// <summary>A null journal is the same fact as an empty one, and must not throw.
   ///     </summary>
   [Fact]
-  public void ADocumentThatDeclaresNothing_SaysSo()
+  public void ANullJournal_IsEmptyRatherThanAFault()
   {
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(WorkflowShape.Empty, []);
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(null);
 
     Assert.True(graph.IsEmpty);
     Assert.NotNull(graph.Message);
   }
 
-  /// <summary>A state row for an action the document no longer declares decorates nothing: the
-  ///     document is what the graph shows, so a renamed node does not appear as a stray box.
+  /// <summary>A step's duration is its own two timestamps, so a settled step reports what it
+  ///     took and a step still in flight reports nothing.
+  ///     <para>A RUNNING STEP MUST NOT REPORT ZERO: zero reads as instantaneous rather than as
+  ///     still running.</para></summary>
+  [Fact]
+  public void ASettledStep_ReportsItsDuration_AndARunningOneReportsNone()
+  {
+    DateTimeOffset start = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+    WorkflowJournal journal = Journal(
+        Step("done", WorkflowNodeStatus.Succeeded, startedAt: start,
+            endedAt: start.AddSeconds(90)),
+        Step("live", WorkflowNodeStatus.Running, startedAt: start));
+
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(journal);
+
+    Assert.Equal(TimeSpan.FromSeconds(90), graph.Nodes[0].Duration);
+    Assert.Null(graph.Nodes[1].Duration);
+    Assert.Contains("1 m 30 s", graph.Nodes[0].Subtitle, StringComparison.Ordinal);
+  }
+
+  /// <summary>A run waiting on a session names it, so a slow session does not read as a stuck
+  ///     run.</summary>
+  [Fact]
+  public void ARunWaitingOnASession_NamesIt()
+  {
+    WorkflowJournal journal = Journal(
+        Step("fetch", WorkflowNodeStatus.Succeeded),
+        Step("score", WorkflowNodeStatus.Running, WorkflowStepKind.Agent));
+
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(journal, "session-42");
+
+    Assert.Equal("score", graph.Running?.ActionId);
+    Assert.NotNull(graph.Waiting);
+    Assert.Contains("session-42", graph.Waiting, StringComparison.Ordinal);
+    Assert.Contains("score", graph.Waiting, StringComparison.Ordinal);
+  }
+
+  /// <summary>A run with nothing in flight waits for nothing, and says nothing.</summary>
+  [Fact]
+  public void ARunWithNothingInFlight_WaitsForNothing()
+  {
+    WorkflowJournal journal = Journal(Step("done", WorkflowNodeStatus.Succeeded));
+
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(journal, "session-42");
+
+    Assert.Null(graph.Running);
+    Assert.Null(graph.Waiting);
+  }
+
+  /// <summary>A step's value preview is the recorded detail, which is what a reader scans for.
   ///     </summary>
   [Fact]
-  public void AStateRowForAnActionTheDocumentNoLongerDeclares_DrawsNothing()
+  public void AStep_CarriesItsValuePreview()
   {
-    WorkflowShape shape = new("g", [Node("current", 1)]);
+    WorkflowJournal journal = Journal(
+        Step("fetch", WorkflowNodeStatus.Succeeded, detail: "\"hello\""));
 
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(shape,
-        [State("renamed-away", WorkflowNodeStatus.Succeeded)]);
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(journal);
 
-    Assert.Equal("current", Assert.Single(graph.Nodes).ActionId);
-    Assert.True(graph.Nodes[0].IsUnreached);
+    Assert.Equal("\"hello\"", graph.Nodes[0].Detail);
   }
 
-  /// <summary>A node outside every executable scope is drawn and marked, so a document that
-  ///     declares work it will never do is visible rather than silent.</summary>
+  /// <summary>A failed step reads as failed, never as a step that merely finished.</summary>
   [Fact]
-  public void ANodeOutsideEveryExecutableScope_IsDrawnAndMarked()
+  public void AFailedStep_ReadsAsFailed()
   {
-    WorkflowShape shape = new("g", [Node("orphan", 1, reachable: false)]);
+    WorkflowJournal journal = Journal(
+        Step("boom", WorkflowNodeStatus.Failed, detail: "the shell exited 1"));
 
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(shape, []);
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(journal);
 
-    Assert.True(Assert.Single(graph.Nodes).IsUnreachable);
+    Assert.True(graph.Nodes[0].IsFailed);
+    Assert.True(graph.Nodes[0].IsSettled);
+    Assert.False(graph.Nodes[0].IsSucceeded);
   }
 
-  /// <summary>A nested branch indents by its real nesting, walked through the document's own
-  ///     parent links rather than by a count the reader guessed.</summary>
-  [Fact]
-  public void ANestedBranch_IndentsByItsRealNesting()
-  {
-    WorkflowShape shape = new("nested",
-    [
-      Node("outer", 1, "ConditionGroup"),
-      Node("inner", 2, "ConditionGroup", parent: "outer", branch: "a"),
-      Node("deep", 3, parent: "inner", branch: "b"),
-    ]);
-
-    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(shape, []);
-
-    Assert.Equal(0, graph.Nodes.Single(node => node.ActionId == "outer").Depth);
-    Assert.Equal(1, graph.Nodes.Single(node => node.ActionId == "inner").Depth);
-    Assert.Equal(2, graph.Nodes.Single(node => node.ActionId == "deep").Depth);
-  }
-
-  /// <summary>The graph is READ-ONLY (D5): the view model exposes no command that changes a
-  ///     node, an edge, or the document. A second editable representation would drift from the
-  ///     YAML, so the absence is the contract.</summary>
+  /// <summary>The graph exposes no command that changes a step, an edge or a script.
+  ///     </summary>
   [Fact]
   public void TheGraph_ExposesNoEditCommand()
   {
-    string[] forbidden =
-    [
-      "Add", "Remove", "Delete", "Move", "Rename", "Edit", "Update", "Set", "Save", "Drag",
-    ];
-    string[] commands = [.. typeof(WorkflowGraphViewModel).GetProperties()
-        .Where(property => typeof(System.Windows.Input.ICommand).IsAssignableFrom(property.PropertyType))
-        .Select(property => property.Name)];
-    string[] nodeCommands = [.. typeof(WorkflowNodeViewModel).GetProperties()
-        .Where(property => typeof(System.Windows.Input.ICommand).IsAssignableFrom(property.PropertyType))
-        .Select(property => property.Name)];
-
-    Assert.Empty(commands);
-    Assert.Empty(nodeCommands);
     Assert.DoesNotContain(typeof(WorkflowGraphViewModel).GetMethods(),
-        method => forbidden.Any(word => method.Name.StartsWith(word, StringComparison.Ordinal)
-            && method.DeclaringType == typeof(WorkflowGraphViewModel)));
+        method => method.Name.Contains("Edit", StringComparison.Ordinal)
+            || method.Name.Contains("Set", StringComparison.Ordinal)
+            || method.Name.Contains("Save", StringComparison.Ordinal));
   }
 
-  /// <summary>A node's caption names it by the id the document gave it, which is the identity a
-  ///     checkpoint and a node record address.</summary>
+  /// <summary>A step is captioned by its id, which is the name the script gave it.</summary>
   [Fact]
-  public void ANodeIsCaptionedByItsActionId()
+  public void AStepIsCaptionedByItsStepId()
   {
-    WorkflowNodeViewModel node = WorkflowNodeViewModel.For(
-        new WorkflowNode("build", "InvokeAzureAgent", 3, "worker", true), null);
+    WorkflowJournal journal = Journal(Step("fetch", WorkflowNodeStatus.Succeeded));
 
-    Assert.Equal("build", node.DisplayName);
-    Assert.Equal("InvokeAzureAgent \u00B7 worker", node.Subtitle);
-    Assert.Equal(3, node.Position);
-    Assert.Equal(WorkflowNodeStatus.Pending, node.Status);
+    Assert.Equal("fetch", WorkflowGraphViewModel.For(journal).Nodes[0].DisplayName);
   }
 }

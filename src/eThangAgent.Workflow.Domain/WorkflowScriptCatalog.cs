@@ -53,13 +53,15 @@ public sealed record WorkflowScriptEntry(
   /// <summary>What the entry says about itself in one word: <c>never run</c>, <c>changed</c>, or
   ///     the last run's status.</summary>
   public string RunState =>
-      LastRunStatus is { } status ? RanState(status) : "never run";
+      LastRunFingerprint is null ? "never run" : RanState();
 
   /// <summary>What a script that has run says about itself: <c>changed</c> when its text differs
-  ///     from the one its last run recorded, and the last run's status otherwise.</summary>
-  /// <param name="status">The last run's status.</param>
-  private string RanState(WorkflowRunStatus status) =>
-      ChangedSinceLastRun ? "changed" : status.ToString();
+  ///     from the one its last run recorded, and the last run's status otherwise.
+  ///     <para>IT KEYS OFF THE FINGERPRINT, not the status. A fingerprint is the one thing a run
+  ///     always records about the script it executed, so 'never run' means no run left a record,
+  ///     which is the same fact <see cref="ChangedSinceLastRun"/> compares against.</para></summary>
+  private string RanState() =>
+      ChangedSinceLastRun ? "changed" : LastRunStatus?.ToString() ?? "ran";
 }
 
 /// <summary>The scripts the configured directories hold, and what could not be read.

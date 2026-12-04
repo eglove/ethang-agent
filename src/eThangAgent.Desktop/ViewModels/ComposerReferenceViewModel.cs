@@ -8,6 +8,7 @@ internal enum ReferenceKind
   File,
   Skill,
   Command,
+  Workflow,
 }
 
 /// <summary>One row of the reference popup: <paramref name="Name"/> is what the
@@ -38,7 +39,9 @@ internal sealed class ComposerReferenceViewModel(Func<ReferenceTrigger, string, 
 
   /// <summary>The options for the active token, sorted by kind then name. The search decides
   ///     WHICH kinds a trigger offers: a <c>/</c> token lists commands only and an <c>@</c> token
-  ///     lists skills and files, so the two lists never mix.</summary>
+  ///     lists skills, workflows and files, so the two lists never mix.
+  ///     <para>A WORKFLOW IS MARKED BY ITS ORIGIN, so two scripts of one name - one global, one
+  ///     in this workspace - read as two rows rather than as a duplicate.</para></summary>
   public IReadOnlyList<ReferenceOption> Options { get; private set; } = [];
 
   /// <summary>The highlighted row (index into <see cref="Options"/>), or -1 when nothing is selectable.</summary>
@@ -157,9 +160,10 @@ internal sealed class ComposerReferenceViewModel(Func<ReferenceTrigger, string, 
   private static int KindRank(ReferenceKind kind) => kind switch
   {
     ReferenceKind.Skill => 0,
-    ReferenceKind.Command => 1,
-    ReferenceKind.File => 2,
-    _ => 3,
+    ReferenceKind.Workflow => 1,
+    ReferenceKind.Command => 2,
+    ReferenceKind.File => 3,
+    _ => 4,
   };
 
   private bool CommittedSpanIntact(string input) =>

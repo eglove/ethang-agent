@@ -3,6 +3,7 @@ using eThangAgent.AgentDomain;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
+using eThangAgent.TestSupport;
 using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.Desktop.Tests;
@@ -11,25 +12,17 @@ namespace eThangAgent.Desktop.Tests;
 ///     and graph, and renders a corrupt row as its own line instead of blanking the list.
 ///     <para>The marshal callback runs inline here: these tests assert view-model state, and
 ///     Avalonia's dispatcher is not running in a unit test.</para>
-///     <para>THE DOCUMENT IS THE SHAPE. Every case validates a real document through the
-///     production validator, so a test cannot certify a shape the runtime would not build.
-///     </para></summary>
+///     <para>THE JOURNAL IS THE SHAPE. A script declares no node list, so every graph case here
+///     seeds a run's journal and asserts what the pane makes of it.</para></summary>
 public sealed class WorkflowsViewViewModelTests : IDisposable
 {
-  private const string TwoNodeYaml = """
-      kind: Workflow
-      name: probe
-      beginDialog:
-        kind: OnConversationStart
-        id: main
-        actions:
-          - kind: SetVariable
-            id: set_one
-            variable: Topic.greeting
-            value: hello
-          - kind: SendActivity
-            id: say_it
-            activity: "{Topic.greeting}"
+  /// <summary>A two-step script, as a definition stores it. Its text is opaque to the pane: a
+  ///     definition is the record of a file's runs, and the pane renders the journal.</summary>
+  private const string TwoStepScript = """
+      // Probe
+      // Goal: exercise the pane.
+      var one = Workflow.Step("set_one", () => "hello");
+      return Workflow.Agent("say_it", one);
       """;
 
   private readonly List<IDisposable> _disposables = [];
@@ -136,8 +129,40 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
             ?? WorkflowJournal.Empty));
   }
 
-  private WorkflowsViewViewModel Build(FakeWorkflowStore store, IChangeSignal? signal = null) =>
-      Own(new WorkflowsViewViewModel(store, signal, render => render()));
+  private WorkflowsViewViewModel Build(FakeWorkflowStore store, IChangeSignal? signal = null,
+      WorkflowScriptLocator? scripts = null) =>
+      Own(new WorkflowsViewViewModel(store, signal, render => render(), scripts: scripts));
+
+  /// <summary>A locator over one directory of scripts, compiled by a validator that accepts
+  ///     everything - so a case here asserts what the pane renders, not what compiles.</summary>
+  private static WorkflowScriptLocator Locator(params WorkflowScriptFile[] files) =>
+      new(new WorkflowScriptCatalogService(new FixedScriptSource(files), new AcceptingValidator()),
+          TestTempRoot.Root,
+          () => [new WorkflowDirectory("C:\\wf", WorkflowDirectoryScope.Global)]);
+
+  /// <summary>A script source that answers the files the test handed it, whatever directory is
+  ///     asked for.</summary>
+  private sealed class FixedScriptSource(params WorkflowScriptFile[] files) : IWorkflowScriptSource
+  {
+    public Task<Result<WorkflowScriptDirectoryLoad>> ListAsync(string directoryPath,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(new WorkflowScriptDirectoryLoad(files, [])));
+  }
+
+  /// <summary>A validator that accepts every script, so a compile fault never masks what a
+  ///     rendering case is asserting.</summary>
+  private sealed class AcceptingValidator : IWorkflowScriptValidator
+  {
+    public Result<WorkflowScriptReport> Validate(string script) =>
+        Result.Success(WorkflowScriptReport.Valid);
+  }
+
+  /// <summary>A validator that refuses every script with one named fault.</summary>
+  private sealed class RejectingValidator(string message) : IWorkflowScriptValidator
+  {
+    public Result<WorkflowScriptReport> Validate(string script) =>
+        Result.Success(WorkflowScriptReport.Invalid(new WorkflowScriptError(2, 1, message)));
+  }
 
   private static WorkflowDefinition Definition(string yaml, string name = "probe") =>
       WorkflowDefinition.New(name, yaml, null, null, null, DateTimeOffset.UtcNow);
@@ -158,7 +183,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
   public async Task Refresh_RendersWorkflows_WithTheirVersionAndLimit()
   {
     FakeWorkflowStore store = new();
-    _ = await store.CreateAsync(Definition(TwoNodeYaml), TestContext.Current.CancellationToken);
+    _ = await store.CreateAsync(Definition(TwoStepScript), TestContext.Current.CancellationToken);
     WorkflowsViewViewModel vm = Build(store);
 
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
@@ -177,7 +202,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
   public async Task Refresh_RendersCorruptRowsAsTheirOwnLine_InsteadOfBlankingTheList()
   {
     FakeWorkflowStore store = new();
-    _ = await store.CreateAsync(Definition(TwoNodeYaml, "healthy"),
+    _ = await store.CreateAsync(Definition(TwoStepScript, "healthy"),
         TestContext.Current.CancellationToken);
     store.Corrupt.Add(new CorruptWorkflowRow(99, "unknown run status 'Bogus'"));
     WorkflowsViewViewModel vm = Build(store);
@@ -213,10 +238,10 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
   /// <summary>Opening a workflow renders its runs newest first and its YAML verbatim.
   ///     </summary>
   [Fact]
-  public async Task SelectingAWorkflow_RendersItsRunsNewestFirst_AndItsYaml()
+  public async Task SelectingAWorkflow_RendersItsRunsNewestFirst_AndItsScript()
   {
     FakeWorkflowStore store = new();
-    int workflowId = Value(await store.CreateAsync(Definition(TwoNodeYaml),
+    int workflowId = Value(await store.CreateAsync(Definition(TwoStepScript),
         TestContext.Current.CancellationToken)).Id;
     _ = await store.CreateRunAsync(WorkflowRun.New(workflowId, 1, "s1"),
         TestContext.Current.CancellationToken);
@@ -228,7 +253,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
 
     Assert.Equal(workflowId, vm.SelectedWorkflowId);
     Assert.Equal([2, 1], [.. vm.Runs.Select(run => run.RunId)]);
-    Assert.Equal(TwoNodeYaml, vm.Script);
+    Assert.Equal(TwoStepScript, vm.Script);
     Assert.True(vm.HasSelection);
   }
 
@@ -238,7 +263,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
   public async Task AWorkflowWithNoRuns_ShowsAMessageInTheGraphArea()
   {
     FakeWorkflowStore store = new();
-    int workflowId = Value(await store.CreateAsync(Definition(TwoNodeYaml),
+    int workflowId = Value(await store.CreateAsync(Definition(TwoStepScript),
         TestContext.Current.CancellationToken)).Id;
     WorkflowsViewViewModel vm = Build(store);
 
@@ -258,7 +283,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
   public async Task TheSelectedRun_RendersTheStepsItsJournalRecorded()
   {
     FakeWorkflowStore store = new();
-    int workflowId = Value(await store.CreateAsync(Definition(TwoNodeYaml),
+    int workflowId = Value(await store.CreateAsync(Definition(TwoStepScript),
         TestContext.Current.CancellationToken)).Id;
     int runId = Value(await store.CreateRunAsync(
         WorkflowRun.New(workflowId, 1, "s1"),
@@ -287,7 +312,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
   public async Task AWorkflowChangeFact_RefreshesTheView()
   {
     FakeWorkflowStore store = new();
-    _ = await store.CreateAsync(Definition(TwoNodeYaml), TestContext.Current.CancellationToken);
+    _ = await store.CreateAsync(Definition(TwoStepScript), TestContext.Current.CancellationToken);
     FakeEvents events = new();
     WorkflowsViewViewModel vm = Own(new WorkflowsViewViewModel(store,
         signal: null, render => render(), events: events));
@@ -295,7 +320,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
     _ = Assert.Single(vm.Workflows);
 
-    _ = await store.CreateAsync(Definition(TwoNodeYaml, "second"),
+    _ = await store.CreateAsync(Definition(TwoStepScript, "second"),
         TestContext.Current.CancellationToken);
     events.Publish(new WorkflowChangedEvent(new AgentId(Guid.NewGuid()), DateTimeOffset.UtcNow,
         1, 1, "node", null, "set_one"));
@@ -331,6 +356,89 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     Assert.True(vm.IsEmpty);
     Assert.Empty(vm.Workflows);
     Assert.Null(vm.LoadError);
+  }
+
+  /// <summary>The pane lists the scripts the configured directories hold, so a reader finds a
+  ///     workflow it has never started.</summary>
+  [Fact]
+  public async Task Refresh_ListsTheScriptsTheDirectoriesHold()
+  {
+    FakeWorkflowStore store = new();
+    WorkflowsViewViewModel vm = Build(store, scripts: Locator(
+        new WorkflowScriptFile("C:\\wf\\probe.cs", "// Probe\n// Goal: probe.\nreturn 1;")));
+
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    WorkflowScriptRowViewModel row = Assert.Single(vm.Scripts);
+    Assert.Equal("Probe", row.Name);
+    Assert.Contains("global", row.Subtitle, StringComparison.Ordinal);
+    Assert.Contains("never run", row.Subtitle, StringComparison.Ordinal);
+  }
+
+  /// <summary>A script that does not compile is LISTED with its first error rather than omitted:
+  ///     the file that cannot run is the one its author needs to find.</summary>
+  [Fact]
+  public async Task AnUncompilableScript_IsListedWithItsFirstError()
+  {
+    FakeWorkflowStore store = new();
+    WorkflowScriptLocator scripts = new(
+        new WorkflowScriptCatalogService(new FixedScriptSource(
+            new WorkflowScriptFile("C:\\wf\\broken.cs", "// Broken\nthis is not C#")),
+            new RejectingValidator("line 2, column 1: ; expected")),
+        TestTempRoot.Root,
+        () => [new WorkflowDirectory("C:\\wf", WorkflowDirectoryScope.Global)]);
+    WorkflowsViewViewModel vm = Build(store, scripts: scripts);
+
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    WorkflowScriptRowViewModel row = Assert.Single(vm.Scripts);
+    Assert.True(row.IsBroken);
+    Assert.Contains("; expected", row.CompileError, StringComparison.Ordinal);
+  }
+
+  /// <summary>A run whose in-flight step is an agent step names the session it waits for, so a
+  ///     slow session does not read as a stuck run.</summary>
+  [Fact]
+  public async Task ARunWaitingOnAnAgentStep_NamesTheSession()
+  {
+    FakeWorkflowStore store = new();
+    int workflowId = Value(await store.CreateAsync(Definition(TwoStepScript),
+        TestContext.Current.CancellationToken)).Id;
+    int runId = Value(await store.CreateRunAsync(WorkflowRun.New(workflowId, 1, "session-7"),
+        TestContext.Current.CancellationToken)).Id;
+    _ = await store.RecordStepAsync(runId, WorkflowStepState.Checked("say_it",
+        WorkflowStepKind.Agent, WorkflowNodeStatus.Running, null, null, null, null),
+        TestContext.Current.CancellationToken);
+    WorkflowsViewViewModel vm = Build(store);
+
+    await vm.SelectAsync(workflowId, TestContext.Current.CancellationToken);
+    await vm.SelectRunAsync(runId, TestContext.Current.CancellationToken);
+
+    Assert.NotNull(vm.Graph.Waiting);
+    Assert.Contains("session-7", vm.Graph.Waiting, StringComparison.Ordinal);
+    Assert.Contains("say_it", vm.Graph.Waiting, StringComparison.Ordinal);
+  }
+
+  /// <summary>A settled step reports the duration its own two timestamps describe.</summary>
+  [Fact]
+  public async Task ASettledStep_ReportsItsDuration()
+  {
+    FakeWorkflowStore store = new();
+    int workflowId = Value(await store.CreateAsync(Definition(TwoStepScript),
+        TestContext.Current.CancellationToken)).Id;
+    int runId = Value(await store.CreateRunAsync(WorkflowRun.New(workflowId, 1, null),
+        TestContext.Current.CancellationToken)).Id;
+    DateTimeOffset start = new(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+    _ = await store.RecordStepAsync(runId, WorkflowStepState.Checked("set_one",
+        WorkflowStepKind.Step, WorkflowNodeStatus.Succeeded, "\"a\"", start,
+        start.AddSeconds(2), "a"), TestContext.Current.CancellationToken);
+    WorkflowsViewViewModel vm = Build(store);
+
+    await vm.SelectAsync(workflowId, TestContext.Current.CancellationToken);
+    await vm.SelectRunAsync(runId, TestContext.Current.CancellationToken);
+
+    Assert.Equal(TimeSpan.FromSeconds(2), vm.Graph.Nodes[0].Duration);
+    Assert.Contains("2.0 s", vm.Graph.Nodes[0].Subtitle, StringComparison.Ordinal);
   }
 
   /// <summary>A minimal event stream: enough to publish one fact to the view's subscriber.

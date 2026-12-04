@@ -167,6 +167,11 @@ internal sealed record AgentSessionViewModelOptions
   ///     and a run cannot disagree about what a document declares.</para></summary>
   public IWorkflowStore? Workflows { get; init; }
 
+  /// <summary>The workspace's script catalog: what the configured directories hold, and where a
+  ///     script path is trusted from. Null = the pane lists no scripts (headless stubs).
+  ///     </summary>
+  public WorkflowScriptLocator? WorkflowScripts { get; init; }
+
   public IChangeSignal? ChangeSignal { get; init; }
 
   /// <summary>The session's agent event stream: the workbench's Workflows view subscribes it
@@ -783,7 +788,8 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
           options.Workflows,
           options.ChangeSignal,
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
-          events: options.Events),
+          events: options.Events,
+          scripts: options.WorkflowScripts),
       // The git view watches the WORKSPACE ROOT (never .git): working-tree edits are the
       // thing it exists to show, and they never touch .git.
       new GitViewViewModel(

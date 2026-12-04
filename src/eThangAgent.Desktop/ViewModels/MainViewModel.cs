@@ -2625,6 +2625,23 @@ internal sealed partial class MainViewModel : ObservableObject
           .Select(s => new ReferenceOption(s.Name, s.Description, ReferenceKind.Skill, "@" + s.Name)));
     }
 
+    // A WORKFLOW IS A SCRIPT A READER MAY NAME, and the row says which directory it came from:
+    // two scripts of one name - one global, one in this workspace - are two rows, and the
+    // workspace one wins on a start.
+    if (session.Services.GetService<WorkflowScriptLocator>() is { } scripts)
+    {
+      Result<WorkflowScriptCatalog> scriptCatalog = scripts.ListAsync().GetAwaiter().GetResult();
+      if (scriptCatalog.IsSuccess)
+      {
+        options.AddRange(scriptCatalog.Value.Scripts
+            .Where(script => script.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Select(script => new ReferenceOption(script.Name,
+                string.Create(CultureInfo.InvariantCulture,
+                    $"workflow \u00B7 {(script.Scope == WorkflowDirectoryScope.Global ? "global" : "workspace")} \u00B7 {script.RunState}"),
+                ReferenceKind.Workflow, script.Path)));
+      }
+    }
+
     if (files is not null)
     {
       // The query reaches the index so its 50-row cap applies to the MATCHES: an empty query
@@ -2710,7 +2727,8 @@ internal sealed partial class MainViewModel : ObservableObject
           session.Services.GetService<IWorkflowStore>(),
           session.Services.GetService<IChangeSignal>(),
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
-          events: session.Services.GetService<IAgentEvents>()),
+          events: session.Services.GetService<IAgentEvents>(),
+          scripts: session.Services.GetService<WorkflowScriptLocator>()),
       // The git view watches the WORKSPACE ROOT (never .git): working-tree edits are the thing
       // it exists to show, and they never touch .git.
       new GitViewViewModel(
@@ -2853,6 +2871,7 @@ internal sealed partial class MainViewModel : ObservableObject
           // cross-process change signal. A container missing either (a headless stub)
           // renders the view's unavailable state, never a blank pane.
           Workflows = session.Services.GetService<IWorkflowStore>(),
+          WorkflowScripts = session.Services.GetService<WorkflowScriptLocator>(),
           ChangeSignal = session.Services.GetService<IChangeSignal>(),
           // The INSTANT path for the Workflows view: workflow-change facts ride the
           // session's event stream, which the ChildHost forwards over the wire.
