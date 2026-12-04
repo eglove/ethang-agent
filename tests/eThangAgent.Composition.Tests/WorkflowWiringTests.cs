@@ -143,6 +143,10 @@ public class WorkflowWiringTests
     Result<bool> started = await runner.StartAsync(runId, ct).ConfigureAwait(true);
     Assert.True(started.IsSuccess, started.Error?.Message);
     await collect.WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
+    // THE RECORD IS WRITTEN ASYNCHRONOUSLY, so the wait is for the writer to finish rather than
+    // for a moment to pass: reading the run before its facts are recorded would assert on a
+    // checkpoint that is on its way.
+    await owned.WhenRecordedAsync(runId, ct).ConfigureAwait(true);
 
     Assert.Contains(facts, fact => fact.Kind == WorkflowGraphEventKind.RunCompleted);
     Result<WorkflowRun> settled = await store.GetRunAsync(runId, ct).ConfigureAwait(true);
@@ -163,6 +167,46 @@ public class WorkflowWiringTests
         WorkflowRun.New(created.Value.Id, created.Value.Version, null), ct).ConfigureAwait(true);
     Assert.True(run.IsSuccess, run.Error?.Message);
     return run.Value.Id;
+  }
+
+  /// <summary>The delegating runner cannot be installed as the owner it delegates to.
+  ///     <para>THE FAILURE THIS PREVENTS IS A CRASH, NOT A WRONG ANSWER. A container's
+  ///     IWorkflowGraphRunner resolves the installed owner's runner; installing that same
+  ///     instance as the owner makes every command resolve back to itself, and the recursion
+  ///     exhausts the stack - which no test can catch after the fact, because the process is
+  ///     gone. The refusal is what makes the mistake a message instead.</para></summary>
+  [Fact]
+  public void InstallingTheDelegatingRunnerAsTheOwner_IsRefused()
+  {
+    using ServiceProvider services = Build();
+    WorkflowOwnerCarrier carrier = services.GetRequiredService<WorkflowOwnerCarrier>();
+    IWorkflowGraphRunner delegator = services.GetRequiredService<IWorkflowGraphRunner>();
+
+    InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() =>
+        carrier.Install(new WorkflowOwner(delegator,
+            services.GetRequiredService<IWorkflowSessionRunner>(),
+            services.GetService<IWorkflowCompletionGate>())));
+
+    Assert.Contains("delegating runner", refused.Message, StringComparison.Ordinal);
+    Assert.Null(carrier.Owner);
+  }
+
+  /// <summary>The publisher is installable as the owner, and the container then performs the
+  ///     command instead of handing it over.
+  ///     <para>THE DESKTOP INSTALLS THIS INSTANCE. A guard that refused the publisher too would
+  ///     leave the app unable to own its own runs, so the refusal above has to name exactly one
+  ///     runner and this asserts the other side of that line.</para></summary>
+  [Fact]
+  public void InstallingThePublisherAsTheOwner_IsAccepted()
+  {
+    using ServiceProvider services = Build();
+    WorkflowOwnerCarrier carrier = services.GetRequiredService<WorkflowOwnerCarrier>();
+
+    carrier.Install(new WorkflowOwner(services.GetRequiredService<WorkflowChangePublisher>(),
+        services.GetRequiredService<IWorkflowSessionRunner>(),
+        services.GetService<IWorkflowCompletionGate>()));
+
+    Assert.NotNull(carrier.Owner);
   }
 
   /// <summary>Collects the workflow facts a container publishes.</summary>

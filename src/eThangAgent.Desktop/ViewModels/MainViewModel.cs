@@ -2980,7 +2980,11 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     per-run gate is the second half of that protection.</para></summary>
   private void AttachWorkflowRunner(AgentSession session, AgentTabViewModel tab)
   {
-    if (session.Services.GetService<IWorkflowGraphRunner>() is not { } graph
+    // THE OWNER IS THE RUNNER THAT PERFORMS THE WORK, never the delegating one. A container's
+    // IWorkflowGraphRunner resolves the installed owner's runner, so installing that same
+    // instance as the owner would hand every command back to itself. The publisher is the
+    // performer: it advances the graph and records what the run produced.
+    if (session.Services.GetService<WorkflowChangePublisher>() is not { } graph
         || session.Services.GetService<WorkflowOwnerCarrier>() is not { } carrier
         || session.Services.GetService<IAgentEvents>() is not { } events)
     {

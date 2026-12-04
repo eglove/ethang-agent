@@ -1,8 +1,13 @@
+using eThangAgent.Agent.Application;
 using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
+using eThangAgent.ConversationDomain;
 using eThangAgent.Desktop.ViewModels;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
+using eThangAgent.ToolDomain;
 using eThangAgent.WorkflowDomain;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -96,6 +101,44 @@ public class WorkflowRunnerTests
         },
         settled,
         _ => Task.CompletedTask);
+  }
+
+  /// <summary>The tab installs the runner that PERFORMS workflow work as its container's owner,
+  ///     never the delegating runner it resolves.
+  ///     <para>THE ASSERTION IS IDENTITY, because the failure it prevents is a crash. A
+  ///     container's IWorkflowGraphRunner answers with the installed owner's runner, so
+  ///     installing that instance as the owner makes every command resolve back to itself and
+  ///     recurse until the stack is gone - a process death no assertion can observe afterwards.
+  ///     </para></summary>
+  [Fact]
+  [Trait("Category", "Process")]
+  public async Task AttachingTheTab_InstallsThePerformingRunnerAsTheOwner()
+  {
+    using TestAppDatabase db = TestAppDatabase.Create();
+    AgentSettings settings = new(
+        new OpenRouterSettings("sk-or-test", new Uri("https://openrouter.test")),
+        new AgentRunOptions(null, 2));
+    using ServiceProvider services = new ServiceCollection()
+        .AddEThangAgentCore(settings, Providers.OpenRouter,
+            ModelConfig.Create("test/model", 512, 0.5f, 8192).Value!,
+            new AgentHostOptions(FixedWorkspaceContext.ForPath("app"), new UnrootedPathResolver()),
+            db.Database)
+        .BuildServiceProvider();
+    AgentSession session = new(services, AgentId.NewId(),
+        services.GetRequiredService<Conversation>(),
+        services.GetRequiredService<SendMessageCommandHandler>(),
+        services.GetRequiredService<RootSessionLifecycle>(),
+        services.GetRequiredService<ModelConfig>(), "C:\\app", Providers.OpenRouter,
+        services.GetRequiredService<IAgentInbox>(), services.GetRequiredService<IAgentRuntime>());
+
+    MainViewModel shell = await MainViewModel.ForPrebuiltSessionAsync(session)
+        .ConfigureAwait(true);
+
+    WorkflowOwnerCarrier carrier = services.GetRequiredService<WorkflowOwnerCarrier>();
+    Assert.NotNull(carrier.Owner);
+    Assert.Same(services.GetRequiredService<WorkflowChangePublisher>(), carrier.Owner.Runner);
+    Assert.NotSame(services.GetRequiredService<IWorkflowGraphRunner>(), carrier.Owner.Runner);
+    Assert.NotNull(shell);
   }
 
   [Fact]

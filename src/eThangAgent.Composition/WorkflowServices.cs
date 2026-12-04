@@ -60,9 +60,13 @@ public static class WorkflowServices
             sp.GetRequiredService<IAgentLaunchCommand>(),
             sp.GetRequiredService<IAgentEvents>(),
             sp.GetRequiredService<IAgentStore>()))
-        .AddSingleton<IWorkflowGraphRunner>(sp => new OwnedGraphRunner(
-            sp.GetRequiredService<WorkflowOwnerCarrier>(),
-            sp.GetRequiredService<WorkflowHandoverRunner>()))
+        .AddSingleton<IWorkflowGraphRunner>(sp =>
+        {
+          WorkflowOwnerCarrier carrier = sp.GetRequiredService<WorkflowOwnerCarrier>();
+          OwnedGraphRunner delegator = new(carrier, sp.GetRequiredService<WorkflowHandoverRunner>());
+          carrier.DeclareDelegator(delegator);
+          return delegator;
+        })
         .AddSingleton<IWorkflowSessionRunner>(sp => new OwnedSessionRunner(
             sp.GetRequiredService<WorkflowOwnerCarrier>(),
             sp.GetRequiredService<WorkflowSessionRunner>()))

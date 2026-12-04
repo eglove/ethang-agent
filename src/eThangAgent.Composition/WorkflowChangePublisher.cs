@@ -35,6 +35,7 @@ public sealed class WorkflowChangePublisher(IWorkflowGraphRunner inner, IWorkflo
   private readonly Func<AgentId> _author = author ?? throw new ArgumentNullException(nameof(author));
   private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
   private readonly ConcurrentDictionary<int, CancellationTokenSource> _watching = new();
+  private readonly ConcurrentDictionary<int, Task> _forwarding = new();
   private bool _disposed;
 
   public async Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default)
@@ -80,8 +81,26 @@ public sealed class WorkflowChangePublisher(IWorkflowGraphRunner inner, IWorkflo
       return false;
     }
 
-    _ = Task.Run(() => ForwardAsync(runId, lifetime.Token), CancellationToken.None);
+    Task forwarding = Task.Run(() => ForwardAsync(runId, lifetime.Token), CancellationToken.None);
+    _ = _forwarding[runId] = forwarding;
     return true;
+  }
+
+  /// <summary>Waits until every fact one run has produced so far is recorded and published.
+  ///     <para>THE RECORD IS ASYNCHRONOUS, SO ITS DURABILITY IS AN OBSERVABLE, NOT A GUESS. A
+  ///     caller that reads the run's record right after its stream ends would otherwise race the
+  ///     writer that puts the checkpoint and the node states there.</para>
+  ///     <para>IT DOES NOT WAIT FOR A RUN THAT HAS NOT SETTLED: a run whose stream is still open
+  ///     is still producing facts, and waiting for it would be waiting for the run.</para>
+  ///     </summary>
+  /// <param name="runId">The run whose record to wait for.</param>
+  /// <param name="ct">Cancellation.</param>
+  public async Task WhenRecordedAsync(int runId, CancellationToken ct = default)
+  {
+    if (_forwarding.TryGetValue(runId, out Task? forwarding))
+    {
+      await forwarding.WaitAsync(ct).ConfigureAwait(false);
+    }
   }
 
   /// <summary>Stops forwarding one run's facts.</summary>
@@ -126,6 +145,7 @@ public sealed class WorkflowChangePublisher(IWorkflowGraphRunner inner, IWorkflo
 #pragma warning restore CA1031
     finally
     {
+      _ = _forwarding.TryRemove(runId, out _);
       Unwatch(runId);
     }
   }

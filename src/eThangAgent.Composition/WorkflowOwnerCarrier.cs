@@ -28,6 +28,7 @@ public sealed class WorkflowOwnerCarrier
 {
   private readonly Lock _gate = new();
   private WorkflowOwner? _owner;
+  private IWorkflowGraphRunner? _delegator;
 
   /// <summary>The installed owner, or null when this container hands commands over.</summary>
   public WorkflowOwner? Owner
@@ -41,13 +42,35 @@ public sealed class WorkflowOwnerCarrier
     }
   }
 
+  /// <summary>Declares the runner that delegates to whichever owner is installed, so that
+  ///     installing it back as the owner is refused rather than recursing.</summary>
+  /// <param name="delegator">The delegating runner.</param>
+  public void DeclareDelegator(IWorkflowGraphRunner delegator)
+  {
+    ArgumentNullException.ThrowIfNull(delegator);
+    lock (_gate)
+    {
+      _delegator = delegator;
+    }
+  }
+
   /// <summary>Installs <paramref name="owner"/> as this container's workflow owner.</summary>
   /// <param name="owner">The runner, launcher and gate that perform workflow work.</param>
+  /// <exception cref="InvalidOperationException">The owner's runner is the delegating runner
+  ///     itself, so every command it received would be handed straight back to it.</exception>
   public void Install(WorkflowOwner owner)
   {
     ArgumentNullException.ThrowIfNull(owner);
     lock (_gate)
     {
+      if (ReferenceEquals(owner.Runner, _delegator))
+      {
+        throw new InvalidOperationException(
+            "the runner being installed as the workflow owner is the delegating runner, which "
+            + "resolves the owner's runner: every command would be handed back to itself until "
+            + "the stack is exhausted. Install the runner that performs the work.");
+      }
+
       _owner = owner;
     }
   }
