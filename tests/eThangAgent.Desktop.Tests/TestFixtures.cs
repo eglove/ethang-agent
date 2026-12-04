@@ -355,6 +355,14 @@ runner,
     public Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(
         int runId, CancellationToken ct = default) =>
         Task.FromResult(Result.Success<IReadOnlyList<WorkflowNodeState>>([]));
+
+    public Task<Result<WorkflowStepState>> RecordStepAsync(int runId,
+        WorkflowStepState recorded, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(recorded));
+
+    public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(WorkflowJournal.Empty));
   }
 
   /// <summary>An in-memory ledger access for the UI fixtures: enough to render, never to mutate.

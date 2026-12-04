@@ -512,7 +512,7 @@ public sealed class ScriptGlobals
     // declared in the submission - it would cache that type in a static
     // options singleton and pin the whole context for the process lifetime
     // (the 2026-10-19 leak: 15 GB working set, 9.3M handles).
-    string text = value is null ? "" : ScriptValueJson.Serialize(value);
+    string text = value is null ? "" : JsonValueProjection.Serialize(value);
     _outputLines.Enqueue(text);
     Progress?.Add(text);
   }
@@ -757,7 +757,7 @@ public sealed class ScriptTools
   {
     null => "{}",
     string s => s,
-    _ => ScriptValueJson.Serialize(args)
+    _ => JsonValueProjection.Serialize(args)
   };
 
   /// <summary>Parses the serialized arguments, throwing the InvalidJsonArguments

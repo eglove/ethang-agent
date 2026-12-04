@@ -571,6 +571,136 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     return nodes;
   }
 
+  public async Task<Result<WorkflowStepState>> RecordStepAsync(int runId,
+      WorkflowStepState recorded, CancellationToken ct = default)
+  {
+    ArgumentNullException.ThrowIfNull(recorded);
+    try
+    {
+      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
+#pragma warning disable CA2007
+      await using SqliteConnection connection = _database.Open();
+      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+#pragma warning restore CA2007
+
+      if (!await RunExistsAsync(connection, transaction, runId, ct).ConfigureAwait(false))
+      {
+        await transaction.RollbackAsync(ct).ConfigureAwait(false);
+        return Result.Failure<WorkflowStepState>(RunNotFound(runId));
+      }
+
+      // THE ORDINAL IS THE SCRIPT'S ORDER, and a call that re-runs keeps the place it already
+      // holds so a replay still walks the journal the way the script walks its calls.
+      int ordinal;
+      using (SqliteCommand position = connection.CreateCommand())
+      {
+        position.Transaction = transaction;
+        position.CommandText = """
+            SELECT COALESCE((SELECT ordinal FROM workflow_steps WHERE run_id=@run AND step_id=@step),
+                (SELECT COALESCE(MAX(ordinal), -1) + 1 FROM workflow_steps WHERE run_id=@run));
+            """;
+        Add(position, "@run", runId);
+        Add(position, "@step", recorded.StepId);
+        ordinal = Convert.ToInt32(await position.ExecuteScalarAsync(ct).ConfigureAwait(false),
+            CultureInfo.InvariantCulture);
+      }
+
+      using (SqliteCommand upsert = connection.CreateCommand())
+      {
+        upsert.Transaction = transaction;
+        // REPLACING RATHER THAN APPENDING: a call recorded as failed re-executes on resume, and
+        // the record must show where that call stands now rather than every attempt it made.
+        upsert.CommandText = """
+            INSERT INTO workflow_steps (run_id, step_id, kind, status, value_json, started_at,
+                ended_at, detail, ordinal)
+            VALUES (@run, @step, @kind, @status, @value, @started, @ended, @detail, @ordinal)
+            ON CONFLICT (run_id, step_id) DO UPDATE SET
+                kind=excluded.kind, status=excluded.status, value_json=excluded.value_json,
+                started_at=excluded.started_at, ended_at=excluded.ended_at,
+                detail=excluded.detail, ordinal=excluded.ordinal;
+            """;
+        Add(upsert, "@run", runId);
+        Add(upsert, "@step", recorded.StepId);
+        Add(upsert, "@kind", recorded.Kind.ToString());
+        Add(upsert, "@status", recorded.Status.ToString());
+        Add(upsert, "@value", recorded.Value);
+        Add(upsert, "@started", recorded.StartedAt is { } started ? Format(started) : null);
+        Add(upsert, "@ended", recorded.EndedAt is { } ended ? Format(ended) : null);
+        Add(upsert, "@detail", recorded.Detail);
+        Add(upsert, "@ordinal", ordinal);
+        _ = await upsert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+      }
+
+      await transaction.CommitAsync(ct).ConfigureAwait(false);
+      return Result.Success(recorded);
+    }
+    catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowStepState>(Unavailable(ex));
+    }
+  }
+
+  public async Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
+      CancellationToken ct = default)
+  {
+    try
+    {
+      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
+#pragma warning disable CA2007
+      await using SqliteConnection connection = _database.Open();
+#pragma warning restore CA2007
+      return Result.Success(await ReadJournalAsync(connection, runId, ct).ConfigureAwait(false));
+    }
+    catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowJournal>(Unavailable(ex));
+    }
+  }
+
+  /// <summary>A run's settled calls in the order the script reached them.
+  ///     <para>A ROW OUTSIDE ITS ENUMS IS SKIPPED, not rendered as a number and not thrown over:
+  ///     the run it belongs to already records what happened, so one unreadable call must not
+  ///     blank the journal a replay needs for every other call.</para></summary>
+  private static async Task<WorkflowJournal> ReadJournalAsync(SqliteConnection connection,
+      int runId, CancellationToken ct)
+  {
+    using SqliteCommand command = connection.CreateCommand();
+    command.CommandText = """
+        SELECT step_id, kind, status, value_json, started_at, ended_at, detail
+        FROM workflow_steps
+        WHERE run_id=@run
+        ORDER BY ordinal;
+        """;
+    Add(command, "@run", runId);
+    List<WorkflowStepState> steps = [];
+    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
+    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    {
+      if (!TryParseStepKind(reader.GetString(1), out WorkflowStepKind kind)
+          || !TryParseNodeStatus(reader.GetString(2), out WorkflowNodeStatus status))
+      {
+        continue;
+      }
+
+      string stepId = reader.GetString(0);
+      string? value = await reader.IsDBNullAsync(3, ct).ConfigureAwait(false)
+          ? null
+          : reader.GetString(3);
+      DateTimeOffset? startedAt = await reader.IsDBNullAsync(4, ct).ConfigureAwait(false)
+          ? null
+          : ParseTimestamp(reader.GetString(4));
+      DateTimeOffset? endedAt = await reader.IsDBNullAsync(5, ct).ConfigureAwait(false)
+          ? null
+          : ParseTimestamp(reader.GetString(5));
+      string? detail = await reader.IsDBNullAsync(6, ct).ConfigureAwait(false)
+          ? null
+          : reader.GetString(6);
+      steps.Add(WorkflowStepState.Checked(stepId, kind, status, value, startedAt, endedAt, detail));
+    }
+
+    return WorkflowJournal.Of(steps);
+  }
+
   private async Task<(WorkflowRow? Row, string? Reason)> ReadAsync(SqliteConnection connection,
       int id, CancellationToken ct)
   {
@@ -746,6 +876,17 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     }
 
     status = default;
+    return false;
+  }
+
+  private static bool TryParseStepKind(string value, out WorkflowStepKind kind)
+  {
+    if (Enum.TryParse(value, ignoreCase: false, out kind) && Enum.IsDefined(kind))
+    {
+      return true;
+    }
+
+    kind = default;
     return false;
   }
 

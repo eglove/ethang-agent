@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 51;
+  public const int LatestSchemaVersion = 52;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -160,6 +160,7 @@ public sealed class AppDatabase
     (49, ApplyV49),
     (50, ApplyV50),
     (51, ApplyV51),
+    (52, ApplyV52),
   ];
 
   private void Migrate()
@@ -2314,6 +2315,43 @@ public sealed class AppDatabase
             created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS ix_workflow_reviews_workflow ON workflow_reviews (workflow_id, id);
+        """;
+    using SqliteCommand command = connection.CreateCommand();
+    // Named decision (CA2100): the statement is a literal declared here, never user input.
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+    command.CommandText = sql;
+#pragma warning restore CA2100 // Review SQL query for security vulnerabilities
+    _ = command.ExecuteNonQuery();
+  }
+
+  /// <summary>V52 gives a workflow run a journal: one row per settled call, keyed by the step id
+  ///     the script spells.
+  ///     <para>ITS OWN TABLE RATHER THAN A COLUMN ON <c>workflow_runs</c>. The journal is written as
+  ///     each call settles, so a run row rewritten on every step would be one row contended by
+  ///     concurrent fan-out items; a row per call is what lets a process kill lose at most the call
+  ///     in flight.</para>
+  ///     <para><c>value_json</c> holds the call's value as the projected JSON the journal records,
+  ///     never a live object: a recorded value outlives the process that produced it and the
+  ///     assembly that declared its type.</para>
+  ///     <para>THE PRIMARY KEY IS (run_id, step_id), which is the replay's own identity for a call:
+  ///     a call recorded twice is one call that settled twice, not two calls.</para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV52(SqliteConnection connection)
+  {
+    string sql = """
+        CREATE TABLE IF NOT EXISTS workflow_steps (
+            run_id     INTEGER NOT NULL REFERENCES workflow_runs(id),
+            step_id    TEXT NOT NULL,
+            kind       TEXT NOT NULL,
+            status     TEXT NOT NULL,
+            value_json TEXT,
+            started_at TEXT,
+            ended_at   TEXT,
+            detail     TEXT,
+            ordinal    INTEGER NOT NULL,
+            PRIMARY KEY (run_id, step_id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_workflow_steps_ordinal ON workflow_steps (run_id, ordinal);
         """;
     using SqliteCommand command = connection.CreateCommand();
     // Named decision (CA2100): the statement is a literal declared here, never user input.

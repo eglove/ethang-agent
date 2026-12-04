@@ -14,6 +14,7 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
   private readonly Dictionary<int, WorkflowDefinition> _workflows = [];
   private readonly Dictionary<int, WorkflowRun> _runs = [];
   private readonly Dictionary<int, List<WorkflowNodeState>> _nodes = [];
+  private readonly Dictionary<int, List<WorkflowStepState>> _journal = [];
   private readonly List<CorruptWorkflowRow> _corrupt = [];
   private int _nextWorkflowId = 1;
   private int _nextRunId = 1;
@@ -162,6 +163,31 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
       CancellationToken ct = default) =>
       Task.FromResult(Result.Success<IReadOnlyList<WorkflowNodeState>>(
           _nodes.TryGetValue(runId, out List<WorkflowNodeState>? states) ? [.. states] : []));
+
+  public Task<Result<WorkflowStepState>> RecordStepAsync(int runId, WorkflowStepState recorded,
+      CancellationToken ct = default)
+  {
+    ArgumentNullException.ThrowIfNull(recorded);
+    if (!_runs.ContainsKey(runId))
+    {
+      return Task.FromResult(Result.Failure<WorkflowStepState>(RunNotFound(runId)));
+    }
+
+    if (!_journal.TryGetValue(runId, out List<WorkflowStepState>? steps))
+    {
+      steps = [];
+      _journal[runId] = steps;
+    }
+
+    _ = steps.RemoveAll(existing => existing.StepId == recorded.StepId);
+    steps.Add(recorded);
+    return Task.FromResult(Result.Success(recorded));
+  }
+
+  public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId, CancellationToken ct = default) =>
+      Task.FromResult(Result.Success(_journal.TryGetValue(runId, out List<WorkflowStepState>? steps)
+          ? WorkflowJournal.Of(steps)
+          : WorkflowJournal.Empty));
 
   private WorkflowRunStatus? NewestRunStatus(int workflowId) =>
       _runs.Values.Where(run => run.WorkflowId == workflowId)

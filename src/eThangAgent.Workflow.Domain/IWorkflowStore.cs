@@ -94,4 +94,21 @@ public interface IWorkflowStore
   /// <param name="ct">Cancellation.</param>
   Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(int runId,
       CancellationToken ct = default);
+
+  /// <summary>Records one settled call in a run's journal, replacing any row already recorded for
+  ///     that step id. Fails with <c>RunNotFound</c>.
+  ///     <para>WRITTEN AS EACH CALL SETTLES, never at the end of the run. A process kill loses at
+  ///     most the call that was in flight, which is the whole reason the journal is a row store
+  ///     rather than a field on the run.</para></summary>
+  /// <param name="runId">The run the call belongs to.</param>
+  /// <param name="recorded">The call state to record.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowStepState>> RecordStepAsync(int runId, WorkflowStepState recorded,
+      CancellationToken ct = default);
+
+  /// <summary>Lists a run's journal in the order the script reached its calls. An unknown run id
+  ///     answers with an empty journal rather than a failure.</summary>
+  /// <param name="runId">The run id.</param>
+  /// <param name="ct">Cancellation.</param>
+  Task<Result<WorkflowJournal>> ReadJournalAsync(int runId, CancellationToken ct = default);
 }

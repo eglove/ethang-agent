@@ -118,6 +118,14 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     public Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(int runId,
         CancellationToken ct = default) =>
         Task.FromResult(Result.Success<IReadOnlyList<WorkflowNodeState>>([]));
+
+    public Task<Result<WorkflowStepState>> RecordStepAsync(int runId,
+        WorkflowStepState recorded, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(recorded));
+
+    public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(WorkflowJournal.Empty));
   }
 
   private WorkflowsViewViewModel Build(FakeWorkflowStore store, IChangeSignal? signal = null) =>

@@ -32,6 +32,13 @@ public sealed record WorkflowRun(
     string? SessionId,
     IReadOnlyList<WorkflowNodeState> Nodes)
 {
+  /// <summary>The calls this run has settled, which is what a replay reads to decide which calls
+  ///     to skip and which to execute.
+  ///     <para>IT IS THE REPLAY'S WHOLE INPUT. A run's node list says where the graph stood; the
+  ///     journal says which calls produced which values, and only the journal can answer that.
+  ///     A run recorded before journals existed carries an empty one, which reads as 'nothing is
+  ///     replayable' rather than as a corrupt record.</para></summary>
+  public WorkflowJournal Journal { get; init; } = WorkflowJournal.Empty;
   /// <summary>Builds an unsaved Pending run bound to <paramref name="definitionVersion"/>.
   ///     <para>A definition version below <see cref="WorkflowDefinition.FirstVersion"/> is
   ///     refused: no saved definition has ever carried one, so a run claiming to execute it
@@ -91,6 +98,11 @@ public sealed record WorkflowRun(
   /// <summary>Records the session that owns the run.</summary>
   /// <param name="sessionId">The session id, or null to clear it.</param>
   public WorkflowRun WithSession(string? sessionId) => this with { SessionId = sessionId };
+
+  /// <summary>Records a settled call, replacing any row already recorded for its id.</summary>
+  /// <param name="step">The call state to record.</param>
+  public WorkflowRun WithStep(WorkflowStepState step) =>
+      this with { Journal = Journal.Record(step) };
 
   /// <summary>Records a node's state, replacing any state already recorded for that action id.
   ///     <para>REPLACING RATHER THAN APPENDING, because a node re-runs after an interruption and

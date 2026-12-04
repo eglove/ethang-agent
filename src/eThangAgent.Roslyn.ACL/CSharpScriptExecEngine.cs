@@ -369,7 +369,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       // declared in the submission - it would cache that type in a static
       // options singleton and pin the whole context for the process lifetime
       // (the 2026-10-19 leak: 15 GB working set, 9.3M handles).
-      string text = ScriptValueJson.Serialize(returnValue);
+      string text = JsonValueProjection.Serialize(returnValue);
       if (!string.IsNullOrEmpty(text))
       {
         outputLines.Add(text);

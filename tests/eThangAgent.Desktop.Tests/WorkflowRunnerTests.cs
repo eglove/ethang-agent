@@ -111,6 +111,12 @@ public class WorkflowRunnerTests
     public Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(int runId,
         CancellationToken ct = default) => throw new NotSupportedException();
 
+    public Task<Result<WorkflowStepState>> RecordStepAsync(int runId,
+        WorkflowStepState recorded, CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
+        CancellationToken ct = default) => throw new NotSupportedException();
+
     private static WorkflowRun Run(int id, WorkflowRunStatus status) =>
         WorkflowRun.New(1, 1, null) with
         {
@@ -164,6 +170,12 @@ public class WorkflowRunnerTests
         CancellationToken ct = default) => throw new NotSupportedException();
 
     public Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(int runId,
+        CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<WorkflowStepState>> RecordStepAsync(int runId,
+        WorkflowStepState recorded, CancellationToken ct = default) => throw new NotSupportedException();
+
+    public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
         CancellationToken ct = default) => throw new NotSupportedException();
   }
 
