@@ -13,7 +13,7 @@ namespace eThangAgent.Roslyn.ACL;
 
 /// <summary>Host object for Roslyn C# scripting. Public members are accessible as
 /// top-level identifiers in the script: Workspace, Tools, Shell, Output, State.</summary>
-public sealed class ScriptGlobals
+public class ScriptGlobals
 {
   // Post-cancel grace for draining a killed tree's pipes and flushing its exit:
   // usually the kill closes the pipes instantly; a survivor holding one open gets

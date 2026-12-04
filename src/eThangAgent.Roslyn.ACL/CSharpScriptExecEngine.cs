@@ -16,11 +16,17 @@ namespace eThangAgent.Roslyn.ACL;
 public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     Func<string>? workspaceRoot = null, Func<IVerificationLedger>? verificationSink = null,
     IWorkspaceSnapshotAccess? snapshots = null,
-    Func<bool>? handoffTurn = null) : IExecEngine
+    Func<bool>? handoffTurn = null,
+    Func<ScriptGlobalsContext, ScriptGlobals>? globals = null) : IExecEngine
 {
   private readonly Func<ICapabilityRegistry> _registry = registry ?? throw new ArgumentNullException(nameof(registry));
   private readonly Func<string> _workspaceRoot = workspaceRoot ?? ThrowMissingWorkspace;
   private readonly Func<IVerificationLedger>? _verificationSink = verificationSink;
+
+  // The script's globals type is the RUNTIME type of the instance the factory answers, so a host
+  // that supplies a subclass widens the surface its own scripts compile against and no other
+  // host's. Null builds the plain ScriptGlobals, which is every existing call site.
+  private readonly Func<ScriptGlobalsContext, ScriptGlobals> _globals = globals ?? (static context => context.Default());
 
   // The change report (issue #283). Optional: a host that supplies no snapshot seam
   // produces byte-identical results to before, so every existing fake and test host
@@ -108,8 +114,8 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     ArgumentNullException.ThrowIfNull(program);
 
     string launchDirectory = Directory.GetCurrentDirectory();
-    ScriptGlobals globals = BuildGlobals(program, cts);
-    Script<object> script = CSharpScript.Create(program.Text, ScriptOpts, typeof(ScriptGlobals));
+    ScriptGlobals host = BuildGlobals(program, cts);
+    Script<object> script = CSharpScript.Create(program.Text, ScriptOpts, host.GetType());
 
     // Pre-run snapshot (issue #283): the BEFORE half of the change report. Taken before
     // BeginCapture so the report describes the program's effects only. A host with no
@@ -117,7 +123,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     // simply absent - never a fabricated 'changed nothing'.
     WorkspaceSnapshot? before = await CaptureAsync(ct).ConfigureAwait(false);
 
-    globals.BeginCapture();
+    host.BeginCapture();
     AssemblyLoadContext? alc = null;
     try
     {
@@ -131,9 +137,9 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       {
         return new ExecRunResult(ExecRunStatus.Completed, string.Empty,
             [.. interopViolations.Select(v => v.Message)],
-            NestedDispatchCount: globals.NestedDispatchCount,
+            NestedDispatchCount: host.NestedDispatchCount,
             WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
-            Images: globals.Images, DroppedImageCount: globals.DroppedImageCount);
+            Images: host.Images, DroppedImageCount: host.DroppedImageCount);
       }
 
       if (CompileFailure(compilation, ct) is { } compileFailure)
@@ -148,11 +154,11 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       // here is a completed run with empty output.
       if (entryPoint is null)
       {
-        return NoEntryPointResult(globals, launchDirectory);
+        return NoEntryPointResult(host, launchDirectory);
       }
 
       MemoryStream pe = new();
-      if (EmitFailure(compilation, pe, globals, launchDirectory, ct) is { } emitFailure)
+      if (EmitFailure(compilation, pe, host, launchDirectory, ct) is { } emitFailure)
       {
         return emitFailure;
       }
@@ -162,7 +168,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       Assembly submissionAssembly = alc.LoadFromStream(pe);
       Func<object[], Task<object>> executor = BindExecutor(submissionAssembly, entryPoint);
 
-      object? returnValue = await RunSubmission(executor, globals, cts, ct).ConfigureAwait(false);
+      object? returnValue = await RunSubmission(executor, host, cts, ct).ConfigureAwait(false);
 
       // An OCE thrown from synchronous script surfaces (Shell killed by the budget or
       // a user stop) does NOT propagate as a fault: check the token explicitly and
@@ -170,7 +176,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       ct.ThrowIfCancellationRequested();
 
       WorkspaceChangeSet? changes = await DiffAsync(before, ct).ConfigureAwait(false);
-      return CompletedResult(returnValue, globals, launchDirectory, changes);
+      return CompletedResult(returnValue, host, launchDirectory, changes);
     }
     catch (OperationCanceledException)
     {
@@ -181,25 +187,26 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
 #pragma warning disable CA1031 // Do not catch general exception types
     catch (Exception ex)
     {
-      return FaultResult(ex, globals, launchDirectory);
+      return FaultResult(ex, host, launchDirectory);
     }
 #pragma warning restore CA1031 // Do not catch general exception types
     finally
     {
-      globals.EndCapture();
+      host.EndCapture();
       UnloadSubmission(alc);
     }
   }
 
   private ScriptGlobals BuildGlobals(ExecProgram program, CancellationTokenSource cts) =>
-      new(_registry(),
+      _globals(new ScriptGlobalsContext(_registry(),
           _workspaceRoot(),
           Path.GetTempPath(),
-          verificationSink: _verificationSink?.Invoke(),
-          execBudget: program.Budget,
-          progress: program.Progress,
-          shellToken: cts.Token,
-          handoffTurn: _handoffTurn);
+          _verificationSink?.Invoke(),
+          program.Budget,
+          ScriptCeilings.Default,
+          program.Progress,
+          _handoffTurn,
+          cts.Token));
 
   /// <summary>Compile-diagnostic failure result, or null when the compilation is
   ///     clean. Validation reads GetDiagnostics only — pure analysis, never

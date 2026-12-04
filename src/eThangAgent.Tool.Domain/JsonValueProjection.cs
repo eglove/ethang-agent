@@ -61,6 +61,15 @@ public static class JsonValueProjection
     typeof(Guid), typeof(Uri),
   ];
 
+  /// <summary>Renders <paramref name="value"/> as JSON ALWAYS, so a string becomes a quoted
+  ///     JSON string rather than passing through verbatim.
+  ///     <para>IT IS THE FORM A RECORDED VALUE TAKES. <see cref="Serialize"/> answers a string
+  ///     verbatim because the exec engine renders a script's return value for a person to read;
+  ///     a journal row is read back by a deserializer, which needs valid JSON for every type
+  ///     including a string.</para></summary>
+  /// <param name="value">The value to render.</param>
+  public static string ToJson(object? value) => JsonSerializer.Serialize(Project(value));
+
   /// <summary>Renders <paramref name="value"/> as JSON: a string is rendered as a JSON
   ///     string, any other value as its JSON form.</summary>
   /// <param name="value">The value to render.</param>

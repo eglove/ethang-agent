@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
     <ProjectReference Include="../eThangAgent.Workflow.Domain/eThangAgent.Workflow.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Roslyn.ACL/eThangAgent.Roslyn.ACL.csproj" />
   </ItemGroup>
 </Project>
