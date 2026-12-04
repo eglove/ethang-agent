@@ -28,7 +28,7 @@ public sealed class WorkflowsViewRenderingTests
         actions:
           - kind: SetVariable
             id: set_one
-            variable: greeting
+            variable: Topic.greeting
             value: hello
           - kind: SendActivity
             id: say_it

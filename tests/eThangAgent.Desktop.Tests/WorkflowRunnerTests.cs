@@ -273,7 +273,7 @@ public class WorkflowRunnerTests
     // session: the act under test is the advance, not a node's work.
     string yaml = "kind: Workflow\nname: probe\nbeginDialog:\n  kind: OnConversationStart\n"
         + "  id: main\n  actions:\n    - kind: SetVariable\n      id: set_one\n"
-        + "      variable: greeting\n      value: hello\n    - kind: SendActivity\n"
+        + "      variable: Topic.greeting\n      value: hello\n    - kind: SendActivity\n"
         + "      id: say_it\n      activity: =greeting\n";
     CapabilityDomain.CapabilityInvocationResult created = await provider.InvokeAsync("create",
         System.Text.Json.JsonSerializer.Serialize(new { name = "probe", yaml }), ct)

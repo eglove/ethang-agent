@@ -27,7 +27,7 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
         actions:
           - kind: SetVariable
             id: set_one
-            variable: greeting
+            variable: Topic.greeting
             value: hello
           - kind: SendActivity
             id: say_it
@@ -40,7 +40,7 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
       actions:
         - kind: SetVariable
           id: set_one
-          variable: greeting
+          variable: Topic.greeting
           value: hello
       """;
 

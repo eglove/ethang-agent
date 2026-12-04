@@ -20,7 +20,7 @@ public sealed class WorkflowYamlValidatorTests
         actions:
           - kind: SetVariable
             id: set_one
-            variable: greeting
+            variable: Topic.greeting
             value: hello
           - kind: SendActivity
             id: say_it
@@ -51,7 +51,7 @@ public sealed class WorkflowYamlValidatorTests
         actions:
           - kind: SetVariable
             id: orphan
-            variable: greeting
+            variable: Topic.greeting
             value: hello
         """;
 
@@ -62,6 +62,54 @@ public sealed class WorkflowYamlValidatorTests
     WorkflowValidationError error = Assert.Single(report.Value.Errors);
     Assert.Equal("orphan", error.ActionId);
     Assert.Contains("beginDialog", error.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>A bare variable name is refused, naming the scope the document should have used.
+  ///     <para>MEASURED AGAINST THE RUNTIME'S OWN PATH PARSER: 'greeting' parses as a property
+  ///     access with no variable name, so the executor throws 'Parameter variablePath.VariableName'
+  ///     when the node runs - and the run then reports Completed, because the runtime reports a
+  ///     failed executor as an event and ends the graph normally. A document that looks complete
+  ///     would run, fail its first node, and report success.</para></summary>
+  [Fact]
+  public void ABareVariableName_IsRefused_NamingTheScopeToUse()
+  {
+    string yaml = """
+        kind: Workflow
+        name: probe
+        beginDialog:
+          kind: OnConversationStart
+          id: main
+          actions:
+            - kind: SetVariable
+              id: set_one
+              variable: greeting
+              value: hello
+        """;
+
+    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+
+    Assert.True(report.IsSuccess);
+    Assert.False(report.Value.IsValid);
+    WorkflowValidationError error = Assert.Single(report.Value.Errors);
+    Assert.Equal("set_one", error.ActionId);
+    Assert.Contains("Topic.greeting", error.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>Both scopes a document can name are accepted, so the refusal above is about the
+  ///     missing scope rather than about the name.</summary>
+  [Theory]
+  [InlineData("Topic.greeting")]
+  [InlineData("Global.greeting")]
+  public void AScopedVariablePath_IsAccepted(string path)
+  {
+    string yaml = "kind: Workflow\nname: probe\nbeginDialog:\n  kind: OnConversationStart\n"
+        + "  id: main\n  actions:\n    - kind: SetVariable\n      id: set_one\n"
+        + "      variable: " + path + "\n      value: hello\n";
+
+    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+
+    Assert.True(report.IsSuccess);
+    Assert.True(report.Value.IsValid, string.Join("; ", report.Value.Lines));
   }
 
   /// <summary>The shape a valid report carries is the document's own: the ids, kinds, positions and

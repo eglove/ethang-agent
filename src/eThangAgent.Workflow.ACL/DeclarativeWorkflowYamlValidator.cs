@@ -91,6 +91,21 @@ public sealed class DeclarativeWorkflowYamlValidator : IWorkflowYamlValidator
             $"the action '{label}' sits at the document's root, which the runtime never executes; "
             + "declare it under beginDialog (kind: OnConversationStart) or under a trigger's actions.");
       }
+
+      // A BARE NAME IS A PROPERTY, NOT A VARIABLE. Measured against the runtime's own path
+      // parser: 'greeting' parses as a property access with no variable name at all, so the
+      // executor throws 'Parameter variablePath.VariableName' when the node runs - and the run
+      // still reports Completed, because the runtime reports a failed executor as an event and
+      // then ends the graph. The document is refused here instead.
+      if (action.VariablePath is { Length: > 0 } declared
+          && PropertyPath.Create(declared) is { IsVariableReference: false })
+      {
+        yield return WorkflowValidationError.Node(label, WorkflowValidationErrorKind.InvalidStructure,
+            $"the action '{label}' assigns to '{declared}', which names no variable: the runtime "
+            + "reads a bare name as a property, so the assignment fails when the node runs. "
+            + $"Name the variable's scope - 'Topic.{declared}' for a variable this dialog declares, "
+            + $"or 'Global.{declared}' for one the whole workflow shares.");
+      }
     }
   }
 

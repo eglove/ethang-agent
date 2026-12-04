@@ -278,20 +278,38 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
     using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
         _lifetime.Token, channel.Token);
     CheckpointInfo? resumeFrom = from;
+    bool lostANode = false;
     try
     {
-      while (await StepAsync(runId, run.WorkflowId, channel, resumeFrom, linked.Token)
-          .ConfigureAwait(false) is { } restart)
+      while (true)
       {
+        Step step = await StepAsync(runId, run.WorkflowId, channel, resumeFrom, linked.Token)
+            .ConfigureAwait(false);
+        lostANode = step.LostANode;
+        if (step.Restart is not { } restart)
+        {
+          break;
+        }
+
         resumeFrom = restart;
       }
 
-      // THE STREAM ENDING IS THE RUN COMPLETING. A document that declares no output action
-      // produces no WorkflowOutputEvent, so the end of the stream is the only signal every
-      // document gives; the run's status is recorded here rather than left to the caller.
-      _ = await SettleAsync(runId, WorkflowRunStatus.Completed, CancellationToken.None).ConfigureAwait(false);
-      await channel.PublishAsync(WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.RunCompleted,
-          null, DateTimeOffset.UtcNow), CancellationToken.None).ConfigureAwait(false);
+      // THE STREAM ENDING IS THE RUN SETTLING, WHICH IS NOT THE SAME AS SUCCEEDING. A document
+      // that declares no output action produces no WorkflowOutputEvent, so the end of the stream
+      // is the only signal every document gives - and the runtime reports a failed executor as an
+      // event and then ends the graph normally, so a run whose node failed reaches here too. A run
+      // that lost a node is FAILED rather than Completed: reporting success over a failed node is
+      // the one answer a caller cannot detect.
+      //
+      // THE STREAM IS THE AUTHORITY, NOT THE RECORD. The publisher writes each node's state as
+      // its fact arrives, on its own task, so the record can still be behind the stream at this
+      // point - and a status read here would be a race the run's own outcome must not depend on.
+      WorkflowRunStatus outcome = lostANode ? WorkflowRunStatus.Failed : WorkflowRunStatus.Completed;
+      _ = await SettleAsync(runId, outcome, CancellationToken.None).ConfigureAwait(false);
+      await channel.PublishAsync(WorkflowGraphEvent.Run(runId,
+          lostANode ? WorkflowGraphEventKind.RunFailed : WorkflowGraphEventKind.RunCompleted,
+          lostANode ? "a node failed; the run did not succeed." : null, DateTimeOffset.UtcNow),
+          CancellationToken.None).ConfigureAwait(false);
     }
     catch (OperationCanceledException)
     {
@@ -325,7 +343,7 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
   /// <param name="channel">The run's published facts.</param>
   /// <param name="from">The checkpoint to resume from, or null.</param>
   /// <param name="ct">Cancellation.</param>
-  private async Task<CheckpointInfo?> StepAsync(int runId, int workflowId, RunChannel channel,
+  private async Task<Step> StepAsync(int runId, int workflowId, RunChannel channel,
       CheckpointInfo? from, CancellationToken ct)
   {
     Result<WorkflowDefinition> loaded = await _store.GetAsync(workflowId, CancellationToken.None)
@@ -348,6 +366,7 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
             .ConfigureAwait(false);
 #pragma warning restore CA2007
 
+    bool lostANode = false;
     await foreach (WorkflowEvent source in streaming.WatchStreamAsync(ct).ConfigureAwait(false))
     {
       if (WorkflowGraphEventMapper.Map(runId, source, DateTimeOffset.UtcNow) is not { } fact)
@@ -356,16 +375,31 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
       }
 
       await channel.PublishAsync(fact, ct).ConfigureAwait(false);
+      if (fact.Kind == WorkflowGraphEventKind.NodeFailed)
+      {
+        lostANode = true;
+      }
+
       if (fact.Kind == WorkflowGraphEventKind.Checkpointed
           && await EditedAsync(definition, CancellationToken.None).ConfigureAwait(false))
       {
-        return string.IsNullOrWhiteSpace(fact.Detail) ? null : new CheckpointInfo(
-            runId.ToString(CultureInfo.InvariantCulture), fact.Detail);
+        return new Step(string.IsNullOrWhiteSpace(fact.Detail) ? null : new CheckpointInfo(
+            runId.ToString(CultureInfo.InvariantCulture), fact.Detail), lostANode);
       }
     }
 
-    return null;
+    return new Step(null, lostANode);
   }
+
+  /// <summary>What one graph attempt produced: the boundary to restart from when the document
+  ///     changed underneath it, and whether a node of that attempt failed.
+  ///     <para>BOTH TRAVEL TOGETHER because the caller needs them at the same moment: a restart
+  ///     discards the attempt's failure, and the attempt that ends the run is the one whose
+  ///     failure decides the run's status.</para></summary>
+  /// <param name="Restart">The checkpoint to resume from, or null when the attempt reached its
+  ///     end.</param>
+  /// <param name="LostANode">True when a node of this attempt failed.</param>
+  private sealed record Step(CheckpointInfo? Restart, bool LostANode);
 
   /// <summary>True when the stored document has moved past the version being executed.
   ///     <para>A DOCUMENT THAT CANNOT BE READ IS NOT AN EDIT. A storage fault must not restart a

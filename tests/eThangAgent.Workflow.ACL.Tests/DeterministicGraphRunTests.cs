@@ -23,7 +23,7 @@ public sealed class DeterministicGraphRunTests : IDisposable
         actions:
           - kind: SetVariable
             id: set_one
-            variable: greeting
+            variable: Topic.greeting
             value: hello from the workflow
           - kind: SendActivity
             id: say_it
@@ -75,6 +75,24 @@ public sealed class DeterministicGraphRunTests : IDisposable
   private DeclarativeWorkflowGraphRunner Runner() =>
       new(_store, new DeclarativeWorkflowYamlValidator(), new SqliteWorkflowCheckpointStore(_database));
 
+  /// <summary>A runner whose validator certifies every document, so a case can reach the runtime
+  ///     with a document the real validator would refuse.
+  ///     <para>THE VALIDATOR IS THE ONE STUB, and only where the case is about what the RUNTIME
+  ///     does with a document that got past validation: a node that throws is reported as an
+  ///     event and the graph then ends normally, so the run's own status is the only thing that
+  ///     distinguishes a failure from a success.</para></summary>
+  private DeclarativeWorkflowGraphRunner PermissiveRunner() =>
+      new(_store, new PermissiveValidator(), new SqliteWorkflowCheckpointStore(_database));
+
+  /// <summary>Certifies any document, which is what lets a case hand the runtime a document the
+  ///     real validator refuses.</summary>
+  private sealed class PermissiveValidator : IWorkflowYamlValidator
+  {
+    public Result<WorkflowValidationReport> Validate(string yaml) =>
+        Result.Success(WorkflowValidationReport.Valid(new WorkflowShape("probe",
+            [new WorkflowNode("set_one", "SetVariable", 1, string.Empty, true)])));
+  }
+
   [Fact]
   public async Task Start_RunsToCompletion_AndReportsTheRunStartedAndCompleted()
   {
@@ -98,6 +116,58 @@ public sealed class DeterministicGraphRunTests : IDisposable
     Assert.Contains(facts, fact => fact.Kind == WorkflowGraphEventKind.RunStarted);
     Assert.Contains(facts, fact => fact.Kind == WorkflowGraphEventKind.RunCompleted);
     Assert.Contains(facts, fact => fact.Kind == WorkflowGraphEventKind.Checkpointed);
+    // EVERY NODE SUCCEEDED, which is what makes RunCompleted mean the document ran rather than
+    // that the graph stopped. Measured: a node that throws is reported as a failed executor and
+    // the graph then ends normally, so a run can report completion having done nothing.
+    Assert.DoesNotContain(facts, fact => fact.Kind == WorkflowGraphEventKind.NodeFailed);
+    WorkflowRun settled = Must(await _store.GetRunAsync(runId, ct).ConfigureAwait(true));
+    Assert.Equal(WorkflowRunStatus.Completed, settled.Status);
+    Assert.All(settled.Nodes, node => Assert.NotEqual(WorkflowNodeStatus.Failed, node.Status));
+  }
+
+  /// <summary>A run whose node failed is FAILED, never Completed.
+  ///     <para>THE RUNTIME DOES NOT SAY SO. A throwing executor is reported as an event and the
+  ///     graph then ends normally, so the end of the stream is the same signal a successful run
+  ///     gives. The record is what distinguishes them, and a caller told 'Completed' over a failed
+  ///     node has no way to find out.
+  ///     </para></summary>
+  [Fact]
+  public async Task Start_SettlesTheRunFailed_WhenANodeFailed()
+  {
+    // A bare variable name is a property, not a variable, so the assignment throws when it runs -
+    // the exact document the validator now refuses, stored directly so the runner is what is
+    // under test here.
+    const string BadAssignment = """
+        kind: Workflow
+        name: probe
+        beginDialog:
+          kind: OnConversationStart
+          id: main
+          actions:
+            - kind: SetVariable
+              id: set_one
+              variable: greeting
+              value: hello
+        """;
+    int runId = await SeedRunAsync(BadAssignment);
+    using DeclarativeWorkflowGraphRunner runner = PermissiveRunner();
+    CancellationToken ct = TestContext.Current.CancellationToken;
+    List<WorkflowGraphEvent> facts = [];
+    Task collect = Task.Run(async () =>
+    {
+      await foreach (WorkflowGraphEvent fact in runner.EventsAsync(runId, ct).ConfigureAwait(false))
+      {
+        facts.Add(fact);
+      }
+    }, ct);
+
+    _ = Must(await runner.StartAsync(runId, ct));
+    await collect.WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
+
+    Assert.Contains(facts, fact => fact.Kind == WorkflowGraphEventKind.NodeFailed);
+    Assert.DoesNotContain(facts, fact => fact.Kind == WorkflowGraphEventKind.RunCompleted);
+    WorkflowRun settled = Must(await _store.GetRunAsync(runId, ct).ConfigureAwait(true));
+    Assert.Equal(WorkflowRunStatus.Failed, settled.Status);
   }
 
   [Fact]
@@ -142,7 +212,7 @@ public sealed class DeterministicGraphRunTests : IDisposable
         actions:
           - kind: SetVariable
             id: orphan
-            variable: greeting
+            variable: Topic.greeting
             value: hello
         """;
     int runId = await SeedRunAsync(Orphaned);

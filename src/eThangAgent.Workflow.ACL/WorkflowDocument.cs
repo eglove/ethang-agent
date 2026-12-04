@@ -29,6 +29,14 @@ public sealed record DeclaredAction(string Id, string Kind, int Position, string
   ///     <c>else</c>, or the id of the condition arm. Empty when it has no enclosing action.
   ///     </summary>
   public string Branch { get; init; } = string.Empty;
+
+  /// <summary>The target path a variable-assigning action declares, or the empty string when it
+  ///     declares none.
+  ///     <para>THE PATH IS NOT A NAME. The runtime parses it as a property path, where a bare
+  ///     identifier is a property rather than a variable, so 'greeting' names no variable at all
+  ///     and the action fails when it runs. The value is carried here so the validator can say so
+  ///     before the document is saved.</para></summary>
+  public string VariablePath { get; init; } = string.Empty;
 }
 
 /// <summary>The shape a workflow document declares: its root kind, its name, and its actions in
@@ -176,6 +184,7 @@ public sealed class WorkflowDocument
         {
           ParentActionId = parentActionId,
           Branch = nodeBranch,
+          VariablePath = Scalar(action, "variable"),
         });
         // A NODE'S OWN LISTS ARE ITS OWN BRANCHES, so its children are named by the list they
         // sit in rather than by the branch the node itself belongs to.

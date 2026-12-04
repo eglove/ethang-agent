@@ -27,7 +27,7 @@ public class WorkflowWiringTests
         actions:
           - kind: SetVariable
             id: set_one
-            variable: greeting
+            variable: Topic.greeting
             value: hello from the workflow
           - kind: SendActivity
             id: say_it
