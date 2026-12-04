@@ -8,6 +8,8 @@ using eThangAgent.Desktop.Streaming;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
+using eThangAgent.Workflow.ACL;
+using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
@@ -252,6 +254,104 @@ runner,
     return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
   }
 
+  /// <summary>Builds a workspace tab whose rail renders WORKFLOWS (D5), so a layout test can
+  ///     assert the graph really draws - a node in flight carrying its own class and an
+  ///     unreached node carrying its own - rather than trusting a view-model flag.
+  ///     <para>The rail is built HERE rather than by the tab: the tab's rail comes from the
+  ///     session's container, and a headless fixture has none.</para></summary>
+  /// <param name="workflows">The workflows to list, each with its document and its runs.</param>
+  internal static AgentTabViewModel CreateTabWithWorkflows(
+      IReadOnlyList<(WorkflowDefinition Definition, IReadOnlyList<WorkflowRun> Runs)> workflows)
+  {
+    ArgumentNullException.ThrowIfNull(workflows);
+    AgentSessionViewModel vm = CreateViewModel();
+    FakeWorkflowStore store = new();
+    foreach ((WorkflowDefinition definition, IReadOnlyList<WorkflowRun> runs) in workflows)
+    {
+      store.Seed(definition, runs);
+    }
+
+    // OWNERSHIP TRANSFERS TO THE TAB, which is what CA2000 cannot see: the rail owns its views,
+    // the tab owns the rail, and the tab disposes it - the MainViewModel.BuildWorkbench shape.
+#pragma warning disable CA2000 // Ownership is transferred to the tab, which disposes the rail.
+    WorkbenchViewModel workbench = new(
+        new WorkflowsViewViewModel(store, new DeclarativeWorkflowYamlValidator(), signal: null,
+            render => render()),
+        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()),
+        new PullRequestPaneViewModel(vm.WorkspaceRoot, github: null, render => render()));
+#pragma warning restore CA2000
+    return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
+  }
+
+  /// <summary>An in-memory workflow store the fixture seeds directly, so a render reads exactly
+  ///     what the test declared.
+  ///     <para>THE SEEDED IDS ARE THE DEFINITION'S OWN, so a run names the workflow it belongs to
+  ///     without the fixture inventing a mapping.</para></summary>
+  internal sealed class FakeWorkflowStore : IWorkflowStore
+  {
+    private readonly List<WorkflowDefinition> _workflows = [];
+    private readonly List<WorkflowRun> _runs = [];
+
+    /// <summary>Seeds one workflow and its runs.</summary>
+    public void Seed(WorkflowDefinition definition, IReadOnlyList<WorkflowRun> runs)
+    {
+      ArgumentNullException.ThrowIfNull(definition);
+      _workflows.Add(definition);
+      _runs.AddRange(runs ?? []);
+    }
+
+    public Task<Result<WorkflowDefinition>> CreateAsync(WorkflowDefinition draft,
+        CancellationToken ct = default)
+    {
+      _workflows.Add(draft);
+      return Task.FromResult(Result.Success(draft));
+    }
+
+    public Task<Result<WorkflowDefinition>> GetAsync(int id, CancellationToken ct = default) =>
+        Task.FromResult(_workflows.FirstOrDefault(workflow => workflow.Id == id) is { } found
+            ? Result.Success(found)
+            : Result.Failure<WorkflowDefinition>(
+                new DomainError("WorkflowNotFound", $"no workflow #{id}")));
+
+    public Task<Result<WorkflowCatalog>> ListAsync(
+        WorkflowRunStatus? status, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(new WorkflowCatalog([.. _workflows], [])));
+
+    public Task<Result<WorkflowDefinition>> UpdateAsync(WorkflowDefinition workflow,
+        int expectedVersion, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(workflow));
+
+    public Task<Result<bool>> DeleteAsync(int id, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+
+    public Task<Result<WorkflowRun>> CreateRunAsync(WorkflowRun run, CancellationToken ct = default)
+    {
+      _runs.Add(run);
+      return Task.FromResult(Result.Success(run));
+    }
+
+    public Task<Result<WorkflowRun>> GetRunAsync(int id, CancellationToken ct = default) =>
+        Task.FromResult(_runs.FirstOrDefault(run => run.Id == id) is { } found
+            ? Result.Success(found)
+            : Result.Failure<WorkflowRun>(new DomainError("RunNotFound", $"no run #{id}")));
+
+    public Task<Result<IReadOnlyList<WorkflowRun>>> ListRunsAsync(int workflowId,
+        CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRun>>(
+            [.. _runs.Where(run => run.WorkflowId == workflowId)]));
+
+    public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(run));
+
+    public Task<Result<WorkflowNodeState>> RecordNodeAsync(int runId,
+        WorkflowNodeState node, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(node));
+
+    public Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(
+        int runId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<WorkflowNodeState>>([]));
+  }
+
   /// <summary>An in-memory ledger access for the UI fixtures: enough to render, never to mutate.
   ///     <para>Its summary list is built through the SAME <c>ExperimentLedgerReader</c> the
   ///     production adapter uses, so a fixture cannot disagree with the real read about a
@@ -289,7 +389,7 @@ runner,
 #pragma warning disable CA2000 // Ownership is transferred to the caller.
   private static WorkbenchViewModel BuildLedgerWorkbench(string workspaceRoot,
       ToolDomain.IExperimentLedgerAccess access) => new(
-      new PlansViewViewModel(plans: null, signal: null, render => render()),
+      WorkflowsViewViewModel.CreateUnavailable(),
       new GitViewViewModel(workspaceRoot, git: null, render => render()),
       new PullRequestPaneViewModel(workspaceRoot, github: null, render => render()),
       new LedgerViewViewModel(access, signal: null, render => render()));

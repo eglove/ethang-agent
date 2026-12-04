@@ -28,6 +28,11 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="17.12.*" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Testing.Extensions.HangDump" Version="1.9.*" PrivateAssets="all" />
+    <!-- The retry extension, which supplies the retry-failed-tests option. A flaky test is a
+         fact about the suite that a single run cannot tell apart from a broken one, and the
+         only way to see which it is, is to run the failures again. Same MTP generation as the
+         two above. -->
+    <PackageReference Include="Microsoft.Testing.Extensions.Retry" Version="1.9.*" PrivateAssets="all" />
     <PackageReference Include="xunit.v3" Version="3.2.*" />
     <!-- xunit.analyzers is pinned explicitly: xunit.v3 3.2.x pulls it transitively
          (>= 1.27.0), so the rules already ran via the repo-wide error escalation —

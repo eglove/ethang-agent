@@ -107,6 +107,15 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
   ```
 
   Module parallelism is pinned explicitly rather than left at the platform default, so the load a test's ceiling has to survive is a property of the harness instead of a guess inside each test. Measured on a 24-core machine, the whole suite in one process costs 2m 34s; the split's longest command is the batch, at 2m 32s, and Composition costs 2m 21s and Storage 12s on their own. The gain is not the arithmetic — three processes sharing one saturated machine measured no faster than one — it is that each command runs on its own runner in CI, where the two heavyweight projects stop competing with 24 other modules for cores. `DoctrineTests` holds the filter to the solution, so a new test project cannot join the suite without joining one of the three commands.
+- **Every test command runs with retries, and a retry that passes is a defect to fix**: `--retry-failed-tests 2` is part of the documented commands, supplied by the `Microsoft.Testing.Extensions.Retry` package `tests/Directory.Build.props` references. A single run cannot tell a flaky test from a broken one — both report one failure — and the two have opposite fixes: a broken test needs the code under it repaired, a flaky test needs the race inside the test removed. The retry is what separates them. A run that goes green on a retry names the flaky tests in its own summary, and those names are the work: green on retry is not a pass, it is a report of a race, and the test is made deterministic in the same change rather than left to be retried forever.
+
+  ```
+  dotnet test --solution eThangAgent.Batch.slnf --max-parallel-test-modules 4 --retry-failed-tests 2
+  dotnet test tests/eThangAgent.Composition.Tests --retry-failed-tests 2
+  dotnet test tests/eThangAgent.Storage.ACL.Tests --retry-failed-tests 2
+  ```
+
+  A retry reruns only the failures, so a suite that is green on its first attempt costs nothing extra. `--retry-failed-tests-max-tests` bounds the rerun for the case where one change breaks many tests at once, which is the case where retrying is pure delay.
 - **A command is budgeted so a hang is visible**: every build, test, or format invocation is
   given a bounded time budget, and the budget is set from the documented measurements above
   rather than from a wish not to be interrupted. A single test project gets a few minutes; the

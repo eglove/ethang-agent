@@ -13,7 +13,6 @@ using eThangAgent.ConversationDomain;
 using eThangAgent.Desktop.Streaming;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
-using eThangAgent.PlanDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
 using eThangAgent.StateDomain;
@@ -2667,8 +2666,9 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     <para>Every view renders its own unavailable state when its seam is null, so a host
   ///     without one of these services gets a working rail rather than a blank pane.</para></summary>
   private static WorkbenchViewModel BuildWorkbench(AgentSession session) => new(
-      new PlansViewViewModel(
-          session.Services.GetService<PlanService>(),
+      new WorkflowsViewViewModel(
+          session.Services.GetService<IWorkflowStore>(),
+          session.Services.GetService<IWorkflowYamlValidator>(),
           session.Services.GetService<IChangeSignal>(),
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
           events: session.Services.GetService<IAgentEvents>()),
@@ -2809,14 +2809,15 @@ internal sealed partial class MainViewModel : ObservableObject
           // Issue #24: the status bar's session cost is seeded from the persisted usage
           // rollup at tab open, so a resumed session starts from its real spend.
           UsageQueries = session.Services.GetService<IUsageQueries>(),
-          // Issue #8: the workbench's Plans view reads plans through the session's own
-          // store and detects the ChildHost's writes through the cross-process change
-          // signal. A container missing either (a headless stub) renders the view's
-          // unavailable state, never a blank pane.
-          Plans = session.Services.GetService<PlanService>(),
+          // D5: the workbench's Workflows view reads definitions and runs through the
+          // session's own store, and detects the ChildHost's writes through the
+          // cross-process change signal. A container missing either (a headless stub)
+          // renders the view's unavailable state, never a blank pane.
+          Workflows = session.Services.GetService<IWorkflowStore>(),
+          WorkflowValidator = session.Services.GetService<IWorkflowYamlValidator>(),
           ChangeSignal = session.Services.GetService<IChangeSignal>(),
-          // The INSTANT path for the Plans view: plan-change facts ride the session's
-          // event stream, which the ChildHost forwards over the wire.
+          // The INSTANT path for the Workflows view: workflow-change facts ride the
+          // session's event stream, which the ChildHost forwards over the wire.
           Events = session.Services.GetService<IAgentEvents>(),
           // Issue #9: the workbench's Git view reads through the same read-only git
           // seam the statusline's branch watcher uses.

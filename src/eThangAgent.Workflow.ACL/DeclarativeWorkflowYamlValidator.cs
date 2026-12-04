@@ -103,7 +103,11 @@ public sealed class DeclarativeWorkflowYamlValidator : IWorkflowYamlValidator
   /// <param name="document">The document that parsed as a workflow.</param>
   private static WorkflowShape ShapeOf(WorkflowDocument document) =>
       new(document.Name, [.. document.Actions.Select(action => new WorkflowNode(
-          action.Id, action.Kind, action.Position, action.AgentName, action.InExecutableScope))]);
+          action.Id, action.Kind, action.Position, action.AgentName, action.InExecutableScope)
+      {
+        ParentActionId = action.ParentActionId,
+        Branch = action.Branch,
+      })]);
 
   private static string Describe(string kind) => string.IsNullOrWhiteSpace(kind) ? "(no kind)" : kind;
 

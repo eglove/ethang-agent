@@ -1,0 +1,400 @@
+using System.Collections.ObjectModel;
+using System.Globalization;
+using CommunityToolkit.Mvvm.ComponentModel;
+using eThangAgent.AgentDomain;
+using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL;
+using eThangAgent.WorkflowDomain;
+
+namespace eThangAgent.Desktop.ViewModels;
+
+/// <summary>The workbench's Workflows view: the workspace's workflow definitions, the selected
+///     one's runs, the selected run's graph, and the YAML the graph is a rendering of.
+///     <para>THE YAML IS THE ARTIFACT AND THE GRAPH IS A READ-ONLY RENDERING OF IT (D5). The
+///     graph's shape is read from the document through the validator seam - the same reader a
+///     start uses - so a render and a run cannot disagree about what a document declares. The
+///     run's node states only decorate that shape.</para>
+///     <para>EVENT-DRIVEN, WITH THE OTHER RAIL VIEWS' SHAPE. The primary source is
+///     <see cref="WorkflowChangedEvent"/> on the session's agent event stream, which the host
+///     forwards over the wire - so a node that settles in a host process reaches this view with
+///     no polling. <see cref="IChangeSignal"/> (SQLite's data_version) is the BACKSTOP for a
+///     write that published no fact, never the primary mechanism.</para>
+///     <para>READ-ONLY (D5). There is no command here that changes a workflow, a run or a node:
+///     editing happens in the YAML, through the workflow tool. The view has no writer to offer
+///     and a test asserts it.</para>
+///     <para>A CORRUPT ROW RENDERS AS ITS OWN LINE and never blanks the list: one unreadable
+///     definition is not 'no workflows', and a view that showed an empty pane would hide the
+///     row that needs fixing.</para></summary>
+internal sealed partial class WorkflowsViewViewModel(
+    IWorkflowStore? store,
+    IWorkflowYamlValidator? validator,
+    IChangeSignal? signal,
+    Action<Action> marshal,
+    TimeSpan? pollInterval = null,
+    IAgentEvents? events = null) : ObservableObject, IDisposable
+{
+  private readonly IWorkflowStore? _store = store;
+  private readonly IWorkflowYamlValidator? _validator = validator;
+  private readonly IAgentEvents? _events = events;
+  private readonly IChangeSignal? _signal = signal;
+  private readonly Action<Action> _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
+  private readonly TimeSpan _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
+  private readonly CancellationTokenSource _cts = new();
+  private IDisposable? _eventsSubscription;
+  private long _lastVersion = long.MinValue;
+  private bool _refreshInFlight;
+  private bool _refreshAgain;
+  private bool _started;
+  private bool _disposed;
+
+  /// <summary>A view with no seams: renders its unavailable state. The default a rail gets from
+  ///     a container that wired no workflow machinery (a headless stub), so the rail stays a
+  ///     working pane rather than a blank one.
+  ///     <para>A METHOD, NOT A SHARED INSTANCE: the view is disposed with the rail that owns it,
+  ///     so one shared instance would be killed by the first tab that closed.</para></summary>
+  public static WorkflowsViewViewModel CreateUnavailable() =>
+      new(store: null, validator: null, signal: null, marshal: static render => render());
+
+  /// <summary>The workspace's workflows, newest id first.</summary>
+  public ObservableCollection<WorkflowCardViewModel> Workflows { get; } = [];
+
+  /// <summary>The selected workflow's runs, newest first. Empty until one is selected, which is
+  ///     what the 'select a workflow' hint renders against.</summary>
+  public ObservableCollection<WorkflowRunRowViewModel> Runs { get; } = [];
+
+  /// <summary>The selected run's graph. Replaced whole on every render rather than mutated, so a
+  ///     node that moved cannot leave a stale box behind.</summary>
+  [ObservableProperty]
+  public partial WorkflowGraphViewModel Graph { get; private set; } =
+      WorkflowGraphViewModel.Empty("select a workflow to see its graph.");
+
+  /// <summary>The header's right-hand status: 'live \u00B7 N workflow(s)', or the load failure.
+  ///     A view that cannot read must SAY so rather than look empty.</summary>
+  [ObservableProperty]
+  public partial string StatusLine { get; private set; } = "live";
+
+  /// <summary>True when the workspace holds no workflows and there is no failure to report.
+  ///     </summary>
+  [ObservableProperty]
+  public partial bool IsEmpty { get; private set; } = true;
+
+  /// <summary>Non-null when the last refresh failed; renders instead of the empty state. A
+  ///     storage failure is not 'no workflows' - the two must never look the same.</summary>
+  [ObservableProperty]
+  public partial string? LoadError { get; private set; }
+
+  /// <summary>True when any workflow row could not be read. The corrupt cards are in
+  ///     <see cref="Workflows"/>; this flag only drives a header warning.</summary>
+  [ObservableProperty]
+  public partial bool HasCorruptRows { get; private set; }
+
+  /// <summary>The selected workflow's id, or null when none is open.</summary>
+  [ObservableProperty]
+  public partial int? SelectedWorkflowId { get; private set; }
+
+  /// <summary>The selected run's id, or null when the workflow has no run selected.</summary>
+  [ObservableProperty]
+  public partial int? SelectedRunId { get; private set; }
+
+  /// <summary>The selected workflow's YAML, verbatim, or null when none is open.
+  ///     <para>VERBATIM, NEVER RE-RENDERED (D5). The graph is a rendering of this text, so a
+  ///     view that reformatted it would be showing a second document.</para></summary>
+  [ObservableProperty]
+  public partial string? Yaml { get; private set; }
+
+  /// <summary>True once a workflow is open, so the detail panes replace the 'select one' hint.
+  ///     </summary>
+  public bool HasSelection => SelectedWorkflowId is not null;
+
+  /// <summary>True when the selected workflow has no run at all, which is a fact about the
+  ///     workflow rather than a failure to read it.</summary>
+  public bool HasNoRuns => HasSelection && Runs.Count == 0;
+
+  /// <summary>Starts the realtime sources. Idempotent: a second call is a no-op.
+  ///     <para>Called when the view is SELECTED (the other rail views' rule), so a view nobody
+  ///     is looking at costs nothing.</para></summary>
+  public void Start()
+  {
+    if (_disposed || _started)
+    {
+      return;
+    }
+
+    _started = true;
+    _eventsSubscription = _events?.Subscribe(new WorkflowChangeSubscriber(
+        () => _ = RefreshAsync(CancellationToken.None)));
+    if (_signal is not null)
+    {
+      _lastVersion = _signal.Read();
+      _ = PollAsync(_cts.Token);
+    }
+  }
+
+  /// <summary>Re-reads the workflows and re-renders, keeping the open workflow and run open.
+  ///     Concurrent calls collapse, and a change landing mid-refresh is remembered rather than
+  ///     dropped - the in-flight read may already have passed the write.</summary>
+  /// <param name="ct">Cancellation.</param>
+  public async Task RefreshAsync(CancellationToken ct)
+  {
+    if (_disposed)
+    {
+      return;
+    }
+
+    if (_refreshInFlight)
+    {
+      _refreshAgain = true;
+      return;
+    }
+
+    _refreshInFlight = true;
+    try
+    {
+      do
+      {
+        _refreshAgain = false;
+        await LoadAsync(ct).ConfigureAwait(false);
+      }
+      while (_refreshAgain && !_disposed);
+    }
+    finally
+    {
+      _refreshInFlight = false;
+    }
+  }
+
+  /// <summary>Opens one workflow: its runs, its YAML and its graph.
+  ///     <para>THE SELECTION SURVIVES BY ID, not by object identity: the cards are replaced on
+  ///     every read, so a selection held only on the old card would close the detail pane the
+  ///     moment anything changed.</para></summary>
+  /// <param name="workflowId">The definition to open.</param>
+  /// <param name="ct">Cancellation.</param>
+  public async Task SelectAsync(int workflowId, CancellationToken ct)
+  {
+    if (_disposed || _store is null)
+    {
+      return;
+    }
+
+    Result<WorkflowDefinition> loaded = await _store.GetAsync(workflowId, ct).ConfigureAwait(false);
+    if (!loaded.IsSuccess)
+    {
+      Apply(() =>
+      {
+        LoadError = $"workflow #{workflowId} unavailable: {loaded.Error.Message}";
+        StatusLine = "error";
+      });
+      return;
+    }
+
+    Result<IReadOnlyList<WorkflowRun>> runs =
+        await _store.ListRunsAsync(workflowId, ct).ConfigureAwait(false);
+    IReadOnlyList<WorkflowRun> listed = runs.IsSuccess ? runs.Value : [];
+    string? failure = runs.IsSuccess ? null : runs.Error.Message;
+    Apply(() => RenderSelection(loaded.Value, listed, failure));
+  }
+
+  /// <summary>Opens one run of the selected workflow: its graph is what the view draws.
+  ///     </summary>
+  /// <param name="runId">The run to draw.</param>
+  /// <param name="ct">Cancellation.</param>
+  public async Task SelectRunAsync(int runId, CancellationToken ct)
+  {
+    if (_disposed || _store is null)
+    {
+      return;
+    }
+
+    Result<WorkflowRun> loaded = await _store.GetRunAsync(runId, ct).ConfigureAwait(false);
+    if (!loaded.IsSuccess)
+    {
+      Apply(() =>
+      {
+        LoadError = $"run #{runId} unavailable: {loaded.Error.Message}";
+        StatusLine = "error";
+      });
+      return;
+    }
+
+    WorkflowRun run = loaded.Value;
+    Result<WorkflowDefinition> definition = await _store.GetAsync(run.WorkflowId, ct).ConfigureAwait(false);
+    WorkflowShape shape = definition.IsSuccess ? ShapeOf(definition.Value) : WorkflowShape.Empty;
+    Apply(() =>
+    {
+      SelectedRunId = run.Id;
+      Graph = WorkflowGraphViewModel.For(shape, run.Nodes);
+      Yaml = definition.IsSuccess ? definition.Value.Yaml : Yaml;
+    });
+  }
+
+  /// <summary>Re-reads everything and re-renders, keeping the open workflow and run open.
+  ///     </summary>
+  private async Task LoadAsync(CancellationToken ct)
+  {
+    if (_store is null)
+    {
+      return;
+    }
+
+    Result<WorkflowCatalog> listed = await _store.ListAsync(null, ct).ConfigureAwait(false);
+    if (!listed.IsSuccess)
+    {
+      Apply(() =>
+      {
+        LoadError = $"workflows unavailable: {listed.Error.Message}";
+        StatusLine = "error";
+        // A FAILURE IS NOT AN EMPTY WORKSPACE. The two must never look the same, so the
+        // empty-state line is suppressed while the failure has its own.
+        IsEmpty = false;
+      });
+      return;
+    }
+
+    List<WorkflowCardViewModel> cards = [.. listed.Value.Workflows
+        .OrderByDescending(workflow => workflow.Id)
+        .Select(workflow => WorkflowCardViewModel.For(workflow, ShapeOf(workflow).Nodes.Count))];
+    cards.AddRange(listed.Value.Corrupt.Select(WorkflowCardViewModel.Corrupt));
+
+    int count = listed.Value.Workflows.Count;
+    Apply(() =>
+    {
+      Workflows.Clear();
+      foreach (WorkflowCardViewModel card in cards)
+      {
+        Workflows.Add(card);
+      }
+
+      HasCorruptRows = listed.Value.Corrupt.Count > 0;
+      LoadError = null;
+      StatusLine = string.Create(CultureInfo.InvariantCulture, $"live \u00B7 {count} workflow(s)");
+      IsEmpty = Workflows.Count == 0;
+    });
+
+    // THE OPEN WORKFLOW IS RE-READ, so a node that settled updates the graph in place instead of
+    // needing a second click.
+    if (SelectedWorkflowId is { } selected)
+    {
+      await SelectAsync(selected, ct).ConfigureAwait(false);
+    }
+  }
+
+  /// <summary>Renders one workflow's runs, YAML and graph. A run is opened when the workflow
+  ///     gains one and none was selected, so a first run appears without a second click.
+  ///     </summary>
+  private void RenderSelection(WorkflowDefinition workflow, IReadOnlyList<WorkflowRun> runs,
+      string? failure)
+  {
+    SelectedWorkflowId = workflow.Id;
+    Yaml = workflow.Yaml;
+    Runs.Clear();
+    foreach (WorkflowRun run in runs.OrderByDescending(run => run.Id))
+    {
+      Runs.Add(WorkflowRunRowViewModel.For(run));
+    }
+
+    LoadError = failure is null ? null : $"runs unavailable: {failure}";
+    WorkflowRun? selected = runs.FirstOrDefault(run => run.Id == SelectedRunId) ?? runs
+        .OrderByDescending(run => run.Id)
+        .FirstOrDefault();
+    if (selected is null)
+    {
+      // NO RUN IS NOT A FAILURE: the workflow has simply never started, and the graph area says
+      // so rather than rendering an empty canvas that reads as a broken document.
+      SelectedRunId = null;
+      Graph = WorkflowGraphViewModel.Empty(
+          "this workflow has no run yet; its graph appears when one starts.");
+      return;
+    }
+
+    SelectedRunId = selected.Id;
+    Graph = WorkflowGraphViewModel.For(ShapeOf(workflow), selected.Nodes);
+  }
+
+  /// <summary>The document's shape, read through the validator so the list, the graph and a
+  ///     start agree about what a document declares.
+  ///     <para>AN UNREADABLE DOCUMENT HAS NO SHAPE, and the graph says so rather than drawing an
+  ///     empty canvas: 'this document is broken' and 'this document declares nothing' are
+  ///     different facts.</para></summary>
+  private WorkflowShape ShapeOf(WorkflowDefinition workflow)
+  {
+    if (_validator is null)
+    {
+      return WorkflowShape.Empty;
+    }
+
+    Result<WorkflowValidationReport> report = _validator.Validate(workflow.Yaml);
+    return report.IsSuccess ? report.Value.Shape : WorkflowShape.Empty;
+  }
+
+  /// <summary>Applies a render on the UI thread. Every mutation of the observable collections
+  ///     goes through here: refreshes complete on pool threads.</summary>
+  private void Apply(Action render)
+  {
+    if (_disposed)
+    {
+      return;
+    }
+
+    _marshal(render);
+  }
+
+  /// <summary>Re-reads when another process commits, discovered by polling data_version. A
+  ///     BACKSTOP, not the primary mechanism.</summary>
+  private async Task PollAsync(CancellationToken ct)
+  {
+    if (_signal is null)
+    {
+      return;
+    }
+
+    using PeriodicTimer timer = new(_pollInterval);
+    try
+    {
+      while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+      {
+        long version = _signal.Read();
+        if (version == _lastVersion)
+        {
+          continue;
+        }
+
+        _lastVersion = version;
+        await RefreshAsync(ct).ConfigureAwait(false);
+      }
+    }
+    catch (OperationCanceledException)
+    {
+      // Disposal is the only cancellation source.
+    }
+  }
+
+  public void Dispose()
+  {
+    if (_disposed)
+    {
+      return;
+    }
+
+    _disposed = true;
+    _cts.Cancel();
+    _cts.Dispose();
+    _eventsSubscription?.Dispose();
+    // The change signal holds a live database connection for its whole lifetime, so it is
+    // released with the view that owns it.
+    (_signal as IDisposable)?.Dispose();
+  }
+
+  /// <summary>Subscribes the refresh to workflow-change facts. Only
+  ///     <see cref="WorkflowChangedEvent"/> is wake-worthy here: every other event in the family
+  ///     is unrelated telemetry this view does not render.</summary>
+  private sealed class WorkflowChangeSubscriber(Action onWorkflowChanged) : IAgentEventSubscriber
+  {
+    public void OnEvent(AgentEvent evt)
+    {
+      if (evt is WorkflowChangedEvent)
+      {
+        onWorkflowChanged();
+      }
+    }
+  }
+}

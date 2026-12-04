@@ -219,56 +219,15 @@
            region's star column, so the splitter resizes it and the strip keeps its 34. -->
       <Border Grid.Column="1" Name="WorkbenchContent" Background="#11000000" MinWidth="180">
         <Panel>
-          <!-- PLANS (issue #8): plan records, realtime. The todo list this pane used to
-               render below the plans is gone (issue #310) - plan steps, chain records, and
-               the scientific ledger are the units now. -->
-          <DockPanel IsVisible="{Binding Workbench.IsPlansSelected, Mode=OneWay}" Margin="8,8,8,0">
-            <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
-              <TextBlock Text="PLANS" FontWeight="SemiBold" Opacity="0.8"/>
-              <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
-                         Text="{Binding Workbench.Plans.StatusLine, Mode=OneWay}" Opacity="0.6"/>
-            </DockPanel>
-            <ScrollViewer>
-              <StackPanel>
-                <!-- A load failure renders HERE, never as an empty pane: 'no plans' and
-                     'cannot read plans' must not look the same. -->
-                <SelectableTextBlock Text="{Binding Workbench.Plans.LoadError, Mode=OneWay}"
-                                     Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
-                                     IsVisible="{Binding Workbench.Plans.LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-                <TextBlock Text="No plans yet." Opacity="0.55" Margin="0,4"
-                           IsVisible="{Binding Workbench.Plans.IsEmpty, Mode=OneWay}"/>
-                <ItemsControl x:Name="PlanCardList" ItemsSource="{Binding Workbench.Plans.Plans, Mode=OneWay}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:PlanCardViewModel">
-                      <Border Padding="6,4" Margin="0,0,0,6" CornerRadius="4" Background="#1AFFFFFF">
-                        <StackPanel>
-                          <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                          <TextBlock Text="{Binding Subtitle}" Opacity="0.6" FontSize="11" TextWrapping="Wrap"/>
-                          <!-- Issue #279: an unreadable plan renders its reason, so one
-                               corrupt row never blanks the catalog. -->
-                          <SelectableTextBlock Text="{Binding CorruptReason}" Foreground="#FF8A80"
-                                               FontSize="11" TextWrapping="Wrap"
-                                               IsVisible="{Binding IsCorrupt}"/>
-                          <ItemsControl ItemsSource="{Binding Steps, Mode=OneWay}">
-                            <ItemsControl.ItemTemplate>
-                              <DataTemplate x:DataType="vm:PlanStepRowViewModel">
-                                <Grid ColumnDefinitions="Auto,*" Margin="4,1,0,1">
-                                  <TextBlock Grid.Column="0" Text="{Binding Marker}" Margin="0,0,6,0"/>
-                                  <SelectableTextBlock Grid.Column="1" Text="{Binding Text}"
-                                                       TextWrapping="Wrap" FontSize="12"/>
-                                </Grid>
-                              </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                          </ItemsControl>
-                        </StackPanel>
-                      </Border>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-              </StackPanel>
-            </ScrollViewer>
-          </DockPanel>
+          <!-- WORKFLOWS (D5): the workspace's workflow definitions, the selected one's runs,
+               the selected run's graph, and the YAML the graph renders. The pane is its own
+               control because the graph carries its own rules (read-only, dimmed branches,
+               unreached nodes drawn rather than omitted) and those rules belong beside the
+               view-model that produces them, not inline here. -->
+          <Panel x:Name="WorkflowsPane"
+                 IsVisible="{Binding Workbench.IsWorkflowsSelected, Mode=OneWay}">
+            <views:WorkflowsView DataContext="{Binding Workbench.Workflows}"/>
+          </Panel>
 
 
           <!-- SCIENTIFIC-METHOD LEDGER (issue #318): its OWN rail view BESIDE Plans (Q18).

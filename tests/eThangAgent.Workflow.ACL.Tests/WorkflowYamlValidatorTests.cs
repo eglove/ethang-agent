@@ -143,4 +143,57 @@ public sealed class WorkflowYamlValidatorTests
     Assert.False(report.IsSuccess);
     Assert.Equal("InvalidArgument", report.Error.Code);
   }
+
+  /// <summary>The shape carries WHICH BRANCH each node sits in, because document order alone
+  ///     cannot say: two arms of one condition group are alternatives, and a graph view that
+  ///     drew them as a sequence would show a path the runtime never takes.
+  ///     <para>THE ELSE LIST IS ITS OWN BRANCH, so an author's alternative is distinguishable
+  ///     from the group's own body.</para></summary>
+  [Fact]
+  public void TheShape_CarriesEachNodesBranch_AndTheEnclosingAction()
+  {
+    string yaml = """
+        kind: Workflow
+        name: branching
+        beginDialog:
+          kind: OnConversationStart
+          id: main
+          actions:
+            - kind: ConditionGroup
+              id: choose
+              conditions:
+                - condition: =x = 1
+                  id: yes
+                  actions:
+                    - kind: SendActivity
+                      id: taken
+                      activity: yes
+                - condition: =x = 2
+                  id: no
+                  actions:
+                    - kind: SendActivity
+                      id: untaken
+                      activity: no
+              elseActions:
+                - kind: SendActivity
+                  id: otherwise
+                  activity: else
+        """;
+
+    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+
+    Assert.True(report.IsSuccess, report.Error?.Message ?? "expected a report");
+    Assert.True(report.Value.IsValid, string.Join("; ", report.Value.Lines));
+    WorkflowShape shape = report.Value.Shape;
+    Assert.Equal(["choose", "otherwise", "taken", "untaken"],
+        [.. shape.Nodes.Select(node => node.ActionId)]);
+    WorkflowNode choose = shape.Nodes[0];
+    Assert.False(choose.IsInBranch);
+    WorkflowNode otherwise = shape.Nodes[1];
+    Assert.Equal("choose", otherwise.ParentActionId);
+    Assert.Equal("else", otherwise.Branch);
+    Assert.Equal("yes", shape.Nodes[2].Branch);
+    Assert.Equal("no", shape.Nodes[3].Branch);
+    Assert.All(shape.Nodes.Skip(1), node => Assert.Equal("choose", node.ParentActionId));
+  }
 }

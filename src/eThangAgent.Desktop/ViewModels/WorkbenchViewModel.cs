@@ -3,15 +3,16 @@ using CommunityToolkit.Mvvm.ComponentModel;
 namespace eThangAgent.Desktop.ViewModels;
 
 /// <summary>The workbench's view identities (design D8: six icons for nine views, grouped).
-///     <see cref="Plans"/>, <see cref="Ledger"/>, <see cref="Git"/>, <see cref="GitHub"/> are
+///     <see cref="Workflows"/>, <see cref="Ledger"/>, <see cref="Git"/>, <see cref="GitHub"/> are
 ///     implemented; the rest are named here so the strip's shape is settled and a later view is
 ///     a case, not a redesign.
-///     <para><see cref="Ledger"/> sits BESIDE <see cref="Plans"/> (issue #318, stakeholder Q18):
-///     the plan is the design and the ledger is what was LEARNED. Two artifacts with two
-///     lifetimes, so each gets its own entry rather than a section inside the other.</para></summary>
+///     <para><see cref="Ledger"/> sits BESIDE <see cref="Workflows"/> (issue #318, stakeholder
+///     Q18): the workflow is the design and the ledger is what was LEARNED. Two artifacts with
+///     two lifetimes, so each gets its own entry rather than a section inside the other.</para>
+///     </summary>
 internal enum WorkbenchView
 {
-  Plans,
+  Workflows,
   Ledger,
   Git,
   Files,
@@ -49,28 +50,31 @@ internal sealed partial class WorkbenchIconViewModel(WorkbenchView view, string 
 internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 {
   public WorkbenchViewModel(
-      PlansViewViewModel plans,
+      WorkflowsViewViewModel workflows,
       GitViewViewModel git,
       PullRequestPaneViewModel pullRequests,
       LedgerViewViewModel? ledgers = null)
   {
-    Plans = plans ?? throw new ArgumentNullException(nameof(plans));
+    Workflows = workflows ?? throw new ArgumentNullException(nameof(workflows));
     Git = git ?? throw new ArgumentNullException(nameof(git));
     PullRequests = pullRequests ?? throw new ArgumentNullException(nameof(pullRequests));
     Ledgers = ledgers ?? LedgerViewViewModel.CreateUnavailable();
     Icons =
     [
-      new WorkbenchIconViewModel(WorkbenchView.Plans, "\U0001F4CB", "Plans") { IsAvailable = true },
+      new WorkbenchIconViewModel(WorkbenchView.Workflows, "\U0001F5C2", "Workflows") { IsAvailable = true },
       new WorkbenchIconViewModel(WorkbenchView.Ledger, "\U0001F9EA", "Scientific-method ledger") { IsAvailable = true },
       new WorkbenchIconViewModel(WorkbenchView.Git, "\U0001F33F", "Git status and diff") { IsAvailable = true },
-      new WorkbenchIconViewModel(WorkbenchView.Files, "\U0001F5C2", "File tree (not yet built)"),
+      new WorkbenchIconViewModel(WorkbenchView.Files, "\U0001F4C4", "File tree (not yet built)"),
       new WorkbenchIconViewModel(WorkbenchView.GitHub, "\U0001F50D", "Pull requests and CI") { IsAvailable = true },
       new WorkbenchIconViewModel(WorkbenchView.Database, "\U0001F6E2", "App database (not yet built)"),
     ];
-    Select(WorkbenchView.Plans);
+    Select(WorkbenchView.Workflows);
   }
 
-  public PlansViewViewModel Plans { get; }
+  /// <summary>The workflow view (D5): the workspace's workflow definitions, the selected one's
+  ///     runs, the selected run's graph, and the YAML the graph renders. Read-only by design -
+  ///     editing happens in the YAML, through the workflow tool.</summary>
+  public WorkflowsViewViewModel Workflows { get; }
 
   /// <summary>The scientific-method ledger view (issue #318): the workspace's experiment ledgers,
   ///     each with its open-prediction count, and the records inside one. Its OWN rail entry
@@ -99,9 +103,9 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   [ObservableProperty]
   public partial WorkbenchView SelectedView { get; private set; }
 
-  /// <summary>True while the Plans view is the selected one, so the view can swap content
+  /// <summary>True while the Workflows view is the selected one, so the view can swap content
   ///     without a converter per view.</summary>
-  public bool IsPlansSelected => SelectedView == WorkbenchView.Plans;
+  public bool IsWorkflowsSelected => SelectedView == WorkbenchView.Workflows;
 
   /// <summary>True while the ledger view is the selected one (issue #318).</summary>
   public bool IsLedgerSelected => SelectedView == WorkbenchView.Ledger;
@@ -131,7 +135,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       candidate.IsActive = candidate.View == view;
     }
 
-    OnPropertyChanged(nameof(IsPlansSelected));
+    OnPropertyChanged(nameof(IsWorkflowsSelected));
     OnPropertyChanged(nameof(IsLedgerSelected));
     OnPropertyChanged(nameof(IsGitSelected));
     OnPropertyChanged(nameof(IsGitHubSelected));
@@ -145,10 +149,10 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       PullRequests.Stop();
     }
 
-    if (view == WorkbenchView.Plans)
+    if (view == WorkbenchView.Workflows)
     {
-      Plans.Start();
-      _ = Plans.RefreshAsync(CancellationToken.None);
+      Workflows.Start();
+      _ = Workflows.RefreshAsync(CancellationToken.None);
     }
 
     if (view == WorkbenchView.Ledger)
@@ -183,7 +187,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 
   public void Dispose()
   {
-    Plans.Dispose();
+    Workflows.Dispose();
     Ledgers.Dispose();
     Git.Dispose();
     PullRequests.Dispose();

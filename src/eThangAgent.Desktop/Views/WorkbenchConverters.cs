@@ -26,6 +26,13 @@ internal static class WorkbenchConverters
   public static readonly IValueConverter CountToVisibility =
       new FuncValueConverter<int, bool>(count => count > 0);
 
+  /// <summary>A live run reads at full strength and a settled one is dimmed, so the run list
+  ///     says which run can still move without a reader parsing the status word.
+  ///     <para>COLOUR IS THE SECOND CUE: the status word is on the same line, so a reader who
+  ///     cannot distinguish the opacity still gets the fact.</para></summary>
+  public static readonly IValueConverter LiveRunOpacity =
+      new FuncValueConverter<bool, double>(live => live ? 1.0 : 0.55);
+
   /// <summary>The ledger line colour (issue #318 D3): a REFUTED verdict is amber-red, because it
   ///     is the highest-value record in a ledger - it is what stops the next session spending
   ///     budget on something already disproved - and it must be scannable rather than buried in

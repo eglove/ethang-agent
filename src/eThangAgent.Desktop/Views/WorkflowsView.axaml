@@ -1,0 +1,169 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+             xmlns:views="using:eThangAgent.Desktop.Views"
+             x:Class="eThangAgent.Desktop.Views.WorkflowsView"
+             x:DataType="vm:WorkflowsViewViewModel">
+  <UserControl.Styles>
+    <!-- D5: THE GRAPH IS A READ-ONLY RENDERING. Every status class here is a difference a
+         reader has to be able to see without reading the status word, and none of them is an
+         affordance: there is no hover, no drag handle, and no editable field anywhere in the
+         graph. -->
+    <Style Selector="Border#WorkflowNodeBox">
+      <Setter Property="Background" Value="#1AFFFFFF"/>
+      <Setter Property="BorderBrush" Value="#33888888"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="6,4"/>
+      <Setter Property="CornerRadius" Value="4"/>
+    </Style>
+    <!-- A NODE THE RUN HAS NOT REACHED IS DIMMED, NOT OMITTED: the document declares it, so
+         the graph draws it and says where it stands. -->
+    <Style Selector="Border#WorkflowNodeBox.unreached">
+      <Setter Property="Opacity" Value="0.45"/>
+    </Style>
+    <!-- THE RUNNING NODE IS THE ONE THING ON THIS PANE THAT MOVES, so it is the one thing
+         that gets a bright frame. -->
+    <Style Selector="Border#WorkflowNodeBox.running">
+      <Setter Property="BorderBrush" Value="#CC4C8CFF"/>
+      <Setter Property="BorderThickness" Value="2"/>
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+    <Style Selector="Border#WorkflowNodeBox.succeeded">
+      <Setter Property="BorderBrush" Value="#665FD18B"/>
+    </Style>
+    <Style Selector="Border#WorkflowNodeBox.failed">
+      <Setter Property="BorderBrush" Value="#CCFF6B6B"/>
+      <Setter Property="BorderThickness" Value="2"/>
+    </Style>
+    <Style Selector="Border#WorkflowNodeBox.skipped">
+      <Setter Property="Opacity" Value="0.55"/>
+    </Style>
+    <!-- AN UNTAKEN BRANCH IS DRAWN AND DIMMED (D5). Hiding it would make the graph claim the
+         document declares less than it does, which is exactly the lie a reader consults the
+         graph to avoid. -->
+    <Style Selector="Border#WorkflowNodeBox.untaken">
+      <Setter Property="Opacity" Value="0.35"/>
+    </Style>
+    <!-- A NODE OUTSIDE EVERY EXECUTABLE SCOPE IS DECLARED AND NEVER RUN, so it is marked
+         rather than silently drawn like the rest. -->
+    <Style Selector="Border#WorkflowNodeBox.unreachable">
+      <Setter Property="BorderBrush" Value="#66FFB454"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="8,8,8,0">
+    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+      <TextBlock Text="WORKFLOWS" FontWeight="SemiBold" Opacity="0.8"/>
+      <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                 Text="{Binding StatusLine, Mode=OneWay}" Opacity="0.6"/>
+    </DockPanel>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel>
+        <!-- A load failure renders HERE, never as an empty pane: 'no workflows' and 'cannot
+             read workflows' must not look the same. -->
+        <SelectableTextBlock Text="{Binding LoadError, Mode=OneWay}"
+                             Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
+                             IsVisible="{Binding LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+        <TextBlock Text="No workflows yet." Opacity="0.55" Margin="0,4"
+                   IsVisible="{Binding IsEmpty, Mode=OneWay}"/>
+
+        <ItemsControl x:Name="WorkflowCardList" ItemsSource="{Binding Workflows, Mode=OneWay}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorkflowCardViewModel">
+              <Border Padding="6,4" Margin="0,0,0,6" CornerRadius="4" Background="#1AFFFFFF">
+                <StackPanel>
+                  <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock Text="{Binding Subtitle}" Opacity="0.6" FontSize="11" TextWrapping="Wrap"/>
+                  <!-- A corrupt row renders its reason on its own line, so one unreadable
+                       definition never blanks the catalog. -->
+                  <SelectableTextBlock Text="{Binding CorruptReason}" Foreground="#FF8A80"
+                                       FontSize="11" TextWrapping="Wrap"
+                                       IsVisible="{Binding IsCorrupt}"/>
+                  <Button Content="Open" Padding="6,0" FontSize="10.5" Margin="0,2,0,0"
+                          HorizontalAlignment="Left" Background="Transparent" BorderThickness="0"
+                          Tag="{Binding WorkflowId}" Click="OnWorkflowOpenClick"
+                          ToolTip.Tip="Show this workflow's runs and graph"/>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- THE SELECTED WORKFLOW'S RUNS, newest first. -->
+        <TextBlock Text="RUNS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                   Margin="0,6,0,3"
+                   IsVisible="{Binding Runs.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
+        <TextBlock Text="This workflow has no run yet." Opacity="0.55" Margin="0,4"
+                   IsVisible="{Binding HasNoRuns, Mode=OneWay}"/>
+        <ItemsControl x:Name="WorkflowRunList" ItemsSource="{Binding Runs, Mode=OneWay}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorkflowRunRowViewModel">
+              <Button Padding="2,1" Margin="0" HorizontalAlignment="Stretch"
+                      HorizontalContentAlignment="Left" Background="Transparent"
+                      Tag="{Binding RunId}" Click="OnRunOpenClick"
+                      ToolTip.Tip="Draw this run's graph">
+                <TextBlock Text="{Binding Display}" FontSize="11.5" TextWrapping="Wrap"
+                           Opacity="{Binding IsLive, Converter={x:Static views:WorkbenchConverters.LiveRunOpacity}}"/>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- THE GRAPH: every node the document declares, in document order, with the run's
+             state decorating each one. Read-only, and it says so when there is nothing to
+             draw rather than rendering an empty canvas. -->
+        <TextBlock Text="GRAPH" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                   Margin="0,8,0,3"
+                   IsVisible="{Binding Graph.HasNodes, Mode=OneWay}"/>
+        <SelectableTextBlock Text="{Binding Graph.Message, Mode=OneWay}" Opacity="0.55"
+                             TextWrapping="Wrap" Margin="0,4"
+                             IsVisible="{Binding Graph.IsEmpty, Mode=OneWay}"/>
+        <ItemsControl x:Name="WorkflowNodeList" ItemsSource="{Binding Graph.Nodes, Mode=OneWay}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:WorkflowNodeViewModel">
+              <StackPanel>
+                <!-- The edge INTO this node, drawn as its own line: a connection the reader
+                     can follow without a canvas, and one that survives a narrow pane. -->
+                <TextBlock Text="{Binding Incoming}" FontFamily="Consolas, Courier New"
+                           FontSize="10" Opacity="0.4" Margin="6,0,0,0"
+                           IsVisible="{Binding Incoming, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                <Border Name="WorkflowNodeBox" Margin="0,0,0,2"
+                        Classes.unreached="{Binding IsUnreached}"
+                        Classes.running="{Binding IsRunning}"
+                        Classes.succeeded="{Binding IsSucceeded}"
+                        Classes.failed="{Binding IsFailed}"
+                        Classes.untaken="{Binding IsUntakenBranch}"
+                        Classes.unreachable="{Binding IsUnreachable}">
+                  <StackPanel>
+                    <DockPanel LastChildFill="False">
+                      <SelectableTextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
+                                           FontSize="11.5" TextWrapping="Wrap"/>
+                      <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                                 Text="{Binding StatusText}" FontSize="10" Opacity="0.7"/>
+                    </DockPanel>
+                    <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Opacity="0.55"
+                               TextWrapping="Wrap"/>
+                    <SelectableTextBlock Text="{Binding Detail}" FontSize="10.5" Opacity="0.7"
+                                         TextWrapping="Wrap"
+                                         IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+
+        <!-- THE YAML, BESIDE THE GRAPH (D5): the artifact the graph renders, selectable and
+             copyable so a reader can take it away. It is never edited here - editing happens
+             through the workflow tool, which validates the document before it is saved. -->
+        <TextBlock Text="YAML" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                   Margin="0,8,0,3"
+                   IsVisible="{Binding Yaml, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+        <SelectableTextBlock x:Name="WorkflowYamlText" Text="{Binding Yaml, Mode=OneWay}"
+                             FontFamily="Consolas, Courier New" FontSize="10.5"
+                             TextWrapping="Wrap" Margin="0,0,0,8"/>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

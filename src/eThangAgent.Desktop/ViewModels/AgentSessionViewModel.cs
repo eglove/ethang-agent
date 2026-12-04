@@ -7,11 +7,11 @@ using eThangAgent.ConversationDomain;
 using eThangAgent.Desktop.Streaming;
 using eThangAgent.Lsp.ACL;
 using eThangAgent.ModelDomain;
-using eThangAgent.PlanDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
 using eThangAgent.Transport.ACL;
+using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.Desktop.ViewModels;
 
@@ -159,12 +159,18 @@ internal sealed record AgentSessionViewModelOptions
   ///     Null = nothing is seeded and the cost starts at zero (headless stubs).</summary>
   public IUsageQueries? UsageQueries { get; init; }
 
-  /// <summary>The workbench's Plans view seams (issue #8): the plan service whose events
-  ///     announce in-process writes, and the cross-process change signal. Null = the
-  ///     workbench renders its unavailable state (headless stubs), never a blank pane.
-  ///     <para>The state service and state bus were dropped here with the todo list
-  ///     (issue #310): the Plans view has no second collection to read.</para></summary>
-  public PlanService? Plans { get; init; }
+  /// <summary>The workbench's Workflows view seams (D5): the workflow store and the document
+  ///     validator, plus the cross-process change signal. Null = the workbench renders its
+  ///     unavailable state (headless stubs), never a blank pane.
+  ///     <para>THE VALIDATOR IS A SEAM HERE because the graph's shape comes from the document:
+  ///     the view reads a definition's nodes through the same reader a start uses, so a render
+  ///     and a run cannot disagree about what a document declares.</para></summary>
+  public IWorkflowStore? Workflows { get; init; }
+
+  /// <summary>The document validator the Workflows view reads a definition's shape through.
+  ///     Null = the view draws no node and says so, rather than guessing at a document's
+  ///     contents.</summary>
+  public IWorkflowYamlValidator? WorkflowValidator { get; init; }
 
   public IChangeSignal? ChangeSignal { get; init; }
 
@@ -778,8 +784,9 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   ///     <para>Every view renders its own unavailable state when its seam is null, so a headless
   ///     stub gets a working rail rather than a blank pane.</para></summary>
   private static WorkbenchViewModel BuildWorkbench(AgentSessionViewModelOptions options) => new(
-      new PlansViewViewModel(
-          options.Plans,
+      new WorkflowsViewViewModel(
+          options.Workflows,
+          options.WorkflowValidator,
           options.ChangeSignal,
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
           events: options.Events),

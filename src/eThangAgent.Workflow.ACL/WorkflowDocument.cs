@@ -1,3 +1,4 @@
+using System.Globalization;
 using YamlDotNet.Core;
 using YamlDotNet.RepresentationModel;
 
@@ -18,7 +19,17 @@ namespace eThangAgent.Workflow.ACL;
 ///     one executor for the document and never reaches the action, so a document that declares its
 ///     actions there runs nothing and reports no error.</param>
 public sealed record DeclaredAction(string Id, string Kind, int Position, string AgentName,
-    bool InExecutableScope);
+    bool InExecutableScope)
+{
+  /// <summary>The action whose branch declares this one, or the empty string when it sits
+  ///     directly in an executable scope.</summary>
+  public string ParentActionId { get; init; } = string.Empty;
+
+  /// <summary>Which branch of <see cref="ParentActionId"/> declares this action: <c>body</c>,
+  ///     <c>else</c>, or the id of the condition arm. Empty when it has no enclosing action.
+  ///     </summary>
+  public string Branch { get; init; } = string.Empty;
+}
 
 /// <summary>The shape a workflow document declares: its root kind, its name, and its actions in
 ///     document order.
@@ -38,7 +49,18 @@ public sealed class WorkflowDocument
 {
   private const string RootKind = "Workflow";
 
-  private static readonly string[] ActionKeys = ["actions", "elseActions"];
+  /// <summary>The branch name an action's own action list declares.</summary>
+  private const string BodyBranch = "body";
+
+  /// <summary>The keys that declare an action list, each with the branch name it declares.
+  ///     <para>THE ELSE LIST IS A DIFFERENT BRANCH from the action's own list: a condition
+  ///     group's else arm runs only when no condition held, so a reader that drew both as the
+  ///     same sequence would hide the alternative the document declares.</para></summary>
+  private static readonly (string Key, string Branch)[] ActionKeys =
+      [("actions", BodyBranch), ("elseActions", ElseBranch)];
+
+  /// <summary>The branch name an else list declares.</summary>
+  private const string ElseBranch = "else";
 
   private WorkflowDocument(string? name, IReadOnlyList<DeclaredAction> actions)
   {
@@ -119,10 +141,14 @@ public sealed class WorkflowDocument
   /// <param name="actions">The list being built.</param>
   /// <param name="inExecutableScope">Whether this scope is one the runtime builds an executor for.
   ///     </param>
+  /// <param name="parentActionId">The action whose branch this scope is, or empty for a scope
+  ///     that belongs to no action.</param>
+  /// <param name="branch">The branch this scope declares: empty at the document's own scopes,
+  ///     and otherwise the branch name the enclosing action gave it.</param>
   private static void Collect(YamlMappingNode scope, List<DeclaredAction> actions,
-      bool inExecutableScope)
+      bool inExecutableScope, string parentActionId = "", string branch = "")
   {
-    foreach (string key in ActionKeys)
+    foreach ((string key, string declaredBranch) in ActionKeys)
     {
       if (!scope.Children.TryGetValue(new YamlScalarNode(key), out YamlNode? declared)
           || declared is not YamlSequenceNode sequence)
@@ -130,6 +156,13 @@ public sealed class WorkflowDocument
         continue;
       }
 
+      // THE ELSE LIST IS A DIFFERENT BRANCH FROM THE ACTION LIST, so a node's branch is the
+      // list it is declared in whenever the scope belongs to an action. A scope that belongs to
+      // no action - the document's own beginDialog or trigger - declares nodes in no branch at
+      // all, because there is no alternative to distinguish them from.
+      string nodeBranch = parentActionId.Length > 0 && declaredBranch == ElseBranch
+          ? ElseBranch
+          : branch;
       foreach (YamlNode node in sequence.Children)
       {
         if (node is not YamlMappingNode action)
@@ -137,10 +170,17 @@ public sealed class WorkflowDocument
           continue;
         }
 
-        actions.Add(new DeclaredAction(Scalar(action, "id"), Scalar(action, "kind"),
-            actions.Count + 1, AgentNameOf(action), inExecutableScope));
-        Collect(action, actions, inExecutableScope);
-        CollectConditions(action, actions, inExecutableScope);
+        string id = Scalar(action, "id");
+        actions.Add(new DeclaredAction(id, Scalar(action, "kind"), actions.Count + 1,
+            AgentNameOf(action), inExecutableScope)
+        {
+          ParentActionId = parentActionId,
+          Branch = nodeBranch,
+        });
+        // A NODE'S OWN LISTS ARE ITS OWN BRANCHES, so its children are named by the list they
+        // sit in rather than by the branch the node itself belongs to.
+        Collect(action, actions, inExecutableScope, id, BodyBranch);
+        CollectConditions(action, actions, inExecutableScope, id);
       }
     }
   }
@@ -150,8 +190,9 @@ public sealed class WorkflowDocument
   /// <param name="action">The action whose branches are collected.</param>
   /// <param name="actions">The list being built.</param>
   /// <param name="inExecutableScope">Whether the enclosing scope is executable.</param>
+  /// <param name="parentActionId">The condition group the branches belong to.</param>
   private static void CollectConditions(YamlMappingNode action, List<DeclaredAction> actions,
-      bool inExecutableScope)
+      bool inExecutableScope, string parentActionId)
   {
     if (!action.Children.TryGetValue(new YamlScalarNode("conditions"), out YamlNode? declared)
         || declared is not YamlSequenceNode conditions)
@@ -159,11 +200,19 @@ public sealed class WorkflowDocument
       return;
     }
 
+    int arm = 0;
     foreach (YamlNode node in conditions.Children)
     {
       if (node is YamlMappingNode branch)
       {
-        Collect(branch, actions, inExecutableScope);
+        arm++;
+        // A BRANCH IS NAMED BY ITS OWN ID when it declares one, so the arm a node sits in is
+        // the name the document gave it rather than a number the reader invented. An arm that
+        // declares no id falls back to its ordinal, which still separates the arms.
+        string name = Scalar(branch, "id") is { Length: > 0 } declaredId
+            ? declaredId
+            : string.Create(CultureInfo.InvariantCulture, $"arm{arm}");
+        Collect(branch, actions, inExecutableScope, parentActionId, name);
       }
     }
   }

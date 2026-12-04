@@ -24,10 +24,28 @@ namespace eThangAgent.WorkflowDomain;
 public sealed record WorkflowNode(string ActionId, string Kind, int Position, string AgentName,
     bool Reachable)
 {
+  /// <summary>The action whose branch this node sits in, or the empty string when it sits
+  ///     directly in an executable scope.
+  ///     <para>THIS IS WHAT MAKES A BRANCH VISIBLE. A condition group's taken and untaken
+  ///     branches declare different nodes, and document order alone cannot say which branch a
+  ///     node belongs to - so a reader that draws the branches apart needs the enclosing
+  ///     action, not just the sequence.</para></summary>
+  public string ParentActionId { get; init; } = string.Empty;
+
+  /// <summary>Which branch of <see cref="ParentActionId"/> this node sits in: <c>body</c> for
+  ///     the action's own action list, <c>else</c> for its else list, or the branch's declared
+  ///     id for one arm of a condition group. Empty when the node has no enclosing action.
+  ///     </summary>
+  public string Branch { get; init; } = string.Empty;
+
   /// <summary>True when this node has an id and a kind, so it names something the runtime can
   ///     execute.</summary>
   public bool IsRunnable =>
       Reachable && !string.IsNullOrWhiteSpace(ActionId) && !string.IsNullOrWhiteSpace(Kind);
+
+  /// <summary>True when this node is one arm of a branch rather than a step in a plain
+  ///     sequence.</summary>
+  public bool IsInBranch => ParentActionId.Length > 0;
 }
 
 /// <summary>The shape a workflow document declares: its name and its nodes in document order.

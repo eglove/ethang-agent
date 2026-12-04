@@ -231,13 +231,13 @@ public class WorkbenchLayoutTests
 
     ItemsControl pullRequests = view.GetVisualDescendants().OfType<ItemsControl>()
         .First(c => c.Name == "PullRequestList");
-    // The plans list is always realized (it is never gated on a count), so it is the reliable
+    // The workflow list is always realized (it is never gated on a count), so it is the reliable
     // witness that a DIFFERENT view is not the one on screen.
-    ItemsControl planList = view.GetVisualDescendants().OfType<ItemsControl>()
-        .First(c => c.Name == "PlanCardList");
+    ItemsControl workflowList = view.GetVisualDescendants().OfType<ItemsControl>()
+        .First(c => c.Name == "WorkflowCardList");
 
     Assert.True(pullRequests.IsEffectivelyVisible, "the pull-request list must render when the GitHub icon is selected");
-    Assert.False(planList.IsEffectivelyVisible, "the plans list must not render at the same time");
+    Assert.False(workflowList.IsEffectivelyVisible, "the workflow list must not render at the same time");
     window.Close();
   }
 
@@ -276,12 +276,12 @@ public class WorkbenchLayoutTests
         .First(c => c.Name == "GitChangeList");
     ItemsControl diffList = view.GetVisualDescendants().OfType<ItemsControl>()
         .First(c => c.Name == "GitDiffList");
-    ItemsControl planList = view.GetVisualDescendants().OfType<ItemsControl>()
-        .First(c => c.Name == "PlanCardList");
+    ItemsControl workflowList = view.GetVisualDescendants().OfType<ItemsControl>()
+        .First(c => c.Name == "WorkflowCardList");
 
     Assert.True(changeList.IsEffectivelyVisible, "the git change list must render when the Git icon is selected");
     Assert.True(diffList.IsEffectivelyVisible, "the git diff must render when the Git icon is selected");
-    Assert.False(planList.IsEffectivelyVisible, "the plans list must not render at the same time");
+    Assert.False(workflowList.IsEffectivelyVisible, "the workflow list must not render at the same time");
     window.Close();
   }
 
@@ -299,11 +299,11 @@ public class WorkbenchLayoutTests
 
     ItemsControl ledgerList = view.GetVisualDescendants().OfType<ItemsControl>()
         .First(c => c.Name == "LedgerCardList");
-    ItemsControl planList = view.GetVisualDescendants().OfType<ItemsControl>()
-        .First(c => c.Name == "PlanCardList");
+    ItemsControl workflowList = view.GetVisualDescendants().OfType<ItemsControl>()
+        .First(c => c.Name == "WorkflowCardList");
 
     Assert.True(ledgerList.IsEffectivelyVisible, "the ledger list must render when the Ledger icon is selected");
-    Assert.False(planList.IsEffectivelyVisible, "the plans list must not render at the same time");
+    Assert.False(workflowList.IsEffectivelyVisible, "the workflow list must not render at the same time");
     window.Close();
   }
 

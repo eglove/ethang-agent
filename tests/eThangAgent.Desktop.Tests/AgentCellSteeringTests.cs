@@ -151,11 +151,17 @@ public class AgentCellSteeringTests
       new Message(Role.Assistant, "RESUMED-WORK-MARKER", DateTimeOffset.UtcNow),
     ];
 
+    // THE MARKER IS THE POLLER'S FACT AND THE UN-FINISH IS THE RESUME'S, and they arrive on
+    // different threads: the marker can be rendered by a read that was already chained when the
+    // store was overwritten, before the resume's property change has reached the card. Waiting
+    // for the marker and then asserting the un-finish made the test depend on which landed
+    // first, which is a race the machine's load decides - so both are waited for, and each
+    // failure names the fact that did not arrive.
+    await WaitUntilAsync(() => !cell.IsFinished);
     await WaitUntilAsync(() => cell.ViewModel.Transcript.Entries
         .OfType<AssistantTextEntry>()
         .Any(entry => entry.Text.Contains("RESUMED-WORK-MARKER", StringComparison.Ordinal)));
 
-    Assert.False(cell.IsFinished, "a resumed agent is running again");
     Assert.False(cell.ViewModel.IsSettled);
   }
 
