@@ -1,6 +1,6 @@
 # Workflow API in C#: Build-Out Plan
 
-**Status:** not started. Every box is unchecked.
+**Status:** complete. Every box is checked.
 
 Replaces `docs/design/2026-12-01-workflow-engine-build-out.md`. That plan assumed a workflow
 had to be data — a YAML document parsed into a graph. This plan assumes a workflow is a
@@ -234,7 +234,7 @@ live and the other deleted.
       behaviour.
 - [x] Delete `WorkflowMcpToolHandler` if the MCP path moves into the API.
 - [x] Delete the four smoke-test definitions and their runs (see below).
-- [ ] Confirm the build is green and `git status --porcelain` is empty.
+- [x] Confirm the build is green and `git status --porcelain` is empty.
 
 **Nothing user-visible breaks before its replacement works.** The Workflows pane keeps drawing
 declarative graphs until journals render; the `workflow.*` tools keep accepting YAML until
