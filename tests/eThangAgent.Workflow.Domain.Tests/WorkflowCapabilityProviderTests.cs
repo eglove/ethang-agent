@@ -54,7 +54,7 @@ public sealed class WorkflowCapabilityProviderTests
 
     Assert.Equal("workflow", provider.Id);
     Assert.Equal(
-        ["create", "validate", "show", "index", "edit-script", "start", "pause",
+        ["create", "validate", "show", "scripts", "index", "edit-script", "start", "pause",
          "resume-run", "cancel-run", "run-status", "review", "remove"],
         [.. provider.Actions.Select(action => action.Name)]);
     Assert.All(provider.Actions, action =>

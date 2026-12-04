@@ -37,6 +37,7 @@ internal partial class SettingsWindow : Window
     _vm.SaveRequested += (_, update) => Close(update);
     _vm.GlobalFilePickRequested += async (_, _) => await PickGlobalFileAsync();
     _vm.GlobalSkillDirectoryPickRequested += async (_, _) => await PickGlobalSkillDirectoryAsync();
+    _vm.GlobalWorkflowDirectoryPickRequested += async (_, _) => await PickGlobalWorkflowDirectoryAsync();
     Opened += (_, _) => _ = _vm.LoadPagesAsync();
   }
 
@@ -67,6 +68,21 @@ internal partial class SettingsWindow : Window
     if (folders.Count > 0)
     {
       _vm?.SetPickedGlobalSkillDirectory(folders[0].Path.LocalPath);
+    }
+  }
+
+  /// <summary>Shows the native folder picker for a global workflow directory and feeds the
+  ///     picked path back in. A cancelled pick changes nothing.</summary>
+  private async Task PickGlobalWorkflowDirectoryAsync()
+  {
+    IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+    {
+      Title = "Choose a workflow directory scanned for every workspace",
+      AllowMultiple = false,
+    });
+    if (folders.Count > 0)
+    {
+      _vm?.SetPickedGlobalWorkflowDirectory(folders[0].Path.LocalPath);
     }
   }
 

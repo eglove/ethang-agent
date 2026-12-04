@@ -103,7 +103,8 @@ internal partial class MainWindow : Window
       WorkspaceSettingsViewModel vm = new(root,
           await _vm.GetWorkspaceSessionFilesAsync(root),
           await _vm.GetWorkspaceSkillDirectoriesAsync(root),
-          await _vm.GetTrustedDirectoriesAsync(root));
+          await _vm.GetTrustedDirectoriesAsync(root),
+          await _vm.GetWorkspaceWorkflowDirectoriesAsync(root));
       WorkspaceSettingsWindow dialog = new(vm);
       WorkspaceSettingsSave? save = await dialog.ShowDialog<WorkspaceSettingsSave?>(this);
       if (save is null)
@@ -153,6 +154,7 @@ internal partial class MainWindow : Window
       PathToolsText = await _vm.GetPathToolsTextAsync(),
       GlobalSessionFiles = await _vm.GetGlobalSessionFilesAsync(),
       GlobalSkillDirectories = await _vm.GetGlobalSkillDirectoriesAsync(),
+      GlobalWorkflowDirectories = await _vm.GetGlobalWorkflowDirectoriesAsync(),
       ToolsPage = ToolsPage(),
       LanguageServersPage = LanguageServersPage(),
       ProviderSignInFactory = _vm.ProviderSignInFactory,

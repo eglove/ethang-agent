@@ -765,6 +765,43 @@ internal sealed partial class MainViewModel : ObservableObject
     return parsed.IsSuccess ? parsed.Value : [];
   }
 
+  /// <summary>Loads the global workflow-directory rows for the settings modal's prefill.
+  ///     Unset preference renders as an empty list, never an error.</summary>
+  public async Task<IReadOnlyList<SessionFileEntry>> GetGlobalWorkflowDirectoriesAsync()
+  {
+    if (AppPreferences is null)
+    {
+      return [];
+    }
+
+    string? stored = await AppPreferences.GetAsync(WorkflowDirectoryPreferences.GlobalKey);
+    Result<IReadOnlyList<SessionFileEntry>> parsed = WorkflowDirectoryPreferences.Parse(stored);
+    return parsed.IsSuccess ? parsed.Value : [];
+  }
+
+  /// <summary>Loads one workspace's workflow-directory rows. A null root means the workspace
+  ///     this shell is bound to; a shell bound to nothing has an empty scope.</summary>
+  public async Task<IReadOnlyList<SessionFileEntry>> GetWorkspaceWorkflowDirectoriesAsync(
+      string? workspaceRoot = null)
+  {
+    string? root = workspaceRoot ?? WorkspaceRoot;
+    if (AppPreferences is null || root is null)
+    {
+      return [];
+    }
+
+    Result<string> resolved = ResolveWorkspaceRoot(root);
+    if (!resolved.IsSuccess)
+    {
+      return [];
+    }
+
+    string? stored = await AppPreferences.GetAsync(
+        WorkflowDirectoryPreferences.WorkspaceKey(resolved.Value));
+    Result<IReadOnlyList<SessionFileEntry>> parsed = WorkflowDirectoryPreferences.Parse(stored);
+    return parsed.IsSuccess ? parsed.Value : [];
+  }
+
   /// <summary>Loads one workspace's skill-directory rows. A null root means the workspace
   ///     this shell is bound to; a shell bound to nothing has an empty scope.</summary>
   public async Task<IReadOnlyList<SessionFileEntry>> GetWorkspaceSkillDirectoriesAsync(string? workspaceRoot = null)
@@ -1482,6 +1519,9 @@ internal sealed partial class MainViewModel : ObservableObject
     await SettingsPersistence.PersistFileListAsync(AppPreferences,
         SkillDirectoryPreferences.WorkspaceKey(root.Value), save.SkillDirectories,
         SkillDirectoryPreferences.Serialize).ConfigureAwait(true);
+    await SettingsPersistence.PersistFileListAsync(AppPreferences,
+        WorkflowDirectoryPreferences.WorkspaceKey(root.Value), save.WorkflowDirectories ?? [],
+        WorkflowDirectoryPreferences.Serialize).ConfigureAwait(true);
     // Trusted directories (issue #96) are WORKSPACE-scoped: an approval says 'in THIS
     // workspace the agent may reach this external root', and a global list would widen
     // every other workspace's reach the moment one approves something.

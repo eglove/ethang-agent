@@ -341,7 +341,8 @@ public sealed class StartupShutdownModeTests
         PathToolsText: null,
         RetentionWindowText: null,
         GlobalSessionFiles: [],
-        GlobalSkillDirectories: []);
+        GlobalSkillDirectories: [],
+        GlobalWorkflowDirectories: []);
   }
 
   private sealed class MemoryPreferences : IAppPreferenceStore

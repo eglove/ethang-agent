@@ -27,6 +27,7 @@ internal partial class WorkspaceSettingsWindow : Window
     DataContext = vm;
     vm.SessionFilePickRequested += async (_, _) => await PickFileAsync();
     vm.SkillDirectoryPickRequested += async (_, _) => await PickSkillDirectoryAsync();
+    vm.WorkflowDirectoryPickRequested += async (_, _) => await PickWorkflowDirectoryAsync();
     vm.TrustedDirectoryPickRequested += async (_, _) => await PickTrustedDirectoryAsync();
     vm.SaveRequested += (_, save) => Close(save);
   }
@@ -58,6 +59,21 @@ internal partial class WorkspaceSettingsWindow : Window
     if (folders.Count > 0)
     {
       _vm?.SetPickedSkillDirectory(folders[0].Path.LocalPath);
+    }
+  }
+
+  /// <summary>Shows the native folder picker for a workflow directory and feeds the pick back
+  ///     in. A cancelled pick changes nothing.</summary>
+  private async Task PickWorkflowDirectoryAsync()
+  {
+    IReadOnlyList<IStorageFolder> folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+    {
+      Title = "Choose a workflow directory for this workspace",
+      AllowMultiple = false,
+    });
+    if (folders.Count > 0)
+    {
+      _vm?.SetPickedWorkflowDirectory(folders[0].Path.LocalPath);
     }
   }
 

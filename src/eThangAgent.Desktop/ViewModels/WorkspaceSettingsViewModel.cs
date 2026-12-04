@@ -23,12 +23,15 @@ internal sealed record TrustedDirectoryRow(string Path, bool Enabled, bool Edita
 /// <param name="WorkspaceRoot">The workspace the lists belong to.</param>
 /// <param name="SessionFiles">Session files loaded for this workspace only.</param>
 /// <param name="SkillDirectories">Skill directories scanned for this workspace only.</param>
+/// <param name="WorkflowDirectories">Workflow directories scanned for this workspace only.
+///     </param>
 /// <param name="TrustedDirectories">External roots this workspace may reach.</param>
 internal sealed record WorkspaceSettingsSave(
     string WorkspaceRoot,
     IReadOnlyList<SessionFileEntry> SessionFiles,
     IReadOnlyList<SessionFileEntry> SkillDirectories,
-    IReadOnlyList<TrustedDirectoryEntry> TrustedDirectories);
+    IReadOnlyList<TrustedDirectoryEntry> TrustedDirectories,
+    IReadOnlyList<SessionFileEntry>? WorkflowDirectories = null);
 
 /// <summary>View-model behind the workspace settings window: the three lists that belong to ONE
 ///     workspace - the session files it loads, the skill directories it scans, and the external
@@ -47,6 +50,9 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
   /// <summary>Raised when the user asks for a folder picker (skill directory).</summary>
   public event EventHandler? SkillDirectoryPickRequested;
 
+  /// <summary>Raised when the user asks for a folder picker (workflow directory).</summary>
+  public event EventHandler? WorkflowDirectoryPickRequested;
+
   /// <summary>Raised when the user asks for a folder picker (trusted directory).</summary>
   public event EventHandler? TrustedDirectoryPickRequested;
 
@@ -62,6 +68,8 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
 
   public IRelayCommand PickSkillDirectoryCommand { get; }
 
+  public IRelayCommand PickWorkflowDirectoryCommand { get; }
+
   public IRelayCommand PickTrustedDirectoryCommand { get; }
 
   public IRelayCommand SaveCommand { get; }
@@ -72,6 +80,11 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
   /// <summary>The skill-directory rows: what the skill engine scans for THIS workspace (a
   ///     directory equal to a global one is skipped at the factory's resolution site).</summary>
   public ObservableCollection<SessionFileRow> SkillDirectories { get; } = [];
+
+  /// <summary>The workflow-directory rows: where this workspace discovers workflow scripts
+  ///     outside its own tree. A workspace entry shadows a global one on the same name.
+  ///     </summary>
+  public ObservableCollection<SessionFileRow> WorkflowDirectories { get; } = [];
 
   /// <summary>The trusted-directory rows: external roots the user approves for THIS
   ///     workspace. Workspace scope only - an approval in one workspace must never silently
@@ -86,7 +99,8 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
   public WorkspaceSettingsViewModel(string workspaceRoot,
       IReadOnlyList<SessionFileEntry> workspaceSessionFiles,
       IReadOnlyList<SessionFileEntry> workspaceSkillDirectories,
-      IReadOnlyList<TrustedDirectoryEntry> trustedDirectories)
+      IReadOnlyList<TrustedDirectoryEntry> trustedDirectories,
+      IReadOnlyList<SessionFileEntry>? workspaceWorkflowDirectories = null)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
     ArgumentNullException.ThrowIfNull(workspaceSessionFiles);
@@ -96,6 +110,7 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
     WorkspaceRoot = workspaceRoot;
     PickSessionFileCommand = new RelayCommand(() => SessionFilePickRequested?.Invoke(this, EventArgs.Empty));
     PickSkillDirectoryCommand = new RelayCommand(() => SkillDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
+    PickWorkflowDirectoryCommand = new RelayCommand(() => WorkflowDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
     PickTrustedDirectoryCommand = new RelayCommand(() => TrustedDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
     SaveCommand = new RelayCommand(Save);
 
@@ -107,6 +122,11 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
     foreach (SessionFileEntry entry in workspaceSkillDirectories)
     {
       SkillDirectories.Add(new SessionFileRow(entry.Path, entry.Enabled));
+    }
+
+    foreach (SessionFileEntry entry in workspaceWorkflowDirectories ?? [])
+    {
+      WorkflowDirectories.Add(new SessionFileRow(entry.Path, entry.Enabled));
     }
 
     foreach (TrustedDirectoryEntry entry in trustedDirectories)
@@ -122,6 +142,10 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
   /// <summary>Feeds a picked skill-directory path back in.</summary>
   public void SetPickedSkillDirectory(string? path) => SetPicked(path, SkillDirectories, "skill directory");
 
+  /// <summary>Feeds a picked workflow-directory path back in.</summary>
+  public void SetPickedWorkflowDirectory(string? path) =>
+      SetPicked(path, WorkflowDirectories, "workflow directory");
+
   /// <summary>Feeds a picked trusted-directory path back in. A new row starts ENABLED and
   ///     READ-ONLY: approving reach and approving writes are separate decisions, and the
   ///     dangerous one must be made deliberately.</summary>
@@ -134,6 +158,9 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
   private void RemoveSkillDirectory(SessionFileRow row) => _ = SkillDirectories.Remove(row);
 
   [RelayCommand]
+  private void RemoveWorkflowDirectory(SessionFileRow row) => _ = WorkflowDirectories.Remove(row);
+
+  [RelayCommand]
   private void RemoveTrustedDirectory(TrustedDirectoryRow row) => _ = TrustedDirectories.Remove(row);
 
   /// <summary>Raises the confirmed lists. The rows are converted to their persisted shapes
@@ -142,7 +169,8 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
       WorkspaceRoot,
       [.. SessionFiles.Select(row => new SessionFileEntry(row.Path, row.Enabled))],
       [.. SkillDirectories.Select(row => new SessionFileEntry(row.Path, row.Enabled))],
-      [.. TrustedDirectories.Select(row => new TrustedDirectoryEntry(row.Path, row.Enabled, row.Editable))]));
+      [.. TrustedDirectories.Select(row => new TrustedDirectoryEntry(row.Path, row.Enabled, row.Editable))],
+      [.. WorkflowDirectories.Select(row => new SessionFileEntry(row.Path, row.Enabled))]));
 
   /// <summary>Duplicates are refused case-insensitively on the FULL path: two rows naming one
   ///     root would persist two approvals with different permissions and the resolver would

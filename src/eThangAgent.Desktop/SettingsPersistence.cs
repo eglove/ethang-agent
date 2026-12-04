@@ -146,6 +146,8 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
         update.GlobalSessionFiles ?? [], SessionFilePreferences.Serialize).ConfigureAwait(false);
     await PersistFileListAsync(_preferences, SkillDirectoryPreferences.GlobalKey,
         update.GlobalSkillDirectories ?? [], SkillDirectoryPreferences.Serialize).ConfigureAwait(false);
+    await PersistFileListAsync(_preferences, WorkflowDirectoryPreferences.GlobalKey,
+        update.GlobalWorkflowDirectories ?? [], WorkflowDirectoryPreferences.Serialize).ConfigureAwait(false);
   }
 
   /// <summary>Persists the scoped setting of an update: the skill-registry default target.

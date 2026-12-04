@@ -97,6 +97,10 @@ internal sealed record SettingsValues
   /// <summary>The skill directories scanned for EVERY workspace. Null means an empty
   ///     list.</summary>
   public IReadOnlyList<SessionFileEntry>? GlobalSkillDirectories { get; init; }
+
+  /// <summary>The workflow directories scanned for EVERY workspace. Null means an empty
+  ///     list.</summary>
+  public IReadOnlyList<SessionFileEntry>? GlobalWorkflowDirectories { get; init; }
 }
 
 internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle CommitStyle,
@@ -111,6 +115,7 @@ internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle Comm
     string? PathToolsText = null,
     IReadOnlyList<SessionFileEntry>? GlobalSessionFiles = null,
     IReadOnlyList<SessionFileEntry>? GlobalSkillDirectories = null,
+    IReadOnlyList<SessionFileEntry>? GlobalWorkflowDirectories = null,
     string? CloudflareAccountId = null,
     string? CloudflareApiToken = null,
     string? CloudflareGatewayId = null);
@@ -171,6 +176,9 @@ internal sealed partial class SettingsViewModel : ObservableObject
   /// <summary>The skill-directory rows scanned for EVERY workspace.</summary>
   public ObservableCollection<SessionFileRow> GlobalSkillDirectories { get; } = [];
 
+  /// <summary>The workflow-directory rows scanned for EVERY workspace.</summary>
+  public ObservableCollection<SessionFileRow> GlobalWorkflowDirectories { get; } = [];
+
   /// <summary>The named problem with the last pick, or null. Rendered in the Skills tab so a
   ///     refused pick says why instead of adding a second row.</summary>
   [ObservableProperty]
@@ -182,9 +190,14 @@ internal sealed partial class SettingsViewModel : ObservableObject
   /// <summary>Raised when the user asks for a folder picker (global skill directory).</summary>
   public event EventHandler? GlobalSkillDirectoryPickRequested;
 
+  /// <summary>Raised when the user asks for a folder picker (global workflow directory).</summary>
+  public event EventHandler? GlobalWorkflowDirectoryPickRequested;
+
   public IRelayCommand PickGlobalFileCommand { get; }
 
   public IRelayCommand PickGlobalSkillDirectoryCommand { get; }
+
+  public IRelayCommand PickGlobalWorkflowDirectoryCommand { get; }
 
   /// <summary>The stored ticked-tool value this dialog opened with. It is written back on Save
   ///     only when the Tools tab was actually loaded: an unread page has no rows, and its empty
@@ -492,6 +505,8 @@ internal sealed partial class SettingsViewModel : ObservableObject
     PickGlobalFileCommand = new RelayCommand(() => GlobalFilePickRequested?.Invoke(this, EventArgs.Empty));
     PickGlobalSkillDirectoryCommand = new RelayCommand(
         () => GlobalSkillDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
+    PickGlobalWorkflowDirectoryCommand = new RelayCommand(
+        () => GlobalWorkflowDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
     SignOutCommand = new RelayCommand(
         () =>
         {
@@ -520,6 +535,8 @@ internal sealed partial class SettingsViewModel : ObservableObject
                 GlobalSessionFiles: [.. GlobalSessionFiles.Select(
                     row => new SessionFileEntry(row.Path, row.Enabled))],
                 GlobalSkillDirectories: [.. GlobalSkillDirectories.Select(
+                    row => new SessionFileEntry(row.Path, row.Enabled))],
+                GlobalWorkflowDirectories: [.. GlobalWorkflowDirectories.Select(
                     row => new SessionFileEntry(row.Path, row.Enabled))]));
           }
         },
@@ -533,6 +550,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
     _openingPathTools = values.PathToolsText;
     SeedGlobalRows(GlobalSessionFiles, values.GlobalSessionFiles);
     SeedGlobalRows(GlobalSkillDirectories, values.GlobalSkillDirectories);
+    SeedGlobalRows(GlobalWorkflowDirectories, values.GlobalWorkflowDirectories);
     SeedFrom(values);
   }
 
@@ -767,11 +785,19 @@ internal sealed partial class SettingsViewModel : ObservableObject
   public void SetPickedGlobalSkillDirectory(string? path) =>
       SetPicked(path, GlobalSkillDirectories, "skill directory");
 
+  /// <summary>Feeds a picked global workflow-directory path back in.</summary>
+  public void SetPickedGlobalWorkflowDirectory(string? path) =>
+      SetPicked(path, GlobalWorkflowDirectories, "workflow directory");
+
   [RelayCommand]
   private void RemoveGlobalFile(SessionFileRow row) => _ = GlobalSessionFiles.Remove(row);
 
   [RelayCommand]
   private void RemoveGlobalSkillDirectory(SessionFileRow row) => _ = GlobalSkillDirectories.Remove(row);
+
+  [RelayCommand]
+  private void RemoveGlobalWorkflowDirectory(SessionFileRow row) =>
+      _ = GlobalWorkflowDirectories.Remove(row);
 
   /// <summary>Validates one picked path and appends a checked row. Pickers return absolute
   ///     paths by construction, so the only named failure is a duplicate (case-insensitive,

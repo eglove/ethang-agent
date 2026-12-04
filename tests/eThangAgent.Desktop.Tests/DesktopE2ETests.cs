@@ -405,7 +405,8 @@ public class WorkspaceLauncherE2ETests
         PathToolsText: null,
         RetentionWindowText: null,
         GlobalSessionFiles: [],
-        GlobalSkillDirectories: []);
+        GlobalSkillDirectories: [],
+        GlobalWorkflowDirectories: []);
   }
 
   /// <summary>A key protector that stores the key as given: this test never saves a key, and a

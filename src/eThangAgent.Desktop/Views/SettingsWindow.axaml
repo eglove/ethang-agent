@@ -146,6 +146,30 @@
           <TextBlock x:Name="SkillsFileErrorText" Text="{Binding FileError}"
                      Foreground="OrangeRed" TextWrapping="Wrap" FontSize="12"
                      IsVisible="{Binding FileError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+
+          <Separator Margin="0,4,0,0"/>
+          <TextBlock Text="Workflow directories" FontWeight="Bold" Margin="0,4,0,0"/>
+          <TextBlock Text="Every workspace (scanned for every workspace)" Opacity="0.8" FontSize="12"/>
+          <ItemsControl x:Name="GlobalWorkflowDirectoriesList" ItemsSource="{Binding GlobalWorkflowDirectories}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:SessionFileRow">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <CheckBox IsChecked="{Binding Enabled}"/>
+                  <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
+                             TextTrimming="CharacterEllipsis" MaxWidth="380"
+                             ToolTip.Tip="{Binding Path}"/>
+                  <Button Content="✕"
+                          Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalWorkflowDirectoryCommand}"
+                          CommandParameter="{Binding}" Padding="2,0"/>
+                </StackPanel>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button x:Name="PickGlobalWorkflowDirectoryButton" Content="Add directory…"
+                  Command="{Binding PickGlobalWorkflowDirectoryCommand}" HorizontalAlignment="Left"/>
+          <TextBlock
+              Text="Checked directories are scanned for C# workflow scripts. A script outside the workspace runs only when it sits in one of these directories; a workspace directory shadows a global one on the same script name."
+              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
         </StackPanel>
       </TabItem>
       <TabItem Header="Language servers">

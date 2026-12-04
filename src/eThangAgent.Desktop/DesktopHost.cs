@@ -46,6 +46,7 @@ internal sealed record DesktopBootstrap(
     string? RetentionWindowText,
     IReadOnlyList<SessionFileEntry> GlobalSessionFiles,
     IReadOnlyList<SessionFileEntry> GlobalSkillDirectories,
+    IReadOnlyList<SessionFileEntry> GlobalWorkflowDirectories,
     ProviderCatalogProbe? ProviderProbe = null);
 
 /// <summary>Composition root for the desktop frontend: shared core + desktop-specific seams.
@@ -110,6 +111,8 @@ internal static class DesktopHost
         await ReadSessionFilesAsync(preferences, SessionFilePreferences.GlobalKey);
     IReadOnlyList<SessionFileEntry> globalSkillDirectories =
         await ReadSessionFilesAsync(preferences, SkillDirectoryPreferences.GlobalKey);
+    IReadOnlyList<SessionFileEntry> globalWorkflowDirectories =
+        await ReadSessionFilesAsync(preferences, WorkflowDirectoryPreferences.GlobalKey);
 
     return new DesktopBootstrap(
         new AgentSessionFactory(settings, database),
@@ -128,6 +131,7 @@ internal static class DesktopHost
         await preferences.GetAsync(RetentionSweep.WindowHoursKey),
         globalSessionFiles,
         globalSkillDirectories,
+        globalWorkflowDirectories,
         new ProviderCatalogProbe(database));
   }
 
@@ -406,6 +410,7 @@ internal static class DesktopHost
       PathToolsText = boot.PathToolsText,
       GlobalSessionFiles = boot.GlobalSessionFiles,
       GlobalSkillDirectories = boot.GlobalSkillDirectories,
+      GlobalWorkflowDirectories = boot.GlobalWorkflowDirectories,
       ToolsPage = () => new ToolsSettingsViewModel(boot.Preferences),
       ProviderSignInFactory = boot.OpenRouterSignIn,
       ProviderProbe = ProbeFrom(boot),

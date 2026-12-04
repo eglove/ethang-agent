@@ -78,6 +78,31 @@
             Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
 
         <Separator Margin="0,4,0,0"/>
+        <TextBlock Text="Workflow directories" FontWeight="Bold" Margin="0,4,0,0"/>
+        <TextBlock Text="This workspace (scanned for this workspace only)"
+                   Opacity="0.8" FontSize="12"/>
+        <ItemsControl x:Name="WorkflowDirectoriesList" ItemsSource="{Binding WorkflowDirectories}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:SessionFileRow">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <CheckBox IsChecked="{Binding Enabled}"/>
+                <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" MaxWidth="380"
+                           ToolTip.Tip="{Binding Path}"/>
+                <Button Content="✕"
+                        Command="{Binding $parent[ItemsControl].DataContext.RemoveWorkflowDirectoryCommand}"
+                        CommandParameter="{Binding}" Padding="2,0"/>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <Button x:Name="PickWorkflowDirectoryButton" Content="Add directory…"
+                Command="{Binding PickWorkflowDirectoryCommand}" HorizontalAlignment="Left"/>
+        <TextBlock
+            Text="Checked directories are scanned for C# workflow scripts. A script outside the workspace runs only when it sits in one of these directories; this workspace's entry shadows a global one on the same script name."
+            Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
+
+        <Separator Margin="0,4,0,0"/>
         <TextBlock Text="Trusted directories" FontWeight="Bold" Margin="0,4,0,0"/>
         <TextBlock Text="This workspace only" Opacity="0.8" FontSize="12"/>
         <ItemsControl x:Name="TrustedDirectoriesList" ItemsSource="{Binding TrustedDirectories}">

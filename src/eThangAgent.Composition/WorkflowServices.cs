@@ -1,4 +1,5 @@
 using eThangAgent.AgentDomain;
+using eThangAgent.FileSystem.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.StateDomain;
 using eThangAgent.Storage.ACL;
@@ -40,6 +41,8 @@ public static class WorkflowServices
         .AddSingleton<IWorkflowScriptValidator>(sp =>
             new ScriptWorkflowValidator(sp.GetRequiredService<IExecEngine>()))
         .AddSingleton<WorkflowOwnerCarrier>()
+        .AddSingleton<IWorkflowScriptSource, DirectoryWorkflowScriptSource>()
+        .AddSingleton(new ResolvedWorkflowDirectories([]))
         .AddSingleton(sp => new WorkflowHandoverRunner(
             sp.GetRequiredService<IWorkflowStore>(),
             sp.GetRequiredService<IAgentEvents>(),
@@ -71,13 +74,26 @@ public static class WorkflowServices
         .AddSingleton<IWorkflowSessionRunner>(sp => new OwnedSessionRunner(
             sp.GetRequiredService<WorkflowOwnerCarrier>(),
             sp.GetRequiredService<WorkflowSessionRunner>()))
+        // THE SCRIPT LOCATOR ANSWERS TWO QUESTIONS FOR THE PROVIDER: what the configured
+        // directories hold, and whether a path may be started. Both read the workspace's own
+        // root and its resolved directory list PER CALL, so a settings change takes effect on
+        // the next scan rather than at the next restart.
+        .AddSingleton(sp => new WorkflowScriptCatalogService(
+            sp.GetRequiredService<IWorkflowScriptSource>(),
+            sp.GetRequiredService<IWorkflowScriptValidator>(),
+            sp.GetRequiredService<IWorkflowStore>()))
+        .AddSingleton(sp => new WorkflowScriptLocator(
+            sp.GetRequiredService<WorkflowScriptCatalogService>(),
+            sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot,
+            () => sp.GetRequiredService<ResolvedWorkflowDirectories>().List))
         .AddSingleton(sp => new WorkflowCapabilityProvider(
             sp.GetRequiredService<IWorkflowStore>(),
             sp.GetRequiredService<IWorkflowScriptValidator>(),
             sp.GetRequiredService<IWorkflowGraphRunner>(),
             sp.GetRequiredService<IWorkflowReviewStore>(),
             () => sp.GetRequiredService<RootSessionIdentity>().Id?.ToString(),
-            () => DateTimeOffset.UtcNow));
+            () => DateTimeOffset.UtcNow,
+            sp.GetRequiredService<WorkflowScriptLocator>()));
   }
 
   /// <summary>The agent a workflow fact is attributed to: the ambient child run when one is
