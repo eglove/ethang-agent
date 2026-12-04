@@ -87,6 +87,16 @@ The hard part, and the reason this needs a real design rather than a loop.
 - [ ] A call recorded as failed is re-executed (the repair-then-resume contract).
 - [ ] Values are stored as JSON; a value that cannot round-trip is a named error at record time,
       not a silent loss at resume.
+      **Measured constraint (increment 1).** System.Text.Json retains any type handed to it for the
+      process lifetime, on every path: `Serialize` with a per-call options instance, `Serialize`
+      with the default singleton, and `Deserialize` with a per-call instance all keep a collectible
+      assembly alive past twenty forced collections. A fresh options instance does not help and is
+      worse than the singleton, because each instance is a new cache key. So a recorded value is
+      **projected into default-context types before it is written**, and a replay reads back the
+      projected shape (dictionary, list, primitive) rather than the script's own type. Handing a
+      script-declared type to the serializer would pin one submission per step, which is the
+      2026-10-19 leak with a different trigger. `SerializerRetentionProbe` in
+      `tests/eThangAgent.Roslyn.ACL.Tests` holds all four measurements.
 - [ ] The journal is written as each call settles, not at the end, so a process kill loses at
       most one step.
 - [ ] A `ParallelSettled` item's failure is recorded as that item's outcome, not as a failed
