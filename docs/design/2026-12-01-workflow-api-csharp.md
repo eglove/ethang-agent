@@ -1,0 +1,303 @@
+# Workflow API in C#: Build-Out Plan
+
+**Status:** not started. Every box is unchecked.
+
+Replaces `docs/design/2026-12-01-workflow-engine-build-out.md`. That plan assumed a workflow
+had to be data — a YAML document parsed into a graph. This plan assumes a workflow is a
+**program**, written in C#, executed by the harness's own exec engine.
+
+The reason for the change is simple and was available from the start: the model already writes
+this language every turn. There is no vocabulary to teach, no parser to build, no expression
+language to get subtly wrong, and no executor per node kind. Most of the previous plan existed
+only to reconstruct a programming language badly.
+
+---
+
+## What this replaces
+
+Today a workflow is a YAML document stored in the app database, parsed by
+`Microsoft.Agents.AI.Workflows.Declarative`, and executed on Microsoft's graph engine.
+
+Everything in that sentence goes away: the declarative package, the YAML validator, the graph
+runner, the node-kind vocabulary, the `workflow.*` capability provider's document handling, and
+the Workflows pane's graph of declared nodes.
+
+What survives is the part that was never Microsoft's: the workflow store, the run lifecycle, the
+per-run advance gate, the settlement watcher, the event stream, and the recovery of runs left
+open by a closed app.
+
+## What already exists and is reused
+
+Verified by reading the code, not assumed:
+
+- `IExecEngine` / `CSharpScriptExecEngine` — Roslyn scripting with a per-run **collectible**
+  `AssemblyLoadContext`, so a submission's assembly unloads when the run settles. The leak
+  contract in that file (46–81 MB live heap per call without it) is the reason a new engine is
+  not written; this one is reused.
+- `ScriptGlobals` — the host object scripts see: `Workspace`, `Tools`, `Shell`, `Output`,
+  `State`, `PathResolver`. Workflow scripts get the same surface plus `Workflow`.
+- `Shell(exe, args...)` — native process spawn, no shell, verbatim arguments, process-tree
+  guard, drain-on-cancel.
+- `agent.launch` / `agent.status` / `agent.result` — sibling sessions.
+- `IWorkflowStore`, `WorkflowRun`, `WorkflowNodeState` — durable runs and node records.
+- `IAgentEvents` — the fact stream that wakes the UI.
+- `WorkflowRunner.AdvanceAsync` — the idempotent per-run advance gate.
+- `AgentSettlementWatcher` — knows when a launched session has settled.
+- `IWorkflowCompletionGate` — refuses a session's completion claim without fresh evidence.
+
+---
+
+## 1. The Workflow API
+
+The surface a workflow script calls. Every public call is a checkpoint boundary.
+
+- [ ] `Workflow.Step<T>(string id, Func<Task<T>> body)` — runs a body, records its value,
+      returns the recorded value on replay.
+- [ ] `Workflow.Step(string id, Func<Task> body)` — the void form.
+- [ ] `Workflow.Agent(string id, string prompt, string? label = null, string? model = null)` —
+      launches a session through the existing launch path, waits for settlement, returns its
+      report. Gated by `IWorkflowCompletionGate`.
+- [ ] `Workflow.Parallel<T>(IEnumerable<T> items, Func<T, int, Task<R>> body, int maxConcurrency)` —
+      concurrent iteration with deterministic result order.
+- [ ] `Workflow.Value<T>(string id)` — reads a value recorded by an earlier step, for use in a
+      later step's body.
+- [ ] `Workflow.Log(string message)` — a progress line that reaches the run's record and the UI.
+- [ ] `Workflow.Fail(string reason)` — fails the run with a named reason.
+- [ ] Every call takes an explicit `id`; an id used twice in one script is a validation error.
+- [ ] The API is the *only* way a workflow reaches the harness. `Shell` and `Tools` remain
+      available because `ScriptGlobals` provides them, and their output is what a `Step` body
+      typically contains.
+
+## 2. Replay and resume
+
+The hard part, and the reason this needs a real design rather than a loop.
+
+- [ ] A run records an ordered journal: `(stepId, kind, state, value, startedAt, endedAt)`.
+- [ ] On resume the script is re-executed from the top.
+- [ ] A `Step`/`Agent` whose id is already recorded as succeeded returns its recorded value
+      **without running its body**.
+- [ ] The first call whose id is not recorded executes for real, and the run continues from there.
+- [ ] A call recorded as failed is re-executed (the repair-then-resume contract).
+- [ ] Values are stored as JSON; a value that cannot round-trip is a named error at record time,
+      not a silent loss at resume.
+- [ ] The journal is written as each call settles, not at the end, so a process kill loses at
+      most one step.
+- [ ] Determinism rule, stated in the skill and enforced where it can be: **no wall-clock,
+      randomness, or environment read before the last checkpoint** unless it is inside a `Step`.
+- [ ] A replay that reaches a call id the journal does not have, but which the journal shows was
+      *after* a recorded failure, is refused with a named code rather than silently re-running
+      everything.
+- [ ] Resume is refused when the script's content fingerprint differs from the one the run
+      started with, unless the caller explicitly accepts the new version.
+
+## 3. Run model
+
+Reuse the existing store; the shape of a run changes from nodes-in-a-graph to steps-in-a-journal.
+
+- [ ] `WorkflowRun` carries the script path (or definition id), the content fingerprint, and the
+      journal.
+- [ ] `WorkflowNodeState` becomes `WorkflowStepState`: id, kind, status, detail, timestamps.
+- [ ] Statuses: `Pending`, `Running`, `Paused`, `Completed`, `Failed`, `Cancelled` — unchanged.
+- [ ] A step's detail carries what it produced (a truncated preview for long values).
+- [ ] The run's own record carries the script's exit value.
+- [ ] Migration for existing rows: a run recorded under the old shape is readable but not
+      resumable, and says so.
+
+## 4. Execution
+
+- [ ] `WorkflowScriptRunner` implements `IWorkflowGraphRunner` (the seam and its name stay; the
+      implementation changes).
+- [ ] Compile the script once per run through `CSharpScriptExecEngine`'s existing path, with the
+      collectible `AssemblyLoadContext`.
+- [ ] Compile errors are a validation failure naming line and column, before the run starts.
+- [ ] A workflow script's globals include `Workflow`; the exec tool's globals do not.
+- [ ] The run's cancellation token reaches `Workflow.Agent` so cancelling a run cancels its
+      in-flight sessions.
+- [ ] Pause: cooperative, checked between calls, never mid-call.
+- [ ] A `Step` body's exception fails the step and the run, carrying the exception's message.
+- [ ] Facts published as they happen: step started, step succeeded, step failed, run settled.
+- [ ] The native-interop gate and the workspace-path rules that `exec` already enforces apply
+      unchanged to workflow scripts.
+
+## 5. Trust model
+
+A workflow script is code, and code from a global directory is code someone else wrote.
+
+- [ ] A workflow directory inside the workspace: script runs with the workspace's normal rights.
+- [ ] A workflow directory outside the workspace: script runs with the same rights, because
+      `exec` already grants them — but the *directory* must be a configured, user-approved
+      workflow directory, not an arbitrary path.
+- [ ] A script may not be started from a path that is neither the workspace nor a configured
+      workflow directory. Named refusal.
+- [ ] The script's content fingerprint is recorded on the run, so what ran is identifiable after
+      the file changes.
+- [ ] A script that has changed since its last run is shown as changed in the catalog.
+- [ ] Documented plainly in the skill: running a workflow runs its code.
+
+## 6. Workflow directories
+
+Same discovery contract as skills.
+
+- [ ] Global workflow directories preference (app Settings window).
+- [ ] Workspace workflow directories preference (workspace settings window).
+- [ ] Stored as preference rows, not files.
+- [ ] Scan on open and on change, event-driven, no polling.
+- [ ] Script header carries `name` and `description` (a comment block or an attribute) and both
+      are announced in the listing the model reads.
+- [ ] Workflows appear in `@` completion, marked by origin.
+- [ ] Workspace shadows global on the same name.
+- [ ] A script that does not compile is reported in the listing with its first error, not
+      silently omitted.
+- [ ] `workflow.start` accepts a path as well as a definition id.
+
+## 7. Surfaces
+
+- [ ] The Workflows pane lists scripts (path, name, origin, last run) and database definitions.
+- [ ] The graph view draws **steps as they are recorded**, not nodes declared ahead of time.
+- [ ] A step shows its id, kind, status, duration, and a preview of its value.
+- [ ] A running script shows the step it is in.
+- [ ] A run waiting on an agent shows which session it is waiting for.
+- [ ] `workflow.show`, `index`, `run-status`, `start`, `pause`, `resume-run`, `cancel-run`,
+      `review`, `remove` all work against scripts.
+- [ ] `workflow.validate` compiles the script and returns its errors; it saves nothing.
+
+## 8. The capability provider
+
+- [ ] `create` accepts a script path or inline source; the YAML parameter is removed.
+- [ ] `edit-document` becomes `edit-script`.
+- [ ] `validate` compiles instead of parsing YAML.
+- [ ] Output contracts rewritten for the new shapes.
+- [ ] `show` renders the journal, not a node list.
+
+## 9. Skills
+
+- [ ] `writing-workflows` rewritten from scratch for the C# API.
+- [ ] It teaches the API surface and nothing else — no vocabulary table, because there is none.
+- [ ] It teaches the determinism rule and why it exists.
+- [ ] It teaches when to use `Step` (deterministic) versus `Agent` (judgment).
+- [ ] It teaches `Parallel` and the deterministic-order guarantee.
+- [ ] It carries worked examples of the two supported shapes: a sequential pipeline and a
+      concurrent fan-out with a gather. Both are plain code, not library functions.
+- [ ] It states that handoff, group chat and magentic are out of scope, so a reader does not
+      look for them.
+- [ ] It states the repeatability contract: a step re-runs from scratch after a failure.
+- [ ] It carries one complete worked example.
+- [ ] `reviewing-workflows` updated.
+- [ ] A section on repairing a failed run from chat, then resuming.
+
+## 10. Removal
+
+- [ ] Delete `DeclarativeWorkflowGraphRunner`.
+- [ ] Delete `DeclarativeWorkflowYamlValidator` and `WorkflowDocument`.
+- [ ] Delete `SessionResponseAgentProvider` and `ValidationOnlyAgentProvider`.
+- [ ] Delete `WorkflowMcpToolHandler` if the MCP path moves into the API.
+- [ ] Remove the `Microsoft.Agents.AI.Workflows.Declarative` package reference.
+- [ ] Remove `Microsoft.Agents.ObjectModel` usage.
+- [ ] Delete every test that pins declarative behaviour.
+- [ ] Delete the superseded plan document.
+- [ ] Confirm the build is green and `git status --porcelain` is empty.
+
+## 11. Tests
+
+- [ ] A sequential script of three `Agent` calls runs them in order and passes each report to
+      the next.
+- [ ] A `Parallel` fan-out over a computed list gathers every result in input order.
+
+- [ ] `Step` returns its body's value.
+- [ ] `Step` on replay returns the recorded value and does not run the body.
+- [ ] A failed step re-runs on resume.
+- [ ] `Agent` launches exactly one session per id.
+- [ ] `Agent` on replay does not launch a second session.
+- [ ] `Parallel` preserves input order in its results regardless of completion order.
+- [ ] `Parallel` honours `maxConcurrency`.
+- [ ] Cancelling a run cancels its in-flight sessions.
+- [ ] Pause is observed between calls, never mid-call.
+- [ ] A script that does not compile is refused before any run row is created.
+- [ ] A duplicate step id is refused at validation.
+- [ ] The journal survives a process kill and resumes at the right step.
+- [ ] A changed script refuses to resume a run started under the old fingerprint.
+- [ ] Directory discovery: global, workspace, shadowing, uncompilable file, change detection.
+- [ ] Doctrine tests still pass.
+
+## 12. Acceptance
+
+- [ ] A workflow script in a configured directory runs end to end from `workflow.start` with a
+      path: deterministic `Step`s around `Shell` calls, sequential `Agent`s, a `Parallel` over a
+      computed list, and a branch.
+- [ ] The same script is editable by the user and by the model.
+- [ ] A script that does not compile is refused, and the message names line and column.
+- [ ] A run killed mid-flight resumes at the right step without repeating completed work.
+- [ ] A pipeline shaped like `job-resume-batch` is written as a script and runs: fetch, filter and
+      chunk as `Step`s, scoring and resume writing as `Agent`s, a `Parallel` over computed
+      ranges, a review `Agent`, and a final land `Step`. Not the real pipeline — the same *kind*
+      of work.
+- [ ] The whole thing fits in roughly 150 lines and reads top to bottom.
+
+---
+
+## Sizing
+
+| Section | Estimate |
+| --- | --- |
+| 1. Workflow API | 2 days |
+| 2. Replay and resume | 3 days |
+| 3. Run model | 1.5 days |
+| 4. Execution | 2 days |
+| 5. Trust model | 1 day |
+| 6. Workflow directories | 2 days |
+| 7. Surfaces | 2 days |
+| 8. Capability provider | 1 day |
+| 9. Skills | 1 day |
+| 10. Removal | 0.5 day |
+| 11. Tests | woven through, plus 2 days |
+| 12. Acceptance | 1.5 days |
+| **Total** | **~19.5 days** |
+
+Against ~32 for the YAML parser plan. The saving is not the API — it is that sections 1–4 and 9
+of that plan (expression layer, parser, thirty executors, vocabulary) do not exist here.
+
+## Risks
+
+- **Replay correctness is the whole risk.** Everything else is wiring. A replay that re-runs a
+  completed `Agent` spends money and duplicates work; a replay that skips an unrecorded step
+  silently loses work. Section 2 is first for that reason.
+- **Determinism is a contract the author must keep.** A script that reads the clock before its
+  last checkpoint replays differently. This cannot be enforced mechanically; it can only be
+  stated, documented, and caught by the fingerprint check.
+- **Trust widens.** A workflow file is code that runs again later, possibly written by a
+  different session. That is a real change from a data document and the reason section 5 exists.
+- **The graph view degrades.** A declared graph can be drawn before it runs; a journal can only
+  be drawn after. That is a genuine loss, accepted for everything else gained.
+- **Roslyn scripting has a known leak history.** The existing engine solved it with a collectible
+  ALC; a new code path that bypasses that engine would reintroduce it. Reuse is mandatory, not
+  stylistic.
+
+## Decisions settled
+
+- A workflow is a C# script, not a data document.
+- Every harness call is an explicit, named checkpoint.
+- Resume is replay, not state rehydration.
+- `Shell` and `Tools` stay available; the API adds orchestration, it does not replace the
+  primitives.
+- The harness may await a session, because the harness is the orchestrator. An agent inside its
+  own turn still may not.
+- The `IWorkflowGraphRunner` seam stays; only its implementation changes.
+- **Two orchestration shapes are supported: sequential and concurrent.** Sequential is plain
+  sequencing of `Workflow.Agent` calls; concurrent is `Workflow.Parallel`. Handoff, group chat
+  and magentic are deliberately out of scope: each is control flow a script writes in ten to
+  fifteen lines, and shipping them as library functions would hide the flow and multiply the
+  variants. They are not vocabulary to learn.
+- Database-backed definitions may be retired or kept as stored scripts; the catalog shows which.
+
+## Open decisions
+
+- **How a script declares its name and description.** A leading comment block is the obvious
+  answer and the least magical; an attribute is more structured and more to teach.
+- **Whether a workflow may call another workflow.** Composition is useful and is also the
+  indirection that makes documents unreadable. The previous plan refused it.
+- **Whether `Workflow.Agent`'s report is text only, or may be structured.** Text is what a
+  session produces; structured output would need the session to write a file and the step to
+  read it. Dropping the routing patterns removed the only case that *forced* this — a routing
+  decision had to be machine-readable. It stays open as a convenience, not a blocker.
+- **Whether the old database definitions are migrated into scripts or left to rot.** Migration
+  is mechanical but touches every stored document.
