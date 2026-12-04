@@ -121,24 +121,29 @@ public sealed class PlanRemovalMigrationTests : IDisposable
     Assert.Equal(1L, Scalar(connection, "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='state_keys';"));
   }
 
+  /// <summary>V50 creates the workflow tables; V55 removes the checkpoint table with the runtime
+  ///     that wrote it, so the end state is three tables and a run with no checkpoint column.
+  ///     </summary>
   [Fact]
-  public void V50_CreatesTheFourWorkflowTables()
+  public void V50_CreatesTheWorkflowTables_AndV55RemovesTheCheckpointOne()
   {
     SeedV49Shape();
 
     _ = new AppDatabase(_dbPath);
 
     using SqliteConnection connection = Open();
-    Assert.Equal(4L, Scalar(connection,
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('workflows','workflow_runs','workflow_nodes','workflow_checkpoints');"));
+    Assert.Equal(3L, Scalar(connection,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('workflows','workflow_runs','workflow_nodes');"));
+    Assert.Equal(0L, Scalar(connection,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='workflow_checkpoints';"));
     Assert.Equal(1L, Scalar(connection,
         "SELECT COUNT(*) FROM pragma_table_info('workflows') WHERE name='max_concurrency';"));
     Assert.Equal(1L, Scalar(connection,
         "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='definition_version';"));
     Assert.Equal(1L, Scalar(connection,
         "SELECT COUNT(*) FROM pragma_table_info('workflow_nodes') WHERE name='action_id';"));
-    Assert.Equal(1L, Scalar(connection,
-        "SELECT COUNT(*) FROM pragma_table_info('workflow_checkpoints') WHERE name='ordinal';"));
+    Assert.Equal(0L, Scalar(connection,
+        "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='checkpoint_id';"));
   }
 
   [Fact]
@@ -175,8 +180,8 @@ public sealed class PlanRemovalMigrationTests : IDisposable
     // V13 creates them and V50 removes them: the same end state a fresh database reaches.
     Assert.Equal(0L, Scalar(connection,
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('plans','plan_steps','plan_reviews');"));
-    Assert.Equal(4L, Scalar(connection,
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('workflows','workflow_runs','workflow_nodes','workflow_checkpoints');"));
+    Assert.Equal(3L, Scalar(connection,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('workflows','workflow_runs','workflow_nodes');"));
   }
 
   /// <summary>A FRESH database walks V13 (which creates the plan tables) and V50 (which drops
@@ -190,8 +195,8 @@ public sealed class PlanRemovalMigrationTests : IDisposable
     Assert.Equal(AppDatabase.LatestSchemaVersion, Version(connection));
     Assert.Equal(0L, Scalar(connection,
         "SELECT COUNT(*) FROM sqlite_master WHERE name IN ('plans','plan_steps','plan_reviews');"));
-    Assert.Equal(4L, Scalar(connection,
-        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('workflows','workflow_runs','workflow_nodes','workflow_checkpoints');"));
+    Assert.Equal(3L, Scalar(connection,
+        "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('workflows','workflow_runs','workflow_nodes');"));
   }
 
   /// <summary>The historical steps that create the plan tables stay, so a fresh database walks

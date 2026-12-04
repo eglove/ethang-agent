@@ -6,9 +6,6 @@ namespace eThangAgent.WorkflowDomain;
 ///     <para>THE DEFINITION VERSION IS FROZEN AT START. Editing the workflow afterwards
 ///     increments the definition's version and changes nothing here, so a run always reports the
 ///     document it actually executed.</para>
-///     <para>THE CHECKPOINT IS AN OPAQUE STRING. The runtime's checkpoint type stays inside the
-///     ACL that owns it; crossing this seam as a string is what keeps the framework out of the
-///     domain.</para>
 ///     <para>IMMUTABLE. Every mutation returns a copy, and the mutations refuse a transition the
 ///     run cannot make rather than silently recording it.</para></summary>
 /// <param name="Id">The store-assigned id; 0 on a run that has not been saved.</param>
@@ -17,8 +14,6 @@ namespace eThangAgent.WorkflowDomain;
 /// <param name="Status">Where the run stands.</param>
 /// <param name="StartedAt">When the run began, or null while it is Pending.</param>
 /// <param name="EndedAt">When the run stopped, or null while it can still advance.</param>
-/// <param name="CheckpointId">The checkpoint the run can resume from, or null before the first
-///     boundary.</param>
 /// <param name="SessionId">The session that owns the run, or null when none was recorded.</param>
 /// <param name="Nodes">Every node reached so far, in the order the run reached them.</param>
 public sealed record WorkflowRun(
@@ -28,7 +23,6 @@ public sealed record WorkflowRun(
     WorkflowRunStatus Status,
     DateTimeOffset? StartedAt,
     DateTimeOffset? EndedAt,
-    string? CheckpointId,
     string? SessionId,
     IReadOnlyList<WorkflowNodeState> Nodes)
 {
@@ -72,7 +66,7 @@ public sealed record WorkflowRun(
   {
     ArgumentOutOfRangeException.ThrowIfLessThan(workflowId, 1);
     return new WorkflowRun(0, workflowId, RequireDefinitionVersion(definitionVersion),
-        WorkflowRunStatus.Pending, null, null, null, sessionId, []);
+        WorkflowRunStatus.Pending, null, null, sessionId, []);
   }
 
   /// <summary>True once the run can no longer advance.</summary>
@@ -106,16 +100,6 @@ public sealed record WorkflowRun(
     DateTimeOffset? ended = WorkflowRunStatuses.IsTerminal(target) ? now : EndedAt;
     return this with { Status = target, EndedAt = ended };
   }
-
-  /// <summary>Records the checkpoint the run can resume from.</summary>
-  /// <param name="checkpointId">The checkpoint id; non-blank.</param>
-  public WorkflowRun WithCheckpoint(string? checkpointId) =>
-      this with
-      {
-        CheckpointId = string.IsNullOrWhiteSpace(checkpointId)
-            ? throw new WorkflowInputException("a checkpoint id cannot be blank.")
-            : checkpointId,
-      };
 
   /// <summary>Records the session that owns the run.</summary>
   /// <param name="sessionId">The session id, or null to clear it.</param>

@@ -35,9 +35,6 @@ public enum WorkflowGraphEventKind
 
   /// <summary>The run stopped on request.</summary>
   RunCancelled,
-
-  /// <summary>The runtime checkpointed the run at a superstep boundary.</summary>
-  Checkpointed,
 }
 
 /// <summary>One fact a run produced, as the domain sees it.

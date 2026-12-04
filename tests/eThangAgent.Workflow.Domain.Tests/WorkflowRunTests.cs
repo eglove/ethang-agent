@@ -12,7 +12,6 @@ public class WorkflowRunTests
     Assert.Equal(2, run.DefinitionVersion);
     Assert.Null(run.StartedAt);
     Assert.Null(run.EndedAt);
-    Assert.Null(run.CheckpointId);
     Assert.Equal("session-1", run.SessionId);
     Assert.Empty(run.Nodes);
     Assert.Equal(0, run.Id);
@@ -78,20 +77,6 @@ public class WorkflowRunTests
     WorkflowInputException refusal = Assert.Throws<WorkflowInputException>(
         () => run.SetStatus((WorkflowRunStatus)99, Now));
     Assert.Contains("99", refusal.Message, StringComparison.Ordinal);
-  }
-
-  [Fact]
-  public void WithCheckpoint_RecordsTheOpaqueId()
-  {
-    WorkflowRun run = WorkflowRun.New(1, 1, null).WithCheckpoint("cp-1");
-    Assert.Equal("cp-1", run.CheckpointId);
-  }
-
-  [Fact]
-  public void WithCheckpoint_RefusesABlankId()
-  {
-    WorkflowRun run = WorkflowRun.New(1, 1, null);
-    _ = Assert.Throws<WorkflowInputException>(() => run.WithCheckpoint("  "));
   }
 
   [Fact]

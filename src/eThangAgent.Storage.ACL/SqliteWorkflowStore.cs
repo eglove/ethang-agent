@@ -274,8 +274,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         insert.Transaction = transaction;
         insert.CommandText = """
             INSERT INTO workflow_runs (workspace_id, workflow_id, definition_version, status,
-                started_at, ended_at, checkpoint_id, session_id, script_fingerprint, exit_value)
-            VALUES (@ws, @workflow, @version, @status, @started, @ended, @checkpoint, @session,
+                started_at, ended_at, session_id, script_fingerprint, exit_value)
+            VALUES (@ws, @workflow, @version, @status, @started, @ended, @session,
                 @fingerprint, @exit);
             """;
         Add(insert, "@ws", _workspaceId);
@@ -284,7 +284,6 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         Add(insert, "@status", run.Status.ToString());
         Add(insert, "@started", run.StartedAt is { } started ? Format(started) : null);
         Add(insert, "@ended", run.EndedAt is { } ended ? Format(ended) : null);
-        Add(insert, "@checkpoint", run.CheckpointId);
         Add(insert, "@session", run.SessionId);
         Add(insert, "@fingerprint", run.ScriptFingerprint);
         Add(insert, "@exit", run.ExitValue);
@@ -350,7 +349,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
 #pragma warning restore CA2007
       using SqliteCommand command = connection.CreateCommand();
       command.CommandText = """
-          SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id,
+          SELECT id, workflow_id, definition_version, status, started_at, ended_at,
               session_id, script_fingerprint, exit_value
           FROM workflow_runs
           WHERE workspace_id=@ws AND workflow_id=@workflow
@@ -402,7 +401,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
 #pragma warning restore CA2007
       using SqliteCommand command = connection.CreateCommand();
       command.CommandText = """
-          SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id,
+          SELECT id, workflow_id, definition_version, status, started_at, ended_at,
               session_id, script_fingerprint, exit_value
           FROM workflow_runs
           WHERE workspace_id=@ws AND status NOT IN (@completed, @failed, @cancelled)
@@ -457,14 +456,13 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       using SqliteCommand update = connection.CreateCommand();
       update.CommandText = """
           UPDATE workflow_runs
-          SET status=@status, started_at=@started, ended_at=@ended, checkpoint_id=@checkpoint,
+          SET status=@status, started_at=@started, ended_at=@ended,
               session_id=@session, script_fingerprint=@fingerprint, exit_value=@exit
           WHERE id=@id AND workspace_id=@ws;
           """;
       Add(update, "@status", run.Status.ToString());
       Add(update, "@started", run.StartedAt is { } started ? Format(started) : null);
       Add(update, "@ended", run.EndedAt is { } ended ? Format(ended) : null);
-      Add(update, "@checkpoint", run.CheckpointId);
       Add(update, "@session", run.SessionId);
       Add(update, "@fingerprint", run.ScriptFingerprint);
       Add(update, "@exit", run.ExitValue);
@@ -743,7 +741,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
   {
     using SqliteCommand command = connection.CreateCommand();
     command.CommandText = """
-        SELECT id, workflow_id, definition_version, status, started_at, ended_at, checkpoint_id,
+        SELECT id, workflow_id, definition_version, status, started_at, ended_at,
             session_id, script_fingerprint, exit_value
         FROM workflow_runs
         WHERE id=@id AND workspace_id=@ws;
@@ -866,8 +864,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         reader.IsDBNull(5) ? null : ParseTimestamp(reader.GetString(5)),
         reader.IsDBNull(6) ? null : reader.GetString(6),
         reader.IsDBNull(7) ? null : reader.GetString(7),
-        reader.IsDBNull(8) ? null : reader.GetString(8),
-        reader.IsDBNull(9) ? null : reader.GetString(9));
+        reader.IsDBNull(8) ? null : reader.GetString(8));
     reason = null;
     return true;
   }
@@ -946,12 +943,11 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
 
   /// <summary>Internal read model mirroring the workflow_runs row before hydration.</summary>
   private sealed record RunRow(int Id, int WorkflowId, int DefinitionVersion, WorkflowRunStatus Status,
-      DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, string? CheckpointId, string? SessionId,
+      DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, string? SessionId,
       string? ScriptFingerprint, string? ExitValue)
   {
     public WorkflowRun ToRun(IReadOnlyList<WorkflowNodeState> nodes, WorkflowJournal journal) =>
-        new(Id, WorkflowId, DefinitionVersion, Status, StartedAt, EndedAt, CheckpointId, SessionId,
-            nodes)
+        new(Id, WorkflowId, DefinitionVersion, Status, StartedAt, EndedAt, SessionId, nodes)
         {
           ScriptFingerprint = ScriptFingerprint,
           ExitValue = ExitValue,

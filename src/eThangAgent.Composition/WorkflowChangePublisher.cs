@@ -5,7 +5,7 @@ using eThangAgent.WorkflowDomain;
 
 namespace eThangAgent.Composition;
 
-/// <summary>Turns a run's graph facts into durable node states, the run's checkpoint, and
+/// <summary>Turns a run's graph facts into durable node states and
 ///     <see cref="WorkflowChangedEvent"/> facts on the session's own agent stream.
 ///     <para>IT DECORATES THE GRAPH RUNNER, so every command and every fact passes through one
 ///     place. A publisher a caller had to remember to notify would be a publisher that silently
@@ -13,10 +13,6 @@ namespace eThangAgent.Composition;
 ///     <para>THE STREAM IS THE PROGRESS, SO NOTHING POLLS. A graph view, a run owner and a resume
 ///     all read the same facts; the store behind them is what makes a fact survive the process
 ///     that produced it.</para>
-///     <para>IT IS ALSO WHAT MAKES A RUN RESUMABLE. The runtime checkpoints at every superstep and
-///     the runner reports the checkpoint id, but no run row would carry it without this - so the
-///     checkpoint fact is written onto the run, and that is the boundary a resume starts from.
-///     </para>
 ///     <para>ONE WATCH PER RUN, and a second watch for the same run is refused rather than
 ///     started: two consumers of one stream would record every node twice.</para></summary>
 /// <param name="inner">The graph runner this decorates.</param>
@@ -150,31 +146,21 @@ public sealed class WorkflowChangePublisher(IWorkflowGraphRunner inner, IWorkflo
     }
   }
 
-  /// <summary>Writes one fact into the run's record: a node's status, or the checkpoint a resume
-  ///     starts from.</summary>
+  /// <summary>Writes one fact into the run's record: a node's status.</summary>
   /// <param name="runId">The run the fact belongs to.</param>
   /// <param name="fact">The fact to record.</param>
   /// <param name="ct">Cancellation.</param>
   private async Task RecordAsync(int runId, WorkflowGraphEvent fact, CancellationToken ct)
   {
-    DateTimeOffset now = _clock();
-    if (fact.ActionId is { } actionId && StatusOf(fact.Kind) is { } status)
+    if (fact.ActionId is not { } actionId || StatusOf(fact.Kind) is not { } status)
     {
-      bool started = fact.Kind == WorkflowGraphEventKind.NodeStarted;
-      _ = await _store.RecordNodeAsync(runId, WorkflowNodeState.Checked(actionId, status,
-          started ? now : null, started ? null : now, fact.Detail), ct).ConfigureAwait(false);
       return;
     }
 
-    if (fact.Kind == WorkflowGraphEventKind.Checkpointed && !string.IsNullOrWhiteSpace(fact.Detail))
-    {
-      Result<WorkflowRun> loaded = await _store.GetRunAsync(runId, ct).ConfigureAwait(false);
-      if (loaded.IsSuccess)
-      {
-        _ = await _store.UpdateRunAsync(loaded.Value.WithCheckpoint(fact.Detail), ct)
-            .ConfigureAwait(false);
-      }
-    }
+    DateTimeOffset now = _clock();
+    bool started = fact.Kind == WorkflowGraphEventKind.NodeStarted;
+    _ = await _store.RecordNodeAsync(runId, WorkflowNodeState.Checked(actionId, status,
+        started ? now : null, started ? null : now, fact.Detail), ct).ConfigureAwait(false);
   }
 
   /// <summary>The node status a graph fact reports, or null when the fact is not about a node's
@@ -197,7 +183,6 @@ public sealed class WorkflowChangePublisher(IWorkflowGraphRunner inner, IWorkflo
         [WorkflowGraphEventKind.RunFailed] = "status",
         [WorkflowGraphEventKind.RunPaused] = "status",
         [WorkflowGraphEventKind.RunCancelled] = "status",
-        [WorkflowGraphEventKind.Checkpointed] = "checkpoint",
       };
 
   /// <summary>The node status a graph fact reports, or null when the fact is not about a node's
@@ -212,8 +197,7 @@ public sealed class WorkflowChangePublisher(IWorkflowGraphRunner inner, IWorkflo
   /// <param name="fact">The fact to publish.</param>
   private void Publish(int workflowId, WorkflowGraphEvent fact) =>
       _events.Publish(new WorkflowChangedEvent(_author(), fact.At, workflowId, fact.RunId,
-          TagOf(fact.Kind), fact.Kind == WorkflowGraphEventKind.Checkpointed ? null : fact.Detail,
-          fact.ActionId));
+          TagOf(fact.Kind), fact.Detail, fact.ActionId));
 
   /// <summary>The short change tag a graph fact carries.</summary>
   /// <param name="kind">The fact's kind.</param>

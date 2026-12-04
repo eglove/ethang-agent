@@ -228,12 +228,12 @@ live and the other deleted.
       `SessionResponseAgentProvider` and `ValidationOnlyAgentProvider` in the same change.
 - [x] **Increment B, after scripts validate:** delete `DeclarativeWorkflowYamlValidator` and
       `WorkflowDocument`, and remove `Microsoft.Agents.ObjectModel` usage.
-- [ ] **Increment C, after the capability provider speaks scripts:** remove the
+- [x] **Increment C, after the capability provider speaks scripts:** remove the
       `Microsoft.Agents.AI.Workflows.Declarative` package reference.
 - [ ] **Increment D, after the pane draws journals:** delete every test that pins declarative
       behaviour.
 - [x] Delete `WorkflowMcpToolHandler` if the MCP path moves into the API.
-- [ ] Delete the four smoke-test definitions and their runs (see below).
+- [x] Delete the four smoke-test definitions and their runs (see below).
 - [ ] Confirm the build is green and `git status --porcelain` is empty.
 
 **Nothing user-visible breaks before its replacement works.** The Workflows pane keeps drawing
@@ -450,6 +450,33 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   last, so the entry that replaces is the one the user configured most locally. The first
   implementation kept the first winner, which meant a workspace script did not shadow a global
   one; the discovery test caught it.
+
+### Decisions increment 4 settled
+
+- **The checkpoint store is dead, and it goes with the package it implemented.**
+  `SqliteWorkflowCheckpointStore` implemented `ICheckpointStore<JsonElement>` - the graph
+  runtime's own port - and nothing in `src` ever constructed it; its only callers were five
+  tests. Resume reads the journal (`workflow_steps`), so a checkpoint is a second answer to a
+  question that already has one. The class, the `workflow_checkpoints` table, and
+  `workflow_runs.checkpoint_id` are all removed together (schema **V55**), because each held
+  the same fact in a different place.
+- **`Microsoft.Agents.AI.Workflows` leaves `Storage.ACL` too, not only `Workflow.ACL`.** The
+  checkpoint store was its only consumer there. `Workflow.ACL` loses all four of its package
+  references: `WorkflowDocument` and the declarative validator were the only consumers of
+  `Microsoft.Agents.AI.Workflows.Declarative`, `Microsoft.Agents.AI.Workflows`,
+  `Microsoft.Agents.AI.Abstractions` and `YamlDotNet`, and Increment B deleted both.
+- **The smoke-test rows are removed by a migration, not a one-off.** The constitution says the
+  database is the only artifact, so a script that reached into the user's app database would be
+  exactly the thing it forbids. V55 is conditional at every step - it runs against every
+  historical shape - and matches the rows by name AND by `yaml LIKE 'kind: Workflow%'`, because
+  a later definition legitimately named `smoke-live` would be a script and must survive.
+- **A production defect surfaced while converting the last declarative test.**
+  `WorkflowServices` registered `ScriptWorkflowValidator` over the container's `IExecEngine`,
+  whose globals are the exec tool's and carry no `Workflow` member - so `workflow.validate`
+  refused every real workflow script with "The name 'Workflow' does not exist". The validator's
+  own doc comment claimed the opposite. It now widens the engine with
+  `WithGlobals(..., typeof(WorkflowScriptGlobals))`, the same call the runner already makes, and
+  the handed-over-start test is the case that caught it.
 
 ### Decisions increment 3 must settle first
 

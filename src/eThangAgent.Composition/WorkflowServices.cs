@@ -1,5 +1,6 @@
 using eThangAgent.AgentDomain;
 using eThangAgent.FileSystem.ACL;
+using eThangAgent.Roslyn.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.StateDomain;
 using eThangAgent.Storage.ACL;
@@ -38,8 +39,14 @@ public static class WorkflowServices
         .AddSingleton<IWorkflowReviewStore>(sp => new SqliteWorkflowReviewStore(
             sp.GetRequiredService<AppDatabase>(),
             sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
-        .AddSingleton<IWorkflowScriptValidator>(sp =>
-            new ScriptWorkflowValidator(sp.GetRequiredService<IExecEngine>()))
+        // THE VALIDATOR COMPILES AGAINST THE WORKFLOW GLOBALS, so a script calling Workflow
+        // validates against the same surface its execution provides. The container's engine is
+        // the exec tool's, whose globals carry no Workflow member, so it is widened here rather
+        // than handed over as-is.
+        .AddSingleton<IWorkflowScriptValidator>(sp => new ScriptWorkflowValidator(
+            sp.GetRequiredService<IExecEngine>() is CSharpScriptExecEngine engine
+                ? engine.WithGlobals(static context => context.Default(), typeof(WorkflowScriptGlobals))
+                : sp.GetRequiredService<IExecEngine>()))
         .AddSingleton<WorkflowOwnerCarrier>()
         .AddSingleton<IWorkflowScriptSource, DirectoryWorkflowScriptSource>()
         .AddSingleton(new ResolvedWorkflowDirectories([]))

@@ -2,14 +2,12 @@ using System.Text.Json;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
 using eThangAgent.WorkflowDomain;
-using Microsoft.Agents.AI.Workflows;
 
 namespace eThangAgent.Storage.ACL.Tests;
 
-/// <summary>The workflow store and the runtime's checkpoint store, against a real SQLite file.
+/// <summary>The workflow store, against a real SQLite file.
 ///     <para>Every case asserts a fact a caller depends on: the CAS refusal, the workspace
-///     boundary, the node record that replaces rather than appends, and the checkpoint index
-///     order the runtime's own manager reads its latest from.</para></summary>
+///     boundary, and the node record that replaces rather than appends.</para></summary>
 public sealed class SqliteWorkflowStoreTests : IDisposable
 {
   private const string Workspace = "C:\\ws\\alpha";
@@ -287,7 +285,7 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
   }
 
   [Fact]
-  public async Task UpdateRun_RecordsStatusCheckpointAndSession()
+  public async Task UpdateRun_RecordsStatusAndSession()
   {
     WorkflowDefinition created = Must(await _store.CreateAsync(Draft(),
         TestContext.Current.CancellationToken));
@@ -297,13 +295,12 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
     DateTimeOffset now = DateTimeOffset.UtcNow;
 
     WorkflowRun paused = Must(await _store.UpdateRunAsync(
-        run.Start(now).WithCheckpoint("c1").WithSession("s9").SetStatus(WorkflowRunStatus.Paused, now),
+        run.Start(now).WithSession("s9").SetStatus(WorkflowRunStatus.Paused, now),
         TestContext.Current.CancellationToken));
 
     WorkflowRun back = Must(await _store.GetRunAsync(paused.Id,
         TestContext.Current.CancellationToken));
     Assert.Equal(WorkflowRunStatus.Paused, back.Status);
-    Assert.Equal("c1", back.CheckpointId);
     Assert.Equal("s9", back.SessionId);
     Assert.True(back.StartedAt is not null, "a started run records when it started");
     Assert.Null(back.EndedAt);
@@ -313,7 +310,7 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
   public async Task UpdateRun_UnknownId_FailsRunNotFound()
   {
     Result<WorkflowRun> missing = await _store.UpdateRunAsync(
-        new WorkflowRun(77, 1, 1, WorkflowRunStatus.Running, null, null, null, null, []),
+        new WorkflowRun(77, 1, 1, WorkflowRunStatus.Running, null, null, null, []),
         TestContext.Current.CancellationToken);
 
     Assert.False(missing.IsSuccess);
@@ -407,100 +404,6 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
     ArgumentException refused = Assert.Throws<ArgumentException>(
         () => new SqliteWorkflowStore(_database, Workspace + "\\"));
     Assert.Contains(Workspace, refused.Message, StringComparison.Ordinal);
-  }
-
-  /// <summary>The index is OLDEST-COMMITTED FIRST, which the runtime's own manager depends on:
-  ///     it takes the LAST element as the latest checkpoint, so a store that answers
-  ///     newest-first resumes the wrong one.</summary>
-  [Fact]
-  public async Task CheckpointIndex_ReturnsOldestFirst()
-  {
-    WorkflowDefinition created = Must(await _store.CreateAsync(Draft(),
-        TestContext.Current.CancellationToken));
-    WorkflowRun run = Must(await _store.CreateRunAsync(
-        WorkflowRun.New(created.Id, created.Version, null),
-        TestContext.Current.CancellationToken));
-    SqliteWorkflowCheckpointStore checkpoints = new(_database);
-    string session = run.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-
-    CheckpointInfo first = await checkpoints.CreateCheckpointAsync(session,
-        JsonSerializer.SerializeToElement(new { step = 1 }));
-    CheckpointInfo second = await checkpoints.CreateCheckpointAsync(session,
-        JsonSerializer.SerializeToElement(new { step = 2 }), first);
-
-    List<CheckpointInfo> index = [.. await checkpoints.RetrieveIndexAsync(session)];
-
-    Assert.Equal([first.CheckpointId, second.CheckpointId], index.Select(c => c.CheckpointId));
-    Assert.Equal(session, index[0].SessionId);
-  }
-
-  [Fact]
-  public async Task Checkpoint_RoundTripsItsPayload()
-  {
-    WorkflowDefinition created = Must(await _store.CreateAsync(Draft(),
-        TestContext.Current.CancellationToken));
-    WorkflowRun run = Must(await _store.CreateRunAsync(
-        WorkflowRun.New(created.Id, created.Version, null),
-        TestContext.Current.CancellationToken));
-    SqliteWorkflowCheckpointStore checkpoints = new(_database);
-    string session = run.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-
-    CheckpointInfo written = await checkpoints.CreateCheckpointAsync(session,
-        JsonSerializer.SerializeToElement(new { step = 7, name = "build" }));
-    JsonElement back = await checkpoints.RetrieveCheckpointAsync(session, written);
-
-    Assert.Equal(7, back.GetProperty("step").GetInt32());
-    Assert.Equal("build", back.GetProperty("name").GetString());
-  }
-
-  [Fact]
-  public async Task CheckpointIndex_FiltersByParent()
-  {
-    WorkflowDefinition created = Must(await _store.CreateAsync(Draft(),
-        TestContext.Current.CancellationToken));
-    WorkflowRun run = Must(await _store.CreateRunAsync(
-        WorkflowRun.New(created.Id, created.Version, null),
-        TestContext.Current.CancellationToken));
-    SqliteWorkflowCheckpointStore checkpoints = new(_database);
-    string session = run.Id.ToString(System.Globalization.CultureInfo.InvariantCulture);
-
-    CheckpointInfo root = await checkpoints.CreateCheckpointAsync(session,
-        JsonSerializer.SerializeToElement(new { step = 0 }));
-    CheckpointInfo child = await checkpoints.CreateCheckpointAsync(session,
-        JsonSerializer.SerializeToElement(new { step = 1 }), root);
-    CheckpointInfo grandchild = await checkpoints.CreateCheckpointAsync(session,
-        JsonSerializer.SerializeToElement(new { step = 2 }), child);
-
-    List<CheckpointInfo> underRoot = [.. await checkpoints.RetrieveIndexAsync(session, root)];
-    List<CheckpointInfo> underChild = [.. await checkpoints.RetrieveIndexAsync(session, child)];
-
-    Assert.Equal([child.CheckpointId], underRoot.Select(c => c.CheckpointId));
-    Assert.Equal(grandchild.CheckpointId, Assert.Single(underChild).CheckpointId);
-  }
-
-  [Fact]
-  public async Task CheckpointIndex_OfARunWithNone_IsEmpty()
-  {
-    WorkflowDefinition created = Must(await _store.CreateAsync(Draft(),
-        TestContext.Current.CancellationToken));
-    WorkflowRun run = Must(await _store.CreateRunAsync(
-        WorkflowRun.New(created.Id, created.Version, null),
-        TestContext.Current.CancellationToken));
-    SqliteWorkflowCheckpointStore checkpoints = new(_database);
-
-    List<CheckpointInfo> index = [.. await checkpoints.RetrieveIndexAsync(
-        run.Id.ToString(System.Globalization.CultureInfo.InvariantCulture))];
-
-    Assert.Empty(index);
-  }
-
-  [Fact]
-  public async Task CheckpointSessionId_ThatIsNotARunId_IsRefusedByName()
-  {
-    SqliteWorkflowCheckpointStore checkpoints = new(_database);
-
-    _ = await Assert.ThrowsAsync<ArgumentException>(
-        () => checkpoints.RetrieveIndexAsync("not-a-run").AsTask());
   }
 
   private void Execute(string sql)

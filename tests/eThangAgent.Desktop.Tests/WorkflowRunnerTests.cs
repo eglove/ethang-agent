@@ -281,14 +281,15 @@ public class WorkflowRunnerTests
     IWorkflowStore store = services.GetRequiredService<IWorkflowStore>();
     CancellationToken ct = TestContext.Current.CancellationToken;
 
-    // The document is two deterministic nodes, so the run reaches its end without launching a
-    // session: the act under test is the advance, not a node's work.
-    string yaml = "kind: Workflow\nname: probe\nbeginDialog:\n  kind: OnConversationStart\n"
-        + "  id: main\n  actions:\n    - kind: SetVariable\n      id: set_one\n"
-        + "      variable: Topic.greeting\n      value: hello\n    - kind: SendActivity\n"
-        + "      id: say_it\n      activity: \"{Topic.greeting}\"\n";
+    // The script is two deterministic steps, so the run reaches its end without launching a
+    // session: the act under test is the advance, not a step's work.
+    const string Script = """
+        var greeting = Workflow.Step("set_one", () => "hello");
+        Workflow.Step("say_it", () => Workflow.Log(greeting));
+        return greeting;
+        """;
     CapabilityDomain.CapabilityInvocationResult created = await provider.InvokeAsync("create",
-        System.Text.Json.JsonSerializer.Serialize(new { name = "probe", yaml }), ct)
+        System.Text.Json.JsonSerializer.Serialize(new { name = "probe", script = Script }), ct)
         .ConfigureAwait(true);
     Assert.False(created.IsError, created.Content);
     int workflowId = int.Parse(created.Content.Split('#')[1], CultureInfo.InvariantCulture);
@@ -328,8 +329,8 @@ public class WorkflowRunnerTests
     Result<WorkflowRun> settled = await store.GetRunAsync(runId, ct).ConfigureAwait(true);
     Assert.True(settled.IsSuccess, settled.Error?.Message);
     Assert.Equal(WorkflowRunStatus.Completed, settled.Value.Status);
-    Assert.False(string.IsNullOrWhiteSpace(settled.Value.CheckpointId),
-        "a completed run carries the checkpoint a resume would start from");
+    Assert.False(string.IsNullOrWhiteSpace(settled.Value.ScriptFingerprint),
+        "a completed run carries the fingerprint a resume compares against");
   }
 
   [Fact]

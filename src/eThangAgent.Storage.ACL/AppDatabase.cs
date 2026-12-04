@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 54;
+  public const int LatestSchemaVersion = 55;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -163,6 +163,7 @@ public sealed class AppDatabase
     (52, ApplyV52),
     (53, ApplyV53),
     (54, ApplyV54),
+    (55, ApplyV55),
   ];
 
   private void Migrate()
@@ -2402,4 +2403,61 @@ public sealed class AppDatabase
       AddColumnIfMissing(connection,
           "SELECT COUNT(*) FROM pragma_table_info('workflows') WHERE name='script_path';",
           "ALTER TABLE workflows ADD COLUMN script_path TEXT;");
+
+  /// <summary>V55 removes the two structures only the deleted graph runtime used, and the
+  ///     smoke-test definitions and runs that were its only rows.
+  ///     <para><c>workflow_checkpoints</c> GOES WITH THE RUNTIME THAT WROTE IT. Resume is a
+  ///     replay of the journal - <c>workflow_steps</c> - so nothing reads a checkpoint, and a
+  ///     table nothing reads is a second answer to a question that already has one.</para>
+  ///     <para><c>workflow_runs.checkpoint_id</c> IS THE SAME FACT IN A COLUMN. It held the id of
+  ///     the row above, so it goes with it; a run resumes from its journal and needs no other
+  ///     pointer.</para>
+  ///     <para>THE SMOKE-TEST ROWS ARE THE LAST DECLARATIVE DEFINITIONS. They are YAML documents
+  ///     recorded before scripts existed, so they cannot run under the current runner and their
+  ///     journals are empty - one of them is even stuck at Running with nothing driving it. The
+  ///     plan retires them rather than migrating them, because a script is a file and a stored
+  ///     YAML document is the shape being removed.</para>
+  ///     <para>EVERY STEP IS CONDITIONAL. A migration runs against every historical shape of this
+  ///     database, a database stamped below V50 has no workflow table at all, and a database that
+  ///     already ran this step has neither the column nor the rows.</para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV55(SqliteConnection connection)
+  {
+    Execute(connection, "PRAGMA foreign_keys = OFF;");
+    try
+    {
+      using SqliteTransaction transaction = connection.BeginTransaction();
+      foreach (string statement in (string[])
+      [
+          "DROP TABLE IF EXISTS workflow_checkpoints;",
+          "DELETE FROM workflow_nodes WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id IN (SELECT id FROM workflows WHERE name = 'smoke-live' AND yaml LIKE 'kind: Workflow%'));",
+          "DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id IN (SELECT id FROM workflows WHERE name = 'smoke-live' AND yaml LIKE 'kind: Workflow%'));",
+          "DELETE FROM workflow_reviews WHERE workflow_id IN (SELECT id FROM workflows WHERE name = 'smoke-live' AND yaml LIKE 'kind: Workflow%');",
+          "DELETE FROM workflow_runs WHERE workflow_id IN (SELECT id FROM workflows WHERE name = 'smoke-live' AND yaml LIKE 'kind: Workflow%');",
+          "DELETE FROM workflows WHERE name = 'smoke-live' AND yaml LIKE 'kind: Workflow%';",
+      ])
+      {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        // Named decision (CA2100): every statement is a literal declared above, never input.
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+        command.CommandText = statement;
+#pragma warning restore CA2100 // Review SQL query for security vulnerabilities
+        _ = command.ExecuteNonQuery();
+      }
+
+      transaction.Commit();
+    }
+    finally
+    {
+      Execute(connection, "PRAGMA foreign_keys = ON;");
+    }
+
+    // DROP COLUMN is the one statement a migration cannot re-run, so the catalog check is what
+    // makes it safe - the same reason AddColumnIfMissing exists for the opposite direction.
+    if (ColumnExists(connection, "workflow_runs", "checkpoint_id"))
+    {
+      Execute(connection, "ALTER TABLE workflow_runs DROP COLUMN checkpoint_id;");
+    }
+  }
 }

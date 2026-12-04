@@ -38,12 +38,3 @@ public sealed record WorkflowRunStatusChanged(int RunId, int WorkflowId, Workflo
 /// <param name="At">When it happened.</param>
 public sealed record WorkflowNodeStatusChanged(int RunId, string ActionId, WorkflowNodeStatus From,
     WorkflowNodeStatus To, DateTimeOffset At);
-
-/// <summary>Raised when a run is checkpointed, carrying the id it can resume from.
-///     <para>ITS OWN FACT BECAUSE IT IS ITS OWN ACT. A checkpoint is not a status move and not a
-///     node change: it is the boundary a resume starts from, and a reader that cannot see it
-///     cannot tell where resuming would begin.</para></summary>
-/// <param name="RunId">The run that was checkpointed.</param>
-/// <param name="CheckpointId">The checkpoint the run can resume from.</param>
-/// <param name="At">When it happened.</param>
-public sealed record WorkflowCheckpointed(int RunId, string CheckpointId, DateTimeOffset At);
