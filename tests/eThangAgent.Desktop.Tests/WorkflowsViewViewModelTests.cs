@@ -30,7 +30,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
             value: hello
           - kind: SendActivity
             id: say_it
-            activity: =greeting
+            activity: "{Topic.greeting}"
       """;
 
   private readonly List<IDisposable> _disposables = [];

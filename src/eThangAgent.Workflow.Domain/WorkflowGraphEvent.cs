@@ -18,6 +18,12 @@ public enum WorkflowGraphEventKind
   /// <summary>A node was deliberately not run.</summary>
   NodeSkipped,
 
+  /// <summary>A node emitted a message for a person to read.
+  ///     <para>IT IS NOT A STATUS. A node that speaks is still the node it was, so a reader that
+  ///     treated this as progress would report a node settling twice. The text travels on
+  ///     <see cref="WorkflowGraphEvent.Detail"/>.</para></summary>
+  NodeSpoke,
+
   /// <summary>The run reached the end of the graph.</summary>
   RunCompleted,
 

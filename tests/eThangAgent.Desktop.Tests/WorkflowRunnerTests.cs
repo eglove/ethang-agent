@@ -274,7 +274,7 @@ public class WorkflowRunnerTests
     string yaml = "kind: Workflow\nname: probe\nbeginDialog:\n  kind: OnConversationStart\n"
         + "  id: main\n  actions:\n    - kind: SetVariable\n      id: set_one\n"
         + "      variable: Topic.greeting\n      value: hello\n    - kind: SendActivity\n"
-        + "      id: say_it\n      activity: =greeting\n";
+        + "      id: say_it\n      activity: \"{Topic.greeting}\"\n";
     CapabilityDomain.CapabilityInvocationResult created = await provider.InvokeAsync("create",
         System.Text.Json.JsonSerializer.Serialize(new { name = "probe", yaml }), ct)
         .ConfigureAwait(true);

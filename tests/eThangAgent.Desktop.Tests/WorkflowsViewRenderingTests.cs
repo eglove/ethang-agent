@@ -32,7 +32,7 @@ public sealed class WorkflowsViewRenderingTests
             value: hello
           - kind: SendActivity
             id: say_it
-            activity: =greeting
+            activity: "{Topic.greeting}"
       """;
 
   /// <summary>Builds a tab whose rail lists one workflow with one run, and opens both so the

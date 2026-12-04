@@ -177,6 +177,23 @@ Two properties of that list are worth knowing before you write anything:
 - **A node's `id` is its identity.** A checkpoint addresses a node by its id, so renaming an id
   breaks resuming a run that checkpointed under the old one.
 
+**`SendActivity` text is a template, and its expression form is a brace.** The text a node says
+is not a PowerFx expression — it is a template whose braced spans are evaluated and whose other
+characters are sent as they stand. Measured against the runtime:
+
+```yaml
+# sends the variable's value
+activity: "{Topic.greeting}"
+
+# sends the eleven characters '=Topic.greeting'
+activity: =Topic.greeting
+```
+
+The assignment form is refused before the document is saved, because the run reports no fault:
+the node succeeds, and the wrong text is simply what it said. What a node says is recorded on
+that node's own record, so `workflow.run-status` shows it beside the node that produced it.
+
+
 ## How a harness capability enters a node
 
 A node reaches the harness in exactly three ways, and which one you use is a decision the node

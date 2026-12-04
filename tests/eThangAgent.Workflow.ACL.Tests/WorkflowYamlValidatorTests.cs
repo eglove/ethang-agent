@@ -24,7 +24,7 @@ public sealed class WorkflowYamlValidatorTests
             value: hello
           - kind: SendActivity
             id: say_it
-            activity: =greeting
+            activity: "{Topic.greeting}"
       """;
 
   [Fact]
@@ -243,5 +243,57 @@ public sealed class WorkflowYamlValidatorTests
     Assert.Equal("yes", shape.Nodes[2].Branch);
     Assert.Equal("no", shape.Nodes[3].Branch);
     Assert.All(shape.Nodes.Skip(1), node => Assert.Equal("choose", node.ParentActionId));
+  }
+
+  /// <summary>An activity written the way a node's value is written is refused, because the
+  ///     runtime sends it verbatim.
+  ///     <para>MEASURED: '=Topic.greeting' reaches the graph as that literal text and the variable
+  ///     is never read, so a document that looks like it sends a value sends eleven characters
+  ///     instead. Nothing about the run reports a fault - the node succeeds - which is why the
+  ///     refusal has to happen before the document is saved.</para></summary>
+  [Fact]
+  public void AnActivityWrittenAsAnAssignment_IsRefused_NamingTheBraceForm()
+  {
+    const string yaml = """
+        kind: Workflow
+        name: probe
+        beginDialog:
+          kind: OnConversationStart
+          id: main
+          actions:
+            - kind: SendActivity
+              id: say_it
+              activity: =Topic.greeting
+        """;
+
+    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+
+    Assert.True(report.IsSuccess, report.Error?.Message ?? "expected a report");
+    Assert.False(report.Value.IsValid, "an assignment form is not an activity template");
+    string line = Assert.Single(report.Value.Lines);
+    Assert.Contains("say_it", line, StringComparison.Ordinal);
+    Assert.Contains("{Topic.greeting}", line, StringComparison.Ordinal);
+  }
+
+  /// <summary>The brace form is the one the runtime evaluates, so it is accepted.</summary>
+  [Fact]
+  public void AnActivityWrittenAsABraceTemplate_IsAccepted()
+  {
+    const string yaml = """
+        kind: Workflow
+        name: probe
+        beginDialog:
+          kind: OnConversationStart
+          id: main
+          actions:
+            - kind: SendActivity
+              id: say_it
+              activity: "{Topic.greeting}"
+        """;
+
+    Result<WorkflowValidationReport> report = _validator.Validate(yaml);
+
+    Assert.True(report.IsSuccess, report.Error?.Message ?? "expected a report");
+    Assert.True(report.Value.IsValid, string.Join("; ", report.Value.Lines));
   }
 }

@@ -31,7 +31,7 @@ public class WorkflowWiringTests
             value: hello from the workflow
           - kind: SendActivity
             id: say_it
-            activity: =greeting
+            activity: "{Topic.greeting}"
       """;
 
   private static ServiceProvider Build()

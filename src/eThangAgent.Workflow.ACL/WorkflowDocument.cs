@@ -30,6 +30,15 @@ public sealed record DeclaredAction(string Id, string Kind, int Position, string
   ///     </summary>
   public string Branch { get; init; } = string.Empty;
 
+  /// <summary>The activity template an activity action declares, or the empty string when it
+  ///     declares none.
+  ///     <para>THE TEXT IS A TEMPLATE, NOT AN EXPRESSION. Measured against the runtime: a line's
+  ///     expression segments are the braced spans, so '{Topic.greeting}' is evaluated to the
+  ///     variable's value while '=Topic.greeting' is sent verbatim as that literal text. The value
+  ///     is carried here so the validator can refuse the form that silently sends the wrong
+  ///     thing.</para></summary>
+  public string ActivityTemplate { get; init; } = string.Empty;
+
   /// <summary>The target path a variable-assigning action declares, or the empty string when it
   ///     declares none.
   ///     <para>THE PATH IS NOT A NAME. The runtime parses it as a property path, where a bare
@@ -185,6 +194,7 @@ public sealed class WorkflowDocument
           ParentActionId = parentActionId,
           Branch = nodeBranch,
           VariablePath = Scalar(action, "variable"),
+          ActivityTemplate = ActivityOf(action),
         });
         // A NODE'S OWN LISTS ARE ITS OWN BRANCHES, so its children are named by the list they
         // sit in rather than by the branch the node itself belongs to.
@@ -225,6 +235,36 @@ public sealed class WorkflowDocument
       }
     }
   }
+
+  /// <summary>The agent name an action declares, or the empty string when it declares none.
+  ///     <para>THE NAME IS NESTED UNDER 'agent', so it is read from that mapping rather than from
+  ///     the action's own keys; an action that names no agent has nothing to resolve.</para>
+  ///     </summary>
+  /// <summary>The activity text an action declares, or the empty string when it declares none.
+  ///     <para>AN ACTIVITY IS EITHER A BARE STRING OR A MAPPING WITH A 'text' LIST, so both shapes
+  ///     are read here: a document that spells its activity the long way declares the same text as
+  ///     one that spells it on one line.</para></summary>
+  private static string ActivityOf(YamlMappingNode action) =>
+      !action.Children.TryGetValue(new YamlScalarNode("activity"), out YamlNode? declared)
+          ? string.Empty
+          : declared switch
+          {
+            YamlScalarNode scalar => scalar.Value ?? string.Empty,
+            YamlMappingNode mapping
+                when mapping.Children.TryGetValue(new YamlScalarNode("text"), out YamlNode? text) =>
+                TextOf(text),
+            _ => string.Empty,
+          };
+
+  /// <summary>The text a 'text' node declares, as one string.</summary>
+  /// <param name="text">The declared node.</param>
+  private static string TextOf(YamlNode text) => text switch
+  {
+    YamlScalarNode line => line.Value ?? string.Empty,
+    YamlSequenceNode lines => string.Join(' ', lines.Children.OfType<YamlScalarNode>()
+        .Select(line => line.Value)),
+    _ => string.Empty,
+  };
 
   /// <summary>The agent name an action declares, or the empty string when it declares none.
   ///     <para>THE NAME IS NESTED UNDER 'agent', so it is read from that mapping rather than from

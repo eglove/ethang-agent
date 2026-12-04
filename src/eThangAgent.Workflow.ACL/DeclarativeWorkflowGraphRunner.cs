@@ -367,13 +367,15 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
 #pragma warning restore CA2007
 
     bool lostANode = false;
+    SpeakingNodes speaking = new();
     await foreach (WorkflowEvent source in streaming.WatchStreamAsync(ct).ConfigureAwait(false))
     {
-      if (WorkflowGraphEventMapper.Map(runId, source, DateTimeOffset.UtcNow) is not { } fact)
+      if (WorkflowGraphEventMapper.Map(runId, source, DateTimeOffset.UtcNow) is not { } mapped)
       {
         continue;
       }
 
+      WorkflowGraphEvent fact = speaking.Attribute(mapped);
       await channel.PublishAsync(fact, ct).ConfigureAwait(false);
       if (fact.Kind == WorkflowGraphEventKind.NodeFailed)
       {
@@ -389,6 +391,60 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
     }
 
     return new Step(null, lostANode);
+  }
+
+  /// <summary>Attributes what a node said to the node that said it.
+  ///     <para>THE RUNTIME DOES NOT SAY WHICH NODE SPOKE. An activity event carries the text and
+  ///     nothing else, so the speaker is the node currently running - which is the last node the
+  ///     stream started.
+  ///     </para>
+  ///     <para>THE TEXT RIDES THE SETTLE RECORD, not the moment it was said. A node's record is
+  ///     replaced when it settles, so a message written while the node was still running would be
+  ///     overwritten by the settle that followed it; carrying it forward is what makes the message
+  ///     survive the node that produced it.</para></summary>
+  private sealed class SpeakingNodes
+  {
+    private readonly Dictionary<string, string> _said = [];
+    private string? _current;
+
+    /// <summary>The fact as it should be recorded, or unchanged when the fact is not about
+    ///     speaking.</summary>
+    /// <param name="fact">The fact the stream produced.</param>
+    public WorkflowGraphEvent Attribute(WorkflowGraphEvent fact)
+    {
+      ArgumentNullException.ThrowIfNull(fact);
+      WorkflowGraphEvent attributed = fact;
+      if (fact.Kind == WorkflowGraphEventKind.NodeStarted)
+      {
+        _current = fact.ActionId;
+      }
+      else if (fact.Kind == WorkflowGraphEventKind.NodeSpoke)
+      {
+        attributed = Spoke(fact);
+      }
+      else if (fact.Kind == WorkflowGraphEventKind.NodeSucceeded
+          && _said.TryGetValue(fact.ActionId ?? string.Empty, out string? said))
+      {
+        attributed = fact with { Detail = said };
+      }
+
+      return attributed;
+    }
+
+    /// <summary>Records one message against the node that is running, and answers the fact that
+    ///     says so.</summary>
+    /// <param name="fact">The activity fact.</param>
+    private WorkflowGraphEvent Spoke(WorkflowGraphEvent fact)
+    {
+      if (_current is not { Length: > 0 } speaker)
+      {
+        return fact;
+      }
+
+      string text = fact.Detail ?? string.Empty;
+      _said[speaker] = text;
+      return fact with { ActionId = speaker };
+    }
   }
 
   /// <summary>What one graph attempt produced: the boundary to restart from when the document

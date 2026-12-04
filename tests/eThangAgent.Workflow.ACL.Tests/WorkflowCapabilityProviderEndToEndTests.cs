@@ -31,7 +31,7 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
             value: hello
           - kind: SendActivity
             id: say_it
-            activity: =greeting
+            activity: "{Topic.greeting}"
       """;
 
   private const string Orphaned = """

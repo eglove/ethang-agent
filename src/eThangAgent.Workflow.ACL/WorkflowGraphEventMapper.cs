@@ -1,5 +1,6 @@
 using eThangAgent.WorkflowDomain;
 using Microsoft.Agents.AI.Workflows;
+using Microsoft.Agents.AI.Workflows.Declarative;
 
 namespace eThangAgent.Workflow.ACL;
 
@@ -30,8 +31,12 @@ public static class WorkflowGraphEventMapper
   private static WorkflowGraphEvent? MapRun(int runId, WorkflowEvent source, DateTimeOffset at) => source switch
   {
     WorkflowStartedEvent => WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.RunStarted, null, at),
-    WorkflowOutputEvent output => WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.RunCompleted,
-        output.Data?.ToString(), at),
+    // A GRAPH OUTPUT IS NOT THE RUN'S COMPLETION. Every activity node yields one, so reading an
+    // output as completion reported a run finished once per activity - and before the node that
+    // produced it had settled. The end of the stream is what completes a run, and the runner
+    // publishes that itself.
+    MessageActivityEvent activity => WorkflowGraphEvent.Run(runId,
+        WorkflowGraphEventKind.NodeSpoke, activity.Message, at),
     WorkflowErrorEvent error => WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.RunFailed,
         Describe(error.Data), at),
     SuperStepCompletedEvent superStep => WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.Checkpointed,

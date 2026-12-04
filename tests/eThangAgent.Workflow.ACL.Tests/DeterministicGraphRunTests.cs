@@ -27,7 +27,7 @@ public sealed class DeterministicGraphRunTests : IDisposable
             value: hello from the workflow
           - kind: SendActivity
             id: say_it
-            activity: =greeting
+            activity: "{Topic.greeting}"
       """;
 
   private readonly string _dbPath = TemplateDatabase.Copy();
@@ -312,5 +312,86 @@ public sealed class DeterministicGraphRunTests : IDisposable
 
     Assert.False(resumed.IsSuccess);
     Assert.Equal("InvalidTransition", resumed.Error.Code);
+  }
+
+  /// <summary>A run reports completed ONCE, and only after its last node settled.
+  ///     <para>MEASURED BEFORE THE FIX: a document with one activity node published three
+  ///     completion facts, two of them before the node that produced them had finished. Every
+  ///     activity node yields a graph output, and the mapper read each output as the run
+  ///     completing - so a reader told 'completed' was looking at a run still in flight.
+  ///     </para></summary>
+  [Fact]
+  public async Task Start_ReportsTheRunCompletedOnce_AfterTheLastNodeSettled()
+  {
+    int runId = await SeedRunAsync(TwoActions);
+    using DeclarativeWorkflowGraphRunner runner = Runner();
+    CancellationToken ct = TestContext.Current.CancellationToken;
+    List<WorkflowGraphEvent> facts = [];
+    Task collect = Task.Run(async () =>
+    {
+      await foreach (WorkflowGraphEvent fact in runner.EventsAsync(runId, ct).ConfigureAwait(false))
+      {
+        facts.Add(fact);
+      }
+    }, ct);
+
+    _ = Must(await runner.StartAsync(runId, ct));
+    await collect.WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
+
+    _ = Assert.Single(facts, fact => fact.Kind == WorkflowGraphEventKind.RunCompleted);
+    int completedAt = facts.FindIndex(fact => fact.Kind == WorkflowGraphEventKind.RunCompleted);
+    int lastNode = facts.FindLastIndex(fact => fact.Kind == WorkflowGraphEventKind.NodeSucceeded);
+    Assert.True(lastNode < completedAt,
+        "the run must not report completion before its last node settled");
+  }
+
+  /// <summary>An activity's text is a TEMPLATE, and its expression form is a brace.
+  ///     <para>MEASURED: '<c>=Topic.greeting</c>' is sent verbatim as the literal text, and
+  ///     '<c>{Topic.greeting}</c>' is evaluated to the variable's value. The two forms look like
+  ///     the same idea and only one of them works, so the value a document actually sends is
+  ///     pinned here rather than left to a reader's guess.</para></summary>
+  [Fact]
+  public async Task Start_EvaluatesAnActivityTemplate_AndRecordsWhatItSaid()
+  {
+    const string Speaks = """
+        kind: Workflow
+        name: probe
+        beginDialog:
+          kind: OnConversationStart
+          id: main
+          actions:
+            - kind: SetVariable
+              id: set_one
+              variable: Topic.greeting
+              value: hello from the workflow
+            - kind: SendActivity
+              id: say_it
+              activity: "{Topic.greeting}"
+        """;
+    int runId = await SeedRunAsync(Speaks);
+    using DeclarativeWorkflowGraphRunner runner = Runner();
+    CancellationToken ct = TestContext.Current.CancellationToken;
+    List<WorkflowGraphEvent> facts = [];
+    Task collect = Task.Run(async () =>
+    {
+      await foreach (WorkflowGraphEvent fact in runner.EventsAsync(runId, ct).ConfigureAwait(false))
+      {
+        facts.Add(fact);
+      }
+    }, ct);
+
+    _ = Must(await runner.StartAsync(runId, ct));
+    await collect.WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
+
+    WorkflowGraphEvent spoke = Assert.Single(facts,
+        fact => fact.Kind == WorkflowGraphEventKind.NodeSpoke);
+    Assert.Equal("say_it", spoke.ActionId);
+    Assert.Equal("hello from the workflow", spoke.Detail);
+    // THE SETTLE FACT CARRIES WHAT THE NODE SAID, which is what the publisher writes into the
+    // node's record: a detail written while the node was still running would be replaced by the
+    // settle that followed it.
+    WorkflowGraphEvent settled = Assert.Single(facts,
+        fact => fact.Kind == WorkflowGraphEventKind.NodeSucceeded && fact.ActionId == "say_it");
+    Assert.Equal("hello from the workflow", settled.Detail);
   }
 }

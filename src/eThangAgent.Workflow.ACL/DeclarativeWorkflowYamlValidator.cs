@@ -92,6 +92,15 @@ public sealed class DeclarativeWorkflowYamlValidator : IWorkflowYamlValidator
             + "declare it under beginDialog (kind: OnConversationStart) or under a trigger's actions.");
       }
 
+      // AN ACTIVITY'S TEXT IS A TEMPLATE, AND ITS EXPRESSION FORM IS A BRACE. Measured: a line's
+      // expression segments are the braced spans, so '{Topic.greeting}' is evaluated while
+      // '=Topic.greeting' is sent verbatim as that literal text - the assignment form, applied to
+      // a string, silently saying the wrong thing. The document is refused here instead.
+      if (LiteralActivity(action) is { } literal)
+      {
+        yield return literal with { ActionId = label };
+      }
+
       // A BARE NAME IS A PROPERTY, NOT A VARIABLE. Measured against the runtime's own path
       // parser: 'greeting' parses as a property access with no variable name at all, so the
       // executor throws 'Parameter variablePath.VariableName' when the node runs - and the run
@@ -108,6 +117,29 @@ public sealed class DeclarativeWorkflowYamlValidator : IWorkflowYamlValidator
       }
     }
   }
+
+  /// <summary>The refusal an activity earns when its text is an expression written the way a
+  ///     node's value is, or null when the text is a template.
+  ///     <para>A LEADING '=' IS THE FORM THAT LOOKS RIGHT AND IS NOT. Measured: the runtime reads a
+  ///     line's braced spans as expressions and passes everything else through verbatim, so
+  ///     '=Topic.greeting' is sent as that literal text and the variable is never read.</para>
+  ///     </summary>
+  /// <param name="action">The action whose activity is checked.</param>
+  private static WorkflowValidationError? LiteralActivity(DeclaredAction action) =>
+      action.ActivityTemplate is { Length: > 0 } activity
+      && activity.TrimStart().StartsWith('=', StringComparison.Ordinal)
+          ? RefuseLiteral(action, activity)
+          : null;
+
+  /// <summary>The refusal itself, so the reading and the wording stay apart.</summary>
+  /// <param name="action">The action whose activity is refused.</param>
+  /// <param name="activity">The text it declares.</param>
+  private static WorkflowValidationError RefuseLiteral(DeclaredAction action, string activity) =>
+      WorkflowValidationError.Node(action.Id, WorkflowValidationErrorKind.InvalidStructure,
+        $"the action '{action.Id}' sends '{activity}', which is sent verbatim: an activity is a "
+        + "template, so an expression is written in braces. Write '{Topic.greeting}' to send a "
+        + "variable's value, and drop the leading '=' - the runtime only reads that form as an "
+        + "expression in a node's value, never in the text a node says.");
 
   /// <summary>The document's own shape: its name and every action it declares, in document
   ///     order.
