@@ -155,6 +155,65 @@ verbatim — measured: the session receives every line, in order, with nothing f
 trimmed. Do not prefix it with `=` unless you mean a PowerFx expression; a bare `=` makes the
 runtime evaluate the detail as a formula instead of passing it through.
 
+## The node vocabulary is closed
+
+A node is one of a fixed set of kinds. There is no other kind, and a document that names one
+the runtime does not have is refused before it is saved.
+
+| Kind | What it does | Runs a session? |
+| --- | --- | --- |
+| `SetVariable` | Assigns a value to a variable. | no |
+| `SendActivity` | Emits a message. | no |
+| `ConditionGroup` | Declares `conditions:`, each with its own `actions:`; the first true one runs. | no |
+| `Foreach` | Repeats its `actions:` once per item of `items:`. | no |
+| `InvokeAzureAgent` | Launches a harness session and waits for it to settle. | **yes** |
+| `InvokeMcpTool` | Calls one tool on a configured MCP server. | no |
+
+Two properties of that list are worth knowing before you write anything:
+
+- **There is no parallel branch.** A `ConditionGroup` evaluates its conditions in order and runs
+  one, and a `Foreach` is sequential. A document cannot make two nodes run at once; what it can
+  do is declare how many sessions may be in flight, and the harness enforces that.
+- **A node's `id` is its identity.** A checkpoint addresses a node by its id, so renaming an id
+  breaks resuming a run that checkpointed under the old one.
+
+## How a harness capability enters a node
+
+A node reaches the harness in exactly three ways, and which one you use is a decision the node
+has to make explicitly:
+
+- **A registered function** is not reachable from a document. The runtime's function node
+  (`InvokeFunctionTool`) asks for an approval response before it calls anything, and nothing in
+  the harness answers that request — measured: the run reaches the request and waits there for
+  ever. Do not declare one.
+- **An MCP tool** is a `InvokeMcpTool` node. It names a server the user has configured
+  (`serverLabel`) and a tool that server advertises (`toolName`), with the arguments the tool
+  takes. It runs in-process and does not launch a session.
+- **An agent call** is an `InvokeAzureAgent` node: the one kind that launches a harness session.
+  Its `agent:` block's `name` is the label the session is launched under, and the node's
+  `input.messages` is the prompt it is handed.
+
+**A node may be as coarse as one sentence.** "Implement the parser, then run the tests" is a
+complete node, and often the right one: the session it launches can read the code, run the tests,
+and revise in a way no document can predict. Decompose further only where a reviewer could
+meaningfully reject one node while approving its neighbour.
+
+## A session node must be repeatable
+
+**An interrupted node re-runs from scratch.** The run's checkpoint covers the boundaries it
+committed, so a node that was mid-flight when the process stopped is executed again from the
+beginning when the run resumes — nothing it did in the earlier attempt is preserved.
+
+That is a contract every session node carries, and the brief the session is seeded with states it.
+What it means when you write one:
+
+- A node must not assume work from an earlier attempt survived. If it needs a file, it writes the
+  file; it does not check for one and continue.
+- A node's work must be safe to do twice. Creating a file is repeatable; appending to one is not,
+  and neither is spending a resource that cannot be recovered.
+- A node that cannot be made repeatable is not a node — it is a step that belongs inside a
+  deterministic node, or a decision for the person directing the work.
+
 ## Node structure
 
 Every node's `input.messages` carries these blocks, in this order:

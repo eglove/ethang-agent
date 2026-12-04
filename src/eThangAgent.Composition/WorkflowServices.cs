@@ -2,6 +2,7 @@ using eThangAgent.AgentDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.StateDomain;
 using eThangAgent.Storage.ACL;
+using eThangAgent.ToolDomain.Mcp;
 using eThangAgent.Workflow.ACL;
 using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
@@ -45,7 +46,8 @@ public static class WorkflowServices
             sp.GetRequiredService<IWorkflowStore>(),
             sp.GetRequiredService<IWorkflowYamlValidator>(),
             sp.GetRequiredService<SqliteWorkflowCheckpointStore>(),
-            (runId, definition) => AgentProvider(sp, runId, definition)))
+            (runId, definition) => AgentProvider(sp, runId, definition),
+            new WorkflowToolInvoker(sp.GetRequiredService<IMcpServerAccess>())))
         // THE PUBLISHER DECORATES THE RUNNER, so every command and every fact passes through one
         // place: a publisher a caller had to remember to notify stops recording the first time a
         // new call site forgets it.

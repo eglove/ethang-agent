@@ -35,6 +35,7 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
   private readonly IWorkflowYamlValidator _validator;
   private readonly ICheckpointStore<JsonElement> _checkpoints;
   private readonly ResponseAgentProviderFactory _agents;
+  private readonly WorkflowMcpToolHandler _tools;
   private readonly ConcurrentDictionary<int, RunChannel> _runs = new();
   private readonly ConcurrentDictionary<int, byte> _driving = new();
   private readonly CancellationTokenSource _lifetime = new();
@@ -50,14 +51,19 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
   ///     run against a provider that refuses agent invocation. A provider holds a run's
   ///     concurrency gate and the actions its document declares, so it is created per run from
   ///     the run and the definition it executes.</param>
+  /// <param name="tools">The tool surface a document's tool node calls through, or null on a
+  ///     host that has none - a tool node then answers with a named refusal rather than failing
+  ///     the run.</param>
   public DeclarativeWorkflowGraphRunner(IWorkflowStore store, IWorkflowYamlValidator validator,
-      ICheckpointStore<JsonElement> checkpoints, ResponseAgentProviderFactory? agents = null)
+      ICheckpointStore<JsonElement> checkpoints, ResponseAgentProviderFactory? agents = null,
+      IWorkflowToolInvoker? tools = null)
   {
     _store = store ?? throw new ArgumentNullException(nameof(store));
     _validator = validator ?? throw new ArgumentNullException(nameof(validator));
     ArgumentNullException.ThrowIfNull(checkpoints);
     _checkpoints = checkpoints;
     _agents = agents ?? ((_, _) => new ValidationOnlyAgentProvider());
+    _tools = new WorkflowMcpToolHandler(tools);
   }
 
   public async Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default)
@@ -225,10 +231,17 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
 
   /// <summary>The runtime options one run is built with, over the provider the factory answers
   ///     for it.</summary>
+  /// <summary>The runtime options one run is built with: the agent provider the factory answers
+  ///     for it, and the tool handler that makes an in-process tool node call the harness's own
+  ///     surface.
+  ///     <para>THE TOOL HANDLER IS ALWAYS SET. A document with no tool node never consults it, and
+  ///     a document with one fails the run with 'MCP tool handler not configured' when it is
+  ///     missing - so the handler is wired once here rather than left to each caller.</para>
+  ///     </summary>
   /// <param name="runId">The run being built.</param>
   /// <param name="definition">The definition it executes.</param>
   private DeclarativeWorkflowOptions Options(int runId, WorkflowDefinition definition) =>
-      new(_agents(runId, definition));
+      new(_agents(runId, definition)) { McpToolHandler = _tools };
 
   private CheckpointManager NewCheckpointManager() => CheckpointManager.CreateJson(_checkpoints);
 

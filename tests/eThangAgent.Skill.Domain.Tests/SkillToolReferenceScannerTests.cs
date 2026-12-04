@@ -6,27 +6,26 @@ namespace eThangAgent.Skill.Domain.Tests;
 ///     pinned here; the corpus assertion that uses it lives in Composition.Tests, where the
 ///     real registry is reachable (this project references only the Skill Domain).
 ///     <para>Every case below is a false positive the guard would otherwise produce, because a
-///     guard that cries wolf gets deleted and then nothing is checked at all.</para></summary>
+///     guard that cries wolf gets deleted and then nothing is checked at all.</para>
+///     <para>THE SURFACE IS A FIXTURE, NOT A COPY OF THE REAL ONE. What must never be hardcoded
+///     is the surface the guard runs against in the build; these cases pin the scanner's rules
+///     against a surface they declare, which is what makes a rule testable at all.</para></summary>
 public class SkillToolReferenceScannerTests
 {
-  private static readonly HashSet<string> Providers = ["agent", "workflow", "state", "chain"];
-
-  private static readonly Dictionary<string, string[]> Actions = new(StringComparer.Ordinal)
-  {
-    ["agent"] = ["status", "result", "cancel"],
-    ["workflow"] = ["create", "show", "edit-document"],
-    ["state"] = ["get", "set", "find"],
-    ["chain"] = ["start"],
-  };
-
-  private static readonly HashSet<string> TopLevel =
-      ["read", "write", "edit", "exec", "skill_view", "git_commit"];
+  private static readonly SkillToolSurface Surface = new(
+  [
+      new SkillToolProvider("agent", ["status", "result", "cancel"]),
+      new SkillToolProvider("workflow", ["create", "show", "edit-document", "start", "review"]),
+      new SkillToolProvider("state", ["get", "set", "find"]),
+      new SkillToolProvider("chain", ["start"]),
+      // The script-level actions live on their own provider and are addressed by bare name,
+      // which is why a Tools.<name> dispatch is checked against the whole surface rather than
+      // against a provider prefix.
+      new SkillToolProvider("tool", ["read", "write", "edit", "exec", "skill_view", "git_commit"]),
+  ]);
 
   private static IReadOnlyList<SkillToolReferenceFinding> Scan(string body) =>
-      SkillToolReferenceScanner.Scan("sample", body,
-          isKnownProvider: Providers.Contains,
-          hasAction: (provider, action) => Actions[provider].Contains(action, StringComparer.Ordinal),
-          hasTopLevelAction: TopLevel.Contains);
+      SkillToolReferenceScanner.Scan("sample", body, Surface);
 
   [Fact]
   public void Scan_ResolvableReferences_YieldNoFindings()
@@ -54,15 +53,62 @@ public class SkillToolReferenceScannerTests
   [Fact]
   public void Scan_RetiredAction_NamesTheActionAndItsLine()
   {
-    // workflow.review is a real action that this fixture's surface deliberately omits, which is
-    // what a retirement looks like from the scanner's side.
-    const string body = "line one\nline two\nRecord the verdict with workflow.review now";
+    // workflow.publish is a real-looking action this fixture's surface deliberately omits,
+    // which is what a retirement looks like from the scanner's side.
+    const string body = "line one\nline two\nRecord the verdict with workflow.publish now";
 
     SkillToolReferenceFinding finding = Assert.Single(Scan(body));
-    Assert.Equal("workflow.review", finding.Reference);
+    Assert.Equal("workflow.publish", finding.Reference);
     Assert.Equal(3, finding.Line);
     Assert.Equal("sample", finding.Skill);
-    Assert.Contains("no action 'review'", finding.Reason, StringComparison.Ordinal);
+    Assert.Contains("no action 'publish'", finding.Reason, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Scan_A_Misspelled_Action_Suggests_The_Real_One()
+  {
+    // The brief's own example: a misspelled action name fails AND names the correct one, so
+    // the reader has the fix without going to look for it.
+    SkillToolReferenceFinding finding = Assert.Single(Scan("Create it: workflow.creat name=x"));
+
+    Assert.Equal("workflow.creat", finding.Reference);
+    Assert.Equal("workflow.create", finding.Suggestion);
+    Assert.Contains("The nearest existing name is 'workflow.create'", finding.Reason,
+        StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Scan_A_Name_Nowhere_Near_An_Action_Suggests_Nothing()
+  {
+    // An unbounded nearest name would propose a replacement for a reference that names
+    // something else entirely, which is worse than saying nothing.
+    SkillToolReferenceFinding finding = Assert.Single(Scan("Then state.checkgoal it."));
+
+    Assert.Null(finding.Suggestion);
+    Assert.Contains("Run Tools.List() for the live surface.", finding.Reason, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Scan_A_Retired_Provider_Suggests_The_Provider_That_Took_The_Work()
+  {
+    // A retirement moves the work rather than deleting it, so the suggestion crosses
+    // providers: the same action name on a live provider is the replacement.
+    SkillToolReferenceFinding finding = Assert.Single(Scan("Save it: plan.create name=x"));
+
+    Assert.Equal("plan.create", finding.Reference);
+    Assert.Equal("workflow.create", finding.Suggestion);
+    Assert.Contains("retired provider", finding.Reason, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Scan_A_Retired_Provider_Whose_Action_Did_Not_Survive_Suggests_The_Nearest_Provider()
+  {
+    // plan.start has no counterpart by that name; the closest live provider id is what a
+    // reader is looking for, and it is read off the surface rather than remembered.
+    SkillToolReferenceFinding finding = Assert.Single(Scan("Run it: plan.start id=1"));
+
+    Assert.Equal("plan.start", finding.Reference);
+    Assert.Equal("chain.start", finding.Suggestion);
   }
 
   [Fact]
@@ -86,10 +132,19 @@ public class SkillToolReferenceScannerTests
   }
 
   [Fact]
+  public void Scan_A_Misspelled_Dispatch_Suggests_The_Real_Action()
+  {
+    SkillToolReferenceFinding finding = Assert.Single(Scan("Tools.skill_veiw(new { })"));
+
+    Assert.Equal("Tools.skill_veiw", finding.Reference);
+    Assert.Equal("skill_view", finding.Suggestion);
+  }
+
+  [Fact]
   public void Scan_TheTwoScriptLocals_AreNeverFindings()
   {
     // Tools.List and Tools.Describe enumerate the surface; they are script locals the exec
-    // engine exposes, not capability actions, so neither is in TopLevel above.
+    // engine exposes, not capability actions, so neither is on the surface above.
     Assert.Empty(Scan("Call Tools.List() to see the surface, then Tools.Describe(\"read\")."));
     Assert.Empty(Scan("Call Tools.Invoke(\"List\", null) or Tools.Invoke(\"Describe\", null)."));
   }
@@ -103,4 +158,11 @@ public class SkillToolReferenceScannerTests
       // not read as a reference: 'mystate' is not the state provider, and 'get_more' is not
       // the 'get' action.
       Assert.Empty(Scan("mystate.get is not state.get, and state.get_more is not state.get."));
+
+  [Fact]
+  public void Scan_An_Empty_Surface_Makes_Every_Provider_Unknown() =>
+      // A host that registered nothing has nothing to check against, and a guard that
+      // reported the whole corpus would be a guard that is always red.
+      Assert.Empty(SkillToolReferenceScanner.Scan("sample", "workflow.start id=1",
+          SkillToolSurface.Empty));
 }
