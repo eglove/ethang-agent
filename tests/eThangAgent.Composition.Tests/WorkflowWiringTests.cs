@@ -39,13 +39,13 @@ public class WorkflowWiringTests
   }
 
   [Fact]
-  public void Container_ResolvesTheWorkflowProvider_WithTwelveValidActions()
+  public void Container_ResolvesTheWorkflowProvider_WithThirteenValidActions()
   {
     using ServiceProvider services = Build();
     WorkflowCapabilityProvider provider = services.GetRequiredService<WorkflowCapabilityProvider>();
 
     Assert.Equal("workflow", provider.Id);
-    Assert.Equal(12, provider.Actions.Count);
+    Assert.Equal(13, provider.Actions.Count);
     Assert.All(provider.Actions, a => Assert.True(CapabilityNameRules.IsValidActionName(a.Name)));
   }
 

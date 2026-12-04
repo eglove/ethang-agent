@@ -6,7 +6,7 @@ using eThangAgent.SharedKernel;
 
 namespace eThangAgent.WorkflowDomain;
 
-/// <summary>The model-facing capability door over workflows: twelve actions with strict JSON
+/// <summary>The model-facing capability door over workflows: thirteen actions with strict JSON
 ///     argument parsing, validation before every save, and verbatim output contracts.
 ///     <para>A WORKFLOW IS A C# SCRIPT. <c>create</c> and <c>edit-script</c> take source text,
 ///     <c>validate</c> compiles it, and a run's record is its journal - the ordered list of

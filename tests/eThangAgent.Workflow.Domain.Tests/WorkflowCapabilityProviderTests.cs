@@ -3,7 +3,7 @@ using eThangAgent.SharedKernel;
 
 namespace eThangAgent.WorkflowDomain.Tests;
 
-/// <summary>The workflow capability provider: twelve actions, validation before every save, and an
+/// <summary>The workflow capability provider: thirteen actions, validation before every save, and an
 ///     output contract per action.
 ///     <para>EVERY SEAM IS A FAKE. The store, the validator, the runner and the review store are
 ///     all scripted, so a case observes what the provider DID - the order of its calls, the rows
@@ -44,7 +44,7 @@ public sealed class WorkflowCapabilityProviderTests
 
   // ---- the action surface --------------------------------------------------
 
-  /// <summary>Twelve actions, each carrying an explicit output contract and its error codes.
+  /// <summary>Thirteen actions, each carrying an explicit output contract and its error codes.
   ///     <para>A TERSE DESCRIPTION IS THE DEFECT THIS ASSERTS AGAINST: a model that has to guess
   ///     what an action returns guesses wrong, and the guess costs a turn.</para></summary>
   [Fact]
