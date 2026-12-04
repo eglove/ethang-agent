@@ -263,7 +263,7 @@ is a switch flipped at the end of its own increment.
 - [ ] Pause is observed between calls, never mid-call.
 - [ ] A script that does not compile is refused before any run row is created.
 - [x] A duplicate step id is refused at validation.
-- [ ] The journal survives a process kill and resumes at the right step.
+- [x] The journal survives a process kill and resumes at the right step.
 - [ ] A changed script refuses to resume a run started under the old fingerprint.
 - [ ] Directory discovery: global, workspace, shadowing, uncompilable file, change detection.
 - [x] Doctrine tests still pass.
@@ -347,6 +347,32 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   magical of the options and needs no parser.
 - **A workflow may not call another workflow.** Composition is the indirection that makes a
   document unreadable, and a script that needs another script's work runs it as a step.
+
+### Decisions increment 1 settled
+
+- **The script-facing API is synchronous.** `Workflow.Step` blocks and returns its value; the
+  harness awaits what the script asked for. A script author writes top-to-bottom code rather than
+  async plumbing, and the `Func<Task<T>>` overload the plan names exists so an awaiting body can
+  be written without a `.Result` inside it. The engine still schedules the submission off the
+  caller's synchronization context, so blocking there cannot deadlock a pump.
+- **A replayed value crosses the seam wrapped.** A live value is the object the body produced; a
+  recorded value is JSON, because the serializer must never be handed a script-declared type. Both
+  would otherwise arrive as `object?`, and a caller could not tell a recorded string from a live
+  one - so a replay answers with `RecordedValue` and the surface deserializes it into the type the
+  script asked for. A value that cannot be read back as that type is a named failure, never a
+  silent default.
+- **The journal is a table, not a column.** `workflow_steps` (schema V52) holds one row per
+  settled call keyed by `(run_id, step_id)`, so concurrent fan-out items write their own rows
+  instead of contending on one run row, and a process kill loses at most the call in flight.
+- **A fan-out's per-item outcomes ride its journal row.** The row's value is the item list, so a
+  resume re-runs only the items with no recorded outcome. This is what makes the plan's promise
+  true rather than aspirational: the engine reads the journal, never an in-memory map, because a
+  resume builds a new engine.
+- **A journal write that fails does not fail the call.** The call already did its work; losing the
+  record means a resume repeats it, which is surfaced on the run's facts rather than thrown over
+  a step that succeeded.
+- **`System.Threading.Tasks` is among the script imports.** The API's own fan-out signature names
+  `Task`, so a script that could not name it could not call the API.
 
 ## Open decisions
 
