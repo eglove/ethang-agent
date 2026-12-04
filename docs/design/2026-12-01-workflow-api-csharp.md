@@ -270,17 +270,17 @@ is a switch flipped at the end of its own increment.
 
 ## 12. Acceptance
 
-- [ ] A workflow script in a configured directory runs end to end from `workflow.start` with a
+- [x] A workflow script in a configured directory runs end to end from `workflow.start` with a
       path: deterministic `Step`s around `Shell` calls, sequential `Agent`s, a `Parallel` over a
       computed list, and a branch.
-- [ ] The same script is editable by the user and by the model.
+- [x] The same script is editable by the user and by the model.
 - [x] A script that does not compile is refused, and the message names line and column.
 - [x] A run killed mid-flight resumes at the right step without repeating completed work.
-- [ ] A pipeline shaped like `job-resume-batch` is written as a script and runs: fetch, filter and
+- [x] A pipeline shaped like `job-resume-batch` is written as a script and runs: fetch, filter and
       chunk as `Step`s, scoring and resume writing as `Agent`s, a `Parallel` over computed
       ranges, a review `Agent`, and a final land `Step`. Not the real pipeline — the same *kind*
       of work.
-- [ ] The whole thing fits in roughly 150 lines and reads top to bottom.
+- [x] The whole thing fits in roughly 150 lines and reads top to bottom.
 
 ---
 
@@ -490,6 +490,27 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   own doc comment claimed the opposite. It now widens the engine with
   `WithGlobals(..., typeof(WorkflowScriptGlobals))`, the same call the runner already makes, and
   the handed-over-start test is the case that caught it.
+
+### Decisions increment 4 settled (acceptance)
+
+- **The acceptance scripts are shipped files, not test fixtures.** They live in
+  `docs/design/workflow-scripts/` and the acceptance test copies them into a configured
+  directory before starting them by path. A script written inline in the test would pass while
+  the shipped one rotted, and the criterion is about a script a person and a model both edit.
+- **The acceptance test fakes the sessions and keeps everything else real.** The subject is that
+  the four shapes compose and the run reaches its end; spending four model turns to prove that
+  would make the case slow and flaky without making it stronger. The real engine, the real
+  validator, the real store, the real runner and the real capability provider are all in the
+  path, so a script that stopped compiling or a provider that stopped accepting a path fails
+  here.
+- **The smoke script reads `Workspace`, not `Shell("git", "rev-parse", "--show-toplevel")`.**
+  The first version asked git for the repository root and wrote there, which in a test is the
+  product repository rather than the run's workspace. `Workspace` is a constant for the run, so
+  reading it directly is not the determinism rule's subject - that rule is about values that
+  change between two runs.
+- **`WorkflowScriptAcceptanceTests` carries `Category=Process`.** It spawns git and compiles
+  scripts, and `DoctrineTests.ProcessTier` rejects an untagged test that spawns as firmly as it
+  rejects a tagged one that does not.
 
 ### Decisions increment 3 must settle first
 
