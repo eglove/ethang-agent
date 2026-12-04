@@ -2995,16 +2995,25 @@ internal sealed partial class MainViewModel : ObservableObject
         session.Services.GetRequiredService<IAgentStore>());
     tab.SettlementWatcher = settled;
     WorkflowRunner runner = tab.WorkflowRunner ?? new WorkflowRunner(graph,
+        session.Services.GetRequiredService<IWorkflowStore>(),
         session.Services.GetService<IWorkflowCompletionGate>(), carrier,
         (brief, label) => LaunchWorkflowNodeAsync(tab, brief, label), settled,
         sessionId => RetireWorkflowAuthorAsync(tab, sessionId));
     tab.WorkflowRunner = runner;
     tab.AttachWorkflowFacts(session.RootId, events.Subscribe(new WorkflowAdvanceSubscriber(
         (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change))));
+    // A HANDOVER THAT LANDED WHILE NOBODY WAS LISTENING IS STILL A RUN. The fact is ephemeral
+    // and the run is durable, so the tab asks the record what this workspace left open rather
+    // than trusting that every start reached it: the app may have been closing, or restarting,
+    // when the model started the workflow.
+    _ = runner.RecoverOpenRunsAsync();
   }
 
-  /// <summary>Advances one run, on the UI thread: a run fact arrived and the runner decides
-  ///     whether that means resuming it.
+  /// <summary>Advances one run, on the UI thread: a run fact arrived and the runner performs
+  ///     the command the fact carries.
+  ///     <para>THE TAG IS THE COMMAND and it is passed through, never discarded: a handed-over
+  ///     pause and a handed-over cancel name a run that is still Pending, so a runner told only
+  ///     the run id would read that status and START the run the user asked to stop.</para>
   ///     <para>MARSHALLED because a resume launches a session, which appends a cell: the fact
   ///     arrives on a stream thread and the grid is UI-thread state.</para></summary>
   /// <param name="runner">That tab's runner.</param>
@@ -3012,10 +3021,9 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="change">What kind of change arrived.</param>
   private Task AdvanceWorkflowAsync(WorkflowRunner runner, int? runId, string change)
   {
-    _ = change;
     if (runId is { } id)
     {
-      _uiMarshal(() => _ = runner.AdvanceAsync(id));
+      _uiMarshal(() => _ = runner.AdvanceAsync(id, change));
     }
 
     return Task.CompletedTask;

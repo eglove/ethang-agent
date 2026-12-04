@@ -87,6 +87,38 @@ public class ChildHostRootChildEventForwardingTests
     }
   }
 
+  /// <summary>A workflow start handed over in the HOST reaches the app's own stream, which is
+  ///     what lets the tab that owns a cell perform it.
+  ///     <para>THE RUN IS LEFT PENDING BY THE HANDOVER, so the fact is the ONLY thing that can
+  ///     make it run: the host owns no cell, so it publishes and answers. A fact that never
+  ///     arrived would leave the run Pending for ever with the model told it had started - the
+  ///     failure this asserts against.</para></summary>
+  [Fact]
+  public async Task RootContainerWorkflowHandover_ReachesTheAppWithoutAnySteer()
+  {
+    HostRig rig = await HostRig.StartAsync().ConfigureAwait(true);
+    try
+    {
+      RootRunHost? runner = await rig.Server.ResolveRootHostForTest().ConfigureAwait(true);
+      Assert.True(runner is not null);
+      IAgentEvents rootEvents = (IAgentEvents)runner.Services.GetRequiredService(typeof(IAgentEvents));
+
+      AgentId author = AgentId.NewId();
+      // Exactly what WorkflowHandoverRunner publishes for a start it could not perform.
+      rootEvents.Publish(new WorkflowChangedEvent(author, DateTimeOffset.UtcNow, 7, 11, "started", null));
+
+      AgentEvent? delivered = await rig.WaitForEventAsync(author).ConfigureAwait(true);
+
+      WorkflowChangedEvent changed = Assert.IsType<WorkflowChangedEvent>(delivered);
+      Assert.Equal(11, changed.RunId);
+      Assert.Equal("started", changed.Change, StringComparer.Ordinal);
+    }
+    finally
+    {
+      await rig.DisposeAsync().ConfigureAwait(true);
+    }
+  }
+
   /// <summary>THE HOST'S ORCHESTRATION SEAM LAUNCHES A HOST (issue #330 review F3), and this
   ///     assertion replaces the one that used to pin the opposite.
   ///     <para>WHAT IT USED TO SAY, AND WHY THAT WAS WRONG: it asserted the root container's
