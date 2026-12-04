@@ -414,6 +414,17 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   existed only to serve the deleted runner and its provider. A script reaches MCP through
   `Tools.Invoke("mcp", ...)`, which is the surface it already has.
 
+
+### Decisions increment 3 must settle first
+
+- **Section 8 and section 6 come before section 7.** The pane reads through the capability provider
+  and the catalog it lists is the provider's, so a pane that lists scripts needs the provider to
+  accept a path and the directory scan to produce one. Order: 6 (directories) and 8 (provider)
+  first, then 7 (surfaces), then Increment B at the close.
+- **The pane draws the journal today, and section 7's remaining items are cosmetic on top of it.**
+  `WorkflowsViewViewModel.ShapeOf(run)` builds the shape from `run.Journal.Steps` and
+  `StatesOf(run)` supplies the states, so the graph already grows as a run advances. What is
+  missing is the per-step duration, the value preview, and the 'waiting on session X' line.
 ## Open decisions
 
 - **Whether `Workflow.Agent`'s report is text only, or may be structured.** Text is what a
