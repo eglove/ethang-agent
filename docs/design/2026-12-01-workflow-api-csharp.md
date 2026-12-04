@@ -58,7 +58,14 @@ The surface a workflow script calls. Every public call is a checkpoint boundary.
       launches a session through the existing launch path, waits for settlement, returns its
       report. Gated by `IWorkflowCompletionGate`.
 - [ ] `Workflow.Parallel<T>(IEnumerable<T> items, Func<T, int, Task<R>> body, int maxConcurrency)` —
-      concurrent iteration with deterministic result order.
+      concurrent iteration with deterministic result order. **Fails the run on the first item that
+      fails**, after the in-flight items settle. The `Task.WhenAll` analogue.
+- [ ] `Workflow.ParallelSettled<T>(IEnumerable<T> items, Func<T, int, Task<R>> body, int maxConcurrency)` —
+      concurrent iteration where an item's failure is captured rather than propagated. Every item
+      runs to completion or failure; the result is one outcome per input, in input order, each
+      carrying either a value or its error. The `Task.WhenAllSettled` analogue.
+- [ ] The two differ only in what a failure does. Both guarantee input-order results and both
+      honour `maxConcurrency`; a script picks per fan-out, exactly as JavaScript does.
 - [ ] `Workflow.Value<T>(string id)` — reads a value recorded by an earlier step, for use in a
       later step's body.
 - [ ] `Workflow.Log(string message)` — a progress line that reaches the run's record and the UI.
@@ -82,6 +89,11 @@ The hard part, and the reason this needs a real design rather than a loop.
       not a silent loss at resume.
 - [ ] The journal is written as each call settles, not at the end, so a process kill loses at
       most one step.
+- [ ] A `ParallelSettled` item's failure is recorded as that item's outcome, not as a failed
+      step: the fan-out succeeds and carries the errors as data, so a resume does not re-run the
+      items that already settled.
+- [ ] A `Parallel` failure records the failing item and leaves the others' outcomes recorded, so a
+      resume after repair re-runs only the item that failed and the ones that never started.
 - [ ] Determinism rule, stated in the skill and enforced where it can be: **no wall-clock,
       randomness, or environment read before the last checkpoint** unless it is inside a `Step`.
 - [ ] A replay that reaches a call id the journal does not have, but which the journal shows was
@@ -202,6 +214,11 @@ Same discovery contract as skills.
 - [ ] A sequential script of three `Agent` calls runs them in order and passes each report to
       the next.
 - [ ] A `Parallel` fan-out over a computed list gathers every result in input order.
+- [ ] `Parallel` fails the run when one item fails, and the failure names the item.
+- [ ] `ParallelSettled` completes when one item fails, and that item's outcome carries the error
+      while the others carry values.
+- [ ] `ParallelSettled` with every item failing still completes, with every outcome an error.
+- [ ] A resumed `ParallelSettled` re-runs only the items with no recorded outcome.
 
 - [ ] `Step` returns its body's value.
 - [ ] `Step` on replay returns the recorded value and does not run the body.
@@ -282,6 +299,8 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
 - The harness may await a session, because the harness is the orchestrator. An agent inside its
   own turn still may not.
 - The `IWorkflowGraphRunner` seam stays; only its implementation changes.
+- **A fan-out chooses what a failure does.** `Parallel` fails the run; `ParallelSettled`
+  captures the failure as that item's outcome. The script decides, as it would in JavaScript.
 - **Two orchestration shapes are supported: sequential and concurrent.** Sequential is plain
   sequencing of `Workflow.Agent` calls; concurrent is `Workflow.Parallel`. Handoff, group chat
   and magentic are deliberately out of scope: each is control flow a script writes in ten to
