@@ -96,7 +96,7 @@ public sealed class WorkflowCapabilityProvider(
       new("index", "List workflows, optionally filtered by the status of their newest run.",
           "Output contract: header '[workflow] <n> workflow(s)' then one line per workflow:\n#<id> [ <newest-run-status|none> ] <name> (<n> node(s), v<version>, <maxConcurrency> at a time)\nAn empty list prints only the header. A row that cannot be read is NOT fatal: it is skipped and reported on its own line '#<id> [ CorruptWorkflowRow ] <reason>' after the healthy workflows, so one bad row never blanks the catalog. status, when present, must be exactly Pending|Running|Paused|Completed|Failed|Cancelled and filters on each workflow's newest run. Errors: InvalidActionInput (bad params).",
           [new ActionParameter(StatusParam, ActionParameterTypes.StringType, "Optional. Exactly Pending|Running|Paused|Completed|Failed|Cancelled; omit for every workflow.")]),
-      new("edit", "Replace a workflow's YAML document, validating it first.",
+      new("edit-document", "Replace a workflow's YAML document, validating it first.",
           "VALIDATION PRECEDES THE SAVE: a refused document leaves the stored version, name and description exactly as they were, so a bad edit costs nothing. A successful edit increments the definition's version, which is what makes a run started before the edit keep reporting the document it actually executed. Output contract: '[workflow] edited #<id> to v<version>'. Errors: InvalidActionInput (bad params), InvalidWorkflowYaml (the document was refused), WorkflowNotFound, VersionConflict (re-get with show, reconcile, retry).",
           [
             new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1."),
@@ -111,15 +111,15 @@ public sealed class WorkflowCapabilityProvider(
           "The run finishes the node it is in and stops with its checkpoint intact, so resume continues from there rather than from the beginning. Output contract: '[workflow] run #<runId> is <status>'. Errors: InvalidActionInput (bad params), RunNotFound, InvalidTransition (only a Running run can pause).",
           [new ActionParameter(RunIdParam, ActionParameterTypes.IntegerType, "Required. Run id, >= 1.")],
           [RunIdParam]),
-      new("resume", "Resume a paused run from its last checkpoint.",
+      new("resume-run", "Resume a paused run from its last checkpoint.",
           "RESUMING DOES NOT RE-RUN THE NODES THE CHECKPOINT COVERS: the run continues from the boundary it stopped at, so a paused run's completed work is not repeated. Output contract: '[workflow] run #<runId> is <status>'. Errors: InvalidActionInput (bad params), RunNotFound, InvalidTransition (only a Paused or Running run can resume, and a run with no checkpoint has nothing to resume from).",
           [new ActionParameter(RunIdParam, ActionParameterTypes.IntegerType, "Required. Run id, >= 1.")],
           [RunIdParam]),
-      new("cancel", "Cancel a run and its in-flight sessions.",
+      new("cancel-run", "Cancel a run and its in-flight sessions.",
           "CANCELLING IS TERMINAL: the run stops, its sessions are cancelled, and it cannot be resumed afterwards. Output contract: '[workflow] run #<runId> is <status>'. Errors: InvalidActionInput (bad params), RunNotFound, InvalidTransition (a terminal run cannot be cancelled).",
           [new ActionParameter(RunIdParam, ActionParameterTypes.IntegerType, "Required. Run id, >= 1.")],
           [RunIdParam]),
-      new("status", "Render one run's nodes in order with their statuses.",
+      new("run-status", "Render one run's nodes in order with their statuses.",
           "Output contract:\n[workflow run #<runId> of #<workflowId> | <status> | v<definitionVersion> | checkpoint <id|none>]\nstarted <timestamp|'not started'> ended <timestamp|'not ended'>\n<n> node(s) reached:\n  <actionId> [ <nodeStatus> ] <detail>\nA run that has reached no node prints '0 node(s) reached:' and no node lines. Node lines appear in the order the run reached them, which is the order a re-run node was last recorded at. Errors: InvalidActionInput (bad params), RunNotFound.",
           [new ActionParameter(RunIdParam, ActionParameterTypes.IntegerType, "Required. Run id, >= 1.")],
           [RunIdParam]),
@@ -133,7 +133,7 @@ public sealed class WorkflowCapabilityProvider(
             new ActionParameter(NotesParam, ActionParameterTypes.StringType, "Optional. Free-text context from the reviewer."),
           ],
           [IdParam, VerdictParam, ScoresParam, FindingsParam]),
-      new("delete", "Remove a workflow and every run recorded against it.",
+      new("remove", "Remove a workflow and every run recorded against it.",
           "A WORKFLOW WITH A RUNNING RUN IS REFUSED: deleting it would leave a run advancing a definition that no longer exists. Pause or cancel the run first. Output contract: '[workflow] deleted #<id>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (a run is Running).",
           [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1.")],
           [IdParam]),
@@ -161,7 +161,7 @@ public sealed class WorkflowCapabilityProvider(
       {
         "show" => ShowAsync(json, ct),
         "index" => IndexAsync(json, ct),
-        "status" => StatusAsync(json, ct),
+        "run-status" => StatusAsync(json, ct),
         "validate" => Task.FromResult(Validate(json)),
         _ => CommandAsync(actionName, json, ct),
       };
@@ -178,13 +178,13 @@ public sealed class WorkflowCapabilityProvider(
       CancellationToken ct) => actionName switch
       {
         "create" => CreateAsync(json, ct),
-        "edit" => EditAsync(json, ct),
+        "edit-document" => EditAsync(json, ct),
         "start" => StartAsync(json, ct),
         "pause" => TransitionAsync(json, RunAction.Pause, ct),
-        "resume" => TransitionAsync(json, RunAction.Resume, ct),
-        "cancel" => TransitionAsync(json, RunAction.Cancel, ct),
+        "resume-run" => TransitionAsync(json, RunAction.Resume, ct),
+        "cancel-run" => TransitionAsync(json, RunAction.Cancel, ct),
         "review" => ReviewAsync(json, ct),
-        "delete" => DeleteAsync(json, ct),
+        "remove" => DeleteAsync(json, ct),
         _ => Task.FromResult(CapabilityInvocationResult.Fail(
             $"Error [UnknownAction]: Unknown action: {actionName}.")),
       };

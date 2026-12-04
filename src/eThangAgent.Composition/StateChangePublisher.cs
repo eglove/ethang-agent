@@ -12,7 +12,7 @@ namespace eThangAgent.Composition;
 ///     <para>WHY THIS EXISTS AT ALL: <see cref="IStateChangeBus"/> is IN-PROCESS and session-scoped, while every production
 ///     turn runs in the ChildHost process. A rail view subscribes the APP container's stream,
 ///     so a bus-only subscription would listen to a bus that nothing publishes on and stay
-///     silently stale forever - the exact defect <see cref="PlanChangePublisher"/> exists to
+///     silently stale forever - the exact defect <see cref="WorkflowChangePublisher"/> exists to
 ///     close, one record later.</para>
 ///     <para>CONSTRUCT EAGERLY. DI is lazy and nothing resolves this type by name, so a plain
 ///     registration would never subscribe and every state change would fire into no listener.

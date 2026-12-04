@@ -1,0 +1,179 @@
+using eThangAgent.AgentDomain;
+using eThangAgent.CapabilityDomain;
+using eThangAgent.ModelDomain;
+using eThangAgent.SharedKernel;
+using eThangAgent.TestSupport;
+using eThangAgent.ToolDomain;
+using eThangAgent.WorkflowDomain;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace eThangAgent.Composition.Tests;
+
+/// <summary>The workflow stack is reachable from the container a model's turn runs in, and a
+///     two-node document runs to completion through it.
+///     <para>THE SURFACE IS THE ASSERTION. Nothing reached these actions before this wiring, so a
+///     provider registered but unresolved - or an action name that collides with another
+///     provider's - is the failure this class exists to catch: capability action names are
+///     globally unique, and a collision throws when the registry is built.</para></summary>
+[Trait("Category", "Process")]
+public class WorkflowWiringTests
+{
+  private const string TwoNodes = """
+      kind: Workflow
+      name: probe
+      beginDialog:
+        kind: OnConversationStart
+        id: main
+        actions:
+          - kind: SetVariable
+            id: set_one
+            variable: greeting
+            value: hello from the workflow
+          - kind: SendActivity
+            id: say_it
+            activity: =greeting
+      """;
+
+  private static ServiceProvider Build()
+  {
+    using TestAppDatabase db = TestAppDatabase.Create();
+    AgentSettings settings = new(
+        new OpenRouterSettings("sk-or-test", new Uri("https://openrouter.test")),
+        new AgentRunOptions(null, 2));
+    return new ServiceCollection()
+        .AddEThangAgentCore(settings, Providers.OpenRouter,
+            ModelConfig.Create("test/model", 512, 0.5f, 8192).Value!,
+            new AgentHostOptions(
+                FixedWorkspaceContext.ForPath("app"), new UnrootedPathResolver()), db.Database)
+        .BuildServiceProvider();
+  }
+
+  [Fact]
+  public void Container_ResolvesTheWorkflowProvider_WithTwelveValidActions()
+  {
+    using ServiceProvider services = Build();
+    WorkflowCapabilityProvider provider = services.GetRequiredService<WorkflowCapabilityProvider>();
+
+    Assert.Equal("workflow", provider.Id);
+    Assert.Equal(12, provider.Actions.Count);
+    Assert.All(provider.Actions, a => Assert.True(CapabilityNameRules.IsValidActionName(a.Name)));
+  }
+
+  [Fact]
+  public void RootSurface_ResolvesWorkflowActions()
+  {
+    using ServiceProvider services = Build();
+    Func<ICapabilityRegistry> surface = services.GetRequiredService<Func<ICapabilityRegistry>>();
+
+    Assert.True(surface().Resolve("workflow.create").IsSuccess);
+    Assert.True(surface().Resolve("workflow.start").IsSuccess);
+    Assert.True(surface().Resolve("workflow.validate").IsSuccess);
+  }
+
+  /// <summary>Every workflow action keeps its own name on the shared surface. A collision throws
+  ///     when the registry is built, so this is the assertion that the rename held.</summary>
+  [Fact]
+  public void EveryWorkflowActionName_IsUniqueOnTheSurface()
+  {
+    using ServiceProvider services = Build();
+    ICapabilityRegistry registry = services.GetRequiredService<ICapabilityRegistry>();
+
+    List<string> duplicates = [.. registry.Providers.SelectMany(p => p.Actions)
+        .GroupBy(a => a.Name, StringComparer.Ordinal)
+        .Where(g => g.Count() > 1)
+        .Select(g => g.Key)];
+
+    Assert.Empty(duplicates);
+  }
+
+  /// <summary>A container that owns no run HANDS THE COMMAND OVER: the fact is published for
+  ///     the process that owns a cell, and the run stays Pending here.
+  ///     <para>THIS IS THE HOST'S SHAPE. A conversation host runs a turn but owns no cell, so a
+  ///     run it started itself would launch nothing for its session nodes and report work it
+  ///     never did; the handover is what makes the app perform it instead.</para></summary>
+  [Fact]
+  public async Task AContainerWithNoOwner_HandsTheStartOver_AndLeavesTheRunPending()
+  {
+    using ServiceProvider services = Build();
+    IWorkflowStore store = services.GetRequiredService<IWorkflowStore>();
+    IAgentEvents events = services.GetRequiredService<IAgentEvents>();
+    CancellationToken ct = TestContext.Current.CancellationToken;
+    int runId = await SeedRunAsync(store, ct).ConfigureAwait(true);
+    List<WorkflowChangedEvent> facts = [];
+    using IDisposable lease = events.Subscribe(new Collector(facts));
+
+    Result<bool> started = await services.GetRequiredService<IWorkflowGraphRunner>()
+        .StartAsync(runId, ct).ConfigureAwait(true);
+
+    Assert.True(started.IsSuccess, started.Error?.Message);
+    Assert.Contains(facts, fact => fact.RunId == runId && fact.Change == "started");
+    Result<WorkflowRun> run = await store.GetRunAsync(runId, ct).ConfigureAwait(true);
+    Assert.True(run.IsSuccess, run.Error?.Message);
+    Assert.Equal(WorkflowRunStatus.Pending, run.Value.Status);
+  }
+
+  /// <summary>A container that has installed an owner RUNS the document: the same command, the
+  ///     same seam, and the run reaches its end with the checkpoint a resume would start from.
+  ///     <para>THE RUN IS OBSERVED ON ITS OWN STREAM, which is what a graph view reads: the wait
+  ///     is the completion fact, bounded by the ceiling, and the record is asserted afterwards so
+  ///     the checkpoint is proven to have been written.</para></summary>
+  [Fact]
+  public async Task AContainerWithAnOwner_RunsATwoNodeDocument_ToCompletion()
+  {
+    using ServiceProvider services = Build();
+    IWorkflowStore store = services.GetRequiredService<IWorkflowStore>();
+    WorkflowOwnerCarrier carrier = services.GetRequiredService<WorkflowOwnerCarrier>();
+    WorkflowChangePublisher owned = services.GetRequiredService<WorkflowChangePublisher>();
+    carrier.Install(new WorkflowOwner(owned, services.GetRequiredService<IWorkflowSessionRunner>(),
+        services.GetService<IWorkflowCompletionGate>()));
+    IWorkflowGraphRunner runner = services.GetRequiredService<IWorkflowGraphRunner>();
+    CancellationToken ct = TestContext.Current.CancellationToken;
+    int runId = await SeedRunAsync(store, ct).ConfigureAwait(true);
+
+    List<WorkflowGraphEvent> facts = [];
+    Task collect = Task.Run(async () =>
+    {
+      await foreach (WorkflowGraphEvent fact in runner.EventsAsync(runId, ct)
+          .ConfigureAwait(false))
+      {
+        facts.Add(fact);
+      }
+    }, ct);
+
+    Result<bool> started = await runner.StartAsync(runId, ct).ConfigureAwait(true);
+    Assert.True(started.IsSuccess, started.Error?.Message);
+    await collect.WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
+
+    Assert.Contains(facts, fact => fact.Kind == WorkflowGraphEventKind.RunCompleted);
+    Result<WorkflowRun> settled = await store.GetRunAsync(runId, ct).ConfigureAwait(true);
+    Assert.True(settled.IsSuccess, settled.Error?.Message);
+    Assert.Equal(WorkflowRunStatus.Completed, settled.Value.Status);
+    Assert.False(string.IsNullOrWhiteSpace(settled.Value.CheckpointId),
+        "a completed run carries the checkpoint a resume would start from");
+  }
+
+  /// <summary>Stores the two-node document and a Pending run of it, answering the run id.</summary>
+  private static async Task<int> SeedRunAsync(IWorkflowStore store, CancellationToken ct)
+  {
+    Result<WorkflowDefinition> created = await store.CreateAsync(
+        WorkflowDefinition.New("probe", TwoNodes, null, null, null, DateTimeOffset.UtcNow), ct)
+        .ConfigureAwait(true);
+    Assert.True(created.IsSuccess, created.Error?.Message);
+    Result<WorkflowRun> run = await store.CreateRunAsync(
+        WorkflowRun.New(created.Value.Id, created.Value.Version, null), ct).ConfigureAwait(true);
+    Assert.True(run.IsSuccess, run.Error?.Message);
+    return run.Value.Id;
+  }
+
+  /// <summary>Collects the workflow facts a container publishes.</summary>
+  private sealed class Collector(List<WorkflowChangedEvent> facts) : IAgentEventSubscriber
+  {
+    public void OnEvent(AgentEvent evt)
+    {
+      if (evt is WorkflowChangedEvent changed)
+      {
+        facts.Add(changed);
+      }
+    }
+  }
+}

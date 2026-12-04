@@ -33,22 +33,30 @@ namespace eThangAgent.Workflow.ACL;
 ///     rather than an error, and this provider turns that into an error update carrying both the
 ///     action id and the session id, which is what fails the run.</para></summary>
 /// <param name="runner">The session launcher.</param>
-/// <param name="gate">The run's concurrency gate.</param>
+/// <param name="gate">The run's concurrency gate, or null to give this provider its own.</param>
 /// <param name="maxConcurrency">The workflow's declared limit, carried on every request.</param>
 /// <param name="actions">The actions the run's document declares, used to resolve an agent name
 ///     back to the action id that names it.</param>
 /// <param name="completionGate">The completion gate, or null when the host wired none.</param>
+/// <param name="workflowName">The workflow's catalog name, used to render a node's brief; null
+///     when the caller renders none.</param>
+/// <param name="runId">The run the node belongs to, used to render its brief; 0 when the caller
+///     renders none.</param>
 public sealed class SessionResponseAgentProvider(IWorkflowSessionRunner runner,
-    WorkflowConcurrencyGate gate, int maxConcurrency, IReadOnlyList<DeclaredAction> actions,
-    IWorkflowCompletionGate? completionGate = null) : ResponseAgentProvider
+    WorkflowConcurrencyGate? gate, int maxConcurrency, IReadOnlyList<DeclaredAction> actions,
+    IWorkflowCompletionGate? completionGate = null, string? workflowName = null, int runId = 0)
+    : ResponseAgentProvider
 {
   private readonly IWorkflowSessionRunner _runner =
       runner ?? throw new ArgumentNullException(nameof(runner));
-  private readonly WorkflowConcurrencyGate _gate = gate ?? throw new ArgumentNullException(nameof(gate));
+  private readonly WorkflowConcurrencyGate _gate =
+      gate ?? new WorkflowConcurrencyGate(maxConcurrency);
   private readonly int _maxConcurrency = WorkflowSessionRequest.RequireConcurrency(maxConcurrency);
   private readonly IReadOnlyList<DeclaredAction> _actions =
       actions ?? throw new ArgumentNullException(nameof(actions));
   private readonly IWorkflowCompletionGate? _completionGate = completionGate;
+  private readonly string? _workflowName = workflowName;
+  private readonly int _runId = runId;
   private readonly ConcurrentDictionary<string, int> _resolved = new(StringComparer.Ordinal);
 
   /// <summary>The session that ran the last settled node, or null before the first settles.
@@ -108,9 +116,16 @@ public sealed class SessionResponseAgentProvider(IWorkflowSessionRunner runner,
       yield break;
     }
 
+    // THE BRIEF IS THE PROMPT THE SESSION RECEIVES. It carries the node's own input verbatim plus
+    // the two facts a session cannot infer - which node it is, and that its work re-runs from
+    // scratch if the run is interrupted.
+    WorkflowSessionRequest brief = _workflowName is { Length: > 0 }
+        ? request.Value with { Prompt = WorkflowSessionBrief.Render(request.Value, _workflowName, _runId) }
+        : request.Value;
+
     using IDisposable slot = await _gate.AcquireAsync(cancellationToken).ConfigureAwait(false);
     Result<WorkflowSessionOutcome> settled =
-        await _runner.RunAsync(request.Value, cancellationToken).ConfigureAwait(false);
+        await _runner.RunAsync(brief, cancellationToken).ConfigureAwait(false);
     if (!settled.IsSuccess)
     {
       yield return Failure(settled.Error.Code, settled.Error.Message);

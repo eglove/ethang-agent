@@ -13,7 +13,6 @@ using eThangAgent.Mcp.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 using eThangAgent.PDF.ACL;
-using eThangAgent.PlanDomain;
 using eThangAgent.Presentation.ACL;
 using eThangAgent.Roslyn.ACL;
 using eThangAgent.SharedKernel;
@@ -28,6 +27,7 @@ using eThangAgent.ToolDomain.Verification;
 using eThangAgent.Transport.ACL;
 using eThangAgent.Vision.ACL;
 using eThangAgent.Web.ACL;
+using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using LspAdvisoryDiagnosticsAccess = eThangAgent.Lsp.ACL.LspAdvisoryDiagnosticsAccess;
@@ -501,18 +501,14 @@ public static class AgentComposition
             sp.GetRequiredService<Conversation>()))
         .AddSingleton<IUserCommandRunner>(sp => sp.GetRequiredService<UserCommandRunner>())
         // The cross-process change signal (issue #8): SQLite's data_version, which moves
-        // when ANOTHER connection commits. Every production plan write is made by
+        // when ANOTHER connection commits. Every production workflow write is made by
         // the ChildHost, so no in-process event can ever see it - this is the backstop that
-        // re-reads the tables when the host commits. It was NEVER REGISTERED, so
-        // MainViewModel's GetService<IChangeSignal>() returned null and the Plans view's
-        // poller never started: the list stayed stale until the user switched workbench
-        // views (the explicit refresh in WorkbenchViewModel.Select was the only path that
-        // worked). One instance per container: the signal holds a live connection for its
-        // lifetime, and it is disposed with the container.
+        // re-reads the tables when the host commits. One instance per container: the signal
+        // holds a live connection for its lifetime, and it is disposed with the container.
         .AddSingleton<IChangeSignal>(sp => new SqliteChangeSignal(
             sp.GetRequiredService<AppDatabase>()))
         .AddSingleton<IStateStore, SqliteStateStore>()
-        .AddPlanServices()
+        .AddWorkflowServices()
         .AddLedgerViewServices()
         .AddRefutationServices()
         // Workspace identity: the store that maps an identity to the directory it is. Registered
@@ -520,28 +516,6 @@ public static class AgentComposition
         // workspace would make it unable to answer the question it exists for.
         .AddSingleton<IWorkspaceIdentityStore>(sp =>
             new SqliteWorkspaceIdentityStore(sp.GetRequiredService<AppDatabase>()))
-        // The workbench's Plans view and a waiting parent agent both need to know a plan
-        // moved (issue #8 follow-up). ONE subscribable serves both: the Plan Domain's
-        // in-process events become PlanChangedEvent facts on the session's stream, which
-        // the ChildHost already forwards to the app over the wire.
-        //
-        // The publisher is WIRED HERE, inside the service's own factory, because DI is
-        // lazy and nothing resolves PlanChangePublisher by name: a separate registration
-        // would never be constructed, so it would subscribe to nothing and every plan
-        // event would fire into no listener - the exact defect this closes. Wiring it as
-        // PlanService is built makes the subscription a property of the service existing
-        // at all, which is the only ordering that cannot be forgotten. The publisher needs
-        // no field of its own: PlanService's event delegate list holds the strong
-        // reference that keeps it alive.
-        .AddSingleton(sp =>
-        {
-          PlanService service = new(sp.GetRequiredService<IPlanStore>());
-          _ = new PlanChangePublisher(service, sp.GetRequiredService<IAgentEvents>(),
-              () => AgentRunLoop.RunningChild?.Id
-                  ?? sp.GetRequiredService<RootSessionIdentity>().Id
-                  ?? AgentId.NewId());
-          return service;
-        })
         // The experiment ledger rides state keys (append-only): the tool resolves this
         // port, never IStateService.
         .AddSingleton<IExperimentLedgerStore>(sp => new StateServiceExperimentLedgerStore(sp.GetRequiredService<IStateService>()))
@@ -571,7 +545,7 @@ public static class AgentComposition
   ///     workspace sits at rather than one captured at container build - a session whose root
   ///     moved would otherwise stamp its findings with another tree's commit.</para>
   ///     <para>Its own method because <c>AddPersistenceServices</c> is at the length limit S138
-  ///     enforces - the same reason <c>AddPlanServices</c> and <c>AddChainServices</c> exist.
+  ///     enforces - the same reason <c>AddWorkflowServices</c> and <c>AddChainServices</c> exist.
   ///     </para></summary>
   private static IServiceCollection AddRefutationServices(this IServiceCollection wired)
   {
@@ -587,7 +561,7 @@ public static class AgentComposition
   ///     the rail view cannot write a ledger even by accident. The experiment tool keeps the
   ///     write side through <see cref="IExperimentLedgerStore"/>.</para>
   ///     <para>Its own method because <c>AddPersistenceServices</c> is at the length limit S138
-  ///     enforces - the same reason <c>AddPlanServices</c> and <c>AddChainServices</c> exist.
+  ///     enforces - the same reason <c>AddWorkflowServices</c> and <c>AddChainServices</c> exist.
   ///     </para></summary>
   private static IServiceCollection AddLedgerViewServices(this IServiceCollection wired)
   {
@@ -597,33 +571,13 @@ public static class AgentComposition
             sp.GetRequiredService<IWorkspaceContext>()));
   }
 
-  /// <summary>The plan record and its child, the plan REVIEW record (issue #216), registered
-  ///     together because a review is a fact about a plan version and the two share one
-  ///     workspace binding.
-  ///     <para>ONE REVIEW RECORD, TWO READERS (D7): the chain cursor (#320) deciding whether to
-  ///     advance and the telemetry report (#309) computing calibration both read it through
-  ///     <see cref="IPlanReviewStore"/>, so a reported number and an advance decision cannot
-  ///     disagree.</para>
-  ///     <para>Its own method because <c>AddPersistenceServices</c> is already at the length
-  ///     limit S138 enforces.</para></summary>
-  private static IServiceCollection AddPlanServices(this IServiceCollection wired)
-  {
-    return wired
-        .AddSingleton<IPlanStore>(sp => new SqlitePlanStore(
-            sp.GetRequiredService<AppDatabase>(),
-            sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
-        .AddSingleton<IPlanReviewStore>(sp => new SqlitePlanReviewStore(
-            sp.GetRequiredService<AppDatabase>(),
-            sp.GetRequiredService<IWorkspaceContext>().WorkspaceId));
-  }
-
   /// <summary>The completion gate's two domain ports and the floor's turn ledger (issues
   ///     #283, #304).
   ///     <para>WHY ITS OWN METHOD: <c>AddPersistenceServices</c> is at the length limit S138
   ///     enforces, and these are one subject - 'who may claim completion, and what may never be
-  ///     claimed at all'. The Plan Domain asks through its own port, answered by the ONE Tool
-  ///     Domain evaluator over the session's ONE shell ledger; the commit notice asks the same
-  ///     port so the two attach points cannot disagree.</para>
+  ///     claimed at all'. The Workflow Domain asks through its own port, answered by the ONE
+  ///     Tool Domain evaluator over the session's ONE shell ledger; the commit notice asks the
+  ///     same port so the two attach points cannot disagree.</para>
   ///     <para>THE GATE IS REGISTERED HERE, not beside the verification ledger, because it reads
   ///     that ledger and the workspace snapshot together: one container is one session, and one
   ///     session is one ledger.</para>
@@ -638,10 +592,10 @@ public static class AgentComposition
             sp.GetRequiredService<IWorkspaceSnapshotAccess>(),
             () => sp.GetRequiredService<IWorkspaceAnchorScope>().Current
                 ?? sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot))
-        .AddSingleton<IPlanCompletionGate>(sp => new StateServicePlanCompletionGate(
+        .AddSingleton<IWorkflowCompletionGate>(sp => new StateServiceWorkflowCompletionGate(
             sp.GetRequiredService<CompletionGate>()))
-        .AddSingleton<ICommitCompletionNotice>(sp => new PlanCompletionGateCommitNotice(
-            sp.GetRequiredService<IPlanCompletionGate>()));
+        .AddSingleton<ICommitCompletionNotice>(sp => new WorkflowCompletionGateCommitNotice(
+            sp.GetRequiredService<IWorkflowCompletionGate>()));
   }
 
   /// <summary>Registers the composite skill catalog, its hot-reload watcher, the registry service
@@ -813,7 +767,7 @@ public static class AgentComposition
         .AddSingleton(_ => EvidenceOptions.Default)
         .AddSingleton<IEvidenceRunner, CSharpEvidenceRunner>()
         // The state-change publisher (issue #318) is WIRED INSIDE THE SERVICE'S OWN FACTORY,
-        // for the reason PlanChangePublisher is: DI is lazy and nothing
+        // for the reason WorkflowChangePublisher is: DI is lazy and nothing
         // resolves the publisher by name, so a separate registration would never be constructed -
         // it would subscribe to nothing and every state change would fire into no listener.
         // Wiring it as StateService is built makes the subscription a property of the service
@@ -837,59 +791,7 @@ public static class AgentComposition
                   ?? AgentId.NewId());
           return service;
         })
-        .AddSingleton<StateCapabilityProvider>()
-        .AddSingleton(sp => new PlanCapabilityProvider(
-            sp.GetRequiredService<PlanService>(),
-            () => sp.GetRequiredService<RootSessionIdentity>().Id?.ToString(),
-            // The completion gate (issue #283): 'Completed' is a completion claim, so it
-            // requires a gate that passed since the newest workspace change. Abandoned is
-            // never gated - it is the named exit every refusal points at.
-            sp.GetRequiredService<IPlanCompletionGate>(),
-            // THE REVIEW WRITER (issue #320): plan.review records a verdict into the review
-            // store through the service that owns the record.
-            (draft, ct) => RecordReviewAsync(sp, draft, ct),
-            // THE START'S HANDOVER: a started plan ends the turn that wrote it, because the
-            // harness runs the plan and the author has nothing left to do with it.
-            line => HandoffLedger.Current?.RecordHandover(line)));
-  }
-
-  /// <summary>Records a reviewer's verdict into the plan review record (issue #320).
-  ///     <para>THE VERSION AND THE SESSION COME FROM THE HARNESS, not the caller: the record is
-  ///     keyed on the plan version JUDGED (#216 D1), so a reviewer that named its own version
-  ///     could record a verdict against content nobody reviewed.</para>
-  ///     <para>A CONTAINER WITH NO STORE REFUSES with a typed error, never a success: reporting
-  ///     'recorded' while writing nothing is the failure this exists to close.</para></summary>
-  /// <param name="sp">The container, resolved lazily so this costs nothing until a review is
-  ///     recorded.</param>
-  /// <param name="draft">What the reviewer stated.</param>
-  /// <param name="ct">Cancellation.</param>
-  private static async Task<Result<PlanReview>> RecordReviewAsync(IServiceProvider sp,
-      PlanReviewDraft draft, CancellationToken ct)
-  {
-    ArgumentNullException.ThrowIfNull(draft);
-    if (sp.GetService<IPlanReviewStore>() is not { } reviews
-        || sp.GetService<RootSessionIdentity>()?.Id is not { } reviewer)
-    {
-      return Result.Failure<PlanReview>(new DomainError("ReviewUnsupported",
-          "this container has no plan review store, so the verdict was NOT saved."));
-    }
-
-    // THE REVIEWER'S MODEL IS THE SESSION'S RESOLVED MODEL (issue #216 D6): a verdict's
-    // provenance is part of the verdict, and the same session can be resumed on a different one.
-    //
-    // THE PLAN'S CURRENT VERSION IS WHAT IS JUDGED: the reviewer is the stakeholder reading the
-    // plan as it stands, so the version it saw is the version the store holds now.
-    Result<Plan> plan = await sp.GetRequiredService<PlanService>()
-        .GetAsync(draft.PlanId, ct).ConfigureAwait(false);
-    if (!plan.IsSuccess)
-    {
-      return Result.Failure<PlanReview>(plan.Error);
-    }
-
-    PlanReview review = new(0, draft.PlanId, plan.Value.Version, draft.Verdict,
-        reviewer.ToString(), sp.GetService<ModelConfig>()?.ModelId, draft.Scores, draft.Findings,
-        draft.Notes, DateTimeOffset.UtcNow);
-    return await reviews.CreateAsync(review, ct).ConfigureAwait(false);
+        .AddSingleton<StateCapabilityProvider>();
   }
 
   /// <summary>The capability registry and its deferred factory - the deadlock-safe lazy resolution
@@ -1752,7 +1654,7 @@ public static class AgentComposition
     IEnumerable<string> names = childTools.Actions.Select(a => a.Name)
         .Concat(AgentCapabilityProvider.ActionNames)
         .Concat(sp.GetRequiredService<StateCapabilityProvider>().Actions.Select(a => a.Name))
-        .Concat(sp.GetRequiredService<PlanCapabilityProvider>().Actions.Select(a => a.Name));
+        .Concat(sp.GetRequiredService<WorkflowCapabilityProvider>().Actions.Select(a => a.Name));
     // THE DOOR (issue #288): exec is the only top-level tool, so it rides the surface the
     // spawn path grants from. Without it a narrowed child would hold a grant set it cannot
     // reach - every capability lives behind a door the filter had closed.
@@ -1811,7 +1713,7 @@ public static class AgentComposition
             sp.GetRequiredService<AgentCapabilityProvider>(),
         ]),
         sp.GetRequiredService<StateCapabilityProvider>(),
-        sp.GetRequiredService<PlanCapabilityProvider>(),
+        sp.GetRequiredService<WorkflowCapabilityProvider>(),
   ];
 
   /// <summary>Child-agent options with the default-model fallback applied: when

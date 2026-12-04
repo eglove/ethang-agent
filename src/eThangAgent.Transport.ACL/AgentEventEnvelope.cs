@@ -67,6 +67,7 @@ public sealed record AgentEventEnvelope(Guid AgentId, string EventKind, string E
     [nameof(PlanChangedEvent)] = typeof(PlanChangedEvent),
     [nameof(ChainChangedEvent)] = typeof(ChainChangedEvent),
     [nameof(StateChangedEvent)] = typeof(StateChangedEvent),
+    [nameof(WorkflowChangedEvent)] = typeof(WorkflowChangedEvent),
   };
 
   private static Type? EventTypeFor(string eventKind)

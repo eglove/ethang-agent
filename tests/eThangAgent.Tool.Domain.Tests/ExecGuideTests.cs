@@ -10,22 +10,22 @@ public partial class ExecGuideTests
   [Fact]
   public void Guide_IsVersionedAndNonEmpty()
   {
-    Assert.Equal("2.29", ExecGuide.Version);
+    Assert.Equal("2.30", ExecGuide.Version);
     Assert.True(ExecGuide.Text.Length >= 500);
   }
 
   [Fact]
-  public void Guide_DocumentsPlanCapabilityProvider()
+  public void Guide_DocumentsWorkflowCapabilityProvider()
   {
-    // The plan capability provider is taught under '### Calling tools'.
+    // The workflow capability provider is taught under '### Calling tools'.
     int calling = ExecGuide.Text.IndexOf("### Calling tools", StringComparison.Ordinal);
     int shell = ExecGuide.Text.IndexOf("### Running external commands", StringComparison.Ordinal);
     Assert.True(calling >= 0 && shell > calling, "Calling tools section missing");
     Assert.True(calling >= 0 && shell > calling, "Calling tools section missing");
     string section = ExecGuide.Text[calling..shell];
 
-    Assert.Contains("plan.create", section, StringComparison.Ordinal);
-    Assert.Contains("[plan] created #", section, StringComparison.Ordinal);
+    Assert.Contains("workflow.create", section, StringComparison.Ordinal);
+    Assert.Contains("[workflow] created #", section, StringComparison.Ordinal);
   }
 
   // Issue #283: a run reports what it CHANGED, so the guide teaches both shapes.

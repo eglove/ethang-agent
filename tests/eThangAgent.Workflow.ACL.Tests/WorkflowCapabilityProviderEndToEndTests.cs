@@ -216,7 +216,7 @@ public sealed class WorkflowCapabilityProviderEndToEndTests : IDisposable
   {
     _ = await Call("create", CreateJson(Runnable)).ConfigureAwait(true);
 
-    CapabilityInvocationResult refused = await Call("edit",
+    CapabilityInvocationResult refused = await Call("edit-document",
         System.Text.Json.JsonSerializer.Serialize(new { id = 1, yaml = Orphaned }))
         .ConfigureAwait(true);
 

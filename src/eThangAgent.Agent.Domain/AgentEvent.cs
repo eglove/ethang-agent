@@ -122,6 +122,28 @@ public sealed record StateChangedEvent(AgentId Id, DateTimeOffset At, string Key
 public sealed record AgentStreamStalledEvent(AgentId Id, DateTimeOffset At, TimeSpan QuietFor, string LastActivityKind)
     : AgentEvent(Id, At);
 
+/// <summary>A durable WORKFLOW record changed: a run was handed over, resumed, a node moved, or a
+///     run's status moved.
+///     <para>THE WORKFLOW DOMAIN'S OWN EVENTS CANNOT RIDE THIS STREAM. It references neither this
+///     assembly nor the runtime, so the translation lives at the composition root - the same split
+///     <see cref="PlanChangedEvent"/> and <see cref="StateChangedEvent"/> honour.</para>
+///     <para>IT IS ALSO THE HANDOVER. A conversation host cannot open a session cell, so a run it
+///     is asked to start is published here and executed by the app, which is the only process
+///     that can. <paramref name="Change"/> is a short tag (started | resumed | node | status |
+///     checkpoint) and <paramref name="Status"/> names a run status when one moved - metadata
+///     only, never node content.</para></summary>
+/// <param name="Id">The agent whose turn raised the fact.</param>
+/// <param name="At">When it happened.</param>
+/// <param name="WorkflowId">The definition the run executes.</param>
+/// <param name="RunId">The run the fact belongs to, or null when the fact names only a workflow.
+///     </param>
+/// <param name="Change">What kind of change this is.</param>
+/// <param name="Status">The run status the change produced, or null.</param>
+/// <param name="ActionId">The node the fact belongs to, or null for a run-level fact.</param>
+public sealed record WorkflowChangedEvent(AgentId Id, DateTimeOffset At, int WorkflowId, int? RunId,
+    string Change, string? Status, string? ActionId = null)
+    : AgentEvent(Id, At);
+
 public interface IAgentEventSubscriber
 {
   /// <summary>Called synchronously for every published event. Implementations must be

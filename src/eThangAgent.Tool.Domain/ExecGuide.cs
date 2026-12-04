@@ -2,7 +2,7 @@ namespace eThangAgent.ToolDomain;
 
 public static class ExecGuide
 {
-  public const string Version = "2.29";
+  public const string Version = "2.30";
 
   public const string Text = """
     ## exec — writing C# programs
@@ -99,32 +99,41 @@ public static class ExecGuide
             summary = "work", evidence = new[] { "dotnet build" } });
         Tools.Invoke("state.verify", new { timeoutSeconds = 30 });
 
-    Structured plans (design specs, implementation plans) are plan records in the app
-    database, kept by the plan capability provider. plan.create makes one (title, goal,
-    optional steps array of {title, detail?}), plan.show (id) retrieves it,
-    plan.index lists (optional status filter), plan.start begins executing it, and
-    plan.add-step / plan.update-step / plan.remove-step / plan.move-step / plan.set-status
-    mutate. plan.add-step takes an optional 'position' (insert there, renumbering the tail)
-    and plan.move-step {from, to} reorders, which are the two ways a plan's step order
-    changes. A plan is editable until it is terminal:
+    Workflows (a YAML document executed by the graph runtime) are records in the app
+    database, kept by the workflow capability provider. workflow.validate checks a document
+    without saving it; workflow.create saves one; workflow.show (id) renders its nodes, its
+    runs and its YAML; workflow.index lists (optional status filter); workflow.edit replaces
+    the document; workflow.start begins a run; workflow.pause / workflow.resume /
+    workflow.cancel move a run; workflow.status (runId) renders one run's nodes;
+    workflow.review records a verdict against the document; workflow.delete removes it.
 
-        Tools.Invoke("plan.create", new { timeoutSeconds = 60, title = "...", goal = "..." })
-        → [plan] created #<id>
+        Tools.Invoke("workflow.validate", new { timeoutSeconds = 60, yaml = "..." })
+        → [workflow] valid: 3 node(s)
+        Tools.Invoke("workflow.create", new { timeoutSeconds = 60, name = "...", yaml = "..." })
+        → [workflow] created #<id>
 
-    The dot form resolves provider.action (plan.create → the plan provider's create
-    action); the harness validates timeoutSeconds and strips it, so pure capability
-    actions never see it. show renders the envelope
-    [plan #<id> v<version> | <status> | session <sid>] <title>, followed by every step's
-    line and that step's FULL detail beneath it. Mutations CAS on a fresh load — on
-    VersionConflict, re-get (plan.show), reconcile, retry. Errors arrive as Error
-    [PlanNotFound] / [InvalidTransition] / [PlanStepNotFound] / [InvalidActionInput].
+    The dot form resolves provider.action (workflow.create → the workflow provider's create
+    action); the harness validates timeoutSeconds and strips it, so pure capability actions
+    never see it. VALIDATION PRECEDES EVERY SAVE: a document the runtime cannot build is
+    refused and no row is created, so a refused call changes nothing. show renders the
+    envelope [workflow #<id> v<version> | <n> session(s) at a time | updated <timestamp>]
+    <name>, then one line per node, then one line per run with its node states, then the
+    document verbatim. Errors arrive as Error [InvalidWorkflowYaml] / [WorkflowNotFound] /
+    [RunNotFound] / [InvalidTransition] / [InvalidActionInput].
 
-    RUNNING A PLAN: plan.start hands it to the harness, which launches one session per step
-    in position order. Each session is told, in a rendered brief, which plan and step it owns,
-    and marks that step InProgress then Done or Skipped. The start ENDS THE TURN that made it:
-    the session that wrote the plan is done with it, and the harness runs it from there. A
-    session never watches a sibling - it works its own step and finishes, and the plan record
-    is what both sides read.
+    THE DOCUMENT'S SHAPE IS NOT OPTIONAL. Actions declare themselves under beginDialog
+    (kind: OnConversationStart) or a declared trigger; an action at the document's root is
+    parsed and never executed, so the validator refuses it. A node is either an in-process
+    action or a harness session: a session node is an agent action whose input.messages is
+    the prompt the launched session receives.
+
+    RUNNING A WORKFLOW: workflow.start creates a run and hands it to the harness, which
+    advances it node by node and launches a session for every session node. The start ENDS
+    THE TURN that made it: the session that wrote the workflow is done with it, and the
+    harness runs it from there. A session never watches a sibling - it works its own node
+    and finishes, and the run record is what both sides read. An edit takes effect at the
+    next node boundary: the run rebuilds the graph from the new document and resumes from
+    the last checkpoint, so completed nodes are not re-run.
 
     Errors are results, not script-fatal — with ONE exception, and the split is worth knowing:
 
@@ -280,7 +289,7 @@ public static class ExecGuide
       remote-host ceiling).
 
     AGENTS DO NOT MESSAGE EACH OTHER. There is no send, route, escalate, notify, or receipt
-    surface: agents communicate by STATUS only, through the database (a plan step, a state
+    surface: agents communicate by STATUS only, through the database (a workflow node, a state
     key). Steering a running agent is the HUMAN's channel — the person typing
     in the session tab — and it reaches the model at its next safe point without any action
     from you. If you need another agent's outcome, read its record; do not look for a message

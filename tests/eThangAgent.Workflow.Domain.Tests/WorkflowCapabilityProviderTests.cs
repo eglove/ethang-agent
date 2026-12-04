@@ -54,8 +54,8 @@ public sealed class WorkflowCapabilityProviderTests
 
     Assert.Equal("workflow", provider.Id);
     Assert.Equal(
-        ["create", "validate", "show", "index", "edit", "start", "pause", "resume", "cancel",
-         "status", "review", "delete"],
+        ["create", "validate", "show", "index", "edit-document", "start", "pause",
+         "resume-run", "cancel-run", "run-status", "review", "remove"],
         [.. provider.Actions.Select(action => action.Name)]);
     Assert.All(provider.Actions, action =>
     {
@@ -226,7 +226,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
     int id = await SeedAsync(provider).ConfigureAwait(true);
 
-    CapabilityInvocationResult result = await Call(provider, "edit",
+    CapabilityInvocationResult result = await Call(provider, "edit-document",
         /*lang=json,strict*/"{ \"id\": 1, \"yaml\": \"kind: Workflow\\nname: renamed\" }")
         .ConfigureAwait(true);
 
@@ -245,7 +245,7 @@ public sealed class WorkflowCapabilityProviderTests
     validator.Report = WorkflowValidationReport.Invalid(WorkflowValidationError.Document(
         WorkflowValidationErrorKind.MalformedYaml, "line 2: mapping values are not allowed here."));
 
-    CapabilityInvocationResult result = await Call(provider, "edit",
+    CapabilityInvocationResult result = await Call(provider, "edit-document",
         /*lang=json,strict*/"{ \"id\": 1, \"yaml\": \"kind: Workflow\\n  bad\" }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
@@ -261,7 +261,7 @@ public sealed class WorkflowCapabilityProviderTests
   {
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
-    CapabilityInvocationResult result = await Call(provider, "edit",
+    CapabilityInvocationResult result = await Call(provider, "edit-document",
         /*lang=json,strict*/"{ \"id\": 99, \"yaml\": \"kind: Workflow\" }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
@@ -450,10 +450,10 @@ public sealed class WorkflowCapabilityProviderTests
   // ---- pause, resume, cancel, status ---------------------------------------
 
   [Theory]
-  [InlineData("pause")]
-  [InlineData("resume")]
-  [InlineData("cancel")]
-  public async Task ARunCommand_NamesTheRunsStatusInItsOutput(string action)
+  [InlineData("pause", "pause")]
+  [InlineData("resume-run", "resume")]
+  [InlineData("cancel-run", "cancel")]
+  public async Task ARunCommand_NamesTheRunsStatusInItsOutput(string action, string command)
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out FakeWorkflowGraphRunner runner);
     _ = await SeedAsync(provider).ConfigureAwait(true);
@@ -469,7 +469,7 @@ public sealed class WorkflowCapabilityProviderTests
 
     Assert.False(result.IsError, result.Content);
     Assert.Equal("[workflow] run #1 is Running", result.Content);
-    Assert.Contains($"{action} 1", runner.Calls);
+    Assert.Contains($"{command} 1", runner.Calls);
   }
 
   [Fact]
@@ -500,7 +500,7 @@ public sealed class WorkflowCapabilityProviderTests
         WorkflowNodeState.Checked("set_one", WorkflowNodeStatus.Succeeded, Clock, Clock, "hello"),
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-    CapabilityInvocationResult result = await Call(provider, "status",
+    CapabilityInvocationResult result = await Call(provider, "run-status",
         /*lang=json,strict*/"{ \"runId\": 1 }").ConfigureAwait(true);
 
     Assert.False(result.IsError, result.Content);
@@ -515,7 +515,7 @@ public sealed class WorkflowCapabilityProviderTests
   {
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
-    CapabilityInvocationResult result = await Call(provider, "status",
+    CapabilityInvocationResult result = await Call(provider, "run-status",
         /*lang=json,strict*/"{ \"runId\": 3 }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
@@ -617,7 +617,7 @@ public sealed class WorkflowCapabilityProviderTests
     _ = await SeedAsync(provider).ConfigureAwait(true);
     _ = await Call(provider, "start", /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
 
-    CapabilityInvocationResult result = await Call(provider, "delete",
+    CapabilityInvocationResult result = await Call(provider, "remove",
         /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
 
     Assert.False(result.IsError, result.Content);
@@ -640,7 +640,7 @@ public sealed class WorkflowCapabilityProviderTests
     _ = await store.UpdateRunAsync(run.Value.Start(Clock), TestContext.Current.CancellationToken)
         .ConfigureAwait(true);
 
-    CapabilityInvocationResult result = await Call(provider, "delete",
+    CapabilityInvocationResult result = await Call(provider, "remove",
         /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
@@ -653,7 +653,7 @@ public sealed class WorkflowCapabilityProviderTests
   {
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
-    CapabilityInvocationResult result = await Call(provider, "delete",
+    CapabilityInvocationResult result = await Call(provider, "remove",
         /*lang=json,strict*/"{ \"id\": 5 }").ConfigureAwait(true);
 
     Assert.True(result.IsError);

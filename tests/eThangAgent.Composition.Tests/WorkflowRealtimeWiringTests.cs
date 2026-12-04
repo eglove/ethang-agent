@@ -1,26 +1,24 @@
 using eThangAgent.AgentDomain;
 using eThangAgent.ModelDomain;
-using eThangAgent.PlanDomain;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Composition.Tests;
 
-/// <summary>The workbench's Plans view is event-driven (issue #8), and the two registrations it
-///     depends on are asserted here.
+/// <summary>The workbench's workflow view is event-driven, and the two registrations it depends on
+///     are asserted here.
 ///     <list type="number">
 ///     <item>the cross-process change signal must be REGISTERED, or the view's poller never
 ///     starts (MainViewModel resolves it with GetService and gets null);</item>
-///     <item>the change publisher is wired INSIDE the plan service's own factory, because DI is
-///     lazy and nothing resolves the publisher by name - so resolving the service is what proves
-///     the subscription exists.</item>
+///     <item>the change publisher is wired as the runner's own decoration, so resolving the
+///     runner is what proves the subscription exists.</item>
 ///     </list>
-///     <para>THE PUBLISH BEHAVIOUR IS NOT ASSERTED HERE. The plan tables are dropped by V50, so a
-///     test that writes a plan row cannot run against a migrated database; what survives is the
-///     wiring these two registrations provide, which is what this class holds.</para></summary>
+///     <para>THE PUBLISH BEHAVIOUR IS ASSERTED ELSEWHERE. This class holds the wiring: a
+///     registration that is missing is invisible until a view silently stops updating, which is
+///     the defect these two assertions exist to make loud.</para></summary>
 [Trait("Category", "Process")]
-public class PlanRealtimeWiringTests
+public class WorkflowRealtimeWiringTests
 {
   private static ServiceProvider Build()
   {
@@ -49,12 +47,12 @@ public class PlanRealtimeWiringTests
   }
 
   [Fact]
-  public void Container_WiresTheChangePublisherOntoTheService()
+  public void Container_WiresTheChangePublisherOntoTheRunner()
   {
-    // The bridge is built inside the service's own factory, so constructing the service is
-    // what constructs the subscription.
+    // The publisher decorates the graph runner, so resolving the runner is what constructs it.
     using ServiceProvider services = Build();
 
-    Assert.NotNull(services.GetService<PlanService>());
+    Assert.NotNull(services.GetService<WorkflowChangePublisher>());
+    Assert.NotNull(services.GetService<WorkflowDomain.IWorkflowGraphRunner>());
   }
 }

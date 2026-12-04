@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using eThangAgent.SharedKernel;
@@ -20,14 +21,22 @@ namespace eThangAgent.Workflow.ACL;
 ///     report of what already happened.</para>
 ///     <para>THE RUN OWNS ITS OWN CANCELLATION. Cancelling a run cancels the runtime's run and
 ///     completes every subscriber's stream, so an abandoned run leaves nothing waiting.</para>
+///     <para>A PAUSE AND AN EDIT ARE THE SAME MECHANISM. Both stop the runtime at a superstep
+///     boundary and leave the checkpoint that boundary committed; a pause stays there, and an
+///     edit rebuilds the graph from the document as it now stands and resumes from that same
+///     checkpoint. The boundary is the runtime's, so neither can stop the graph mid-node.</para>
 ///     </summary>
+public delegate ResponseAgentProvider ResponseAgentProviderFactory(int runId,
+    WorkflowDefinition definition);
+
 public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisposable
 {
   private readonly IWorkflowStore _store;
   private readonly IWorkflowYamlValidator _validator;
   private readonly ICheckpointStore<JsonElement> _checkpoints;
-  private readonly Func<int, ResponseAgentProvider> _agents;
+  private readonly ResponseAgentProviderFactory _agents;
   private readonly ConcurrentDictionary<int, RunChannel> _runs = new();
+  private readonly ConcurrentDictionary<int, byte> _driving = new();
   private readonly CancellationTokenSource _lifetime = new();
   private bool _disposed;
 
@@ -37,17 +46,18 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
   /// <param name="validator">The validator, used to refuse a document before a run starts.
   ///     </param>
   /// <param name="checkpoints">The checkpoint store.</param>
-  /// <param name="agents">The agent provider each run is built against, keyed by run id, or null
-  ///     to build every run against a provider that refuses agent invocation. A provider holds a
-  ///     run's concurrency gate, so it is created per run rather than shared.</param>
+  /// <param name="agents">The agent provider each run is built against, or null to build every
+  ///     run against a provider that refuses agent invocation. A provider holds a run's
+  ///     concurrency gate and the actions its document declares, so it is created per run from
+  ///     the run and the definition it executes.</param>
   public DeclarativeWorkflowGraphRunner(IWorkflowStore store, IWorkflowYamlValidator validator,
-      ICheckpointStore<JsonElement> checkpoints, Func<int, ResponseAgentProvider>? agents = null)
+      ICheckpointStore<JsonElement> checkpoints, ResponseAgentProviderFactory? agents = null)
   {
     _store = store ?? throw new ArgumentNullException(nameof(store));
     _validator = validator ?? throw new ArgumentNullException(nameof(validator));
     ArgumentNullException.ThrowIfNull(checkpoints);
     _checkpoints = checkpoints;
-    _agents = agents ?? (_ => new ValidationOnlyAgentProvider());
+    _agents = agents ?? ((_, _) => new ValidationOnlyAgentProvider());
   }
 
   public async Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default)
@@ -83,8 +93,6 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
           $"workflow #{run.WorkflowId} cannot run: " + string.Join("; ", report.Value.Lines)));
     }
 
-    Microsoft.Agents.AI.Workflows.Workflow graph = DeclarativeWorkflowBuilder.Build<string>(
-        new StringReader(definition.Value.Yaml), Options(runId));
     // THE RUN IS MARKED RUNNING BEFORE IT IS HANDED TO THE RUNTIME, so a second start is
     // refused rather than launching a second execution of the same run.
     Result<WorkflowRun> started = await _store.UpdateRunAsync(
@@ -94,8 +102,7 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
       return Result.Failure<bool>(started.Error);
     }
 
-    RunChannel channel = _runs.GetOrAdd(runId, _ => new RunChannel());
-    _ = Task.Run(() => DriveAsync(runId, graph, channel, null, ct), CancellationToken.None);
+    Drive(runId, started.Value, null);
     return Result.Success(true);
   }
 
@@ -114,27 +121,35 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
           $"run #{runId} is {run.Status}; only a Paused or Running run can resume."));
     }
 
-    Result<WorkflowDefinition> definition = await _store.GetAsync(run.WorkflowId, ct).ConfigureAwait(false);
-    if (!definition.IsSuccess)
-    {
-      return Result.Failure<bool>(definition.Error);
-    }
-
-    string? checkpoint = run.CheckpointId;
-    if (string.IsNullOrWhiteSpace(checkpoint))
+    if (string.IsNullOrWhiteSpace(run.CheckpointId))
     {
       return Result.Failure<bool>(new DomainError("InvalidTransition",
           $"run #{runId} has no checkpoint to resume from."));
     }
 
-    Microsoft.Agents.AI.Workflows.Workflow graph = DeclarativeWorkflowBuilder.Build<string>(
-        new StringReader(definition.Value.Yaml), Options(runId));
-    CheckpointInfo from = new(runId.ToString(System.Globalization.CultureInfo.InvariantCulture), checkpoint);
-    RunChannel channel = _runs.GetOrAdd(runId, _ => new RunChannel());
-    _ = Task.Run(() => DriveAsync(runId, graph, channel, from, ct), CancellationToken.None);
+    if (_driving.ContainsKey(runId))
+    {
+      // A RUN THAT IS STILL ADVANCING IS NOT RESUMED: two drivers on one run would execute the
+      // document twice and record every node twice.
+      return Result.Failure<bool>(new DomainError("InvalidTransition",
+          $"run #{runId} is already advancing in this process; nothing was resumed."));
+    }
+
+    Result<WorkflowRun> resumed = await _store.UpdateRunAsync(
+        run.SetStatus(WorkflowRunStatus.Running, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
+    if (!resumed.IsSuccess)
+    {
+      return Result.Failure<bool>(resumed.Error);
+    }
+
+    Drive(runId, resumed.Value, Checkpoint(resumed.Value));
     return Result.Success(true);
   }
 
+  /// <summary>Pauses a Running run at its next superstep boundary.
+  ///     <para>A RUN NOTHING IS DRIVING IS ALREADY AT A BOUNDARY, so it settles here rather than
+  ///     waiting for a stop that will never come - which is the state a run left by a closed app
+  ///     is in.</para></summary>
   public async Task<Result<bool>> PauseAsync(int runId, CancellationToken ct = default)
   {
     Result<WorkflowRun> loaded = await _store.GetRunAsync(runId, ct).ConfigureAwait(false);
@@ -149,8 +164,12 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
           $"run #{runId} is {loaded.Value.Status}; only a Running run can pause."));
     }
 
-    // The pause lands at the next node boundary: the runtime finishes the superstep it is in and
-    // the checkpoint it commits is what a resume starts from.
+    if (_driving.ContainsKey(runId) && _runs.TryGetValue(runId, out RunChannel? channel))
+    {
+      channel.Pause();
+      return Result.Success(true);
+    }
+
     return await SettleAsync(runId, WorkflowRunStatus.Paused, ct).ConfigureAwait(false);
   }
 
@@ -204,32 +223,54 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
     _runs.Clear();
   }
 
-  private DeclarativeWorkflowOptions Options(int runId) => new(_agents(runId));
+  /// <summary>The runtime options one run is built with, over the provider the factory answers
+  ///     for it.</summary>
+  /// <param name="runId">The run being built.</param>
+  /// <param name="definition">The definition it executes.</param>
+  private DeclarativeWorkflowOptions Options(int runId, WorkflowDefinition definition) =>
+      new(_agents(runId, definition));
 
-  /// <summary>Drives one run to its end, publishing every fact it produces.</summary>
-  private async Task DriveAsync(int runId, Microsoft.Agents.AI.Workflows.Workflow graph,
-      RunChannel channel, CheckpointInfo? from, CancellationToken ct)
+  private CheckpointManager NewCheckpointManager() => CheckpointManager.CreateJson(_checkpoints);
+
+  /// <summary>The checkpoint a run resumes from, as the runtime's own address for it.</summary>
+  /// <param name="run">The run to resume.</param>
+  private static CheckpointInfo Checkpoint(WorkflowRun run) =>
+      new(run.Id.ToString(CultureInfo.InvariantCulture), run.CheckpointId!);
+
+  /// <summary>Starts driving one run on a background task, so the command returns once the run
+  ///     has been handed to the runtime.</summary>
+  /// <param name="runId">The run to drive.</param>
+  /// <param name="run">The run as it now stands.</param>
+  /// <param name="from">The checkpoint to resume from, or null to start from the beginning.
+  ///     </param>
+  private void Drive(int runId, WorkflowRun run, CheckpointInfo? from)
   {
-    using CancellationTokenSource linked =
-        CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token, channel.Token);
+    RunChannel channel = _runs.GetOrAdd(runId, _ => new RunChannel());
+    _ = _driving.TryAdd(runId, 0);
+    _ = Task.Run(() => DriveAsync(runId, run, channel, from), CancellationToken.None);
+  }
+
+  /// <summary>Drives one run to its end, publishing every fact it produces and restarting from
+  ///     the last boundary when the document is edited underneath it.
+  ///     <para>AN EDIT IS APPLIED AT A BOUNDARY, NEVER MID-NODE. The version is compared only
+  ///     where the runtime has committed a checkpoint, so the restart resumes from a boundary
+  ///     that covers every node already completed and no node is executed twice.</para></summary>
+  /// <param name="runId">The run being driven.</param>
+  /// <param name="run">The run as it stood when the drive began.</param>
+  /// <param name="channel">The run's published facts.</param>
+  /// <param name="from">The checkpoint to resume from, or null to start at the beginning.
+  ///     </param>
+  private async Task DriveAsync(int runId, WorkflowRun run, RunChannel channel, CheckpointInfo? from)
+  {
+    using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
+        _lifetime.Token, channel.Token);
+    CheckpointInfo? resumeFrom = from;
     try
     {
-      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-#pragma warning disable CA2007
-      await using StreamingRun run = from is null
-          ? await InProcessExecution.RunStreamingAsync(graph, string.Empty, NewCheckpointManager(),
-              runId.ToString(System.Globalization.CultureInfo.InvariantCulture), linked.Token)
-              .ConfigureAwait(false)
-          : await InProcessExecution.ResumeStreamingAsync(graph, from, NewCheckpointManager(), linked.Token)
-              .ConfigureAwait(false);
-#pragma warning restore CA2007
-
-      await foreach (WorkflowEvent source in run.WatchStreamAsync(linked.Token).ConfigureAwait(false))
+      while (await StepAsync(runId, run.WorkflowId, channel, resumeFrom, linked.Token)
+          .ConfigureAwait(false) is { } restart)
       {
-        if (WorkflowGraphEventMapper.Map(runId, source, DateTimeOffset.UtcNow) is { } fact)
-        {
-          await channel.PublishAsync(fact, linked.Token).ConfigureAwait(false);
-        }
+        resumeFrom = restart;
       }
 
       // THE STREAM ENDING IS THE RUN COMPLETING. A document that declares no output action
@@ -241,8 +282,12 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
     }
     catch (OperationCanceledException)
     {
-      _ = await SettleAsync(runId, WorkflowRunStatus.Cancelled, CancellationToken.None).ConfigureAwait(false);
-      await channel.PublishAsync(WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.RunCancelled,
+      WorkflowRunStatus stop = channel.PauseRequested
+          ? WorkflowRunStatus.Paused
+          : WorkflowRunStatus.Cancelled;
+      _ = await SettleAsync(runId, stop, CancellationToken.None).ConfigureAwait(false);
+      await channel.PublishAsync(WorkflowGraphEvent.Run(runId,
+          stop == WorkflowRunStatus.Paused ? WorkflowGraphEventKind.RunPaused : WorkflowGraphEventKind.RunCancelled,
           null, DateTimeOffset.UtcNow), CancellationToken.None).ConfigureAwait(false);
     }
     catch (Exception ex) when (ex is not OperationCanceledException)
@@ -253,12 +298,81 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
     }
     finally
     {
+      _ = _driving.TryRemove(runId, out _);
       channel.Complete();
     }
   }
 
-  private CheckpointManager NewCheckpointManager() => CheckpointManager.CreateJson(_checkpoints);
+  /// <summary>Streams one graph to its end, or to the boundary where the document changed.
+  ///     <para>IT ANSWERS THE CHECKPOINT TO RESTART FROM, or null when the run reached its end.
+  ///     The caller cannot tell an edit from a completion by the stream alone, so the decision is
+  ///     made here where the boundary and the version are both in hand.</para></summary>
+  /// <param name="runId">The run being driven.</param>
+  /// <param name="workflowId">The definition it executes.</param>
+  /// <param name="channel">The run's published facts.</param>
+  /// <param name="from">The checkpoint to resume from, or null.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<CheckpointInfo?> StepAsync(int runId, int workflowId, RunChannel channel,
+      CheckpointInfo? from, CancellationToken ct)
+  {
+    Result<WorkflowDefinition> loaded = await _store.GetAsync(workflowId, CancellationToken.None)
+        .ConfigureAwait(false);
+    if (!loaded.IsSuccess)
+    {
+      throw new InvalidOperationException($"workflow #{workflowId} could not be read: "
+          + loaded.Error.Message);
+    }
 
+    WorkflowDefinition definition = loaded.Value;
+    Microsoft.Agents.AI.Workflows.Workflow graph = DeclarativeWorkflowBuilder.Build<string>(
+        new StringReader(definition.Yaml), Options(runId, definition));
+    // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
+#pragma warning disable CA2007
+    await using StreamingRun streaming = from is null
+        ? await InProcessExecution.RunStreamingAsync(graph, string.Empty, NewCheckpointManager(),
+            runId.ToString(CultureInfo.InvariantCulture), ct).ConfigureAwait(false)
+        : await InProcessExecution.ResumeStreamingAsync(graph, from, NewCheckpointManager(), ct)
+            .ConfigureAwait(false);
+#pragma warning restore CA2007
+
+    await foreach (WorkflowEvent source in streaming.WatchStreamAsync(ct).ConfigureAwait(false))
+    {
+      if (WorkflowGraphEventMapper.Map(runId, source, DateTimeOffset.UtcNow) is not { } fact)
+      {
+        continue;
+      }
+
+      await channel.PublishAsync(fact, ct).ConfigureAwait(false);
+      if (fact.Kind == WorkflowGraphEventKind.Checkpointed
+          && await EditedAsync(definition, CancellationToken.None).ConfigureAwait(false))
+      {
+        return string.IsNullOrWhiteSpace(fact.Detail) ? null : new CheckpointInfo(
+            runId.ToString(CultureInfo.InvariantCulture), fact.Detail);
+      }
+    }
+
+    return null;
+  }
+
+  /// <summary>True when the stored document has moved past the version being executed.
+  ///     <para>A DOCUMENT THAT CANNOT BE READ IS NOT AN EDIT. A storage fault must not restart a
+  ///     run against a document nobody can produce, so the run keeps executing what it has.
+  ///     </para></summary>
+  /// <param name="executing">The document version being executed.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<bool> EditedAsync(WorkflowDefinition executing, CancellationToken ct)
+  {
+    Result<WorkflowDefinition> current = await _store.GetAsync(executing.Id, ct).ConfigureAwait(false);
+    return current.IsSuccess && current.Value.Version != executing.Version;
+  }
+
+  /// <summary>Moves a run to <paramref name="status"/>, leaving a run that already reached a
+  ///     terminal status where it is.
+  ///     <para>A TERMINAL RUN IS FROZEN, so a second settle - the cancel command and the stream
+  ///     ending, say - must not throw over a status that is already correct.</para></summary>
+  /// <param name="runId">The run to settle.</param>
+  /// <param name="status">The status to move to.</param>
+  /// <param name="ct">Cancellation.</param>
   private async Task<Result<bool>> SettleAsync(int runId, WorkflowRunStatus status, CancellationToken ct)
   {
     Result<WorkflowRun> loaded = await _store.GetRunAsync(runId, ct).ConfigureAwait(false);
@@ -267,61 +381,131 @@ public sealed class DeclarativeWorkflowGraphRunner : IWorkflowGraphRunner, IDisp
       return Result.Failure<bool>(loaded.Error);
     }
 
+    if (loaded.Value.IsTerminal || loaded.Value.Status == status)
+    {
+      return Result.Success(true);
+    }
+
     Result<WorkflowRun> saved = await _store.UpdateRunAsync(
         loaded.Value.SetStatus(status, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
     return saved.IsSuccess ? Result.Success(true) : Result.Failure<bool>(saved.Error);
   }
 
   /// <summary>Holds one run's published facts and its cancellation, so a subscriber reads a stream
-  ///     rather than polling a status.</summary>
+  ///     rather than polling a status.
+  ///     <para>EVERY SUBSCRIBER SEES EVERY FACT. A run has several readers at once - the change
+  ///     publisher records what happened, a graph view renders it, a test asserts it - and a
+  ///     channel that handed each fact to whichever reader asked first would leave the others
+  ///     waiting for a fact that had already been consumed. Each subscriber therefore holds its
+  ///     own cursor into one append-only log.</para>
+  ///     <para>A SUBSCRIBER THAT ARRIVES LATE STILL SEES THE WHOLE RUN, because the log is not
+  ///     drained by reading it. That is what makes a view opened mid-run render the nodes that
+  ///     already finished rather than a blank graph.</para></summary>
   private sealed class RunChannel : IDisposable
   {
-    private readonly ConcurrentQueue<WorkflowGraphEvent> _pending = new();
-    private readonly SemaphoreSlim _signal = new(0);
+    private readonly Lock _gate = new();
+    private readonly List<WorkflowGraphEvent> _log = [];
+    private readonly List<TaskCompletionSource> _waiters = [];
     private readonly CancellationTokenSource _cancelled = new();
+    private int _pauseRequested;
     private bool _completed;
 
     public CancellationToken Token => _cancelled.Token;
 
+    /// <summary>True when the stop that ended this run was a pause rather than a cancel.
+    ///     </summary>
+    public bool PauseRequested => Volatile.Read(ref _pauseRequested) == 1;
+
     public void Cancel() => _cancelled.Cancel();
 
-    public async Task PublishAsync(WorkflowGraphEvent fact, CancellationToken ct)
+    /// <summary>Asks the run to stop at its next boundary and stay resumable.</summary>
+    public void Pause()
     {
-      _pending.Enqueue(fact);
-      _ = _signal.Release();
-      await Task.CompletedTask.ConfigureAwait(false);
+      _ = Interlocked.Exchange(ref _pauseRequested, 1);
+      _cancelled.Cancel();
+    }
+
+    public Task PublishAsync(WorkflowGraphEvent fact, CancellationToken ct)
+    {
+      lock (_gate)
+      {
+        _log.Add(fact);
+        Wake();
+      }
+
       _ = ct;
+      return Task.CompletedTask;
     }
 
     public void Complete()
     {
-      _completed = true;
-      _ = _signal.Release();
-    }
-
-    public async IAsyncEnumerable<WorkflowGraphEvent> ReadAsync(
-        [EnumeratorCancellation] CancellationToken ct)
-    {
-      while (true)
+      lock (_gate)
       {
-        while (_pending.TryDequeue(out WorkflowGraphEvent? fact))
-        {
-          yield return fact;
-        }
-
-        if (_completed)
-        {
-          yield break;
-        }
-
-        await _signal.WaitAsync(ct).ConfigureAwait(false);
+        _completed = true;
+        Wake();
       }
     }
 
-    public void Dispose()
+    /// <summary>Reads one subscriber's view of the run, from the beginning of the log to its end.
+    ///     </summary>
+    /// <param name="ct">Cancellation; cancelling ends the reader's stream.</param>
+    public async IAsyncEnumerable<WorkflowGraphEvent> ReadAsync(
+        [EnumeratorCancellation] CancellationToken ct)
     {
-      _cancelled.Dispose();
-      _signal.Dispose();
+      int cursor = 0;
+      while (true)
+      {
+        WorkflowGraphEvent? next = null;
+        TaskCompletionSource more;
+        lock (_gate)
+        {
+          if (cursor < _log.Count)
+          {
+            next = _log[cursor++];
+            more = null!;
+          }
+          else if (_completed)
+          {
+            yield break;
+          }
+          else
+          {
+            more = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _waiters.Add(more);
+          }
+        }
+
+        if (next is not null)
+        {
+          yield return next;
+          continue;
+        }
+
+        try
+        {
+          await more.Task.WaitAsync(ct).ConfigureAwait(false);
+        }
+        finally
+        {
+          lock (_gate)
+          {
+            _ = _waiters.Remove(more);
+          }
+        }
+      }
     }
+
+    /// <summary>Wakes every reader waiting for the next fact.</summary>
+    private void Wake()
+    {
+      TaskCompletionSource[] waiting = [.. _waiters];
+      _waiters.Clear();
+      foreach (TaskCompletionSource waiter in waiting)
+      {
+        _ = waiter.TrySetResult();
+      }
+    }
+
+    public void Dispose() => _cancelled.Dispose();
   }
 }

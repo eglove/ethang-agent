@@ -21,6 +21,7 @@ using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
 using eThangAgent.ToolDomain.Mcp;
 using eThangAgent.Transport.ACL;
+using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.ViewModels;
@@ -2962,61 +2963,94 @@ internal sealed partial class MainViewModel : ObservableObject
   {
     ArgumentNullException.ThrowIfNull(sessionVm);
     AttachAgentCells(session, tab);
-    AttachPlanRunner(session, tab);
+    AttachWorkflowRunner(session, tab);
     tab.AttachBranchWatcher(session.Services.GetService<IGitQueryAccess>());
     tab.AttachCloseCell(CloseCellAsync);
   }
 
-  /// <summary>Subscribes one session's stream to the PLAN RUNNER: a plan fact advances the plan
-  ///     it names, and the runner decides whether that means launching a step.
-  ///     <para>WHY THE SESSION'S OWN STREAM, not a timer: the fact that a step settled is
+  /// <summary>Installs the tab's WORKFLOW RUNNER: the tab becomes its container's workflow owner,
+  ///     so a run the model starts is performed here, and a run fact advances the run it names.
+  ///     <para>WHY THE SESSION'S OWN STREAM, not a timer: the fact that a node settled is
   ///     published by the session that settled it, and it rides this container's stream whether
   ///     the write happened in-process or in a host process (the host forwards it). A poll would
-  ///     add latency to every step boundary and would still be guessing.</para>
-  ///     <para>ONE RUNNER PER TAB, held on the tab: two sessions in one tab share one plan
-  ///     service, and a runner per session would let two of them advance the same plan at once.
-  ///     The runner's own per-plan gate is the second half of that protection.</para></summary>
-  private void AttachPlanRunner(AgentSession session, AgentTabViewModel tab)
+  ///     add latency to every node boundary and would still be guessing.</para>
+  ///     <para>ONE RUNNER PER TAB, held on the tab: two sessions in one tab share one store, and a
+  ///     runner per session would let two of them advance the same run at once. The runner's own
+  ///     per-run gate is the second half of that protection.</para></summary>
+  private void AttachWorkflowRunner(AgentSession session, AgentTabViewModel tab)
   {
-    if (session.Services.GetService<PlanService>() is not { } plans
+    if (session.Services.GetService<IWorkflowGraphRunner>() is not { } graph
+        || session.Services.GetService<WorkflowOwnerCarrier>() is not { } carrier
         || session.Services.GetService<IAgentEvents>() is not { } events)
     {
       return;
     }
 
-    PlanRunner runner = tab.PlanRunner ?? new PlanRunner(plans,
-        (brief, label, predecessor) => LaunchPlanStepAsync(tab, brief, label, predecessor),
-        sessionId => RetirePlanAuthorAsync(tab, sessionId));
-    tab.PlanRunner = runner;
-    tab.AttachPlanFacts(session.RootId, events.Subscribe(new PlanAdvanceSubscriber(
-        planId => _ = AdvancePlanAsync(runner, planId))));
+    AgentSettlementWatcher settled = tab.SettlementWatcher ?? new AgentSettlementWatcher(events,
+        session.Services.GetRequiredService<IAgentStore>());
+    tab.SettlementWatcher = settled;
+    WorkflowRunner runner = tab.WorkflowRunner ?? new WorkflowRunner(graph,
+        session.Services.GetService<IWorkflowCompletionGate>(), carrier,
+        (brief, label) => LaunchWorkflowNodeAsync(tab, brief, label), settled,
+        sessionId => RetireWorkflowAuthorAsync(tab, sessionId));
+    tab.WorkflowRunner = runner;
+    tab.AttachWorkflowFacts(session.RootId, events.Subscribe(new WorkflowAdvanceSubscriber(
+        (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change))));
   }
 
-  /// <summary>Advances one plan, on the UI thread: a plan fact arrived and the runner decides
-  ///     whether a step is ready to launch.
-  ///     <para>MARSHALLED because launching appends a cell: the fact arrives on a stream thread
-  ///     and the grid is UI-thread state.</para></summary>
+  /// <summary>Advances one run, on the UI thread: a run fact arrived and the runner decides
+  ///     whether that means resuming it.
+  ///     <para>MARSHALLED because a resume launches a session, which appends a cell: the fact
+  ///     arrives on a stream thread and the grid is UI-thread state.</para></summary>
   /// <param name="runner">That tab's runner.</param>
-  /// <param name="planId">The plan the fact named.</param>
-  private Task AdvancePlanAsync(PlanRunner runner, int planId)
+  /// <param name="runId">The run the fact named.</param>
+  /// <param name="change">What kind of change arrived.</param>
+  private Task AdvanceWorkflowAsync(WorkflowRunner runner, int? runId, string change)
   {
-    _uiMarshal(() => _ = runner.AdvanceAsync(planId));
+    _ = change;
+    if (runId is { } id)
+    {
+      _uiMarshal(() => _ = runner.AdvanceAsync(id));
+    }
+
     return Task.CompletedTask;
   }
 
-  /// <summary>Ends the chat that wrote a started plan: its turn is stopped, its session torn
+  /// <summary>Starts one session for a workflow node: the shell's launch path, with the brief as
+  ///     the session's first turn.
+  ///     <para>THE BRIEF IS THE PROMPT, NOT A SEED. A seeded prefix is a message the app hands the
+  ///     host before the turn; the brief is what the session is being asked to do, so it fires as
+  ///     the first turn exactly as a handoff's prompt does.</para>
+  ///     <para>A NODE'S SESSION SUPERSEDES NOTHING. Nodes run one at a time inside one run, and
+  ///     each opens its own cell beside the ones before it, so the grid keeps the record of what
+  ///     ran rather than morphing one cell through every node.</para></summary>
+  /// <param name="tab">The tab the node's session lands in.</param>
+  /// <param name="brief">The rendered brief.</param>
+  /// <param name="label">The caption its cell shows.</param>
+  private async Task<Result<AgentId>> LaunchWorkflowNodeAsync(AgentTabViewModel tab, string brief,
+      string label)
+  {
+    Result<StartedSession> started = await StartSessionAsync(tab, brief, seed: null,
+        new LaunchSlot(PredecessorId: null, AnchorRoot: null), label).ConfigureAwait(true);
+    return started.IsSuccess
+        ? Result.Success(started.Value.RootId)
+        : Result.Failure<AgentId>(started.Error);
+  }
+
+  /// <summary>Ends the chat that wrote a started workflow: its turn is stopped, its session torn
   ///     down, and its cell left as a finished card - which is what 'this session is done with the
-  ///     plan' looks like in the grid.
+  ///     workflow' looks like in the grid.
   ///     <para>THE TURN IS STOPPED BEFORE THE CELL IS RETIRED, because the start fact arrives
-  ///     while the author's turn is still running: the model called plan.start from inside it.
-  ///     Waiting for that turn is what lets step 1's session start without sharing a tree with a
-  ///     turn still writing it, and it is the same wait a handoff's replacement performs.</para>
-  ///     <para>BEST EFFORT: a teardown fault must not stop the plan. The cell is retired either
+  ///     while the author's turn is still running: the model called workflow.start from inside it.
+  ///     Waiting for that turn is what lets the first session node start without sharing a tree
+  ///     with a turn still writing it, and it is the same wait a handoff's replacement performs.
+  ///     </para>
+  ///     <para>BEST EFFORT: a teardown fault must not stop the run. The cell is retired either
   ///     way, so a failed stop leaves a finished card rather than a live one over a dead
   ///     session.</para></summary>
-  /// <param name="tab">The tab the plan belongs to.</param>
+  /// <param name="tab">The tab the workflow belongs to.</param>
   /// <param name="sessionId">The author's session.</param>
-  private static async Task RetirePlanAuthorAsync(AgentTabViewModel tab, AgentId sessionId)
+  private static async Task RetireWorkflowAuthorAsync(AgentTabViewModel tab, AgentId sessionId)
   {
     if (tab.FindCell(sessionId) is not { } cell)
     {
@@ -3042,34 +3076,19 @@ internal sealed partial class MainViewModel : ObservableObject
 #pragma warning restore CA1031
   }
 
-  /// <summary>Starts one session for a plan step: the shell's launch path, with the brief as the
-  ///     session's first turn and the settled step's session retired.
-  ///     <para>THE BRIEF IS THE PROMPT, NOT A SEED. A seeded prefix is a message the app hands the
-  ///     host before the turn; the brief is what the session is being asked to do, so it fires as
-  ///     the first turn exactly as a handoff's prompt does.</para></summary>
-  /// <param name="tab">The tab the step's session lands in.</param>
-  /// <param name="brief">The rendered brief.</param>
-  /// <param name="label">The caption its cell shows.</param>
-  /// <param name="predecessor">The session this launch retires, or null.</param>
-  private async Task<Result<AgentId>> LaunchPlanStepAsync(AgentTabViewModel tab, string brief,
-      string label, AgentId? predecessor)
-  {
-    Result<StartedSession> started = await StartSessionAsync(tab, brief, seed: null,
-        new LaunchSlot(predecessor, AnchorRoot: null), label).ConfigureAwait(true);
-    return started.IsSuccess
-        ? Result.Success(started.Value.RootId)
-        : Result.Failure<AgentId>(started.Error);
-  }
-
-  /// <summary>Subscribes the refresh to plan facts. A plan fact names the plan that moved; the
-  ///     runner reads the record to learn what to do about it.</summary>
-  private sealed class PlanAdvanceSubscriber(Action<int> onPlanChanged) : IAgentEventSubscriber
+  /// <summary>Subscribes the tab's runner to workflow facts. A fact names the run that moved;
+  ///     the runner reads the record to learn what to do about it.
+  ///     <para>A HANDOVER IS THE SAME ACT ARRIVING FROM ANOTHER PROCESS. A conversation host
+  ///     cannot open a cell, so a run it was asked to start is published here and this tab - which
+  ///     owns the cell - performs it. The tag is what distinguishes the two.</para></summary>
+  private sealed class WorkflowAdvanceSubscriber(Action<int?, string> onWorkflowChanged)
+      : IAgentEventSubscriber
   {
     public void OnEvent(AgentEvent evt)
     {
-      if (evt is PlanChangedEvent changed)
+      if (evt is WorkflowChangedEvent changed)
       {
-        onPlanChanged(changed.PlanId);
+        onWorkflowChanged(changed.RunId, changed.Change);
       }
     }
   }
