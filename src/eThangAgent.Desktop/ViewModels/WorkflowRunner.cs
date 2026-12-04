@@ -12,9 +12,10 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     <para>IT LAUNCHES, IT DOES NOT JOIN. A launch answers with the session's id and the runner
 ///     observes settlement on the container's event stream; awaiting the session's turn would make
 ///     the tab a supervisor, which is the harness's job.</para>
-///     <para>THE AUTHOR'S TURN ENDS WHEN ITS RUN STARTS. A start is issued from inside the
-///     authoring turn, so the cell is retired before the run advances - otherwise the first session
-///     node would share a tree with a turn still writing it.</para></summary>
+///     <para>A START RETIRES NOTHING. The run is issued from inside the authoring turn, and the
+///     author keeps its cell, its container and its chat: the turn ends when the model has
+///     finished with it, which is the ordinary end of any turn. A node's session is a SIBLING of
+///     the author, not its successor, so the two never contend for one cell.</para></summary>
 internal sealed class WorkflowRunner : IWorkflowSessionRunner
 {
   /// <summary>Starts one session for a workflow node: the shell's own launch path, which builds the
@@ -23,10 +24,6 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   /// <param name="brief">The rendered brief, which becomes the session's first turn.</param>
   /// <param name="label">The caption its cell shows.</param>
   internal delegate Task<Result<AgentId>> NodeLauncher(string brief, string label);
-
-  /// <summary>Ends one session's chat: the run's author, once its run has started.</summary>
-  /// <param name="sessionId">The session to retire.</param>
-  internal delegate Task AuthorRetirer(AgentId sessionId);
 
   /// <summary>The tag a resume carries.</summary>
   internal const string ResumeTag = "resumed";
@@ -42,7 +39,6 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   private readonly WorkflowOwnerCarrier _carrier;
   private readonly NodeLauncher _launch;
   private readonly ISessionSettlementObserver _settled;
-  private readonly AuthorRetirer _retireAuthor;
   private readonly Lock _gate = new();
   private readonly HashSet<int> _advancing = [];
 
@@ -55,17 +51,15 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   /// <param name="carrier">The container's owner carrier.</param>
   /// <param name="launch">The shell's session-start path, which owns the UI thread.</param>
   /// <param name="settled">How a launched session's settlement is observed.</param>
-  /// <param name="retireAuthor">The shell's cell-retirement path.</param>
   internal WorkflowRunner(IWorkflowGraphRunner graph, IWorkflowStore store,
       IWorkflowCompletionGate? gate, WorkflowOwnerCarrier carrier, NodeLauncher launch,
-      ISessionSettlementObserver settled, AuthorRetirer retireAuthor)
+      ISessionSettlementObserver settled)
   {
     _graph = graph ?? throw new ArgumentNullException(nameof(graph));
     _store = store ?? throw new ArgumentNullException(nameof(store));
     _carrier = carrier ?? throw new ArgumentNullException(nameof(carrier));
     _launch = launch ?? throw new ArgumentNullException(nameof(launch));
     _settled = settled ?? throw new ArgumentNullException(nameof(settled));
-    _retireAuthor = retireAuthor ?? throw new ArgumentNullException(nameof(retireAuthor));
     _carrier.Install(new WorkflowOwner(graph, this, gate));
   }
 
@@ -87,23 +81,14 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
     return settled;
   }
 
-  /// <summary>Starts a run and ends the turn that authored it.
-  ///     <para>THE ORDER IS THE CONTRACT: retire, then start. The author's turn is still running
-  ///     when this is called - the model issued the start from inside it.</para></summary>
+  /// <summary>Starts a run.
+  ///     <para>THE AUTHOR KEEPS ITS SESSION. A start is issued from inside the authoring turn, and
+  ///     the author's chat stays open and usable afterwards: the run's sessions are siblings it
+  ///     launched, not successors that replace it.</para></summary>
   /// <param name="runId">The run to start.</param>
-  /// <param name="author">The session whose turn issued the start, or null when none is known.
-  ///     </param>
   /// <param name="ct">Cancellation.</param>
-  internal async Task<Result<bool>> StartAsync(int runId, AgentId? author,
-      CancellationToken ct = default)
-  {
-    if (author is { } session)
-    {
-      await _retireAuthor(session).WaitAsync(ct).ConfigureAwait(true);
-    }
-
-    return await _graph.StartAsync(runId, ct).ConfigureAwait(true);
-  }
+  internal Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default) =>
+      _graph.StartAsync(runId, ct);
 
   /// <summary>Resumes a paused run from its last checkpoint.</summary>
   /// <param name="runId">The run to resume.</param>
@@ -135,9 +120,9 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   ///     cell, so it publishes the start and answers, and the tab that owns the cell is what
   ///     performs it. A Running or Paused run is resumed, and a terminal run is left alone.
   ///     </para>
-  ///     <para>A START RETIRES THE AUTHOR FIRST. The run records the session that created it,
-  ///     and that session's turn is still running - the model issued the start from inside it -
-  ///     so the first node's session must not share a tree with a live turn.</para></summary>
+  ///     <para>A START RETIRES NOTHING. The run records the session that created it, and that
+  ///     session keeps its cell: a node's session is a sibling of the author, so the two never
+  ///     contend for one cell and the author's chat stays usable.</para></summary>
   /// <param name="runId">The run the fact names.</param>
   /// <param name="change">The fact's tag: <c>started</c>, <c>resumed</c>, <c>pause</c>,
   ///     <c>cancel</c>, or one of the publisher's own (<c>node</c>, <c>status</c>,
@@ -170,8 +155,7 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
       Result<WorkflowRun> loaded = await _store.GetRunAsync(runId, ct).ConfigureAwait(true);
       return loaded.IsSuccess && !loaded.Value.IsTerminal
           && (loaded.Value.Status == WorkflowRunStatus.Pending
-              ? await StartAsync(runId, AuthorOf(loaded.Value), ct).ConfigureAwait(true)
-                  is { IsSuccess: true }
+              ? await StartAsync(runId, ct).ConfigureAwait(true) is { IsSuccess: true }
               : await _graph.ResumeAsync(runId, ct).ConfigureAwait(true) is { IsSuccess: true });
     }
     finally
@@ -182,15 +166,6 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
       }
     }
   }
-
-  /// <summary>The session that created a run, or null when the record names none it can
-  ///     address.
-  ///     <para>THE RUN CARRIES IT: the provider stamps the creating session's id on the run, so
-  ///     the performer learns who to retire from the record rather than from the fact that woke
-  ///     it.</para></summary>
-  /// <param name="run">The run being advanced.</param>
-  private static AgentId? AuthorOf(WorkflowRun run) =>
-      Guid.TryParse(run.SessionId, out Guid session) ? new AgentId(session) : null;
 
   /// <summary>Performs every run this workspace left open, which is what makes a handover
   ///     survive the process that missed it.

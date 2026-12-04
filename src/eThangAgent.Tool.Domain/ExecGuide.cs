@@ -138,12 +138,13 @@ public static class ExecGuide
 
     RUNNING A WORKFLOW: workflow.start creates a run and hands it to the harness, which
     compiles and executes the script, launching a session for every Workflow.Agent call. The
-    start ENDS THE TURN that made it: the session that wrote the workflow is done with it,
-    and the harness runs it from there. A session never watches a sibling - it works its own
-    call and finishes, and the run record is what both sides read. A run that failed is
-    repaired and then resumed: resume-run replays the script, every recorded call answers
-    from the journal, and the failing call runs for real. A script edited since its run
-    started is refused a resume by name, because its journal no longer describes it.
+    start RETURNS: your session stays open and usable, and each node's session is a
+    sibling beside you rather than a successor that replaces you. A session never watches a
+    sibling - it works its own call and finishes, and the run record is what both sides read.
+    A run that failed is repaired and then resumed: resume-run replays the script, every
+    recorded call answers from the journal, and the failing call runs for real. A script
+    edited since its run started is refused a resume by name, because its journal no longer
+    describes it.
 
     Errors are results, not script-fatal — with ONE exception, and the split is worth knowing:
 

@@ -23,7 +23,7 @@ Discover the surface instead of guessing: `Tools.List()` lists every action, and
 | Run commands, tests, or git plumbing | `exec` — C# scripting through the exec engine (Roslyn); never shell scripts. `Shell(exe, args...)` spawns a process with no shell intermediary |
 | Load a skill / list skills | `skill_view` / `skill_list` (never read raw skill paths; the skill store IS the mechanism) |
 | Track what is being worked on | `workflow.create` with `name` and the whole `script`, then `workflow.start` with the workflow id. There is no todo list: a workflow's steps and the experiment ledger are the units |
-| Run a workflow | `workflow.start` with the workflow id or a script `path`. The harness compiles and executes the script from that moment, launching a session for every `Workflow.Agent` call, and the turn that started it ends |
+| Run a workflow | `workflow.start` with the workflow id or a script `path`. The harness compiles and executes the script from that moment, launching a sibling session for every `Workflow.Agent` call; the starting session stays open |
 | Hand work to a fresh session | `agent.launch` with a prompt naming the work; the new session inherits nothing and works its own step |
 | Record what the experiment showed | `experiment` — `record-hypothesis` / `record-prediction` / `record-verdict` / `record-observation` / `record-conclusion` / `record-skip` / `list` / `summary`, appended to `sci.<slug>/ledger` |
 | Store or read durable workspace state | `state` tools — `state.get` / `state.set` / `state.append` (CAS ledger lines) / `state.list` / `state.find` (full-text search) / `state.prune` |

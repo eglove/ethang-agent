@@ -211,8 +211,7 @@ public class WorkflowRunnerTests
           launches.Add((brief, label));
           return Task.FromResult(Result.Success(session));
         },
-        settled,
-        _ => Task.CompletedTask);
+        settled);
   }
 
   /// <summary>The tab installs the runner that PERFORMS workflow work as its container's owner,
@@ -307,8 +306,7 @@ public class WorkflowRunnerTests
     WorkflowChangePublisher publisher = services.GetRequiredService<WorkflowChangePublisher>();
     WorkflowRunner runner = new(publisher, store, gate: null,
         services.GetRequiredService<WorkflowOwnerCarrier>(),
-        (_, _) => Task.FromResult(Result.Success(AgentId.NewId())), new FakeSettlement(),
-        _ => Task.CompletedTask);
+        (_, _) => Task.FromResult(Result.Success(AgentId.NewId())), new FakeSettlement());
     List<WorkflowGraphEvent> facts = [];
     Task collect = Task.Run(async () =>
     {
@@ -333,30 +331,86 @@ public class WorkflowRunnerTests
         "a completed run carries the fingerprint a resume compares against");
   }
 
+  /// <summary>STARTING A RUN RETIRES NOTHING. The author's chat stays open and usable: the run's
+  ///     sessions are agents it launched, not successors that replace it, and a start that ended
+  ///     the authoring session made the agent that started a workflow uninteractable.</summary>
   [Fact]
-  public async Task Start_EndsTheAuthorsTurnBeforeItStartsTheRun()
+  public async Task Start_LeavesTheAuthorsSessionAlone()
   {
-    // The author's turn is still running when the start fact arrives - the model issued the
-    // start from inside it - so a start that did not wait would put the run's first session on a
-    // tree a live turn is still writing. The ORDER is the assertion.
     FakeGraphRunner graph = new();
-    List<string> order = [];
-    AgentId author = AgentId.NewId();
-    WorkflowRunner runner = new(graph, new FixedRunStore(WorkflowRunStatus.Pending), gate: null,
-        new WorkflowOwnerCarrier(),
-        (_, _) => Task.FromResult(Result.Success(AgentId.NewId())), new FakeSettlement(),
-        sessionId =>
-        {
-          order.Add("retire " + sessionId);
-          order.Add("start");
-          return Task.CompletedTask;
-        });
+    WorkflowRunner runner = Runner(graph, new FakeSettlement(), new WorkflowOwnerCarrier(), []);
 
-    _ = await runner.StartAsync(1, author, TestContext.Current.CancellationToken)
+    Result<bool> started = await runner.StartAsync(1, TestContext.Current.CancellationToken)
         .ConfigureAwait(true);
 
-    Assert.Equal(["retire " + author, "start"], order);
-    Assert.Contains("start 1", graph.Calls);
+    Assert.True(started.IsSuccess, started.Error?.Message);
+    Assert.Equal(["start 1"], graph.Calls);
+  }
+
+  /// <summary>A WORKFLOW NODE'S SESSION IS A SIBLING, so a node launched while the author's turn is
+  ///     still running is not refused for busyness.
+  ///     <para>THE BUSY REFUSAL EXISTS FOR A LAUNCH THAT REPLACES A CELL: replacing one tears its
+  ///     running turn down mid-stream. A node replaces nothing, so the turn it arrives beside is
+  ///     not a reason to refuse it - and refusing it would stall a run whose author is, by
+  ///     definition, still inside the turn that started it.</para>
+  ///     <para>THE AUTHOR IS THE ASSERTION: its cell keeps its container and its live outline
+  ///     while the node's session arrives beside it.</para></summary>
+  [Fact]
+  [Trait("Category", "Process")]
+  public async Task NodeLaunch_IsNotRefusedWhileTheAuthorsTurnRuns()
+  {
+    using TestAppDatabase db = TestAppDatabase.Create();
+    AgentSettings settings = new(
+        new OpenRouterSettings("sk-or-test", new Uri("https://openrouter.test")),
+        new AgentRunOptions(null, 2));
+    using ServiceProvider services = new ServiceCollection()
+        .AddEThangAgentCore(settings, Providers.OpenRouter,
+            ModelConfig.Create("test/model", 512, 0.5f, 8192).Value!,
+            new AgentHostOptions(FixedWorkspaceContext.ForPath("app"), new UnrootedPathResolver()),
+            db.Database)
+        .BuildServiceProvider();
+    AgentSession session = new(services, AgentId.NewId(),
+        services.GetRequiredService<Conversation>(),
+        services.GetRequiredService<SendMessageCommandHandler>(),
+        services.GetRequiredService<RootSessionLifecycle>(),
+        services.GetRequiredService<ModelConfig>(), "C:\\app", Providers.OpenRouter,
+        services.GetRequiredService<IAgentInbox>(), services.GetRequiredService<IAgentRuntime>());
+    MainViewModel shell = await MainViewModel.ForPrebuiltSessionAsync(session).ConfigureAwait(true);
+    AgentTabViewModel tab = Assert.Single(shell.Tabs);
+    AgentCellViewModel author = Assert.Single(tab.Cells);
+    author.ViewModel.IsBusy = true;
+
+    // The node's session never settles here - the subject is the LAUNCH, not the node's work -
+    // so the wait is cancelled once the cell has arrived.
+    using CancellationTokenSource stop = new();
+    Task<Result<WorkflowSessionOutcome>> node = tab.WorkflowRunner!.RunAsync(
+        WorkflowSessionRequest.New("do the node", "node", null, 1), stop.Token);
+    await WaitUntilAsync(() => tab.Snapshot().Length == 2, stop.Token).ConfigureAwait(true);
+    await stop.CancelAsync().ConfigureAwait(true);
+    _ = await node.ConfigureAwait(true);
+
+    Assert.Same(author, tab.Cells[0]);
+    Assert.True(author.Container is not null, "the author keeps its container");
+    Assert.False(author.IsFinished, "the author's card is not finished by a node's launch");
+    Assert.Equal("node", tab.Cells[1].Label);
+  }
+
+  /// <summary>Waits for a condition the test states, bounded by the ceiling so a condition that
+  ///     never holds fails instead of hanging.</summary>
+  /// <param name="condition">What the test is waiting for.</param>
+  /// <param name="ct">Cancellation.</param>
+  private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct)
+  {
+    DateTime deadline = DateTime.UtcNow + TestCeiling.Value;
+    while (!condition())
+    {
+      if (DateTime.UtcNow > deadline)
+      {
+        throw new InvalidOperationException("the condition did not hold within the ceiling.");
+      }
+
+      await Task.Delay(TimeSpan.FromMilliseconds(20), ct).ConfigureAwait(true);
+    }
   }
 
   [Fact]
@@ -496,7 +550,7 @@ public class WorkflowRunnerTests
         new WorkflowOwnerCarrier(),
         (_, _) => Task.FromResult(Result.Failure<AgentId>(new DomainError("TurnBusy",
             "a turn is running in that tab."))),
-        new FakeSettlement(), _ => Task.CompletedTask);
+        new FakeSettlement());
 
     Result<WorkflowSessionOutcome> outcome = await runner.RunAsync(
         WorkflowSessionRequest.New("do it", "ask", null, 1),

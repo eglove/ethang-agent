@@ -1684,8 +1684,8 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="tab">The tab the new session lands in.</param>
   /// <param name="prompt">The first turn's text; EMPTY means seed-only.</param>
   /// <param name="seed">The seeded prefix, or null for a plain launch.</param>
-  /// <param name="launch">How this launch sits in the grid: where it retires from, and which
-  ///     checkout it works in.</param>
+  /// <param name="launch">How this launch sits in the grid: where it retires from, whether it
+  ///     retires anything at all, and which checkout it works in.</param>
   /// <param name="label">The caption the new cell shows, or null for the workspace name. A plan
   ///     step's session states one so a grid of several agents says which step each works.</param>
   private async Task<Result<StartedSession>> StartSessionAsync(AgentTabViewModel tab,
@@ -1695,7 +1695,7 @@ internal sealed partial class MainViewModel : ObservableObject
     AgentId? predecessorId = launch?.PredecessorId;
     string? anchorRoot = launch?.AnchorRoot;
     ArgumentNullException.ThrowIfNull(tab);
-    Result<StartedSession>? refusal = RefuseUnlaunchable(tab, predecessorId);
+    Result<StartedSession>? refusal = RefuseUnlaunchable(tab, predecessorId, ReplacesACell(launch));
     if (refusal is not null)
     {
       return refusal;
@@ -1770,7 +1770,8 @@ internal sealed partial class MainViewModel : ObservableObject
       }
 
       return Result.Success(await AppendSessionAsync(tab, created.Value, index, prompt,
-          new AppendOptions(PredecessorId: predecessorId, Label: label)));
+          new AppendOptions(PredecessorId: predecessorId, Supersedes: ReplacesACell(launch),
+              Label: label)));
     }
     finally
     {
@@ -1806,11 +1807,16 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     replacing would tear down mid-stream.
   ///     <para>THE BUSY SESSION IS THE ONE BEING RETIRED (issue #329), not the tab's primary: a
   ///     chain step occupies its own cell, so the cell that must be idle is the predecessor's.
-  ///     Checking the primary there would test an agent the launch does not touch.</para></summary>
+  ///     Checking the primary there would test an agent the launch does not touch.</para>
+  ///     <para>A LAUNCH THAT RETIRES NOTHING IS NEVER REFUSED FOR BUSYNESS. The refusal exists
+  ///     because replacing a cell would tear its running turn down mid-stream; a sibling tears
+  ///     nothing down, so the turn it arrives beside is not a reason to refuse it.</para></summary>
   /// <param name="tab">The tab the launch lands in.</param>
   /// <param name="predecessorId">The session this launch retires, or null for the primary cell.</param>
-  private Result<StartedSession>? RefuseUnlaunchable(AgentTabViewModel tab, AgentId? predecessorId) =>
-      Tabs.Contains(tab) ? RefuseBusyCell(tab, predecessorId) : TabClosed();
+  /// <param name="supersedes">Whether this launch replaces a cell at all.</param>
+  private Result<StartedSession>? RefuseUnlaunchable(AgentTabViewModel tab, AgentId? predecessorId,
+      bool supersedes) =>
+      Tabs.Contains(tab) ? RefuseBusyCell(tab, predecessorId, supersedes) : TabClosed();
 
   /// <summary>The refusal for a tab that is no longer open: the session has nowhere to land.</summary>
   private static Result<StartedSession> TabClosed() =>
@@ -1821,8 +1827,10 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     turn down mid-stream, so the launch is refused instead of racing it.</summary>
   /// <param name="tab">The tab the launch lands in.</param>
   /// <param name="predecessorId">The session this launch retires, or null for the primary cell.</param>
-  private static Result<StartedSession>? RefuseBusyCell(AgentTabViewModel tab, AgentId? predecessorId) =>
-      SessionViewModelOf(tab, predecessorId).IsBusy
+  /// <param name="supersedes">Whether this launch replaces a cell at all.</param>
+  private static Result<StartedSession>? RefuseBusyCell(AgentTabViewModel tab, AgentId? predecessorId,
+      bool supersedes) =>
+      supersedes && SessionViewModelOf(tab, predecessorId).IsBusy
           ? Result.Failure<StartedSession>(new DomainError("TurnBusy",
               "a turn is running in that tab; stop it before starting a new session."))
           : null;
@@ -1848,15 +1856,25 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="RootId">The session that was started.</param>
   private sealed record StartedSession(AgentTabViewModel Tab, AgentId RootId);
 
-  /// <summary>Where a launch lands and what it works on: the session it retires, and the
-  ///     checkout its work happens in.
-  ///     <para>BOTH ARE NULL FOR THE ORDINARY LAUNCH. <paramref name="PredecessorId"/> null
-  ///     means the launch replaces the tab's primary cell; <paramref name="AnchorRoot"/> null
-  ///     means the session works in the workspace itself, which is every session but a group
-  ///     member's.</para></summary>
+  /// <summary>Where a launch lands and what it works on: the session it retires, whether it
+  ///     retires one at all, and the checkout its work happens in.
+  ///     <para>AN ORDINARY LAUNCH SUPERSEDES THE TAB'S PRIMARY CELL. <paramref
+  ///     name="PredecessorId"/> null means the first live cell is the one replaced, which is
+  ///     what a handoff and `/new` want; <paramref name="AnchorRoot"/> null means the session
+  ///     works in the workspace itself, which is every session but a group member's.</para>
+  ///     <para>A WORKFLOW NODE SUPERSEDES NOTHING. Its session is a sibling of the agent that
+  ///     started the run, so the author keeps its card and its chat and the node arrives
+  ///     beside it.</para></summary>
   /// <param name="PredecessorId">The session this launch retires, or null.</param>
   /// <param name="AnchorRoot">The checkout the session works in, or null for the workspace.</param>
-  private sealed record LaunchSlot(AgentId? PredecessorId, string? AnchorRoot);
+  /// <param name="Supersedes">Whether this launch replaces a cell already in the grid.</param>
+  private sealed record LaunchSlot(AgentId? PredecessorId, string? AnchorRoot,
+      bool Supersedes = true);
+
+  /// <summary>Whether a launch replaces a cell already in the grid: true unless it is a launch
+  ///     that states otherwise, which is every launch but a workflow node's.</summary>
+  /// <param name="launch">The launch, or null for an ordinary one.</param>
+  private static bool ReplacesACell(LaunchSlot? launch) => launch?.Supersedes ?? true;
 
   /// <summary>What a model's own launch tells the app about the cell it produces (issue
   ///     #338): the caption the caller named, and the model it asked to serve that agent.
@@ -3054,8 +3072,7 @@ internal sealed partial class MainViewModel : ObservableObject
     WorkflowRunner runner = tab.WorkflowRunner ?? new WorkflowRunner(graph,
         session.Services.GetRequiredService<IWorkflowStore>(),
         session.Services.GetService<IWorkflowCompletionGate>(), carrier,
-        (brief, label) => LaunchWorkflowNodeAsync(tab, brief, label), settled,
-        sessionId => RetireWorkflowAuthorAsync(tab, sessionId));
+        (brief, label) => LaunchWorkflowNodeAsync(tab, brief, label), settled);
     tab.WorkflowRunner = runner;
     tab.AttachWorkflowFacts(session.RootId, events.Subscribe(new WorkflowAdvanceSubscriber(
         (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change))));
@@ -3101,49 +3118,11 @@ internal sealed partial class MainViewModel : ObservableObject
       string label)
   {
     Result<StartedSession> started = await StartSessionAsync(tab, brief, seed: null,
-        new LaunchSlot(PredecessorId: null, AnchorRoot: null), label).ConfigureAwait(true);
+        new LaunchSlot(PredecessorId: null, AnchorRoot: null, Supersedes: false), label)
+        .ConfigureAwait(true);
     return started.IsSuccess
         ? Result.Success(started.Value.RootId)
         : Result.Failure<AgentId>(started.Error);
-  }
-
-  /// <summary>Ends the chat that wrote a started workflow: its turn is stopped, its session torn
-  ///     down, and its cell left as a finished card - which is what 'this session is done with the
-  ///     workflow' looks like in the grid.
-  ///     <para>THE TURN IS STOPPED BEFORE THE CELL IS RETIRED, because the start fact arrives
-  ///     while the author's turn is still running: the model called workflow.start from inside it.
-  ///     Waiting for that turn is what lets the first session node start without sharing a tree
-  ///     with a turn still writing it, and it is the same wait a handoff's replacement performs.
-  ///     </para>
-  ///     <para>BEST EFFORT: a teardown fault must not stop the run. The cell is retired either
-  ///     way, so a failed stop leaves a finished card rather than a live one over a dead
-  ///     session.</para></summary>
-  /// <param name="tab">The tab the workflow belongs to.</param>
-  /// <param name="sessionId">The author's session.</param>
-  private static async Task RetireWorkflowAuthorAsync(AgentTabViewModel tab, AgentId sessionId)
-  {
-    if (tab.FindCell(sessionId) is not { } cell)
-    {
-      return;
-    }
-
-    if (cell.ViewModel.IsBusy)
-    {
-      cell.ViewModel.RequestStop();
-    }
-
-    tab.RetireCell(cell);
-    // Named decision (CA1031): teardown is best effort - the plan must not stall on it.
-#pragma warning disable CA1031 // Do not catch general exception types
-    try
-    {
-      await cell.ViewModel.WaitForTurnAsync().ConfigureAwait(true);
-    }
-    catch
-    {
-      // Swallowed deliberately: see the named decision above.
-    }
-#pragma warning restore CA1031
   }
 
   /// <summary>Subscribes the tab's runner to workflow facts. A fact names the run that moved;
