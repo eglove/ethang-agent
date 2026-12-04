@@ -39,7 +39,23 @@ public sealed class WorkflowScriptApi(IWorkflowCallContext context, Cancellation
     return Convert<T>(value, stepId);
   }
 
-  /// <summary>The void form of <see cref="Step{T}"/>.</summary>
+  /// <summary>The asynchronous form of <c>Step&lt;T&gt;</c>, for a body that awaits.
+  ///     <para>IT IS THE SAME CHECKPOINT. The script-facing surface stays synchronous - the
+  ///     harness awaits what the script asked for - so a body that awaits simply returns its task
+  ///     and this call waits for it.</para></summary>
+  /// <typeparam name="T">The value's type.</typeparam>
+  /// <param name="id">The call's id.</param>
+  /// <param name="body">What the call does when it does not replay.</param>
+  public T Step<T>(string id, Func<Task<T>> body)
+  {
+    ArgumentNullException.ThrowIfNull(body);
+    string stepId = Claim(id);
+    object? value = Run(() => _context.StepAsync(stepId,
+        async () => await body().ConfigureAwait(false), _ct));
+    return Convert<T>(value, stepId);
+  }
+
+  /// <summary>The void form of <c>Step&lt;T&gt;</c>.</summary>
   /// <param name="id">The call's id.</param>
   /// <param name="body">What the call does when it does not replay.</param>
   public void Step(string id, Action body)
@@ -50,6 +66,20 @@ public sealed class WorkflowScriptApi(IWorkflowCallContext context, Cancellation
     {
       body();
       return Task.FromResult<object?>(null);
+    }, _ct));
+  }
+
+  /// <summary>The asynchronous void form of <c>Step&lt;T&gt;</c>.</summary>
+  /// <param name="id">The call's id.</param>
+  /// <param name="body">What the call does when it does not replay.</param>
+  public void Step(string id, Func<Task> body)
+  {
+    ArgumentNullException.ThrowIfNull(body);
+    string stepId = Claim(id);
+    _ = Run(() => _context.StepAsync(stepId, async () =>
+    {
+      await body().ConfigureAwait(false);
+      return null;
     }, _ct));
   }
 

@@ -51,27 +51,27 @@ Verified by reading the code, not assumed:
 
 The surface a workflow script calls. Every public call is a checkpoint boundary.
 
-- [ ] `Workflow.Step<T>(string id, Func<Task<T>> body)` — runs a body, records its value,
+- [x] `Workflow.Step<T>(string id, Func<Task<T>> body)` — runs a body, records its value,
       returns the recorded value on replay.
-- [ ] `Workflow.Step(string id, Func<Task> body)` — the void form.
-- [ ] `Workflow.Agent(string id, string prompt, string? label = null, string? model = null)` —
+- [x] `Workflow.Step(string id, Func<Task> body)` — the void form.
+- [x] `Workflow.Agent(string id, string prompt, string? label = null, string? model = null)` —
       launches a session through the existing launch path, waits for settlement, returns its
       report. Gated by `IWorkflowCompletionGate`.
-- [ ] `Workflow.Parallel<T>(IEnumerable<T> items, Func<T, int, Task<R>> body, int maxConcurrency)` —
+- [x] `Workflow.Parallel<T>(IEnumerable<T> items, Func<T, int, Task<R>> body, int maxConcurrency)` —
       concurrent iteration with deterministic result order. **Fails the run on the first item that
       fails**, after the in-flight items settle. The `Task.WhenAll` analogue.
-- [ ] `Workflow.ParallelSettled<T>(IEnumerable<T> items, Func<T, int, Task<R>> body, int maxConcurrency)` —
+- [x] `Workflow.ParallelSettled<T>(IEnumerable<T> items, Func<T, int, Task<R>> body, int maxConcurrency)` —
       concurrent iteration where an item's failure is captured rather than propagated. Every item
       runs to completion or failure; the result is one outcome per input, in input order, each
       carrying either a value or its error. The `Task.WhenAllSettled` analogue.
-- [ ] The two differ only in what a failure does. Both guarantee input-order results and both
+- [x] The two differ only in what a failure does. Both guarantee input-order results and both
       honour `maxConcurrency`; a script picks per fan-out, exactly as JavaScript does.
-- [ ] `Workflow.Value<T>(string id)` — reads a value recorded by an earlier step, for use in a
+- [x] `Workflow.Value<T>(string id)` — reads a value recorded by an earlier step, for use in a
       later step's body.
-- [ ] `Workflow.Log(string message)` — a progress line that reaches the run's record and the UI.
-- [ ] `Workflow.Fail(string reason)` — fails the run with a named reason.
-- [ ] Every call takes an explicit `id`; an id used twice in one script is a validation error.
-- [ ] The API is the *only* way a workflow reaches the harness. `Shell` and `Tools` remain
+- [x] `Workflow.Log(string message)` — a progress line that reaches the run's record and the UI.
+- [x] `Workflow.Fail(string reason)` — fails the run with a named reason.
+- [x] Every call takes an explicit `id`; an id used twice in one script is a validation error.
+- [x] The API is the *only* way a workflow reaches the harness. `Shell` and `Tools` remain
       available because `ScriptGlobals` provides them, and their output is what a `Step` body
       typically contains.
 
@@ -79,13 +79,13 @@ The surface a workflow script calls. Every public call is a checkpoint boundary.
 
 The hard part, and the reason this needs a real design rather than a loop.
 
-- [ ] A run records an ordered journal: `(stepId, kind, state, value, startedAt, endedAt)`.
-- [ ] On resume the script is re-executed from the top.
-- [ ] A `Step`/`Agent` whose id is already recorded as succeeded returns its recorded value
+- [x] A run records an ordered journal: `(stepId, kind, state, value, startedAt, endedAt)`.
+- [x] On resume the script is re-executed from the top.
+- [x] A `Step`/`Agent` whose id is already recorded as succeeded returns its recorded value
       **without running its body**.
-- [ ] The first call whose id is not recorded executes for real, and the run continues from there.
-- [ ] A call recorded as failed is re-executed (the repair-then-resume contract).
-- [ ] Values are stored as JSON; a value that cannot round-trip is a named error at record time,
+- [x] The first call whose id is not recorded executes for real, and the run continues from there.
+- [x] A call recorded as failed is re-executed (the repair-then-resume contract).
+- [x] Values are stored as JSON; a value that cannot round-trip is a named error at record time,
       not a silent loss at resume.
       **Measured constraint (increment 1).** System.Text.Json retains any type handed to it for the
       process lifetime, on every path: `Serialize` with a per-call options instance, `Serialize`
@@ -97,16 +97,16 @@ The hard part, and the reason this needs a real design rather than a loop.
       script-declared type to the serializer would pin one submission per step, which is the
       2026-10-19 leak with a different trigger. `SerializerRetentionProbe` in
       `tests/eThangAgent.Roslyn.ACL.Tests` holds all four measurements.
-- [ ] The journal is written as each call settles, not at the end, so a process kill loses at
+- [x] The journal is written as each call settles, not at the end, so a process kill loses at
       most one step.
-- [ ] A `ParallelSettled` item's failure is recorded as that item's outcome, not as a failed
+- [x] A `ParallelSettled` item's failure is recorded as that item's outcome, not as a failed
       step: the fan-out succeeds and carries the errors as data, so a resume does not re-run the
       items that already settled.
-- [ ] A `Parallel` failure records the failing item and leaves the others' outcomes recorded, so a
+- [x] A `Parallel` failure records the failing item and leaves the others' outcomes recorded, so a
       resume after repair re-runs only the item that failed and the ones that never started.
 - [ ] Determinism rule, stated in the skill and enforced where it can be: **no wall-clock,
       randomness, or environment read before the last checkpoint** unless it is inside a `Step`.
-- [ ] A replay that reaches a call id the journal does not have, but which the journal shows was
+- [x] A replay that reaches a call id the journal does not have, but which the journal shows was
       *after* a recorded failure, is refused with a named code rather than silently re-running
       everything.
 - [ ] Resume is refused when the script's content fingerprint differs from the one the run
@@ -246,27 +246,27 @@ is a switch flipped at the end of its own increment.
 - [ ] A sequential script of three `Agent` calls runs them in order and passes each report to
       the next.
 - [ ] A `Parallel` fan-out over a computed list gathers every result in input order.
-- [ ] `Parallel` fails the run when one item fails, and the failure names the item.
-- [ ] `ParallelSettled` completes when one item fails, and that item's outcome carries the error
+- [x] `Parallel` fails the run when one item fails, and the failure names the item.
+- [x] `ParallelSettled` completes when one item fails, and that item's outcome carries the error
       while the others carry values.
-- [ ] `ParallelSettled` with every item failing still completes, with every outcome an error.
-- [ ] A resumed `ParallelSettled` re-runs only the items with no recorded outcome.
+- [x] `ParallelSettled` with every item failing still completes, with every outcome an error.
+- [x] A resumed `ParallelSettled` re-runs only the items with no recorded outcome.
 
-- [ ] `Step` returns its body's value.
-- [ ] `Step` on replay returns the recorded value and does not run the body.
-- [ ] A failed step re-runs on resume.
-- [ ] `Agent` launches exactly one session per id.
-- [ ] `Agent` on replay does not launch a second session.
-- [ ] `Parallel` preserves input order in its results regardless of completion order.
-- [ ] `Parallel` honours `maxConcurrency`.
+- [x] `Step` returns its body's value.
+- [x] `Step` on replay returns the recorded value and does not run the body.
+- [x] A failed step re-runs on resume.
+- [x] `Agent` launches exactly one session per id.
+- [x] `Agent` on replay does not launch a second session.
+- [x] `Parallel` preserves input order in its results regardless of completion order.
+- [x] `Parallel` honours `maxConcurrency`.
 - [ ] Cancelling a run cancels its in-flight sessions.
 - [ ] Pause is observed between calls, never mid-call.
 - [ ] A script that does not compile is refused before any run row is created.
-- [ ] A duplicate step id is refused at validation.
+- [x] A duplicate step id is refused at validation.
 - [ ] The journal survives a process kill and resumes at the right step.
 - [ ] A changed script refuses to resume a run started under the old fingerprint.
 - [ ] Directory discovery: global, workspace, shadowing, uncompilable file, change detection.
-- [ ] Doctrine tests still pass.
+- [x] Doctrine tests still pass.
 
 ## 12. Acceptance
 

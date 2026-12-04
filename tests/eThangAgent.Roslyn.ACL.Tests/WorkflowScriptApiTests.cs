@@ -54,6 +54,31 @@ public class WorkflowScriptApiTests
     Assert.Equal(42, resumed.Step("one", () => 1));
   }
 
+  [Fact]
+  public void AsyncStep_ReturnsTheValueItsBodyAwaited()
+  {
+    WorkflowScriptApi api = new(new StubContext(), CancellationToken.None);
+    Assert.Equal(9, api.Step("one", async () =>
+    {
+      await Task.Yield();
+      return 9;
+    }));
+  }
+
+  [Fact]
+  public void AsyncVoidStep_RunsItsBody()
+  {
+    WorkflowScriptApi api = new(new StubContext(), CancellationToken.None);
+    bool ran = false;
+    api.Step("one", async () =>
+    {
+      await Task.Yield();
+      ran = true;
+    });
+
+    Assert.True(ran);
+  }
+
   /// <summary>A host that answers every call from the journal, so the surface's own contract is
   ///     what the test observes.</summary>
   private sealed class StubContext : IWorkflowCallContext
