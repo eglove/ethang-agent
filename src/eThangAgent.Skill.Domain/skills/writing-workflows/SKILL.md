@@ -27,10 +27,18 @@ A workflow is C#, executed by the harness's own exec engine. It sees everything 
 program sees — `Workspace`, `Tools`, `Shell`, `Output`, `State`, `PathResolver` — plus one
 object: `Workflow`.
 
-**Save workflows with** `workflow.create` — `name` and the whole `script` (announce the workflow
-id). Call `workflow.validate` while the script is still being written: it compiles the script,
-saves nothing, and returns the same report a create would, naming line and column for every
-fault.
+**A workflow is a file.** Put the script in the workspace or in a workflow directory the user
+configured, and start it with `workflow.start` and its `path` — that creates the definition on
+the first start and reuses it thereafter, so editing the file is editing the workflow. A path
+outside the workspace and outside every configured directory is refused by name.
+
+**Or save inline** with `workflow.create` — `name` and the whole `script` (announce the workflow
+id). A definition created from text is its own copy and has no file.
+
+Call `workflow.validate` while the script is still being written: it compiles the script, saves
+nothing, and returns the same report a create would, naming line and column for every fault.
+`workflow.scripts` lists what the configured directories hold, with each script's origin and
+what its last run did.
 
 **Running a workflow runs its code.** A script is not a document a runtime interprets; it is
 program text the harness compiles and executes with the workspace's normal rights. Write one you
@@ -160,7 +168,9 @@ achievable. Everything else is the session's to decide.
 ## The script header
 
 **Every workflow script starts with this comment block**, which is what the catalog and the model
-read:
+read. The first comment line is the script's name and the `Goal:` line is its description, so a
+script with no header is listed under its file name and one with a header is listed under the
+name it declares. A script that does not compile is still listed, carrying its first error.
 
 ```csharp
 // [Feature Name] Implementation Workflow

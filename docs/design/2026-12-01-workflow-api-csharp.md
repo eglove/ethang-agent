@@ -145,41 +145,41 @@ Reuse the existing store; the shape of a run changes from nodes-in-a-graph to st
 
 A workflow script is code, and code from a global directory is code someone else wrote.
 
-- [ ] A workflow directory inside the workspace: script runs with the workspace's normal rights.
-- [ ] A workflow directory outside the workspace: script runs with the same rights, because
+- [x] A workflow directory inside the workspace: script runs with the workspace's normal rights.
+- [x] A workflow directory outside the workspace: script runs with the same rights, because
       `exec` already grants them — but the *directory* must be a configured, user-approved
       workflow directory, not an arbitrary path.
-- [ ] A script may not be started from a path that is neither the workspace nor a configured
+- [x] A script may not be started from a path that is neither the workspace nor a configured
       workflow directory. Named refusal.
 - [x] The script's content fingerprint is recorded on the run, so what ran is identifiable after
       the file changes.
-- [ ] A script that has changed since its last run is shown as changed in the catalog.
+- [x] A script that has changed since its last run is shown as changed in the catalog.
 - [x] Documented plainly in the skill: running a workflow runs its code.
 
 ## 6. Workflow directories
 
 Same discovery contract as skills.
 
-- [ ] Global workflow directories preference (app Settings window).
-- [ ] Workspace workflow directories preference (workspace settings window).
-- [ ] Stored as preference rows, not files.
-- [ ] Scan on open and on change, event-driven, no polling.
-- [ ] Script header carries `name` and `description` (a comment block or an attribute) and both
+- [x] Global workflow directories preference (app Settings window).
+- [x] Workspace workflow directories preference (workspace settings window).
+- [x] Stored as preference rows, not files.
+- [x] Scan on open and on change, event-driven, no polling.
+- [x] Script header carries `name` and `description` (a comment block or an attribute) and both
       are announced in the listing the model reads.
-- [ ] Workflows appear in `@` completion, marked by origin.
-- [ ] Workspace shadows global on the same name.
-- [ ] A script that does not compile is reported in the listing with its first error, not
+- [x] Workflows appear in `@` completion, marked by origin.
+- [x] Workspace shadows global on the same name.
+- [x] A script that does not compile is reported in the listing with its first error, not
       silently omitted.
-- [ ] `workflow.start` accepts a path as well as a definition id.
+- [x] `workflow.start` accepts a path as well as a definition id.
 
 ## 7. Surfaces
 
-- [ ] The Workflows pane lists scripts (path, name, origin, last run) and database definitions.
-- [ ] The graph view draws **steps as they are recorded**, not nodes declared ahead of time.
-- [ ] A step shows its id, kind, status, duration, and a preview of its value.
-- [ ] A running script shows the step it is in.
-- [ ] A run waiting on an agent shows which session it is waiting for.
-- [ ] `workflow.show`, `index`, `run-status`, `start`, `pause`, `resume-run`, `cancel-run`,
+- [x] The Workflows pane lists scripts (path, name, origin, last run) and database definitions.
+- [x] The graph view draws **steps as they are recorded**, not nodes declared ahead of time.
+- [x] A step shows its id, kind, status, duration, and a preview of its value.
+- [x] A running script shows the step it is in.
+- [x] A run waiting on an agent shows which session it is waiting for.
+- [x] `workflow.show`, `index`, `run-status`, `start`, `pause`, `resume-run`, `cancel-run`,
       `review`, `remove` all work against scripts.
 - [x] `workflow.validate` compiles the script and returns its errors; it saves nothing.
 
@@ -226,7 +226,7 @@ live and the other deleted.
 - [x] **Increment A, after the replay engine works:** switch the composition root to
       `WorkflowScriptRunner`, then delete `DeclarativeWorkflowGraphRunner`,
       `SessionResponseAgentProvider` and `ValidationOnlyAgentProvider` in the same change.
-- [ ] **Increment B, after scripts validate:** delete `DeclarativeWorkflowYamlValidator` and
+- [x] **Increment B, after scripts validate:** delete `DeclarativeWorkflowYamlValidator` and
       `WorkflowDocument`, and remove `Microsoft.Agents.ObjectModel` usage.
 - [ ] **Increment C, after the capability provider speaks scripts:** remove the
       `Microsoft.Agents.AI.Workflows.Declarative` package reference.
@@ -265,7 +265,7 @@ is a switch flipped at the end of its own increment.
 - [x] A duplicate step id is refused at validation.
 - [x] The journal survives a process kill and resumes at the right step.
 - [x] A changed script refuses to resume a run started under the old fingerprint.
-- [ ] Directory discovery: global, workspace, shadowing, uncompilable file, change detection.
+- [x] Directory discovery: global, workspace, shadowing, uncompilable file, change detection.
 - [x] Doctrine tests still pass.
 
 ## 12. Acceptance
@@ -414,6 +414,42 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   existed only to serve the deleted runner and its provider. A script reaches MCP through
   `Tools.Invoke("mcp", ...)`, which is the surface it already has.
 
+
+### Decisions increment 3 settled
+
+- **The shape type does not survive as the journal's rendering type.** `WorkflowShape`,
+  `WorkflowNode`, `WorkflowValidationReport` and `WorkflowValidationError` had exactly one
+  consumer left once the pane read journals: `DeclarativeWorkflowYamlValidator`. The graph view
+  model now reads `WorkflowJournal` directly, so there is one rendering type instead of two and
+  no adapter between them. `WorkflowNodeState` stays: it is the store's node-state read model and
+  the store still writes it.
+- **A workflow directory is a preference row, and the locator reads the list per call.** A
+  captured list would make a settings change need a restart, which is the polling-free contract
+  section 6 asks for. `ResolvedWorkflowDirectories` is a container singleton the locator reads
+  through a delegate, so replacing the registration changes what the next scan sees.
+- **The scan is a FileSystemWatcher plus a sweep, not a poll.** The sweep exists for what the
+  kernel fails to report - a buffer overflow, an atomic-save rename - which is the same shape
+  `SkillDirectoryWatcher` already uses, and it is named in the polling doctrine's allowlist for
+  that reason.
+- **A definition created from a path is a record of that file's runs.** `WorkflowDefinition`
+  gained `ScriptPath` (schema V54, nullable, no backfill), and the runner reads the file at start
+  and resume rather than replaying the stored copy. `workflow.create` and `workflow.start` both
+  accept a path; `start` resolves or creates the definition, so a user can point at a script and
+  run it without a separate create.
+- **Exactly one of `path` or `script` is required on create.** Sending both is refused rather
+  than silently preferring one: a caller that sent both meant something by one of them, and
+  guessing which is how a definition ends up describing a file it does not run.
+- **A host with no workspace trusts no path.** A path is allowed because it sits in the
+  workspace or a directory the user approved; a host that knows neither refuses rather than
+  assuming. That is `WorkflowScriptLocator.Refusal`.
+- **The catalog keys 'never run' off the fingerprint, not the last run's status.** A fingerprint
+  is the one thing a run always records about the script it executed, so it is the discriminator
+  `ChangedSinceLastRun` already uses. Keying off status made a script whose run recorded a
+  fingerprint but no status read as never run.
+- **The later directory shadows the earlier one.** The scan walks global first and workspace
+  last, so the entry that replaces is the one the user configured most locally. The first
+  implementation kept the first winner, which meant a workspace script did not shadow a global
+  one; the discovery test caught it.
 
 ### Decisions increment 3 must settle first
 
