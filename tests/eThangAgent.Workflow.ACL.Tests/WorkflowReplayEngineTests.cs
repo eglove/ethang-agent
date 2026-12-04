@@ -92,7 +92,7 @@ public class WorkflowReplayEngineTests
     // The FIRST item waits longest, so a fan-out that reported completion order would answer
     // reversed.
     TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    IReadOnlyList<int> results = await harness.Engine.ParallelAsync<int, int>("fan", [0, 1, 2],
+    IReadOnlyList<int> results = await harness.Engine.ParallelAsync("fan", [0, 1, 2],
         async (item, index) =>
         {
           if (index == 0)
@@ -115,7 +115,7 @@ public class WorkflowReplayEngineTests
   {
     Harness harness = new();
     InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-        harness.Engine.ParallelAsync<int, int>("fan", [0, 1, 2],
+        harness.Engine.ParallelAsync("fan", [0, 1, 2],
             (item, _) => item == 1
                 ? throw new InvalidOperationException("item one broke")
                 : Task.FromResult(item), 3, TestContext.Current.CancellationToken));
@@ -129,7 +129,7 @@ public class WorkflowReplayEngineTests
   {
     Harness harness = new();
     IReadOnlyList<WorkflowItemOutcome<int>> outcomes =
-        await harness.Engine.ParallelSettledAsync<int, int>("fan", [0, 1, 2],
+        await harness.Engine.ParallelSettledAsync("fan", [0, 1, 2],
             (item, _) => item == 1
                 ? throw new InvalidOperationException("item one broke")
                 : Task.FromResult(item * 10), 3, TestContext.Current.CancellationToken);
@@ -160,7 +160,7 @@ public class WorkflowReplayEngineTests
     Harness harness = new();
     int peak = 0;
     int inFlight = 0;
-    _ = await harness.Engine.ParallelAsync<int, int>("fan", [0, 1, 2, 3, 4, 5],
+    _ = await harness.Engine.ParallelAsync("fan", [0, 1, 2, 3, 4, 5],
         async (item, _) =>
         {
           // Named decision (S1854): the returned previous value is not read; the call is made
@@ -187,7 +187,7 @@ public class WorkflowReplayEngineTests
   {
     Harness harness = new();
     List<int> firstRun = [];
-    _ = await harness.Engine.ParallelSettledAsync<int, int>("fan", [0, 1, 2],
+    _ = await harness.Engine.ParallelSettledAsync("fan", [0, 1, 2],
         (item, _) =>
         {
           firstRun.Add(item);
@@ -199,7 +199,7 @@ public class WorkflowReplayEngineTests
     Harness resumed = harness.Resume();
     List<int> secondRun = [];
     IReadOnlyList<WorkflowItemOutcome<int>> outcomes =
-        await resumed.Engine.ParallelSettledAsync<int, int>("fan", [0, 1, 2],
+        await resumed.Engine.ParallelSettledAsync("fan", [0, 1, 2],
             (item, _) =>
             {
               secondRun.Add(item);
@@ -218,13 +218,13 @@ public class WorkflowReplayEngineTests
   public async Task ParallelSettled_OnResume_RunsAnItemThatNeverSettled()
   {
     Harness harness = new();
-    _ = await harness.Engine.ParallelSettledAsync<int, int>("fan", [0, 1],
+    _ = await harness.Engine.ParallelSettledAsync("fan", [0, 1],
         (item, _) => Task.FromResult(item * 10), 2, TestContext.Current.CancellationToken);
 
     Harness resumed = harness.Resume();
     List<int> ran = [];
     IReadOnlyList<WorkflowItemOutcome<int>> outcomes =
-        await resumed.Engine.ParallelSettledAsync<int, int>("fan", [0, 1, 2],
+        await resumed.Engine.ParallelSettledAsync("fan", [0, 1, 2],
             (item, _) =>
             {
               ran.Add(item);
