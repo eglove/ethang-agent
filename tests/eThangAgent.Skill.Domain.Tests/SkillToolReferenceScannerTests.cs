@@ -154,10 +154,31 @@ public class SkillToolReferenceScannerTests
 
   [Fact]
   public void Scan_DottedNameInsideALongerIdentifier_IsNotAReference() =>
-      // Bounded on both sides, so a longer identifier that CONTAINS a provider.action pair is
-      // not read as a reference: 'mystate' is not the state provider, and 'get_more' is not
-      // the 'get' action.
-      Assert.Empty(Scan("mystate.get is not state.get, and state.get_more is not state.get."));
+      // The provider segment is bounded on the left, so a longer identifier that CONTAINS one is
+      // not read as a reference: 'mystate.get' is not the state provider's get.
+      Assert.Empty(Scan("mystate.get is not state.get, and mystate.set is not state.set."));
+
+  [Fact]
+  public void Scan_AResolvableName_IsNotTruncatedIntoAShorterOne()
+  {
+    // state.getters must be read as the action 'getters', not as 'get' plus trailing text: a
+    // scanner that truncated it would bless a reference to an action the harness does not have.
+    SkillToolReferenceFinding finding = Assert.Single(Scan("Call state.getters now."));
+
+    Assert.Equal("state.getters", finding.Reference);
+  }
+
+  [Fact]
+  public void Scan_Resolves_An_Action_Name_That_Carries_An_Underscore()
+  {
+    // Real action names carry underscores (skill_view, git_commit), and a pattern that admitted
+    // only hyphens silently skipped every reference to one - the failure mode this whole guard
+    // exists to prevent.
+    Assert.Empty(Scan("Call tool.skill_view, then agent.status."));
+
+    SkillToolReferenceFinding finding = Assert.Single(Scan("Call tool.skill_veiw."));
+    Assert.Equal("tool.skill_view", finding.Suggestion);
+  }
 
   [Fact]
   public void Scan_An_Empty_Surface_Makes_Every_Provider_Unknown() =>

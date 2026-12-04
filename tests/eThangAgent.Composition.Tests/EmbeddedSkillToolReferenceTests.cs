@@ -136,13 +136,31 @@ public class EmbeddedSkillToolReferenceTests
   [Fact]
   public void A_Skill_Naming_A_Newly_Registered_Action_Passes_And_A_Misspelled_One_Does_Not()
   {
-    SkillToolSurface surface = new([new SkillToolProvider("workflow", ["create", "show"])]);
+    // A provider that exists only here: the registry is built from it, and the surface is
+    // projected from that registry exactly as the corpus check projects the real one.
+    CapabilityRegistry registry = CapabilityRegistry.Create([new FakeProvider("invented",
+        [new ActionDescriptor("invent_thing", "Invent one thing.", "Invent one thing, at length.", [], [])])]);
+    SkillToolSurface surface = SurfaceOf(registry);
 
-    Assert.Empty(SkillToolReferenceScanner.Scan("sample", "workflow.create name=x", surface));
+    Assert.Empty(SkillToolReferenceScanner.Scan("sample", "invented.invent_thing now", surface));
 
     SkillToolReferenceFinding finding = Assert.Single(
-        SkillToolReferenceScanner.Scan("sample", "workflow.creat name=x", surface));
-    Assert.Equal("workflow.create", finding.Suggestion);
+        SkillToolReferenceScanner.Scan("sample", "invented.invent_thng now", surface));
+    Assert.Equal("invented.invent_thing", finding.Suggestion);
+  }
+
+  /// <summary>A capability provider that exists only for one test, so the surface it is projected
+  ///     into cannot be a copy of the real one.</summary>
+  private sealed class FakeProvider(string id, IReadOnlyList<ActionDescriptor> actions)
+      : ICapabilityProvider
+  {
+    public string Id { get; } = id;
+
+    public IReadOnlyList<ActionDescriptor> Actions { get; } = actions;
+
+    public Task<CapabilityInvocationResult> InvokeAsync(string actionName, string jsonArguments,
+        CancellationToken ct = default) =>
+        Task.FromResult(CapabilityInvocationResult.Ok("nothing to do"));
   }
 
   private static int CountReferences(string body, IReadOnlyList<string> providers)

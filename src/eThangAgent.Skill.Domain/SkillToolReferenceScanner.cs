@@ -134,9 +134,11 @@ public static partial class SkillToolReferenceScanner
   private const int NearestNameBudget = 2;
 
   /// <summary>A dotted action reference: <c>provider.action</c>, bounded so it does not
-  ///     swallow a longer identifier, a file extension, or a URL. Provider and action are
-  ///     both lowercase-with-hyphens, which is the capability name rule.</summary>
-  [GeneratedRegex("(?<![A-Za-z0-9_.\\-])([a-z][a-z0-9\\-]*)\\.([a-z][a-z0-9\\-]*)(?![A-Za-z0-9_\\-])")]
+  ///     swallow a longer identifier, a file extension, or a URL.
+  ///     <para>THE ACTION SEGMENT ADMITS UNDERSCORES because action names carry them -
+  ///     <c>edit-document</c> and <c>skill_view</c> are both real, and a pattern that admitted
+  ///     only hyphens would silently skip every reference to the second kind.</para></summary>
+  [GeneratedRegex("(?<![A-Za-z0-9_.\\-])([a-z][a-z0-9\\-]*)\\.([a-z][a-z0-9_\\-]*)(?![A-Za-z0-9_\\-])")]
   private static partial Regex Dotted();
 
   /// <summary>A <c>Tools.&lt;name&gt;</c> dispatch, in both spellings the skills use: the
