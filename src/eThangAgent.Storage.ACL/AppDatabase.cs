@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 53;
+  public const int LatestSchemaVersion = 54;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -162,6 +162,7 @@ public sealed class AppDatabase
     (51, ApplyV51),
     (52, ApplyV52),
     (53, ApplyV53),
+    (54, ApplyV54),
   ];
 
   private void Migrate()
@@ -2385,4 +2386,20 @@ public sealed class AppDatabase
         "SELECT COUNT(*) FROM pragma_table_info('workflow_runs') WHERE name='exit_value';",
         "ALTER TABLE workflow_runs ADD COLUMN exit_value TEXT;");
   }
+
+  /// <summary>V54 records where a definition's script lives: the absolute path of the file it
+  ///     was created from, or null when it was created from inline source.
+  ///     <para>IT IS WHAT TIES A DEFINITION TO A FILE. A workflow directory holds scripts, and a
+  ///     script started by path creates the definition that records its runs - so without this
+  ///     column the catalog could not say what a file last did, and a start could not tell
+  ///     whether the file it was pointed at is the one its runs describe.</para>
+  ///     <para>NULL IS THE OLD SHAPE, NOT A MISSING VALUE. Every definition recorded before
+  ///     workflow directories existed was created from inline source and carries no file, which
+  ///     reads as 'this definition is its own copy of the text' rather than as a corrupt row.
+  ///     </para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV54(SqliteConnection connection) =>
+      AddColumnIfMissing(connection,
+          "SELECT COUNT(*) FROM pragma_table_info('workflows') WHERE name='script_path';",
+          "ALTER TABLE workflows ADD COLUMN script_path TEXT;");
 }

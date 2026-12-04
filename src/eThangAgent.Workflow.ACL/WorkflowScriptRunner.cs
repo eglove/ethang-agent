@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
-using System.Text;
 using eThangAgent.Roslyn.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.ToolDomain;
@@ -73,7 +71,13 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     }
 
     WorkflowDefinition definition = loadedDefinition.Value;
-    Result<WorkflowScriptReport> report = ScriptValidator.Validate(definition.Script);
+    Result<string> script = ScriptOf(definition);
+    if (!script.IsSuccess)
+    {
+      return Result.Failure<bool>(script.Error);
+    }
+
+    Result<WorkflowScriptReport> report = ScriptValidator.Validate(script.Value);
     if (!report.IsSuccess)
     {
       return Result.Failure<bool>(report.Error);
@@ -89,14 +93,14 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     // creates a run before a script has been read, and a run that recorded no fingerprint could
     // not tell a resume whether the script still describes it.
     Result<WorkflowRun> started = await _store.UpdateRunAsync(
-        run.Start(_clock()).WithScriptFingerprint(Fingerprint(definition.Script)), ct)
+        run.Start(_clock()).WithScriptFingerprint(Fingerprint(script.Value)), ct)
         .ConfigureAwait(false);
     if (!started.IsSuccess)
     {
       return Result.Failure<bool>(started.Error);
     }
 
-    Drive(started.Value, definition);
+    Drive(started.Value, script.Value, definition.MaxConcurrency);
     return Result.Success(true);
   }
 
@@ -122,12 +126,18 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     }
 
     WorkflowDefinition definition = loadedDefinition.Value;
-    if (Changed(run, definition) is { } changed)
+    Result<string> script = ScriptOf(definition);
+    if (!script.IsSuccess)
+    {
+      return Result.Failure<bool>(script.Error);
+    }
+
+    if (Changed(run, script.Value) is { } changed)
     {
       return Result.Failure<bool>(changed);
     }
 
-    Result<WorkflowScriptReport> report = ScriptValidator.Validate(definition.Script);
+    Result<WorkflowScriptReport> report = ScriptValidator.Validate(script.Value);
     if (!report.IsSuccess)
     {
       return Result.Failure<bool>(report.Error);
@@ -146,7 +156,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       return Result.Failure<bool>(resumed.Error);
     }
 
-    Drive(resumed.Value, definition);
+    Drive(resumed.Value, script.Value, definition.MaxConcurrency);
     return Result.Success(true);
   }
 
@@ -177,17 +187,54 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
   private DomainError? Driving(int runId) =>
       _driven.ContainsKey(runId) ? AlreadyDriving(runId) : null;
 
-  /// <summary>Why the stored script no longer describes <paramref name="run"/>'s journal, or null
-  ///     when it still does.</summary>
-  /// <param name="run">The run being resumed.</param>
-  /// <param name="definition">The definition as it now stands.</param>
-  private static DomainError? Changed(WorkflowRun run, WorkflowDefinition definition)
+  /// <summary>The script a definition executes: the file it names, or its own stored text.
+  ///     <para>A DEFINITION CREATED FROM A PATH IS A RECORD OF THAT FILE'S RUNS, so the file is
+  ///     what runs. Reading it here rather than at create time is what makes an edit take effect
+  ///     on the next start - and what makes a resume's fingerprint comparison a comparison
+  ///     against the file as it now stands.</para>
+  ///     <para>A FILE THAT CANNOT BE READ IS A NAMED REFUSAL. It is not a script that does not
+  ///     compile, and reporting it as one would send its author looking for a syntax error.
+  ///     </para></summary>
+  /// <param name="definition">The definition to resolve.</param>
+  private static Result<string> ScriptOf(WorkflowDefinition definition)
   {
-    string fingerprint = Fingerprint(definition.Script);
+    if (definition.ScriptPath is not { } path)
+    {
+      return Result.Success(definition.Script);
+    }
+
+    try
+    {
+      return Result.Success(File.ReadAllText(path));
+    }
+    catch (IOException ex)
+    {
+      return Result.Failure<string>(Unreadable(path, ex));
+    }
+    catch (UnauthorizedAccessException ex)
+    {
+      return Result.Failure<string>(Unreadable(path, ex));
+    }
+  }
+
+  /// <summary>The refusal a script file that cannot be read earns.</summary>
+  /// <param name="path">The file that could not be read.</param>
+  /// <param name="ex">What went wrong.</param>
+  private static DomainError Unreadable(string path, Exception ex) =>
+      new("WorkflowScriptUnreadable",
+          $"the workflow script '{path}' could not be read: {ex.Message}");
+
+  /// <summary>Why the script no longer describes <paramref name="run"/>'s journal, or null when
+  ///     it still does.</summary>
+  /// <param name="run">The run being resumed.</param>
+  /// <param name="script">The script as it now stands.</param>
+  private static DomainError? Changed(WorkflowRun run, string script)
+  {
+    string fingerprint = Fingerprint(script);
     return string.Equals(fingerprint, run.ScriptFingerprint, StringComparison.Ordinal)
         ? null
         : new DomainError("ScriptChangedSinceRunStarted",
-            $"run #{run.Id} started with script {run.ScriptFingerprint} and the stored script is now" +
+            $"run #{run.Id} started with script {run.ScriptFingerprint} and the script is now" +
             $" {fingerprint}, so its journal no longer describes the script that would replay it." +
             " Start a new run, or restore the script the run started with.");
   }
@@ -284,22 +331,18 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
 
   /// <summary>The fingerprint of a script: a hash of its exact text, so an edit of any kind is a
   ///     different fingerprint.
-  ///     <para>IT HAS TO BE STABLE ACROSS PROCESSES AND MACHINES, because the run that recorded it
-  ///     may be resumed by a later process. A hash of the text is; a timestamp or a path is not.
-  ///     </para></summary>
+  ///     <para>IT IS THE DOMAIN'S, NOT THIS RUNNER'S. Three separate readers compare it - this
+  ///     runner records it, a resume refuses a mismatch, and the catalog reports a script as
+  ///     changed - so the hash lives in one place rather than three.</para></summary>
   /// <param name="script">The script's text.</param>
-  public static string Fingerprint(string script)
-  {
-    ArgumentNullException.ThrowIfNull(script);
-    byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(script));
-    return Convert.ToHexStringLower(hash)[..16];
-  }
+  public static string Fingerprint(string script) => WorkflowScriptFingerprint.Of(script);
 
   /// <summary>Starts driving one run on a background task, so the command returns once the run
   ///     has been handed to the engine.</summary>
   /// <param name="run">The run as it now stands.</param>
-  /// <param name="definition">The definition it executes.</param>
-  private void Drive(WorkflowRun run, WorkflowDefinition definition)
+  /// <param name="script">The script it executes.</param>
+  /// <param name="maxConcurrency">How many of its sessions may be in flight at once.</param>
+  private void Drive(WorkflowRun run, string script, int maxConcurrency)
   {
     RunChannel channel = _channels.GetOrAdd(run.Id, _ => new RunChannel());
     // Named decision (CA2000, CA2025): the driven run OUTLIVES this call - the background task
@@ -307,7 +350,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     // the run's scope and slots stop being used.
 #pragma warning disable CA2000, CA2025 // Dispose objects before losing scope
     DrivenRun driven = new(new WorkflowRunScope(),
-        new WorkflowConcurrencyGate(definition.MaxConcurrency));
+        new WorkflowConcurrencyGate(maxConcurrency));
 #pragma warning restore CA2000, CA2025 // Dispose objects before losing scope
     if (!_driven.TryAdd(run.Id, driven))
     {
@@ -318,7 +361,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     // Named decision (CA2025): the task is deliberately not awaited - a start returns once the run
     // has been handed to the engine - and it owns the driven run for its whole life.
 #pragma warning disable CA2025 // Ensure tasks using IDisposable instances complete before disposal
-    _ = Task.Run(() => DriveAsync(run, definition, driven, channel), CancellationToken.None);
+    _ = Task.Run(() => DriveAsync(run, script, driven, channel), CancellationToken.None);
 #pragma warning restore CA2025 // Ensure tasks using IDisposable instances complete before disposal
   }
 
@@ -348,10 +391,10 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
   ///     own token; anything else is a step's failure or the script's own fault, and the run is
   ///     Failed carrying the message.</para></summary>
   /// <param name="run">The run being driven.</param>
-  /// <param name="definition">The definition it executes.</param>
+  /// <param name="script">The script it executes.</param>
   /// <param name="driven">The run's scope and session slots.</param>
   /// <param name="channel">The run's published facts.</param>
-  private async Task DriveAsync(WorkflowRun run, WorkflowDefinition definition, DrivenRun driven,
+  private async Task DriveAsync(WorkflowRun run, string script, DrivenRun driven,
       RunChannel channel)
   {
     int runId = run.Id;
@@ -359,7 +402,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     {
       channel.Publish(WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.RunStarted, null, _clock()));
       WorkflowReplayEngine replay = await ReplayAsync(runId, driven, channel).ConfigureAwait(false);
-      ExecRunResult result = await ExecuteAsync(definition.Script, replay, driven.Scope)
+      ExecRunResult result = await ExecuteAsync(script, replay, driven.Scope)
           .ConfigureAwait(false);
       if (result.ErrorLines.Count > 0)
       {

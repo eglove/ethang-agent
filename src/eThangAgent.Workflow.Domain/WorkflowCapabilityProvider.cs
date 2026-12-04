@@ -26,13 +26,17 @@ namespace eThangAgent.WorkflowDomain;
 /// <param name="sessionId">The session authoring the call, or null when the host has none.
 ///     </param>
 /// <param name="clock">The clock.</param>
+/// <param name="scripts">The workspace's scripts: what the configured directories hold, and
+///     where a script path is trusted from. A host that wires none can still create and start
+///     inline scripts; it lists no files and trusts no path.</param>
 public sealed class WorkflowCapabilityProvider(
     IWorkflowStore store,
     IWorkflowScriptValidator validator,
     IWorkflowGraphRunner runner,
     IWorkflowReviewStore? reviewStore = null,
     Func<string?>? sessionId = null,
-    Func<DateTimeOffset>? clock = null)
+    Func<DateTimeOffset>? clock = null,
+    WorkflowScriptLocator? scripts = null)
     : ICapabilityProvider
 {
   /// <summary>The provider's id: the prefix every action is addressed by.</summary>
@@ -42,6 +46,7 @@ public sealed class WorkflowCapabilityProvider(
   private const string RunIdParam = "runId";
   private const string NameParam = "name";
   private const string ScriptParam = "script";
+  private const string PathParam = "path";
   private const string DescriptionParam = "description";
   private const string MaxConcurrencyParam = "maxConcurrency";
   private const string EvidenceParam = "evidence";
@@ -54,6 +59,7 @@ public sealed class WorkflowCapabilityProvider(
   private const string InvalidActionInputCode = "InvalidActionInput";
   private const string InvalidTransitionCode = "InvalidTransition";
   private const string InvalidWorkflowScriptCode = "InvalidWorkflowScript";
+  private const string InvalidWorkflowScriptPathCode = "InvalidWorkflowScriptPath";
   private const string ReviewUnsupportedCode = "ReviewUnsupported";
   private const string NotStarted = "not started";
   private const string NotEnded = "not ended";
@@ -61,7 +67,7 @@ public sealed class WorkflowCapabilityProvider(
   private const string Unfingerprinted = "unfingerprinted";
 
   private static readonly string[] CreateParameters =
-      [NameParam, ScriptParam, DescriptionParam, MaxConcurrencyParam, EvidenceParam];
+      [NameParam, ScriptParam, PathParam, DescriptionParam, MaxConcurrencyParam, EvidenceParam];
 
   private readonly IWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
   private readonly IWorkflowScriptValidator _validator =
@@ -70,6 +76,7 @@ public sealed class WorkflowCapabilityProvider(
   private readonly IWorkflowReviewStore? _reviewStore = reviewStore;
   private readonly Func<string?> _sessionId = sessionId ?? (() => null);
   private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
+  private readonly WorkflowScriptLocator _scripts = scripts ?? new WorkflowScriptLocator(null, null);
 
   public string Id => ProviderId;
 
@@ -93,6 +100,9 @@ public sealed class WorkflowCapabilityProvider(
           "Output contract:\n[workflow #<id> v<version> | <maxConcurrency> session(s) at a time | updated <timestamp>] <name>\n<description, or 'no description'>\n<r> run(s):\n  run #<runId> [ <status> ] v<definitionVersion> started <timestamp|'not started'> ended <timestamp|'not ended'> script <fingerprint|'unfingerprinted'> exit <value|'none'>\n    <stepId> [ <stepKind>/<stepStatus> ] <detail>\nscript:\n<the script, verbatim>\nA workflow with no runs prints '0 run(s):'. A run's step lines are four-space indented under it and appear in the order the script reached them. Errors: InvalidActionInput (bad params), WorkflowNotFound.",
           [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1.")],
           [IdParam]),
+      new("scripts", "List the workflow scripts the configured directories hold.",
+          "A WORKFLOW DIRECTORY IS A CONFIGURED PLACE, and this lists what it holds: one line per script, marked by origin, with what it calls itself, whether it compiles, and what its last run did. A script that does not compile is LISTED with its first error rather than omitted, because the file that cannot run is the one its author needs to find. A name two directories both hold appears once - the workspace entry shadows the global one - and the shadowed copy is named as a collision. Output contract:\n[workflow] <n> script(s)\n<name> [ <origin> | <runState> ] <path>\n  <description>\n  <first compiler error, when it does not compile>\n<diagnostic lines>\nAn empty list prints only the header. Errors: InvalidActionInput (bad params).",
+          []),
       new("index", "List workflows, optionally filtered by the status of their newest run.",
           "Output contract: header '[workflow] <n> workflow(s)' then one line per workflow:\n#<id> [ <newest-run-status|none> ] <name> (v<version>, <maxConcurrency> at a time)\nAn empty list prints only the header. A row that cannot be read is NOT fatal: it is skipped and reported on its own line '#<id> [ CorruptWorkflowRow ] <reason>' after the healthy workflows, so one bad row never blanks the catalog. status, when present, must be exactly Pending|Running|Paused|Completed|Failed|Cancelled and filters on each workflow's newest run. Errors: InvalidActionInput (bad params).",
           [new ActionParameter(StatusParam, ActionParameterTypes.StringType, "Optional. Exactly Pending|Running|Paused|Completed|Failed|Cancelled; omit for every workflow.")]),
@@ -161,6 +171,7 @@ public sealed class WorkflowCapabilityProvider(
       {
         "show" => ShowAsync(json, ct),
         "index" => IndexAsync(json, ct),
+        "scripts" => ScriptsAsync(ct),
         "run-status" => StatusAsync(json, ct),
         "validate" => Task.FromResult(Validate(json)),
         _ => CommandAsync(actionName, json, ct),
@@ -235,15 +246,44 @@ public sealed class WorkflowCapabilityProvider(
 
   // ---- create and edit -----------------------------------------------------
 
+  /// <summary>Creates a definition from a script path or from inline source.
+  ///     <para>A PATH IS THE FILE'S OWN DEFINITION. A definition created from a path records the
+  ///     path, and every later start re-reads the file - so editing the file is editing the
+  ///     workflow, and no second copy of the text can drift from it.</para>
+  ///     <para>INLINE SOURCE IS ITS OWN COPY. A definition created from text has no file, so its
+  ///     stored text is what runs; it is the form a caller uses when there is nothing on disk to
+  ///     point at.</para>
+  ///     <para>EXACTLY ONE OF THE TWO IS REQUIRED, and sending both is refused rather than
+  ///     silently preferring one: a caller that sent both meant something by one of them, and
+  ///     guessing which is how a definition ends up describing a file it does not run.</para>
+  ///     </summary>
+  /// <param name="json">The raw arguments.</param>
+  /// <param name="ct">Cancellation.</param>
   private async Task<CapabilityInvocationResult> CreateAsync(string json, CancellationToken ct)
   {
     Dictionary<string, JsonElement> args = WorkflowActionArguments.Parse(json, CreateParameters);
-    string name = WorkflowActionArguments.RequireString(args, NameParam);
-    string script = WorkflowActionArguments.RequireString(args, ScriptParam);
-    string? description = WorkflowActionArguments.OptionalString(args, DescriptionParam);
-    int? maxConcurrency = WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam);
-    string? evidence = WorkflowActionArguments.OptionalString(args, EvidenceParam);
-    Result<WorkflowScriptReport> report = _validator.Validate(script);
+    string? path = WorkflowActionArguments.OptionalString(args, PathParam);
+    string? inline = WorkflowActionArguments.OptionalString(args, ScriptParam);
+    if ((path is null) == (inline is null))
+    {
+      throw new WorkflowInputException(
+          "exactly one of 'path' or 'script' is required: 'path' names a script file, 'script'\n"
+          + "carries the source.");
+    }
+
+    Result<WorkflowDefinition> draft = path is { } scriptPath
+        ? DraftFromFile(scriptPath, args)
+        : Result.Success(WorkflowDefinition.New(
+            WorkflowActionArguments.RequireString(args, NameParam), inline,
+            WorkflowActionArguments.OptionalString(args, DescriptionParam),
+            WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam),
+            WorkflowActionArguments.OptionalString(args, EvidenceParam), _clock()));
+    if (!draft.IsSuccess)
+    {
+      return Gutter(draft.Error);
+    }
+
+    Result<WorkflowScriptReport> report = _validator.Validate(draft.Value.Script);
     if (!report.IsSuccess)
     {
       return Gutter(report.Error);
@@ -254,13 +294,63 @@ public sealed class WorkflowCapabilityProvider(
       return RefuseScript(report.Value);
     }
 
-    Result<WorkflowDefinition> created = await _store.CreateAsync(
-        WorkflowDefinition.New(name, script, description, maxConcurrency, evidence, _clock()), ct)
+    Result<WorkflowDefinition> created = await _store.CreateAsync(draft.Value, ct)
         .ConfigureAwait(false);
     return created.IsSuccess
         ? CapabilityInvocationResult.Ok(
             string.Create(CultureInfo.InvariantCulture, $"[workflow] created #{created.Value.Id}"))
         : Gutter(created.Error);
+  }
+
+  /// <summary>The draft a script file produces: its text, the header it declares, and the path it
+  ///     came from.
+  ///     <para>AN EXPLICIT NAME OR DESCRIPTION WINS OVER THE HEADER, because a caller that sent
+  ///     one is overriding what the file says - and a caller that sent neither gets the file's own
+  ///     words rather than a name derived from its file name.</para></summary>
+  /// <param name="path">The script file.</param>
+  /// <param name="args">The parsed arguments.</param>
+  private Result<WorkflowDefinition> DraftFromFile(string path, Dictionary<string, JsonElement> args)
+  {
+    if (_scripts.Refusal(path) is { } refused)
+    {
+      return Result.Failure<WorkflowDefinition>(refused);
+    }
+
+    Result<string> read = Read(path);
+    if (!read.IsSuccess)
+    {
+      return Result.Failure<WorkflowDefinition>(read.Error);
+    }
+
+    WorkflowScriptHeader header = WorkflowScriptHeader.Read(read.Value,
+        Path.GetFileNameWithoutExtension(path));
+    return Result.Success(WorkflowDefinition.New(
+        WorkflowActionArguments.OptionalString(args, NameParam) ?? header.Name, read.Value,
+        WorkflowActionArguments.OptionalString(args, DescriptionParam) ?? header.Description,
+        WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam),
+        WorkflowActionArguments.OptionalString(args, EvidenceParam), _clock())
+        .WithScriptPath(path, _clock()));
+  }
+
+  /// <summary>The script file's text, or the named refusal for one that cannot be read.
+  ///     </summary>
+  /// <param name="path">The file to read.</param>
+  private static Result<string> Read(string path)
+  {
+    try
+    {
+      return Result.Success(File.ReadAllText(Path.GetFullPath(path)));
+    }
+    catch (IOException ex)
+    {
+      return Result.Failure<string>(new DomainError(InvalidWorkflowScriptPathCode,
+          $"the workflow script '{path}' could not be read: {ex.Message}"));
+    }
+    catch (UnauthorizedAccessException ex)
+    {
+      return Result.Failure<string>(new DomainError(InvalidWorkflowScriptPathCode,
+          $"the workflow script '{path}' could not be read: {ex.Message}"));
+    }
   }
 
   private async Task<CapabilityInvocationResult> EditAsync(string json, CancellationToken ct)
@@ -303,9 +393,26 @@ public sealed class WorkflowCapabilityProvider(
   ///     <para>THE RUN IS CREATED BEFORE IT IS STARTED, because the runner addresses a run by
   ///     id. A start the runner refuses leaves the run Pending, which is inert and visible.
   ///     </para></summary>
+  /// <summary>Creates a run of a workflow and hands it to the runner, addressed by id or by
+  ///     script path.
+  ///     <para>A PATH IS A START FROM A FILE, and it resolves to the definition that records that
+  ///     file's runs - creating one on the first start. That is what makes a workflow directory
+  ///     usable: a user points at a script they wrote and it runs, without a separate create call
+  ///     first.</para>
+  ///     <para>A PATH OUTSIDE THE WORKSPACE AND OUTSIDE EVERY CONFIGURED DIRECTORY IS REFUSED BY
+  ///     NAME. A script is code, and the set of places code may come from is the set the user
+  ///     approved.</para></summary>
+  /// <param name="json">The raw arguments.</param>
+  /// <param name="ct">Cancellation.</param>
   private async Task<CapabilityInvocationResult> StartAsync(string json, CancellationToken ct)
   {
-    Dictionary<string, JsonElement> args = WorkflowActionArguments.Parse(json, IdParam);
+    Dictionary<string, JsonElement> args = WorkflowActionArguments.Parse(json, IdParam, PathParam);
+    string? path = WorkflowActionArguments.OptionalString(args, PathParam);
+    if (path is not null)
+    {
+      return await StartPathAsync(path, args, ct).ConfigureAwait(false);
+    }
+
     int id = WorkflowActionArguments.RequireId(args, IdParam);
     Result<WorkflowDefinition> loaded = await _store.GetAsync(id, ct).ConfigureAwait(false);
     if (!loaded.IsSuccess)
@@ -314,7 +421,13 @@ public sealed class WorkflowCapabilityProvider(
     }
 
     WorkflowDefinition definition = loaded.Value;
-    Result<WorkflowScriptReport> report = _validator.Validate(definition.Script);
+    Result<string> current = CurrentScript(definition);
+    if (!current.IsSuccess)
+    {
+      return Gutter(current.Error);
+    }
+
+    Result<WorkflowScriptReport> report = _validator.Validate(current.Value);
     if (!report.IsSuccess)
     {
       return Gutter(report.Error);
@@ -351,6 +464,126 @@ public sealed class WorkflowCapabilityProvider(
             $"[workflow] started run #{created.Value.Id} of #{id} v{definition.Version}"))
         : Gutter(started.Error);
   }
+
+  /// <summary>Starts the script at <paramref name="path"/>, resolving - or creating - the
+  ///     definition that records that file's runs.
+  ///     <para>THE DEFINITION IS REUSED WHEN THE FILE'S TEXT IS UNCHANGED, and edited when it is
+  ///     not. A start from a file is a start of what the file says now, so an edited file
+  ///     produces a new definition version and the run records the version it executed - which
+  ///     is the same contract an edit through `edit-script` follows.</para></summary>
+  /// <param name="path">The script path.</param>
+  /// <param name="args">The parsed arguments.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<CapabilityInvocationResult> StartPathAsync(string path,
+      Dictionary<string, JsonElement> args, CancellationToken ct)
+  {
+    if (_scripts.Refusal(path) is { } refused)
+    {
+      return Gutter(refused);
+    }
+
+    Result<string> read = Read(path);
+    if (!read.IsSuccess)
+    {
+      return Gutter(read.Error);
+    }
+
+    string script = read.Value;
+    WorkflowScriptHeader header = WorkflowScriptHeader.Read(script,
+        Path.GetFileNameWithoutExtension(path));
+    WorkflowDefinition definition = await ResolveAsync(path, script, header, args, ct)
+        .ConfigureAwait(false);
+    Result<WorkflowScriptReport> report = _validator.Validate(script);
+    if (!report.IsSuccess)
+    {
+      return Gutter(report.Error);
+    }
+
+    if (!report.Value.IsValid)
+    {
+      return Fail(InvalidTransitionCode,
+          $"the script '{path}' cannot start: " + string.Join("; ", report.Value.Lines));
+    }
+
+    Result<IReadOnlyList<WorkflowRun>> runs = await _store.ListRunsAsync(definition.Id, ct)
+        .ConfigureAwait(false);
+    if (!runs.IsSuccess)
+    {
+      return Gutter(runs.Error);
+    }
+
+    if (runs.Value.FirstOrDefault(run => run.Status == WorkflowRunStatus.Running) is { } running)
+    {
+      return Fail(InvalidTransitionCode,
+          $"the script '{path}' is already running as run #{running.Id}; pause or cancel it before starting another. Running it twice would execute one script as two runs.");
+    }
+
+    Result<WorkflowRun> created = await _store.CreateRunAsync(
+        WorkflowRun.New(definition.Id, definition.Version, _sessionId()), ct).ConfigureAwait(false);
+    if (!created.IsSuccess)
+    {
+      return Gutter(created.Error);
+    }
+
+    Result<bool> started = await _runner.StartAsync(created.Value.Id, ct).ConfigureAwait(false);
+    return started.IsSuccess
+        ? CapabilityInvocationResult.Ok(string.Create(CultureInfo.InvariantCulture,
+            $"[workflow] started run #{created.Value.Id} of #{definition.Id} v{definition.Version} from {path}"))
+        : Gutter(started.Error);
+  }
+
+  /// <summary>The definition that records <paramref name="path"/>'s runs: the existing one when
+  ///     the file's text is unchanged, an edited one when it is not, and a new one when the file
+  ///     has never run.
+  ///     <para>THE PATH IS THE IDENTITY, NOT THE NAME. Two files may declare the same header name
+  ///     and are still two scripts, so a start from a path looks up the path - and a definition
+  ///     created from inline source is never matched by a path it does not carry.</para></summary>
+  /// <param name="path">The script path.</param>
+  /// <param name="script">The script's current text.</param>
+  /// <param name="header">The header the script declares.</param>
+  /// <param name="args">The parsed arguments, for an explicit name or limit.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<WorkflowDefinition> ResolveAsync(string path, string script,
+      WorkflowScriptHeader header, Dictionary<string, JsonElement> args, CancellationToken ct)
+  {
+    Result<WorkflowCatalog> listed = await _store.ListAsync(null, ct).ConfigureAwait(false);
+    WorkflowDefinition? existing = listed.IsSuccess
+        ? listed.Value.Workflows.FirstOrDefault(workflow => SamePath(workflow.ScriptPath, path))
+        : null;
+    string name = WorkflowActionArguments.OptionalString(args, NameParam) ?? header.Name;
+    if (existing is null)
+    {
+      Result<WorkflowDefinition> created = await _store.CreateAsync(
+          WorkflowDefinition.New(name, script, header.Description,
+              WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam), null, _clock())
+              .WithScriptPath(path, _clock()), ct).ConfigureAwait(false);
+      return created.IsSuccess ? created.Value : throw new WorkflowInputException(created.Error.Message);
+    }
+
+    if (string.Equals(existing.Script, script, StringComparison.Ordinal))
+    {
+      return existing;
+    }
+
+    Result<WorkflowDefinition> edited = await _store.UpdateAsync(
+        existing.WithScript(script, _clock()), existing.Version, ct).ConfigureAwait(false);
+    return edited.IsSuccess ? edited.Value : throw new WorkflowInputException(edited.Error.Message);
+  }
+
+  /// <summary>The script a definition executes now: the file it names, or its stored text.
+  ///     </summary>
+  /// <param name="definition">The definition to resolve.</param>
+  private static Result<string> CurrentScript(WorkflowDefinition definition) =>
+      definition.ScriptPath is { } path ? Read(path) : Result.Success(definition.Script);
+
+  /// <summary>True when <paramref name="left"/> and <paramref name="right"/> name one file.
+  ///     </summary>
+  /// <param name="left">One path, or null.</param>
+  /// <param name="right">The other path.</param>
+  private static bool SamePath(string? left, string right) =>
+      left is not null
+      && string.Equals(Path.GetFullPath(left), Path.GetFullPath(right),
+          StringComparison.OrdinalIgnoreCase);
 
   /// <summary>Which run command a call is asking for.</summary>
   private enum RunAction
@@ -438,6 +671,63 @@ public sealed class WorkflowCapabilityProvider(
 
     return CapabilityInvocationResult.Ok(sb.ToString());
   }
+
+  /// <summary>Renders the scripts the configured directories hold.
+  ///     <para>IT LISTS FILES, NOT DEFINITIONS. A definition is the record of a file's runs; the
+  ///     catalog is what a reader consults to find a script it has never started, so this action
+  ///     reads the directories rather than the store.</para>
+  ///     <para>A HOST WITH NO CATALOG SAYS SO rather than answering an empty list: 'no scripts'
+  ///     and 'this host cannot read directories' are different facts and a reader acts on them
+  ///     differently.</para></summary>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<CapabilityInvocationResult> ScriptsAsync(CancellationToken ct)
+  {
+    if (_scripts.Catalog is null)
+    {
+      return Fail("ScriptCatalogUnavailable",
+          "this host reads no workflow directory, so it has no scripts to list.");
+    }
+
+    Result<WorkflowScriptCatalog> listed = await _scripts.ListAsync(ct).ConfigureAwait(false);
+    return listed.IsSuccess
+        ? CapabilityInvocationResult.Ok(RenderScripts(listed.Value))
+        : Gutter(listed.Error);
+  }
+
+  /// <summary>The catalog as a caller reads it: a header, one block per script, then the
+  ///     diagnostics.</summary>
+  /// <param name="catalog">The catalog to render.</param>
+  private static string RenderScripts(WorkflowScriptCatalog catalog)
+  {
+    StringBuilder sb = new();
+    _ = sb.Append(CultureInfo.InvariantCulture, $"[workflow] {catalog.Scripts.Count} script(s)");
+    foreach (WorkflowScriptEntry script in catalog.Scripts)
+    {
+      _ = sb.Append(CultureInfo.InvariantCulture,
+          $"\n{script.Name} [ {Origin(script.Scope)} | {script.RunState} ] {script.Path}");
+      if (script.Description is { } description)
+      {
+        _ = sb.Append(CultureInfo.InvariantCulture, $"\n  {description}");
+      }
+
+      if (script.CompileError is { } error)
+      {
+        _ = sb.Append(CultureInfo.InvariantCulture, $"\n  {error}");
+      }
+    }
+
+    foreach (string diagnostic in catalog.Diagnostics)
+    {
+      _ = sb.Append(CultureInfo.InvariantCulture, $"\n{diagnostic}");
+    }
+
+    return sb.ToString();
+  }
+
+  /// <summary>The word a directory scope is announced by.</summary>
+  /// <param name="scope">The scope to name.</param>
+  private static string Origin(WorkflowDirectoryScope scope) =>
+      scope == WorkflowDirectoryScope.Global ? "global" : "workspace";
 
   private async Task<CapabilityInvocationResult> StatusAsync(string json, CancellationToken ct)
   {

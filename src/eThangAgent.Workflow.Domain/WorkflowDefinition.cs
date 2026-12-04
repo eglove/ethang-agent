@@ -42,6 +42,14 @@ public sealed record WorkflowDefinition(
   /// <summary>The first version a saved definition carries.</summary>
   public const int FirstVersion = 1;
 
+  /// <summary>The absolute path of the script file this definition was created from, or null
+  ///     when it was created from inline source.
+  ///     <para>IT IS WHAT TIES A DEFINITION TO A FILE. A definition created from a path is the
+  ///     record of one script file's runs, so the catalog can say what the file last did and a
+  ///     start can re-read the file rather than replay a stale copy. A definition created from
+  ///     inline source has no file and is its own copy of the text.</para></summary>
+  public string? ScriptPath { get; init; }
+
   /// <summary>Builds an unsaved definition (id 0) at <see cref="FirstVersion"/>.
   ///     <para>A null <paramref name="maxConcurrency"/> takes
   ///     <see cref="DefaultMaxConcurrency"/>; a supplied value below 1 is refused, because a
@@ -70,6 +78,17 @@ public sealed record WorkflowDefinition(
   /// <param name="now">The clock.</param>
   public WorkflowDefinition WithScript(string? script, DateTimeOffset now) =>
       this with { Script = RequireScript(script), Version = NextVersion, UpdatedAt = now };
+
+  /// <summary>Records the script file this definition was created from, returning the next
+  ///     version. A blank path clears it, which is what a definition created from inline source
+  ///     carries.
+  ///     <para>IT IS A VERSION, NOT A FIELD. A definition's identity to a run is the version it
+  ///     started from, so a definition that starts naming a file is a different definition - and
+  ///     a run recorded before the change keeps reporting the version it executed.</para></summary>
+  /// <param name="scriptPath">The absolute script path, or null.</param>
+  /// <param name="now">The clock.</param>
+  public WorkflowDefinition WithScriptPath(string? scriptPath, DateTimeOffset now) =>
+      this with { ScriptPath = Trimmed(scriptPath), Version = NextVersion, UpdatedAt = now };
 
   /// <summary>Renames the definition, returning the next version.</summary>
   /// <param name="name">The new name.</param>

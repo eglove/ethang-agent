@@ -41,8 +41,9 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         insert.Transaction = transaction;
         insert.CommandText = """
             INSERT INTO workflows (workspace_id, name, description, yaml, version, evidence_json,
-                max_concurrency, created_at, updated_at)
-            VALUES (@ws, @name, @description, @yaml, @version, @evidence, @concurrency, @created, @updated);
+                max_concurrency, created_at, updated_at, script_path)
+            VALUES (@ws, @name, @description, @yaml, @version, @evidence, @concurrency, @created, @updated,
+                @scriptPath);
             """;
         Add(insert, "@ws", _workspaceId);
         Add(insert, "@name", draft.Name);
@@ -53,6 +54,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         Add(insert, "@concurrency", draft.MaxConcurrency);
         Add(insert, "@created", Format(draft.CreatedAt));
         Add(insert, "@updated", Format(draft.UpdatedAt));
+        Add(insert, "@scriptPath", draft.ScriptPath);
         _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
       }
 
@@ -108,7 +110,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       using SqliteCommand command = connection.CreateCommand();
       // The status filter reads the NEWEST run, which is the run a catalog line reports.
       command.CommandText = """
-          SELECT id, name, description, yaml, version, evidence_json, max_concurrency, created_at, updated_at
+          SELECT id, name, description, yaml, version, evidence_json, max_concurrency, created_at,
+              updated_at, script_path
           FROM workflows
           WHERE workspace_id=@ws
             AND (@status IS NULL
@@ -164,7 +167,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       update.CommandText = """
           UPDATE workflows
           SET name=@name, description=@description, yaml=@yaml, evidence_json=@evidence,
-              max_concurrency=@concurrency, version=version+1, updated_at=@updated
+              max_concurrency=@concurrency, version=version+1, updated_at=@updated,
+              script_path=@scriptPath
           WHERE id=@id AND workspace_id=@ws AND version=@expected;
           """;
       Add(update, "@name", workflow.Name);
@@ -173,6 +177,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       Add(update, "@evidence", workflow.EvidenceJson);
       Add(update, "@concurrency", workflow.MaxConcurrency);
       Add(update, "@updated", Format(workflow.UpdatedAt));
+      Add(update, "@scriptPath", workflow.ScriptPath);
       Add(update, "@id", workflow.Id);
       Add(update, "@ws", _workspaceId);
       Add(update, "@expected", expectedVersion);
@@ -717,7 +722,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
   {
     using SqliteCommand command = connection.CreateCommand();
     command.CommandText = """
-        SELECT id, name, description, yaml, version, evidence_json, max_concurrency, created_at, updated_at
+        SELECT id, name, description, yaml, version, evidence_json, max_concurrency, created_at,
+            updated_at, script_path
         FROM workflows
         WHERE id=@id AND workspace_id=@ws;
         """;
@@ -834,7 +840,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         reader.IsDBNull(5) ? null : reader.GetString(5),
         concurrency,
         ParseTimestamp(reader.GetString(7)),
-        ParseTimestamp(reader.GetString(8)));
+        ParseTimestamp(reader.GetString(8)),
+        reader.IsDBNull(9) ? null : reader.GetString(9));
     reason = null;
     return true;
   }
@@ -927,10 +934,14 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
 
   /// <summary>Internal read model mirroring the workflows row before hydration.</summary>
   private sealed record WorkflowRow(int Id, string Name, string? Description, string Yaml, int Version,
-      string? EvidenceJson, int MaxConcurrency, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt)
+      string? EvidenceJson, int MaxConcurrency, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+      string? ScriptPath)
   {
     public WorkflowDefinition ToDefinition() => new(Id, Name, Description, Yaml, Version, EvidenceJson,
-        MaxConcurrency, CreatedAt, UpdatedAt);
+        MaxConcurrency, CreatedAt, UpdatedAt)
+    {
+      ScriptPath = ScriptPath,
+    };
   }
 
   /// <summary>Internal read model mirroring the workflow_runs row before hydration.</summary>
