@@ -2459,5 +2459,11 @@ public sealed class AppDatabase
     {
       Execute(connection, "ALTER TABLE workflow_runs DROP COLUMN checkpoint_id;");
     }
+
+    // THE RECLAIM IS THE LAST THING THAT HAPPENS, and it is outside the deletes' transaction
+    // because VACUUM cannot run inside one. Dropping a table frees its pages rather than
+    // returning them, so without this the file keeps the space as freelist pages forever - the
+    // opposite of what the strip migrations exist to guarantee.
+    Execute(connection, "VACUUM;");
   }
 }
