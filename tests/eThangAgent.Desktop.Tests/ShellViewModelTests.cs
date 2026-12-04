@@ -516,7 +516,8 @@ public class ShellViewModelTests
          AgentPreferenceKeys.RootTurnIdle,
          AgentPreferenceKeys.OpenRouterBaseUrl,
          RetentionSweep.WindowHoursKey, PathToolPreferences.Key,
-         SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey],
+         SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey,
+         WorkflowDirectoryPreferences.GlobalKey],
         preferences.Deletions);
 
     Assert.Equal(["openrouter"], vm.AvailableProviders.Select(p => p.Id));
@@ -545,7 +546,8 @@ public class ShellViewModelTests
          AgentPreferenceKeys.RootTurnIdle,
          AgentPreferenceKeys.OpenRouterBaseUrl,
          RetentionSweep.WindowHoursKey, PathToolPreferences.Key,
-         SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey],
+         SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey,
+         WorkflowDirectoryPreferences.GlobalKey],
         preferences.Deletions);
     Assert.Equal(
         [
@@ -590,7 +592,8 @@ public class ShellViewModelTests
          AgentPreferenceKeys.RootTurnIdle,
          AgentPreferenceKeys.OpenRouterBaseUrl,
          RetentionSweep.WindowHoursKey, PathToolPreferences.Key,
-         SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey],
+         SessionFilePreferences.GlobalKey, SkillDirectoryPreferences.GlobalKey,
+         WorkflowDirectoryPreferences.GlobalKey],
         preferences.Deletions);
     Assert.Equal("sk-or-v1-abc", vm.ConfiguredOpenRouterKey);
   }
