@@ -210,7 +210,7 @@ Same discovery contract as skills.
       look for them.
 - [x] It states the repeatability contract: a step re-runs from scratch after a failure.
 - [x] It carries one complete worked example.
-- [ ] `reviewing-workflows` updated.
+- [x] `reviewing-workflows` updated.
 - [x] A section on repairing a failed run from chat, then resuming.
 
 ## 10. Removal
@@ -230,7 +230,7 @@ live and the other deleted.
       `WorkflowDocument`, and remove `Microsoft.Agents.ObjectModel` usage.
 - [x] **Increment C, after the capability provider speaks scripts:** remove the
       `Microsoft.Agents.AI.Workflows.Declarative` package reference.
-- [ ] **Increment D, after the pane draws journals:** delete every test that pins declarative
+- [x] **Increment D, after the pane draws journals:** delete every test that pins declarative
       behaviour.
 - [x] Delete `WorkflowMcpToolHandler` if the MCP path moves into the API.
 - [x] Delete the four smoke-test definitions and their runs (see below).
@@ -470,6 +470,19 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   exactly the thing it forbids. V55 is conditional at every step - it runs against every
   historical shape - and matches the rows by name AND by `yaml LIKE 'kind: Workflow%'`, because
   a later definition legitimately named `smoke-live` would be a script and must survive.
+- **The declarative tests were converted, not merely deleted.** Fourteen cases pinned the
+  vocabulary (`kind: Workflow`, `beginDialog`, a node count, `yaml` as a parameter name) while
+  asserting behaviour that still exists: validate saves nothing, a refused create leaves no row,
+  an edit increments the version, a refused edit leaves the version alone. Deleting them would
+  have removed real coverage with the vocabulary, so each was rewritten against a real script and
+  the `Yaml` fixtures became `Source` constants. What was genuinely declarative - the four smoke
+  definitions, the checkpoint store, the document shape - is gone.
+- **The `exec` guide and two live skills still taught the deleted vocabulary, and that is
+  Increment D's real subject.** `ExecGuide` (the model's own prompt surface) taught `yaml = "..."`,
+  `kind: Workflow`, `beginDialog` and `[workflow] valid: 3 node(s)`; `EthangToolsMapping` and
+  `experiment-driven-development` taught the same. A model reading any of them would write a
+  document the provider refuses. All three now teach the script, and `ExecGuideTests` refuses
+  `beginDialog` and `yaml` in the workflow section by name so the drift cannot return.
 - **A production defect surfaced while converting the last declarative test.**
   `WorkflowServices` registered `ScriptWorkflowValidator` over the container's `IExecEngine`,
   whose globals are the exec tool's and carry no `Workflow` member - so `workflow.validate`

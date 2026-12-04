@@ -72,8 +72,8 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   }
 
   /// <summary>The workflow view (D5): the workspace's workflow definitions, the selected one's
-  ///     runs, the selected run's graph, and the YAML the graph renders. Read-only by design -
-  ///     editing happens in the YAML, through the workflow tool.</summary>
+  ///     runs, the selected run's graph, and the script the graph renders. Read-only by design -
+  ///     editing happens in the script file, through the workflow tool.</summary>
   public WorkflowsViewViewModel Workflows { get; }
 
   /// <summary>The scientific-method ledger view (issue #318): the workspace's experiment ledgers,

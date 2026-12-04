@@ -2,7 +2,7 @@ namespace eThangAgent.ToolDomain;
 
 public static class ExecGuide
 {
-  public const string Version = "2.30";
+  public const string Version = "2.31";
 
   public const string Text = """
     ## exec — writing C# programs
@@ -99,41 +99,51 @@ public static class ExecGuide
             summary = "work", evidence = new[] { "dotnet build" } });
         Tools.Invoke("state.verify", new { timeoutSeconds = 30 });
 
-    Workflows (a YAML document executed by the graph runtime) are records in the app
-    database, kept by the workflow capability provider. workflow.validate checks a document
-    without saving it; workflow.create saves one; workflow.show (id) renders its nodes, its
-    runs and its YAML; workflow.index lists (optional status filter); workflow.edit replaces
-    the document; workflow.start begins a run; workflow.pause / workflow.resume /
-    workflow.cancel move a run; workflow.status (runId) renders one run's nodes;
-    workflow.review records a verdict against the document; workflow.delete removes it.
+    Workflows (a C# script executed by the harness's own exec engine) are kept by the
+    workflow capability provider. A script sees everything an exec program sees plus one
+    member: Workflow. Every Workflow.Step, Workflow.Agent and Workflow.Parallel call is a
+    named checkpoint, and a run's record is its journal - the ordered list of calls it
+    settled.
 
-        Tools.Invoke("workflow.validate", new { timeoutSeconds = 60, yaml = "..." })
-        → [workflow] valid: 3 node(s)
-        Tools.Invoke("workflow.create", new { timeoutSeconds = 60, name = "...", yaml = "..." })
+        Tools.Invoke("workflow.validate", new { timeoutSeconds = 60, script = "..." })
+        → [workflow] valid: compiles
+        Tools.Invoke("workflow.create", new { timeoutSeconds = 60, name = "...", script = "..." })
         → [workflow] created #<id>
+        Tools.Invoke("workflow.create", new { timeoutSeconds = 60, path = @"C:\wf\batch.cs" })
+        → [workflow] created #<id>
+        Tools.Invoke("workflow.start", new { timeoutSeconds = 60, path = @"C:\wf\batch.cs" })
+        → [workflow] started run #<runId> of #<id> v<version> from C:\wf\batch.cs
+
+    THE THIRTEEN ACTIONS: create (exactly one of path or script), validate, edit-script,
+    show, index, scripts, start, pause, resume-run, cancel-run, run-status, review, remove.
+    `scripts` lists what the configured workflow directories hold, with each script's origin
+    and what its last run did; `start` takes a path as well as an id, resolving or creating
+    the definition that records that file's runs.
 
     The dot form resolves provider.action (workflow.create → the workflow provider's create
     action); the harness validates timeoutSeconds and strips it, so pure capability actions
-    never see it. VALIDATION PRECEDES EVERY SAVE: a document the runtime cannot build is
-    refused and no row is created, so a refused call changes nothing. show renders the
-    envelope [workflow #<id> v<version> | <n> session(s) at a time | updated <timestamp>]
-    <name>, then one line per node, then one line per run with its node states, then the
-    document verbatim. Errors arrive as Error [InvalidWorkflowYaml] / [WorkflowNotFound] /
+    never see it. VALIDATION PRECEDES EVERY SAVE: a script that does not compile is refused
+    and no row is created, so a refused call changes nothing. show renders the envelope
+    [workflow #<id> v<version> | <n> session(s) at a time | updated <timestamp>] <name>,
+    then one line per run with its steps, then the script verbatim. Errors arrive as
+    Error [InvalidWorkflowScript] / [InvalidWorkflowScriptPath] / [WorkflowNotFound] /
     [RunNotFound] / [InvalidTransition] / [InvalidActionInput].
 
-    THE DOCUMENT'S SHAPE IS NOT OPTIONAL. Actions declare themselves under beginDialog
-    (kind: OnConversationStart) or a declared trigger; an action at the document's root is
-    parsed and never executed, so the validator refuses it. A node is either an in-process
-    action or a harness session: a session node is an agent action whose input.messages is
-    the prompt the launched session receives.
+    THE DETERMINISM RULE IS THE ONE THING A SCRIPT AUTHOR MUST UNDERSTAND. A resume replays
+    the script from the top and answers each recorded call from the journal, so re-running
+    must produce the same calls in the same order: read the clock, a random number, a file or
+    an environment variable only INSIDE a Step, where the value is recorded once and replayed
+    thereafter. A script that reads the world outside a Step shifts its own call sequence on
+    resume.
 
     RUNNING A WORKFLOW: workflow.start creates a run and hands it to the harness, which
-    advances it node by node and launches a session for every session node. The start ENDS
-    THE TURN that made it: the session that wrote the workflow is done with it, and the
-    harness runs it from there. A session never watches a sibling - it works its own node
-    and finishes, and the run record is what both sides read. An edit takes effect at the
-    next node boundary: the run rebuilds the graph from the new document and resumes from
-    the last checkpoint, so completed nodes are not re-run.
+    compiles and executes the script, launching a session for every Workflow.Agent call. The
+    start ENDS THE TURN that made it: the session that wrote the workflow is done with it,
+    and the harness runs it from there. A session never watches a sibling - it works its own
+    call and finishes, and the run record is what both sides read. A run that failed is
+    repaired and then resumed: resume-run replays the script, every recorded call answers
+    from the journal, and the failing call runs for real. A script edited since its run
+    started is refused a resume by name, because its journal no longer describes it.
 
     Errors are results, not script-fatal — with ONE exception, and the split is worth knowing:
 

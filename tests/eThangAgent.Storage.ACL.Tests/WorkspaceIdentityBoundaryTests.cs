@@ -69,7 +69,7 @@ public sealed class WorkspaceIdentityBoundaryTests : IDisposable
     CancellationToken ct = TestContext.Current.CancellationToken;
     SqliteWorkflowStore writer = new(Database(), Normalized);
     Result<WorkflowDefinition> created = await writer.CreateAsync(
-        WorkflowDefinition.New("T", "kind: Workflow\n", null, null, null, DateTimeOffset.UtcNow), ct);
+        WorkflowDefinition.New("T", "return 1;\n", null, null, null, DateTimeOffset.UtcNow), ct);
     Assert.True(created.IsSuccess, created.Error?.Message ?? "expected success");
 
     SqliteWorkflowStore reader = new(Database(), Normalized);

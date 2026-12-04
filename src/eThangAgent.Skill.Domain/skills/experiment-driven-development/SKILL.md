@@ -13,13 +13,13 @@ WORKFLOW executable and returns no verdict. `review` judges the IMPLEMENTATION a
 fail. A workflow is made ready by one and judged as built by the other, so neither can stand in for
 the other.
 
-Execute a workflow by STARTING IT: the YAML document goes in the database, `workflow.start` hands it
-to the harness, and the harness launches one session per session node. The workflow, the ledger, and
-the outcomes live in the database - the record is the work.
+Execute a workflow by STARTING IT: the C# script is a file in a workflow directory, `workflow.start`
+hands it to the harness, and the harness launches one session per `Workflow.Agent` call. The run's
+journal, the ledger, and the outcomes live in the database - the record is the work.
 
-**Nothing watches a sibling.** A session works the one node it was launched for and then finishes.
+**Nothing watches a sibling.** A session works the one step it was launched for and then finishes.
 It does not read another agent's status, wait for one, or start one - the harness launches the next
-node when the record says this one settled. A session that stayed open to watch would be a second
+step when the record says this one settled. A session that stayed open to watch would be a second
 orchestrator beside the harness, and it would hold a conversation open to do it.
 
 **Why a fresh session beats a long conversation:** a session seeded for node 4 never inherits node

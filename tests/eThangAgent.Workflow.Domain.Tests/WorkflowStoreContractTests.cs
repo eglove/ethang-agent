@@ -122,7 +122,7 @@ public class WorkflowStoreContractTests
   {
     FakeWorkflowStore store = new();
     _ = Ok(await store.CreateAsync(Draft("healthy"), Ct));
-    store.AddCorruptRow(2, "yaml column is not text");
+    store.AddCorruptRow(2, "script column is not text");
 
     WorkflowCatalog catalog = Ok(await store.ListAsync(null, Ct));
     WorkflowDefinition only = Assert.Single(catalog.Workflows);

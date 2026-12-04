@@ -1,6 +1,6 @@
 ---
 name: writing-workflows
-description: Write a workflow as a C# script whose every harness call is a named checkpoint, stored in the app database. Use when requirements are settled and the work needs an executable sequence of steps and sessions.
+description: Write a workflow as a C# script whose every harness call is a named checkpoint, kept as a file in a workflow directory. Use when requirements are settled and the work needs an executable sequence of steps and sessions.
 ---
 
 # Writing Workflows

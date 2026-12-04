@@ -164,8 +164,8 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
         Result.Success(WorkflowScriptReport.Invalid(new WorkflowScriptError(2, 1, message)));
   }
 
-  private static WorkflowDefinition Definition(string yaml, string name = "probe") =>
-      WorkflowDefinition.New(name, yaml, null, null, null, DateTimeOffset.UtcNow);
+  private static WorkflowDefinition Definition(string script, string name = "probe") =>
+      WorkflowDefinition.New(name, script, null, null, null, DateTimeOffset.UtcNow);
 
   /// <summary>The value of a successful result, or a failure naming the error - so a test that
   ///     seeded its fixture wrong fails on the seed rather than on a null dereference.

@@ -13,7 +13,7 @@ public sealed class SqliteWorkflowReviewStoreTests : IDisposable
 {
   private const string Workspace = "C:\\ws\\alpha";
   private const string OtherWorkspace = "C:\\ws\\beta";
-  private const string Yaml = "kind: Workflow\nname: probe\n";
+  private const string Source = "return 1;\n";
 
   private readonly string _dbPath = TemplateDatabase.Copy();
   private readonly AppDatabase _database;
@@ -51,7 +51,7 @@ public sealed class SqliteWorkflowReviewStoreTests : IDisposable
   private async Task<int> SeedWorkflowAsync()
   {
     WorkflowDefinition created = Must(await _workflows.CreateAsync(
-        WorkflowDefinition.New("probe", Yaml, null, null, null, DateTimeOffset.UtcNow),
+        WorkflowDefinition.New("probe", Source, null, null, null, DateTimeOffset.UtcNow),
         TestContext.Current.CancellationToken).ConfigureAwait(true));
     return created.Id;
   }

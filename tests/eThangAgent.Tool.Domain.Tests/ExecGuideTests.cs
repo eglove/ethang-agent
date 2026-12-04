@@ -10,7 +10,7 @@ public partial class ExecGuideTests
   [Fact]
   public void Guide_IsVersionedAndNonEmpty()
   {
-    Assert.Equal("2.30", ExecGuide.Version);
+    Assert.Equal("2.31", ExecGuide.Version);
     Assert.True(ExecGuide.Text.Length >= 500);
   }
 
@@ -26,6 +26,12 @@ public partial class ExecGuideTests
 
     Assert.Contains("workflow.create", section, StringComparison.Ordinal);
     Assert.Contains("[workflow] created #", section, StringComparison.Ordinal);
+    // THE GUIDE TEACHES WHAT A WORKFLOW IS NOW: a C# script whose calls are checkpoints, not
+    // a YAML document a runtime parses. A guide that still taught beginDialog would send the
+    // model to write a document the provider refuses.
+    Assert.Contains("Workflow.Step", section, StringComparison.Ordinal);
+    Assert.DoesNotContain("beginDialog", section, StringComparison.Ordinal);
+    Assert.DoesNotContain("yaml", section, StringComparison.OrdinalIgnoreCase);
   }
 
   // Issue #283: a run reports what it CHANGED, so the guide teaches both shapes.

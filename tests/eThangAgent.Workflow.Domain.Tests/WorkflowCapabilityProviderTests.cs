@@ -33,11 +33,29 @@ public sealed class WorkflowCapabilityProviderTests
       string action, string json) =>
       provider.InvokeAsync(action, json, TestContext.Current.CancellationToken);
 
+  /// <summary>The arguments a validate or edit call takes when the script is the only thing that
+  ///     matters: the source, JSON-escaped.</summary>
+  /// <param name="script">The script text.</param>
+  private static string Script(string script) =>
+      System.Text.Json.JsonSerializer.Serialize(new { script });
+
+  /// <summary>The arguments a create call takes: a catalog name and the script.</summary>
+  /// <param name="name">The catalog name.</param>
+  /// <param name="script">The script text.</param>
+  private static string Named(string name, string script) =>
+      System.Text.Json.JsonSerializer.Serialize(new { name, script });
+
+  /// <summary>The arguments an edit-script call takes: the definition id and its new source.
+  ///     </summary>
+  /// <param name="id">The definition id.</param>
+  /// <param name="script">The script text.</param>
+  private static string Edit(int id, string script) =>
+      System.Text.Json.JsonSerializer.Serialize(new { id, script });
+
   private static async Task<int> SeedAsync(WorkflowCapabilityProvider provider)
   {
     CapabilityInvocationResult created = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"return 1;\" }")
-        .ConfigureAwait(true);
+        Named("probe", "return 1;")).ConfigureAwait(true);
     Assert.False(created.IsError, created.Content);
     return 1;
   }
@@ -92,7 +110,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "validate",
-        /*lang=json,strict*/"{ \"script\": \"kind: Workflow\", \"bogus\": 1 }").ConfigureAwait(true);
+        /*lang=json,strict*/"{ \"script\": \"return 1;\", \"bogus\": 1 }").ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.Contains("bogus", result.Content, StringComparison.Ordinal);
@@ -101,28 +119,28 @@ public sealed class WorkflowCapabilityProviderTests
   // ---- validate ------------------------------------------------------------
 
   [Fact]
-  public async Task Validate_OfAValidDocument_ReportsTheNodeCount()
+  public async Task Validate_OfAValidScript_ReportsThatItCompiles()
   {
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "validate",
-        /*lang=json,strict*/"{ \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
+        Script("var first = Workflow.Step(\"first\", () => 1); return first;")).ConfigureAwait(true);
 
     Assert.False(result.IsError);
     Assert.Equal("[workflow] valid: compiles", result.Content);
   }
 
-  /// <summary>An invalid document is a SUCCESSFUL call carrying the report: the caller has to be
-  ///     able to tell 'your document is wrong' from 'the tool broke'.</summary>
+  /// <summary>An invalid script is a SUCCESSFUL call carrying the report: the caller has to be
+  ///     able to tell 'your script is wrong' from 'the tool broke'.</summary>
   [Fact]
-  public async Task Validate_OfAnInvalidDocument_ReportsEachFaultOnItsOwnLine()
+  public async Task Validate_OfAnInvalidScript_ReportsEachFaultOnItsOwnLine()
   {
     WorkflowCapabilityProvider provider = New(out _, out FakeWorkflowScriptValidator validator, out _);
     validator.Report = WorkflowScriptReport.Invalid(
         new WorkflowScriptError(2, 7, "';' expected"));
 
     CapabilityInvocationResult result = await Call(provider, "validate",
-        /*lang=json,strict*/"{ \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
+        Script("var broken = ;")).ConfigureAwait(true);
 
     Assert.False(result.IsError);
     Assert.StartsWith("[workflow] invalid: 1 error(s)", result.Content, StringComparison.Ordinal);
@@ -136,7 +154,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     _ = await Call(provider, "validate",
-        /*lang=json,strict*/"{ \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
+        Script("return 1;")).ConfigureAwait(true);
 
     Assert.Equal(0, store.WorkflowCount);
   }
@@ -144,12 +162,12 @@ public sealed class WorkflowCapabilityProviderTests
   // ---- create --------------------------------------------------------------
 
   [Fact]
-  public async Task Create_OfAValidDocument_OutputsTheCreatedLine()
+  public async Task Create_OfAValidScript_OutputsTheCreatedLine()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
+        Named("probe", "return 1;")).ConfigureAwait(true);
 
     Assert.False(result.IsError, result.Content);
     Assert.Equal("[workflow] created #1", result.Content);
@@ -183,7 +201,7 @@ public sealed class WorkflowCapabilityProviderTests
         out FakeWorkflowScriptValidator validator, out _);
 
     _ = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
+        Named("probe", "return 1;")).ConfigureAwait(true);
 
     _ = Assert.Single(validator.Asked);
     Assert.Equal(1, store.WorkflowCount);
@@ -195,7 +213,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"  \", \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
+        Named("  ", "return 1;")).ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.StartsWith("Error [InvalidActionInput]:", result.Content, StringComparison.Ordinal);
@@ -208,7 +226,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"kind: Workflow\", \"maxConcurrency\": 0 }")
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"return 1;\", \"maxConcurrency\": 0 }")
         .ConfigureAwait(true);
 
     Assert.True(result.IsError);
@@ -219,23 +237,23 @@ public sealed class WorkflowCapabilityProviderTests
   // ---- edit ----------------------------------------------------------------
 
   [Fact]
-  public async Task Edit_OfAValidDocument_IncrementsTheVersion()
+  public async Task Edit_OfAValidScript_IncrementsTheVersion()
   {
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
     int id = await SeedAsync(provider).ConfigureAwait(true);
 
     CapabilityInvocationResult result = await Call(provider, "edit-script",
-        /*lang=json,strict*/"{ \"id\": 1, \"script\": \"kind: Workflow\\nname: renamed\" }")
+        Edit(1, "return 2;"))
         .ConfigureAwait(true);
 
     Assert.False(result.IsError, result.Content);
     Assert.Equal($"[workflow] edited #{id} to v2", result.Content);
   }
 
-  /// <summary>A REFUSED EDIT LEAVES THE STORED VERSION UNCHANGED, so a bad document costs nothing
+  /// <summary>A REFUSED EDIT LEAVES THE STORED VERSION UNCHANGED, so a bad script costs nothing
   ///     and a run that recorded the version it started from keeps that number.</summary>
   [Fact]
-  public async Task Edit_OfAnInvalidDocument_IsRefused_AndLeavesTheVersionAlone()
+  public async Task Edit_OfAnInvalidScript_IsRefused_AndLeavesTheVersionAlone()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store,
         out FakeWorkflowScriptValidator validator, out _);
@@ -244,7 +262,7 @@ public sealed class WorkflowCapabilityProviderTests
         new WorkflowScriptError(2, 3, "';' expected"));
 
     CapabilityInvocationResult result = await Call(provider, "edit-script",
-        /*lang=json,strict*/"{ \"id\": 1, \"script\": \"kind: Workflow\\n  bad\" }").ConfigureAwait(true);
+        Edit(1, "var broken = ;")).ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.StartsWith("Error [InvalidWorkflowScript]:", result.Content, StringComparison.Ordinal);
@@ -260,7 +278,7 @@ public sealed class WorkflowCapabilityProviderTests
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "edit-script",
-        /*lang=json,strict*/"{ \"id\": 99, \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
+        Edit(99, "return 1;")).ConfigureAwait(true);
 
     Assert.True(result.IsError);
     Assert.StartsWith("Error [WorkflowNotFound]:", result.Content, StringComparison.Ordinal);
@@ -595,8 +613,7 @@ public sealed class WorkflowCapabilityProviderTests
     FakeWorkflowStore store = new();
     WorkflowCapabilityProvider provider = new(store, new FakeWorkflowScriptValidator(),
         new FakeWorkflowGraphRunner(), reviewStore: null, () => "root-session-1", () => Clock);
-    _ = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"kind: Workflow\" }").ConfigureAwait(true);
+    _ = await Call(provider, "create", Named("probe", "return 1;")).ConfigureAwait(true);
 
     CapabilityInvocationResult result = await Call(provider, "review", GoodReview).ConfigureAwait(true);
 

@@ -20,9 +20,9 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     forwards over the wire - so a node that settles in a host process reaches this view with
 ///     no polling. <see cref="IChangeSignal"/> (SQLite's data_version) is the BACKSTOP for a
 ///     write that published no fact, never the primary mechanism.</para>
-///     <para>READ-ONLY (D5). There is no command here that changes a workflow, a run or a node:
-///     editing happens in the YAML, through the workflow tool. The view has no writer to offer
-///     and a test asserts it.</para>
+///     <para>READ-ONLY (D5). There is no command here that changes a workflow, a run or a step:
+///     editing happens in the script file, through the workflow tool. The view has no writer to
+///     offer and a test asserts it.</para>
 ///     <para>A CORRUPT ROW RENDERS AS ITS OWN LINE and never blanks the list: one unreadable
 ///     definition is not 'no workflows', and a view that showed an empty pane would hide the
 ///     row that needs fixing.</para></summary>
@@ -71,7 +71,7 @@ internal sealed partial class WorkflowsViewViewModel(
   public ObservableCollection<WorkflowScriptRowViewModel> Scripts { get; } = [];
 
   /// <summary>The selected run's graph. Replaced whole on every render rather than mutated, so a
-  ///     node that moved cannot leave a stale box behind.</summary>
+  ///     step that moved cannot leave a stale box behind.</summary>
   [ObservableProperty]
   public partial WorkflowGraphViewModel Graph { get; private set; } =
       WorkflowGraphViewModel.Empty("select a workflow to see its graph.");
@@ -180,7 +180,7 @@ internal sealed partial class WorkflowsViewViewModel(
     }
   }
 
-  /// <summary>Opens one workflow: its runs, its YAML and its graph.
+  /// <summary>Opens one workflow: its runs, its script and its graph.
   ///     <para>THE SELECTION SURVIVES BY ID, not by object identity: the cards are replaced on
   ///     every read, so a selection held only on the old card would close the detail pane the
   ///     moment anything changed.</para></summary>
@@ -298,7 +298,7 @@ internal sealed partial class WorkflowsViewViewModel(
       IsEmpty = Workflows.Count == 0 && Scripts.Count == 0;
     });
 
-    // THE OPEN WORKFLOW IS RE-READ, so a node that settled updates the graph in place instead of
+    // THE OPEN WORKFLOW IS RE-READ, so a step that settled updates the graph in place instead of
     // needing a second click.
     if (SelectedWorkflowId is { } selected)
     {

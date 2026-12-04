@@ -219,11 +219,11 @@
            region's star column, so the splitter resizes it and the strip keeps its 34. -->
       <Border Grid.Column="1" Name="WorkbenchContent" Background="#11000000" MinWidth="180">
         <Panel>
-          <!-- WORKFLOWS (D5): the workspace's workflow definitions, the selected one's runs,
-               the selected run's graph, and the YAML the graph renders. The pane is its own
-               control because the graph carries its own rules (read-only, dimmed branches,
-               unreached nodes drawn rather than omitted) and those rules belong beside the
-               view-model that produces them, not inline here. -->
+          <!-- WORKFLOWS (D5): the workspace's workflow definitions and scripts, the selected
+               one's runs, the selected run's graph, and the script the graph renders. The pane
+               is its own control because the graph carries its own rules (read-only, and a step
+               drawn only once a run records it) and those rules belong beside the view-model
+               that produces them, not inline here. -->
           <Panel x:Name="WorkflowsPane"
                  IsVisible="{Binding Workbench.IsWorkflowsSelected, Mode=OneWay}">
             <views:WorkflowsView DataContext="{Binding Workbench.Workflows}"/>

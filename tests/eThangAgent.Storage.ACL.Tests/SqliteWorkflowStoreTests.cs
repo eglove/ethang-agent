@@ -12,7 +12,7 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
 {
   private const string Workspace = "C:\\ws\\alpha";
   private const string OtherWorkspace = "C:\\ws\\beta";
-  private const string Yaml = "kind: Workflow\ninputs: []\nactions: []\n";
+  private const string Source = "var first = Workflow.Step(\"first\", () => 1);\nreturn first;\n";
 
   private readonly string _dbPath = TemplateDatabase.Copy();
   private readonly AppDatabase _database;
@@ -41,7 +41,7 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
 
   private static WorkflowDefinition Draft(string name = "deliver", int? concurrency = null,
       string? evidence = null) =>
-      WorkflowDefinition.New(name, Yaml, "a workflow", concurrency, evidence, DateTimeOffset.UtcNow);
+      WorkflowDefinition.New(name, Source, "a workflow", concurrency, evidence, DateTimeOffset.UtcNow);
 
   private static T Must<T>(Result<T> result)
   {
@@ -60,7 +60,7 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
     WorkflowDefinition back = Must(await _store.GetAsync(created.Id,
         TestContext.Current.CancellationToken));
     Assert.Equal("deliver", back.Name);
-    Assert.Equal(Yaml, back.Script);
+    Assert.Equal(Source, back.Script);
     Assert.Equal(WorkflowDefinition.DefaultMaxConcurrency, back.MaxConcurrency);
   }
 
@@ -93,7 +93,7 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
   {
     WorkflowDefinition created = Must(await _store.CreateAsync(Draft(),
         TestContext.Current.CancellationToken));
-    string edited = "kind: Workflow\ninputs: []\nactions: []\n# edited\n";
+    string edited = Source + "// edited\n";
 
     WorkflowDefinition saved = Must(await _store.UpdateAsync(created.WithScript(edited,
         DateTimeOffset.UtcNow), created.Version, TestContext.Current.CancellationToken));

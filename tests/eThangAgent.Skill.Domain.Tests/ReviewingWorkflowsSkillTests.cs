@@ -111,10 +111,35 @@ public class ReviewingWorkflowsSkillTests
     SkillDefinition skill = await LoadAsync();
     string row = Assert.Single(RubricRows(skill), r => r.StartsWith("Step design", StringComparison.Ordinal));
 
-    Assert.Contains("every node states its behaviors, examples, and acceptance criteria", row,
+    Assert.Contains("every step states its behaviors, examples, and acceptance criteria", row,
         StringComparison.Ordinal);
-    Assert.Contains("a node dictates the implementation", row, StringComparison.Ordinal);
-    Assert.Contains("**A node that dictates the implementation.**", skill.Body, StringComparison.Ordinal);
+    Assert.Contains("a step dictates the implementation", row, StringComparison.Ordinal);
+    Assert.Contains("**A step that dictates the implementation.**", skill.Body, StringComparison.Ordinal);
+  }
+
+  /// <summary>The skill speaks the vocabulary a workflow actually has: a script whose steps are
+  ///     its calls, and a journal that is the only record of what it did.
+  ///     <para>THE OLD VOCABULARY IS REFUSED BY NAME. A reviewer told to check 'every node' in a
+  ///     'declared graph' looks for a node list that no longer exists, and reports the absence as
+  ///     a finding against the author.</para></summary>
+  [Fact]
+  public async Task TheSkill_DescribesAScriptWhoseStepsAreItsCalls_AndAJournalAsItsRecord()
+  {
+    SkillDefinition skill = await LoadAsync();
+
+    Assert.Contains("A workflow is a script, and its steps are its calls", skill.Body,
+        StringComparison.Ordinal);
+    Assert.Contains("The journal is the only record of what it did", skill.Body,
+        StringComparison.Ordinal);
+    Assert.Contains("value preview", skill.Body, StringComparison.Ordinal);
+    // THE OLD VOCABULARY APPEARS ONLY WHERE IT IS REFUSED. 'There is no node list' is the
+    // sentence a reviewer needs; 'every node states its criteria' is the one that sends it
+    // looking for a list. So the phrases are checked, not the word.
+    Assert.DoesNotContain("every node", skill.Body, StringComparison.OrdinalIgnoreCase);
+    Assert.DoesNotContain("node action id", skill.Body, StringComparison.OrdinalIgnoreCase);
+    Assert.DoesNotContain("YAML", skill.Body, StringComparison.OrdinalIgnoreCase);
+    Assert.DoesNotContain("declares its nodes", skill.Body, StringComparison.OrdinalIgnoreCase);
+    Assert.DoesNotContain("node states", skill.Body, StringComparison.OrdinalIgnoreCase);
   }
 
   [Fact]
@@ -125,7 +150,7 @@ public class ReviewingWorkflowsSkillTests
     // (#216), so the skill has to state it or a conforming reviewer is refused.
     SkillDefinition skill = await LoadAsync();
 
-    Assert.Contains("**Every finding cites a requirement id or a node action id.**", skill.Body,
+    Assert.Contains("**Every finding cites a requirement id or a step id.**", skill.Body,
         StringComparison.Ordinal);
     Assert.Contains("**A finding with no citation.**", skill.Body, StringComparison.Ordinal);
   }
@@ -140,7 +165,7 @@ public class ReviewingWorkflowsSkillTests
     Assert.Contains("The workflow is executed as written.", skill.Body, StringComparison.Ordinal);
     Assert.Contains("The workflow is revised against your findings and their citations", skill.Body,
         StringComparison.Ordinal);
-    Assert.Contains("the conditions travel into the prompts the nodes are handed off with", skill.Body,
+    Assert.Contains("the conditions travel into the prompts the steps are handed off with", skill.Body,
         StringComparison.Ordinal);
   }
 

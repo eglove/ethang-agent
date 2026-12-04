@@ -115,7 +115,7 @@ public sealed class WorkspaceIdentityDurabilityTests : IDisposable
   private static async Task<int> CreatePlanAsync(AppDatabase database, string workspaceId)
   {
     WorkflowDefinition draft = WorkflowDefinition.New(
-        "deliver", "kind: Workflow\n", null, null, null, DateTimeOffset.UtcNow);
+        "deliver", "return 1;\n", null, null, null, DateTimeOffset.UtcNow);
     Result<WorkflowDefinition> created = await new SqliteWorkflowStore(database, workspaceId)
         .CreateAsync(draft, TestContext.Current.CancellationToken).ConfigureAwait(false);
     Assert.True(created.IsSuccess, created.Error?.Message ?? "workflow create must succeed");
