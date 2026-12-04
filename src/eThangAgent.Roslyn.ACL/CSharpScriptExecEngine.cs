@@ -38,10 +38,13 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   // their own turn. Optional: a host that wires none refuses nothing.
   private readonly Func<bool>? _handoffTurn = handoffTurn;
 
+  // System.Threading.Tasks is imported because a workflow script's fan-out body is a
+  // Func<T, int, Task<TResult>>: the API's own signature names Task, so a script that cannot
+  // name it cannot call the API.
   private static readonly ScriptOptions ScriptOpts = ScriptOptions.Default
       .AddImports("System", "System.IO", "System.Linq",
           "System.Collections.Generic", "System.Diagnostics",
-          "System.Text", "System.Text.RegularExpressions")
+          "System.Text", "System.Text.RegularExpressions", "System.Threading.Tasks")
       .AddReferences(typeof(ScriptGlobals).Assembly);
 
   public CSharpScriptExecEngine(ICapabilityRegistry registry,
