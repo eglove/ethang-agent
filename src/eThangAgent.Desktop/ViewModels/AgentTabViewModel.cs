@@ -314,6 +314,14 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   public AgentCellViewModel? FindCell(AgentId agentId)
     => Snapshot().FirstOrDefault(c => c.RootId == agentId);
 
+  /// <summary>The view-model rendering one session, or null when this tab shows none. The
+  ///     settlement watcher resolves a node's session through it: a container session settles on
+  ///     the turn its cell runs, so the cell is what a caller waiting on that work reads.
+  ///     </summary>
+  /// <param name="agentId">The session to resolve.</param>
+  internal AgentSessionViewModel? FindCellViewModel(AgentId agentId) =>
+      FindCell(agentId)?.ViewModel;
+
   /// <summary>Removes a cell the user closed (D7), whatever state its agent is in.
   ///     <para>A LIVE RUN IS STOPPED FIRST: detaching it without stopping would leave the agent
   ///     working with no surface to see it or steer it.</para>

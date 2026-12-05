@@ -6,29 +6,38 @@ using eThangAgent.WorkflowDomain;
 namespace eThangAgent.Desktop.ViewModels;
 
 /// <summary>Observes a launched session's settlement and answers how its node settled.
-///     <para>THE FACT IS THE WAKE, THE RECORD IS THE ANSWER. A settle fact carries metadata only
-///     (the family's own contract), so the report a node produces is read from the record once the
-///     fact says the session is terminal; the wait itself is a completion source the stream fills,
-///     never a poll.</para>
-///     <para>THE ONE READ CLOSES THE RACE. A session can settle before the wait is registered, so
-///     the record is read once after registering: a session that is already terminal answers from
-///     that read instead of waiting for a fact that has already passed.</para>
+///     <para>THE TURN IS THE SETTLEMENT. A node's session is a ROOT session: its row stays Running
+///     between turns by design, and no <see cref="AgentSettledEvent"/> is ever published for it -
+///     that fact belongs to child runs. So the question 'is this node's work over' is answered by
+///     the turn the node launched, which the cell reports when it ends.</para>
+///     <para>THE ROW IS STILL THE REPORT'S SOURCE. A settled turn writes the terminal row, so the
+///     report is read from the record once the turn is over - the turn fact carries no content.
+///     </para>
+///     <para>A SESSION THIS TAB DOES NOT SHOW FALLS BACK TO THE STREAM. An agent running in its
+///     own host settles through <see cref="AgentSettledEvent"/>, and a cell that has not been
+///     appended yet is resolved by the same lookup once it is.</para>
 ///     <para>ONE WATCHER PER TAB, over that tab's stream. A session launched in another tab settles
 ///     on that tab's stream, and the node that launched it is that tab's run.</para></summary>
 internal sealed class AgentSettlementWatcher : ISessionSettlementObserver, IAgentEventSubscriber,
     IDisposable
 {
   private readonly IAgentStore _agents;
+  private readonly Func<AgentId, AgentSessionViewModel?> _viewModelFor;
   private readonly ConcurrentDictionary<Guid, TaskCompletionSource<AgentSettledEvent>> _waiting = new();
   private readonly IDisposable _lease;
 
   /// <summary>Subscribes the watcher to the session's event stream.</summary>
-  /// <param name="events">The stream a settlement arrives on.</param>
+  /// <param name="events">The stream a host agent's settlement arrives on.</param>
   /// <param name="agents">The store a settled session's report is read from.</param>
-  internal AgentSettlementWatcher(IAgentEvents events, IAgentStore agents)
+  /// <param name="viewModelFor">Resolves the cell rendering one session, whose launching turn is
+  ///     what a container session's settlement IS. Null answers for a session this tab does not
+  ///     show, which falls back to the stream.</param>
+  internal AgentSettlementWatcher(IAgentEvents events, IAgentStore agents,
+      Func<AgentId, AgentSessionViewModel?> viewModelFor)
   {
     ArgumentNullException.ThrowIfNull(events);
     _agents = agents ?? throw new ArgumentNullException(nameof(agents));
+    _viewModelFor = viewModelFor ?? throw new ArgumentNullException(nameof(viewModelFor));
     _lease = events.Subscribe(this);
   }
 
@@ -45,6 +54,36 @@ internal sealed class AgentSettlementWatcher : ISessionSettlementObserver, IAgen
   public async Task<Result<WorkflowSessionOutcome>> AwaitAsync(AgentId sessionId,
       CancellationToken ct = default)
   {
+    try
+    {
+      // A CONTAINER SESSION SETTLES ON ITS TURN. The source is armed at construction, so a turn
+      // that already ended answers here rather than leaving this wait for a fact that has passed.
+      if (_viewModelFor(sessionId) is { } cell)
+      {
+        TurnOutcome turn = await cell.LaunchedTurnOutcome.WaitAsync(ct).ConfigureAwait(true);
+        Result<AgentRecord> record = await _agents.GetAsync(sessionId, ct).ConfigureAwait(true);
+        string? report = record.IsSuccess ? record.Value.FinalReport : null;
+        return Result.Success(WorkflowSessionOutcome.Of(sessionId.ToString(),
+            turn.Succeeded ? WorkflowNodeStatus.Succeeded : WorkflowNodeStatus.Failed,
+            report ?? turn.Text));
+      }
+
+      return await AwaitSettledEventAsync(sessionId, ct).ConfigureAwait(true);
+    }
+    catch (OperationCanceledException)
+    {
+      return Result.Failure<WorkflowSessionOutcome>(new DomainError("SessionNodeCancelled",
+          $"the session node's session '{sessionId}' did not settle before the run was cancelled."));
+    }
+  }
+
+  /// <summary>Waits on the stream for a session this tab does not render: a host agent, whose
+  ///     settlement is the fact its own host publishes.</summary>
+  /// <param name="sessionId">The session to wait for.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<Result<WorkflowSessionOutcome>> AwaitSettledEventAsync(AgentId sessionId,
+      CancellationToken ct)
+  {
     TaskCompletionSource<AgentSettledEvent> waiter = new(TaskCreationOptions.RunContinuationsAsynchronously);
     _waiting[sessionId.Value] = waiter;
     try
@@ -59,11 +98,6 @@ internal sealed class AgentSettlementWatcher : ISessionSettlementObserver, IAgen
       Result<AgentRecord> record = await _agents.GetAsync(sessionId, ct).ConfigureAwait(true);
       return Outcome(sessionId, fact.TerminalStatus,
           record.IsSuccess ? record.Value.FinalReport : null);
-    }
-    catch (OperationCanceledException)
-    {
-      return Result.Failure<WorkflowSessionOutcome>(new DomainError("SessionNodeCancelled",
-          $"the session node's session '{sessionId}' did not settle before the run was cancelled."));
     }
     finally
     {

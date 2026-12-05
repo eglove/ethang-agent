@@ -3067,7 +3067,7 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     AgentSettlementWatcher settled = tab.SettlementWatcher ?? new AgentSettlementWatcher(events,
-        session.Services.GetRequiredService<IAgentStore>());
+        session.Services.GetRequiredService<IAgentStore>(), tab.FindCellViewModel);
     tab.SettlementWatcher = settled;
     WorkflowRunner runner = tab.WorkflowRunner ?? new WorkflowRunner(graph,
         session.Services.GetRequiredService<IWorkflowStore>(),

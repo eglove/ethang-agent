@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using eThangAgent.Roslyn.ACL;
 
 namespace eThangAgent.Workflow.ACL.Tests;
@@ -184,7 +185,10 @@ public class WorkflowReplayEngineTests
   public async Task ParallelSettled_OnResume_RunsOnlyTheItemsWithNoRecordedOutcome()
   {
     Harness harness = new();
-    List<int> firstRun = [];
+    // A CONCURRENT COLLECTION, because the fan-out's items run at the same time: a plain List
+    // appended from three items at once loses entries under load, and the loss is invisible
+    // except as a failure that passes on a retry.
+    ConcurrentBag<int> firstRun = [];
     _ = await harness.Engine.ParallelSettledAsync("fan", [0, 1, 2],
         (item, _) =>
         {
@@ -195,7 +199,7 @@ public class WorkflowReplayEngineTests
     // A RESUME WITH A NARROWER INPUT is the shape a repaired fan-out takes: the items whose
     // outcome is recorded are answered from the journal, and only the new one runs.
     Harness resumed = harness.Resume();
-    List<int> secondRun = [];
+    ConcurrentBag<int> secondRun = [];
     IReadOnlyList<WorkflowItemOutcome<int>> outcomes =
         await resumed.Engine.ParallelSettledAsync("fan", [0, 1, 2],
             (item, _) =>
@@ -220,7 +224,7 @@ public class WorkflowReplayEngineTests
         (item, _) => Task.FromResult(item * 10), 2, TestContext.Current.CancellationToken);
 
     Harness resumed = harness.Resume();
-    List<int> ran = [];
+    ConcurrentBag<int> ran = [];
     IReadOnlyList<WorkflowItemOutcome<int>> outcomes =
         await resumed.Engine.ParallelSettledAsync("fan", [0, 1, 2],
             (item, _) =>

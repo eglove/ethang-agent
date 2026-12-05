@@ -113,6 +113,45 @@ public class RootSessionLifecycle(IAgentStore store, IAgentTranscriptStore? tran
     }
   }
 
+  /// <summary>Writes a root session's row as its WORK stands: the status a turn left it in, why,
+  ///     and what that turn reported. Unlike <see cref="CompleteAsync"/>, which closes a
+  ///     conversation at teardown, this follows the turn - a session at rest reads terminal, and
+  ///     the next turn puts it back to Running.
+  ///     <para>THE REPORT IS THE TURN'S OWN TEXT. A workflow node's caller reads it back as the
+  ///     node's outcome, so a write that left it null would report a finished node as having
+  ///     concluded nothing.</para>
+  ///     <para>A RUNNING WRITE CLEARS THE COMPLETION TIME, because a session with a turn in flight
+  ///     has not completed anything. Leaving the previous turn's timestamp there would date a run
+  ///     that is still going.</para></summary>
+  /// <param name="rootId">The root session to write.</param>
+  /// <param name="status">Where its work stands.</param>
+  /// <param name="reason">Why, for a failed status, or null.</param>
+  /// <param name="report">What the turn produced, or null.</param>
+  /// <param name="reportError">Where a persistence fault is stated.</param>
+  public virtual async Task RecordStatusAsync(AgentId rootId, AgentStatus status,
+      AgentFailureReason? reason, string? report, Action<string> reportError)
+  {
+    ArgumentNullException.ThrowIfNull(reportError);
+    Result<AgentRecord> record = await store.GetAsync(rootId).ConfigureAwait(false);
+    if (!record.IsSuccess)
+    {
+      reportError($"Error [{record.Error.Code}]: {record.Error.Message}");
+      return;
+    }
+
+    Result<string> updated = await store.UpdateAsync(record.Value with
+    {
+      Status = status,
+      FailureReason = reason,
+      CompletedAt = status is AgentStatus.Running ? null : DateTimeOffset.UtcNow,
+      FinalReport = report,
+    }).ConfigureAwait(false);
+    if (!updated.IsSuccess)
+    {
+      reportError($"Error [{updated.Error.Code}]: {updated.Error.Message}");
+    }
+  }
+
   public virtual async Task CompleteAsync(AgentId rootId, Action<string> reportError)
   {
     ArgumentNullException.ThrowIfNull(reportError);

@@ -292,6 +292,28 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
 
   private Task? _runningTurn;
 
+  /// <summary>How the turn this session was LAUNCHED with ended. A session started for a purpose
+  ///     - a workflow node, a chain step, a launch - runs exactly one such turn, and its caller's
+  ///     whole question is how that turn went.
+  ///     <para>IT IS A FACT ABOUT THE TURN, NOT ABOUT THE ROW. A root session's row stays Running
+  ///     between turns by design, so nothing waiting for a terminal row can ever observe a
+  ///     finished session; this source is what a caller waiting on the WORK reads.</para>
+  ///     <para>IT IS ARMED AT CONSTRUCTION, before the prompt fires, so a caller that registers
+  ///     its wait after the turn already ended still reads the outcome instead of waiting for a
+  ///     turn that has passed.</para></summary>
+  private readonly TaskCompletionSource<TurnOutcome> _launchedTurn =
+      new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+  /// <summary>Completes when the session's launching turn is over, with how it ended.
+  ///     <para>A SESSION THAT NEVER RAN A TURN NEVER COMPLETES IT, which is the honest answer:
+  ///     its caller waits for work that has not started, and the run's own cancellation is what
+  ///     ends that wait.</para></summary>
+  public Task<TurnOutcome> LaunchedTurnOutcome => _launchedTurn.Task;
+
+  /// <summary>The outcome this turn produced, written where the turn's result is known and read
+  ///     by the wrapper when the turn ends. Null until a turn has produced one.</summary>
+  private TurnOutcome? _lastTurnOutcome;
+
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(ChatInputPlaceholder))]
   public partial bool IsBusy { get; set; }
@@ -1661,6 +1683,8 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       _turnCts = null;
       Status.Phase = TurnPhase.Ready;
       IsBusy = false;
+      _ = _launchedTurn.TrySetResult(_lastTurnOutcome
+          ?? TurnOutcome.Failed("the turn ended without producing an outcome."));
       // The turn is over: this is the moment idleness BEGINS for the root supervisor
       // (issue #301 D5). Emitted from the finally so a faulted or cancelled turn settles
       // the clock too - a session whose turn threw is idle, not busy.
@@ -1705,6 +1729,10 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     Transcript.AddUser(input, transcriptImages, transcriptImageLabels, userMessageId);
     Status.Phase = TurnPhase.Thinking;
     IsBusy = true;
+    // THE ROW FOLLOWS THE TURN. A turn that ended wrote a terminal row, so a second turn must
+    // put it back to Running or the record would describe a session at rest while it works.
+    await _lifecycle.RecordStatusAsync(_rootId, AgentStatus.Running, null, null,
+        ReportRowFault).ConfigureAwait(true);
 
     CancellationTokenSource cts = new();
     _turnCts = cts;
@@ -1717,6 +1745,9 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     int messageCountBefore = _conversation.Messages.Count;
     TurnFacts facts = new(WithAnnotation(input, annotation), imageParts, preTurn, userMessageId, cts.Token);
     Result<string>? result = await RunTurnAsync(facts).ConfigureAwait(true);
+    // THE OUTCOME IS RECORDED BEFORE ANY EARLY RETURN: a turn whose stream sink faulted produced
+    // no answer, and its caller must still learn that rather than wait for a turn that is over.
+    _lastTurnOutcome = TurnOutcome.From(result);
     if (result is null)
     {
       return;
@@ -1724,6 +1755,11 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
 
     await PersistTurnAsync(messageCountBefore, result, facts.Pruned || facts.Shrunk);
     RenderTurnOutcome(result, facts.SawStream);
+    // THE TURN'S OUTCOME IS ITS ROW'S TERMINAL STATE. A session launched for a purpose is read
+    // back through its record, so a turn that ended without writing one would leave the row
+    // Running for ever and its caller waiting on work that is over.
+    await _lifecycle.RecordStatusAsync(_rootId, StatusOf(result), ReasonOf(result),
+        result.IsSuccess ? result.Value : null, ReportRowFault).ConfigureAwait(true);
   }
 
   /// <summary>Runs the turn's attempts: one send, then a resend after each model-verdict failure
@@ -2276,6 +2312,30 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
 #pragma warning restore CA1031
   }
 
+  /// <summary>The row status a finished turn leaves: a turn that produced an answer completed,
+  ///     and one that did not failed. A turn the user stopped is an interruption, which is the
+  ///     same fact a reader of the transcript sees.
+  ///     </summary>
+  /// <param name="result">The turn's result.</param>
+  private static AgentStatus StatusOf(Result<string> result) =>
+      result.IsSuccess ? AgentStatus.Completed : AgentStatus.Failed;
+
+  /// <summary>Why a failed turn failed, or null when it succeeded. A stopped turn is an
+  ///     interruption rather than a provider fault, so the two are never conflated.</summary>
+  /// <param name="result">The turn's result.</param>
+  private static AgentFailureReason? ReasonOf(Result<string> result)
+  {
+    if (result.IsSuccess)
+    {
+      return null;
+    }
+
+    // A STOPPED TURN IS AN INTERRUPTION, NOT A PROVIDER FAULT: the two are different facts and
+    // the record states which one happened.
+    bool stopped = string.Equals(result.Error.Code, "TurnCancelled", StringComparison.Ordinal);
+    return stopped ? AgentFailureReason.Interrupted : AgentFailureReason.ProviderError;
+  }
+
   /// <summary>Persists the finished turn. A compacted or shrunk turn replaces the whole
   ///     transcript (the append slice would double-count); otherwise the append starts at the
   ///     turn's own starting index, and the continuous sink — when this session has one —
@@ -2753,6 +2813,14 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   private readonly Queue<PendingEcho> _awaitingStoreCopy = new();
 
   private void ReportPersistenceError(string message) => Transcript.AddNotice(message);
+
+  /// <summary>States a fault in the session's own ROW, which is bookkeeping rather than turn
+  ///     content. It goes to stderr, never to the transcript: a row that could not be written is
+  ///     a fact about the store, and putting it in the chat would displace the answer the user
+  ///     just received with a line about a write they did not ask for.</summary>
+  /// <param name="message">The fault, already formatted.</param>
+  private static void ReportRowFault(string message) =>
+      Console.Error.WriteLine("[session] " + message);
 
   /// <summary>Out-of-band supervisory notice (host health, orphan repair) posted by the
   ///     session container. Caller must be on the UI thread — the shell marshals before
