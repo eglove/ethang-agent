@@ -259,7 +259,7 @@ public class WorkflowReplayEngineTests
 
     public int BodyRuns => Volatile.Read(ref _bodyRuns);
 
-    public WorkflowReplayEngine Engine => new(1, _store.Journal, _store, Sessions, null, null, () => At);
+    public WorkflowReplayEngine Engine => new(1, _store.Journal, _store, Sessions, null, () => At);
 
     /// <summary>Runs one step whose body counts its own invocation, so a replay that skipped the
     ///     body is visible as a counter that did not move.</summary>

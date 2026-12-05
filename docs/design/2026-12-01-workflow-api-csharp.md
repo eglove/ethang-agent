@@ -43,7 +43,7 @@ Verified by reading the code, not assumed:
 - `IAgentEvents` — the fact stream that wakes the UI.
 - `WorkflowRunner.AdvanceAsync` — the idempotent per-run advance gate.
 - `AgentSettlementWatcher` — knows when a launched session has settled.
-- `IWorkflowCompletionGate` — refuses a session's completion claim without fresh evidence.
+- `IWorkflowSessionRunner` — launches one session for a node and answers its report once its turn ends.
 
 ---
 
@@ -55,8 +55,8 @@ The surface a workflow script calls. Every public call is a checkpoint boundary.
       returns the recorded value on replay.
 - [x] `Workflow.Step(string id, Func<Task> body)` — the void form.
 - [x] `Workflow.Agent(string id, string prompt, string? label = null, string? model = null)` —
-      launches a session through the existing launch path, waits for settlement, returns its
-      report. Gated by `IWorkflowCompletionGate`.
+      launches a session through the existing launch path, waits for its turn to end, returns its
+      report. Nothing judges the node afterwards; a session that failed fails the call.
 - [x] `Workflow.Parallel<T>(IEnumerable<T> items, Func<T, int, Task<R>> body, int maxConcurrency)` —
       concurrent iteration with deterministic result order. **Fails the run on the first item that
       fails**, after the in-flight items settle. The `Task.WhenAll` analogue.

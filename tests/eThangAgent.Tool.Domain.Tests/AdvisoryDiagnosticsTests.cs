@@ -187,24 +187,6 @@ public class AdvisoryDiagnosticsTests
   }
 
   [Fact]
-  public async Task GateParity_BothWays()
-  {
-    DateTimeOffset baseTime = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
-    WorkspaceSnapshot tree = WorkspaceSnapshot.Create(Root,
-        new Dictionary<string, WorkspaceFileFingerprint>(StringComparer.OrdinalIgnoreCase)
-        {
-          ["a.cs"] = new(10, baseTime.AddMinutes(-5).UtcDateTime, 1),
-        });
-    ShellExecutionRecord run = new(["dotnet", "test"], 0, baseTime, baseTime.AddMinutes(1));
-    CompletionGate gate = new(new FakeLedger(run), new FixedSnapshotAccess(tree), () => Root);
-    CompletionVerdict before = await gate.EvaluateAsync(TestContext.Current.CancellationToken);
-    ScriptedSource source = new() { Next = new AdvisoryDiagnosticsResult(AdvisoryDiagnosticsState.Ready, []) };
-    _ = await EditToolWith(source).ExecuteAsync(new RawToolInput("edit", EditArgs), ct: TestContext.Current.CancellationToken);
-    CompletionVerdict after = await gate.EvaluateAsync(TestContext.Current.CancellationToken);
-    Assert.Equal(before.Status, after.Status);
-  }
-
-  [Fact]
   public void NothingPersisted_AdvisoryLedgerHasNoDatabaseSurface()
   {
     SessionAdvisoryDiagnosticsLedger ledger = new();
@@ -212,18 +194,6 @@ public class AdvisoryDiagnosticsTests
     ledger.Append(new AdvisoryDiagnosticsEntry(Resolved, AdvisoryDiagnosticsState.Ready, []));
     AdvisoryDiagnosticsEntry entry = Assert.Single(ledger.Snapshot());
     Assert.Equal(Resolved, entry.Path);
-  }
-
-  private sealed class FakeLedger(params ShellExecutionRecord[] runs) : IVerificationLedger
-  {
-    public void Append(ShellExecutionRecord record) => throw new NotSupportedException();
-    public IReadOnlyList<ShellExecutionRecord> Snapshot() => runs;
-  }
-
-  private sealed class FixedSnapshotAccess(WorkspaceSnapshot snapshot) : IWorkspaceSnapshotAccess
-  {
-    public Task<WorkspaceSnapshot> CaptureAsync(string workspaceRoot, CancellationToken ct = default) =>
-        Task.FromResult(snapshot);
   }
 }
 

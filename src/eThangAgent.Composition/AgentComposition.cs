@@ -387,8 +387,7 @@ public static class AgentComposition
           new GitCommitTool(sp.GetRequiredService<IPathResolver>(),
               sp.GetRequiredService<IGitCommitAccess>(),
               sp.GetRequiredService<ICommitStyleProvider>(),
-              sp.GetRequiredService<VerificationGate>(),
-              sp.GetRequiredService<ICommitCompletionNotice>()),
+              sp.GetRequiredService<VerificationGate>()),
           "Commit the current index with a validated conventional or gitmoji message."),
       new AgentToolBinding(
           new WorktreeTool(sp.GetRequiredService<IPathResolver>(),
@@ -487,7 +486,6 @@ public static class AgentComposition
         // Over the FILESYSTEM, never git - the harness does not assume the workspace is
         // a repository, and build output is gitignored anyway.
         .AddSingleton<IWorkspaceSnapshotAccess, DirectWorkspaceSnapshotAccess>()
-        .AddCompletionGatePorts()
         .AddSingleton<DirectShellAccess>()
         .AddSingleton<IShellCommandAccess>(sp => sp.GetRequiredService<DirectShellAccess>())
         .AddSingleton<ICommandRunStore>(sp => new SqliteCommandRunStore(
@@ -569,33 +567,6 @@ public static class AgentComposition
         .AddSingleton<IExperimentLedgerAccess>(sp => new StateExperimentLedgerAccess(
             sp.GetRequiredService<IStateStore>(),
             sp.GetRequiredService<IWorkspaceContext>()));
-  }
-
-  /// <summary>The completion gate's two domain ports and the floor's turn ledger (issues
-  ///     #283, #304).
-  ///     <para>WHY ITS OWN METHOD: <c>AddPersistenceServices</c> is at the length limit S138
-  ///     enforces, and these are one subject - 'who may claim completion, and what may never be
-  ///     claimed at all'. The Workflow Domain asks through its own port, answered by the ONE
-  ///     Tool Domain evaluator over the session's ONE shell ledger; the commit notice asks the
-  ///     same port so the two attach points cannot disagree.</para>
-  ///     <para>THE GATE IS REGISTERED HERE, not beside the verification ledger, because it reads
-  ///     that ledger and the workspace snapshot together: one container is one session, and one
-  ///     session is one ledger.</para>
-  ///     <para>THE FLOOR LEDGER IS REGISTERED HERE TOO because it is the other half of the same
-  ///     floor: one instance per container, because one container is one session's turn.
-  ///     </para></summary>
-  private static IServiceCollection AddCompletionGatePorts(this IServiceCollection wired)
-  {
-    return wired
-        .AddSingleton(sp => new CompletionGate(
-            sp.GetRequiredService<IVerificationLedger>(),
-            sp.GetRequiredService<IWorkspaceSnapshotAccess>(),
-            () => sp.GetRequiredService<IWorkspaceAnchorScope>().Current
-                ?? sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot))
-        .AddSingleton<IWorkflowCompletionGate>(sp => new StateServiceWorkflowCompletionGate(
-            sp.GetRequiredService<CompletionGate>()))
-        .AddSingleton<ICommitCompletionNotice>(sp => new WorkflowCompletionGateCommitNotice(
-            sp.GetRequiredService<IWorkflowCompletionGate>()));
   }
 
   /// <summary>Registers the composite skill catalog, its hot-reload watcher, the registry service

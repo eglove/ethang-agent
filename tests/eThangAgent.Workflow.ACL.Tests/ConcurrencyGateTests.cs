@@ -85,7 +85,7 @@ public sealed class ConcurrencyGateTests
   /// <param name="gate">The limit.</param>
   private static WorkflowReplayEngine Engine(FakeWorkflowSessionRunner runner,
       WorkflowConcurrencyGate gate) =>
-      new(1, WorkflowJournal.Empty, new InMemoryJournalStore(), runner, null, null,
+      new(1, WorkflowJournal.Empty, new InMemoryJournalStore(), runner, null,
           () => DateTimeOffset.UnixEpoch)
       {
         Slots = gate,

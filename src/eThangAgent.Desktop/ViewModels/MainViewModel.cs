@@ -3070,8 +3070,7 @@ internal sealed partial class MainViewModel : ObservableObject
         session.Services.GetRequiredService<IAgentStore>(), tab.FindCellViewModel);
     tab.SettlementWatcher = settled;
     WorkflowRunner runner = tab.WorkflowRunner ?? new WorkflowRunner(graph,
-        session.Services.GetRequiredService<IWorkflowStore>(),
-        session.Services.GetService<IWorkflowCompletionGate>(), carrier,
+        session.Services.GetRequiredService<IWorkflowStore>(), carrier,
         (brief, label) => LaunchWorkflowNodeAsync(tab, brief, label), settled);
     tab.WorkflowRunner = runner;
     tab.AttachWorkflowFacts(session.RootId, events.Subscribe(new WorkflowAdvanceSubscriber(

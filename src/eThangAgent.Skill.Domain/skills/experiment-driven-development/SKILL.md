@@ -134,9 +134,10 @@ requires. The harness records the node's state as the run advances; you do not m
 sibling, or stay open to watch the run advance. The record carries the progress; a session that
 stayed open to watch it would be a second orchestrator beside the harness.
 
-**Completing a node is a completion claim**, so a node that settles requires a fresh verification:
-your shell ledger must hold a command that exited 0 after the newest workspace change. A stale,
-failed, or never-run verification fails the node with `CompletionGateNotFresh`.
+**Your turn ending is the node settling.** Nothing judges the node after you: the harness records
+what you reported and the run moves on. What the node's work has to satisfy is the workflow's own
+business, written as a step that checks it - so state plainly in your report what you verified and
+how, because that report is what the next node reads.
 
 ## Launching an agent of your own
 

@@ -57,8 +57,7 @@ public static class WorkflowServices
         .AddSingleton(sp => new WorkflowScriptRunner(
             sp.GetRequiredService<IWorkflowStore>(),
             sp.GetRequiredService<IExecEngine>(),
-            sp.GetRequiredService<IWorkflowSessionRunner>(),
-            sp.GetService<IWorkflowCompletionGate>()))
+            sp.GetRequiredService<IWorkflowSessionRunner>()))
         // THE PUBLISHER DECORATES THE RUNNER, so every command and every fact passes through one
         // place: a publisher a caller had to remember to notify stops recording the first time a
         // new call site forgets it.

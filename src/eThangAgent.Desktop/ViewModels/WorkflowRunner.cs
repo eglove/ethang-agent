@@ -47,20 +47,18 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   /// <param name="graph">The runner that performs graph commands.</param>
   /// <param name="store">The runs, read to decide whether an advance starts or resumes one.
   ///     </param>
-  /// <param name="gate">The container's completion gate, or null when it wired none.</param>
   /// <param name="carrier">The container's owner carrier.</param>
   /// <param name="launch">The shell's session-start path, which owns the UI thread.</param>
   /// <param name="settled">How a launched session's settlement is observed.</param>
   internal WorkflowRunner(IWorkflowGraphRunner graph, IWorkflowStore store,
-      IWorkflowCompletionGate? gate, WorkflowOwnerCarrier carrier, NodeLauncher launch,
-      ISessionSettlementObserver settled)
+      WorkflowOwnerCarrier carrier, NodeLauncher launch, ISessionSettlementObserver settled)
   {
     _graph = graph ?? throw new ArgumentNullException(nameof(graph));
     _store = store ?? throw new ArgumentNullException(nameof(store));
     _carrier = carrier ?? throw new ArgumentNullException(nameof(carrier));
     _launch = launch ?? throw new ArgumentNullException(nameof(launch));
     _settled = settled ?? throw new ArgumentNullException(nameof(settled));
-    _carrier.Install(new WorkflowOwner(graph, this, gate));
+    _carrier.Install(new WorkflowOwner(graph, this));
   }
 
   /// <summary>Launches the session one node asks for and answers once it settles.</summary>

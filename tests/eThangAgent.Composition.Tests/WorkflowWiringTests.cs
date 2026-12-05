@@ -114,8 +114,8 @@ public class WorkflowWiringTests
     IWorkflowStore store = services.GetRequiredService<IWorkflowStore>();
     WorkflowOwnerCarrier carrier = services.GetRequiredService<WorkflowOwnerCarrier>();
     WorkflowChangePublisher owned = services.GetRequiredService<WorkflowChangePublisher>();
-    carrier.Install(new WorkflowOwner(owned, services.GetRequiredService<IWorkflowSessionRunner>(),
-        services.GetService<IWorkflowCompletionGate>()));
+    carrier.Install(new WorkflowOwner(owned,
+        services.GetRequiredService<IWorkflowSessionRunner>()));
     IWorkflowGraphRunner runner = services.GetRequiredService<IWorkflowGraphRunner>();
     CancellationToken ct = TestContext.Current.CancellationToken;
     int runId = await SeedRunAsync(store, ct).ConfigureAwait(true);
@@ -177,8 +177,7 @@ public class WorkflowWiringTests
 
     InvalidOperationException refused = Assert.Throws<InvalidOperationException>(() =>
         carrier.Install(new WorkflowOwner(delegator,
-            services.GetRequiredService<IWorkflowSessionRunner>(),
-            services.GetService<IWorkflowCompletionGate>())));
+            services.GetRequiredService<IWorkflowSessionRunner>())));
 
     Assert.Contains("delegating runner", refused.Message, StringComparison.Ordinal);
     Assert.Null(carrier.Owner);
@@ -196,8 +195,7 @@ public class WorkflowWiringTests
     WorkflowOwnerCarrier carrier = services.GetRequiredService<WorkflowOwnerCarrier>();
 
     carrier.Install(new WorkflowOwner(services.GetRequiredService<WorkflowChangePublisher>(),
-        services.GetRequiredService<IWorkflowSessionRunner>(),
-        services.GetService<IWorkflowCompletionGate>()));
+        services.GetRequiredService<IWorkflowSessionRunner>()));
 
     Assert.NotNull(carrier.Owner);
   }

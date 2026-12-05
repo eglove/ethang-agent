@@ -107,7 +107,7 @@ public class WorkflowScriptExecutionTests
         : IWorkflowCallContext
     {
       private readonly WorkflowReplayEngine _engine =
-          new(1, store.Journal, store, new FakeWorkflowSessionRunner(), null, null,
+          new(1, store.Journal, store, new FakeWorkflowSessionRunner(), null,
               () => DateTimeOffset.UnixEpoch);
 
       public Task<object?> StepAsync(string stepId, Func<Task<object?>> body, CancellationToken ct) =>

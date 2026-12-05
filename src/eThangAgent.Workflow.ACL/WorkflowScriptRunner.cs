@@ -27,17 +27,15 @@ namespace eThangAgent.Workflow.ACL;
 /// <param name="store">The definitions, runs and journals.</param>
 /// <param name="engine">The exec engine whose compilation and execution path is reused.</param>
 /// <param name="sessions">The launcher a <c>Workflow.Agent</c> call goes through.</param>
-/// <param name="gate">The completion gate a settled session is judged by, or null.</param>
 /// <param name="clock">The clock.</param>
 public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engine,
-    IWorkflowSessionRunner sessions, IWorkflowCompletionGate? gate = null,
-    Func<DateTimeOffset>? clock = null) : IWorkflowGraphRunner, IDisposable
+    IWorkflowSessionRunner sessions, Func<DateTimeOffset>? clock = null)
+    : IWorkflowGraphRunner, IDisposable
 {
   private readonly IWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
   private readonly IExecEngine _engine = engine ?? throw new ArgumentNullException(nameof(engine));
   private readonly IWorkflowSessionRunner _sessions =
       sessions ?? throw new ArgumentNullException(nameof(sessions));
-  private readonly IWorkflowCompletionGate? _gate = gate;
   private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
   private readonly ConcurrentDictionary<int, DrivenRun> _driven = new();
   private readonly ConcurrentDictionary<int, RunChannel> _channels = new();
@@ -377,7 +375,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     Result<WorkflowJournal> journal = await _store.ReadJournalAsync(runId, CancellationToken.None)
         .ConfigureAwait(false);
     return new WorkflowReplayEngine(runId,
-        journal.IsSuccess ? journal.Value : WorkflowJournal.Empty, _store, _sessions, _gate,
+        journal.IsSuccess ? journal.Value : WorkflowJournal.Empty, _store, _sessions,
         channel.Publish, _clock)
     {
       Scope = driven.Scope,

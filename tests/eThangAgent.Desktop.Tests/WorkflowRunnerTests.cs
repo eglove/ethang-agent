@@ -219,7 +219,7 @@ public class WorkflowRunnerTests
   {
     AgentId session = launched ?? AgentId.NewId();
     return new WorkflowRunner(graph, store ?? new FixedRunStore(WorkflowRunStatus.Pending),
-        gate: null, carrier,
+        carrier,
         (brief, label) =>
         {
           launches.Add((brief, label));
@@ -318,7 +318,7 @@ public class WorkflowRunnerTests
 
     // THE TAB THAT OWNS THE CELL: the runner the shell builds, over the container's own seams.
     WorkflowChangePublisher publisher = services.GetRequiredService<WorkflowChangePublisher>();
-    WorkflowRunner runner = new(publisher, store, gate: null,
+    WorkflowRunner runner = new(publisher, store,
         services.GetRequiredService<WorkflowOwnerCarrier>(),
         (_, _) => Task.FromResult(Result.Success(AgentId.NewId())), new FakeSettlement());
     List<WorkflowGraphEvent> facts = [];
@@ -560,7 +560,7 @@ public class WorkflowRunnerTests
   public async Task Run_AnswersTheRefusal_WhenTheLaunchIsRefused()
   {
     FakeGraphRunner graph = new();
-    WorkflowRunner runner = new(graph, new FixedRunStore(WorkflowRunStatus.Pending), gate: null,
+    WorkflowRunner runner = new(graph, new FixedRunStore(WorkflowRunStatus.Pending),
         new WorkflowOwnerCarrier(),
         (_, _) => Task.FromResult(Result.Failure<AgentId>(new DomainError("TurnBusy",
             "a turn is running in that tab."))),

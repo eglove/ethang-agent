@@ -25,19 +25,16 @@ namespace eThangAgent.Workflow.ACL;
 /// <param name="journal">The journal as it stands when the script starts.</param>
 /// <param name="store">Where each settle is written.</param>
 /// <param name="sessions">The launcher a session call goes through.</param>
-/// <param name="gate">The completion gate a settled session is judged by, or null when the host
-///     wired none.</param>
 /// <param name="events">Where the run's facts are published, or null when the host keeps none.
 ///     </param>
 /// <param name="clock">The clock.</param>
 public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWorkflowStore store,
-    IWorkflowSessionRunner sessions, IWorkflowCompletionGate? gate,
+    IWorkflowSessionRunner sessions,
     Action<WorkflowGraphEvent>? events, Func<DateTimeOffset> clock) : IWorkflowCallContext
 {
   private readonly IWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
   private readonly IWorkflowSessionRunner _sessions =
       sessions ?? throw new ArgumentNullException(nameof(sessions));
-  private readonly IWorkflowCompletionGate? _gate = gate;
   private readonly Action<WorkflowGraphEvent>? _events = events;
   private readonly Func<DateTimeOffset> _clock = clock ?? throw new ArgumentNullException(nameof(clock));
   private readonly Lock _gateLock = new();
@@ -113,28 +110,23 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
 
     DateTimeOffset startedAt = _clock();
     Publish(WorkflowGraphEvent.Node(runId, WorkflowGraphEventKind.NodeStarted, stepId, null, startedAt));
-    Launch launched = await LaunchAsync(stepId, prompt, label ?? stepId, ct).ConfigureAwait(false);
-    if (launched.Refusal is { } refusal)
-    {
-      await SettleFailedAsync(stepId, WorkflowStepKind.Agent, refusal, startedAt, ct).ConfigureAwait(false);
-      throw new InvalidOperationException(refusal);
-    }
-
-    string report = launched.Report ?? string.Empty;
+    string report = await LaunchAsync(stepId, prompt, label ?? stepId, ct).ConfigureAwait(false);
     await SettleAsync(stepId, WorkflowStepKind.Agent, report, startedAt, ct).ConfigureAwait(false);
     return report;
   }
 
-  /// <summary>Launches the session one call asks for, answering its report or why it could not
-  ///     count as done.
+  /// <summary>Launches the session one call asks for and answers its report once its turn ends.
   ///     <para>THE RUN'S DECLARED LIMIT BOUNDS ITS IN-FLIGHT SESSIONS. A script's fan-out is
   ///     concurrent, so without this a workflow that declared two sessions at a time would launch
-  ///     all of them.</para></summary>
+  ///     all of them.</para>
+  ///     <para>A SESSION THAT FAILED FAILS THE CALL, naming the session and quoting what it said.
+  ///     A session that settled normally returns its report and nothing else judges it: what the
+  ///     work must satisfy is the script's own business, written as a step.</para></summary>
   /// <param name="stepId">The call's id.</param>
   /// <param name="prompt">What the session is asked to do.</param>
   /// <param name="label">The cell label.</param>
   /// <param name="ct">Cancellation.</param>
-  private async Task<Launch> LaunchAsync(string stepId, string prompt, string label, CancellationToken ct)
+  private async Task<string> LaunchAsync(string stepId, string prompt, string label, CancellationToken ct)
   {
     WorkflowSessionRequest request = WorkflowSessionRequest.New(prompt, label, null,
         Slots?.MaxConcurrency ?? WorkflowDefinition.DefaultMaxConcurrency);
@@ -142,53 +134,22 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
     Result<WorkflowSessionOutcome> settled = await _sessions.RunAsync(request, ct).ConfigureAwait(false);
     if (!settled.IsSuccess)
     {
-      return new Launch(null, $"the session step '{stepId}' could not launch: {settled.Error.Message}");
+      throw new InvalidOperationException(
+          $"the session step '{stepId}' could not launch: {settled.Error.Message}");
     }
 
     WorkflowSessionOutcome outcome = settled.Value;
     if (!outcome.IsSuccess)
     {
-      return new Launch(null, $"the session step '{stepId}' failed in session '{outcome.SessionId}': "
-          + (string.IsNullOrWhiteSpace(outcome.Report) ? "the session reported nothing." : outcome.Report));
+      string said = string.IsNullOrWhiteSpace(outcome.Report)
+          ? "the session reported nothing."
+          : outcome.Report;
+      throw new InvalidOperationException(
+          $"the session step '{stepId}' failed in session '{outcome.SessionId}': {said}");
     }
 
-    string? refusal = await GateRefusalAsync(stepId, outcome.SessionId, ct).ConfigureAwait(false);
-    return new Launch(outcome.Report ?? string.Empty, refusal);
+    return outcome.Report ?? string.Empty;
   }
-
-  /// <summary>What one launch produced: the session's report, and why it may not count as done when
-  ///     it may not.
-  ///     <para>THE TWO TRAVEL TOGETHER because a caller that read one without the other would record
-  ///     a report for a call the gate refused.</para></summary>
-  /// <param name="Report">The session's report, or null when it never settled.</param>
-  /// <param name="Refusal">Why the call cannot count as done, or null when it can.</param>
-  private sealed record Launch(string? Report, string? Refusal);
-
-  /// <summary>Why a settled session may not count as done, or null when it may.
-  ///     <para>THE GATE IS CONSULTED ONLY FOR A SESSION THAT SETTLED AS DONE, and only when the
-  ///     host wired one: a host with no gate judges nothing, which is a different fact from a
-  ///     gate that refused.</para></summary>
-  private async Task<string?> GateRefusalAsync(string stepId, string sessionId, CancellationToken ct)
-  {
-    if (_gate is null)
-    {
-      return null;
-    }
-
-    Result<bool> allowed = await _gate.EvaluateAsync(sessionId, ct).ConfigureAwait(false);
-    return allowed.IsSuccess
-        ? Unbacked(stepId, sessionId, allowed.Value)
-        : Unanswered(stepId, sessionId, allowed.Error);
-  }
-
-  /// <summary>The refusal for a gate that answered, or null when it allowed completion.</summary>
-  private static string? Unbacked(string stepId, string sessionId, bool allowed) =>
-      allowed ? null : $"the session step '{stepId}' settled in session '{sessionId}' but its work cannot be backed.";
-
-  /// <summary>The refusal for a gate that could not answer.</summary>
-  private static string Unanswered(string stepId, string sessionId, DomainError error) =>
-      $"the session step '{stepId}' settled in session '{sessionId}' but the completion gate could "
-      + $"not answer: {error.Message}";
 
 
   /// <inheritdoc />
