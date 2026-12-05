@@ -222,6 +222,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
           "DELETE FROM workflow_reviews WHERE workflow_id=@id AND workflow_id IN (SELECT id FROM workflows WHERE id=@id AND workspace_id=@ws);",
           "DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws);",
           "DELETE FROM workflow_nodes WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws);",
+          "DELETE FROM workflow_run_log WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws);",
           "DELETE FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws;",
           "DELETE FROM workflows WHERE id=@id AND workspace_id=@ws;",
       ])

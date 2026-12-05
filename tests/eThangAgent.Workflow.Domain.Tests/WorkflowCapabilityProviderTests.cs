@@ -424,8 +424,13 @@ public sealed class WorkflowCapabilityProviderTests
     Assert.Equal(0, store.RunCount);
   }
 
+  /// <summary>A run left Running by a process that is gone must not block the next start.
+  ///     <para>THE DEFECT THIS PINS: the provider refused on the row alone, so one process
+  ///     dying mid-run made its workflow permanently unstartable - the failure outlived the
+  ///     failure. Whether a run is actually being driven is the runner's knowledge, not a
+  ///     status column's, so the refusal lives there.</para></summary>
   [Fact]
-  public async Task Start_OfAWorkflowAlreadyRunning_IsRefused()
+  public async Task Start_OfAWorkflowWhoseLastRunIsAbandoned_IsAllowed()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out FakeWorkflowGraphRunner runner);
     _ = await SeedAsync(provider).ConfigureAwait(true);
@@ -439,11 +444,42 @@ public sealed class WorkflowCapabilityProviderTests
     CapabilityInvocationResult again = await Call(provider, "start",
         /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
 
-    Assert.True(again.IsError);
-    Assert.StartsWith("Error [InvalidTransition]:", again.Content, StringComparison.Ordinal);
-    Assert.Contains("already running", again.Content, StringComparison.Ordinal);
-    Assert.Equal(1, store.RunCount);
-    _ = Assert.Single(runner.Calls);
+    Assert.False(again.IsError, again.Content);
+    Assert.Equal(2, store.RunCount);
+    Assert.Equal(["start 1", "start 2"], runner.Calls);
+  }
+
+  /// <summary>A run left Running by a process that is gone does not block a delete either.
+  ///     <para>THE DEFECT THIS PINS: <c>remove</c> refused on the status alone, so a workflow
+  ///     whose last run died mid-flight could never be deleted - the row outlived the
+  ///     process that made it and the workflow with it.</para></summary>
+  [Fact]
+  public async Task Remove_OfAWorkflowWhoseLastRunIsAbandoned_IsAllowed()
+  {
+    WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
+    _ = await SeedAsync(provider).ConfigureAwait(true);
+    _ = await Call(provider, "start", /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
+    Result<WorkflowRun> started = await store.GetRunAsync(1, TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+    Assert.True(started.IsSuccess);
+    _ = await store.UpdateRunAsync(started.Value.Start(Clock), TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    CapabilityInvocationResult removed = await Call(provider, "remove",
+        /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
+
+    Assert.False(removed.IsError, removed.Content);
+    Assert.Equal("[workflow] deleted #1", removed.Content);
+    Assert.Equal(0, store.WorkflowCount);
+  }
+
+  /// <summary>Liveness as a host that drives one run reports it.</summary>
+  private sealed class DrivenHere : IWorkflowRunLiveness
+  {
+    /// <summary>The run this host is driving, or 0 for none.</summary>
+    public int Driven { get; set; }
+
+    public bool IsBeingDriven(int runId) => runId == Driven;
   }
 
   [Fact]
@@ -639,12 +675,16 @@ public sealed class WorkflowCapabilityProviderTests
     Assert.Equal(0, store.RunCount);
   }
 
-  /// <summary>Deleting a workflow with a run in flight would leave that run advancing a document
-  ///     that no longer exists.</summary>
+  /// <summary>Deleting a workflow whose run something is driving would leave that run advancing
+  ///     a document that no longer exists.</summary>
   [Fact]
-  public async Task Delete_WhileARunIsRunning_IsRefused()
+  public async Task Delete_WhileARunIsBeingDriven_IsRefused()
   {
-    WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
+    FakeWorkflowStore store = new();
+    DrivenHere liveness = new() { Driven = 1 };
+    WorkflowCapabilityProvider provider = new(store, new FakeWorkflowScriptValidator(),
+        new FakeWorkflowGraphRunner(), new FakeWorkflowReviewStore(), () => "root-session-1",
+        () => Clock, null, liveness);
     _ = await SeedAsync(provider).ConfigureAwait(true);
     _ = await Call(provider, "start", /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
     Result<WorkflowRun> run = await store.GetRunAsync(1, TestContext.Current.CancellationToken)

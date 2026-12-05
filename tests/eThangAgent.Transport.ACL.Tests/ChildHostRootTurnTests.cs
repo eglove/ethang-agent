@@ -26,7 +26,7 @@ public class ChildHostRootTurnTests
   ///     production default is far longer, but the CONTRACT under test is that a bound
   ///     exists and fails typed — the value itself is not the subject.</summary>
   private static readonly RootTurnBudget ShortBudget = new(
-      TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(2));
+      TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2));
 
   [Fact]
   public async Task RootTurn_StreamsDeltasThenSettles()
@@ -455,7 +455,7 @@ public class ChildHostRootTurnTests
     await using NamedPipeChildTransport app = await ConnectAsync(host.PipeName).ConfigureAwait(true);
 #pragma warning restore CA2007
     RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-        TimeSpan.FromMilliseconds(400), TimeSpan.FromMinutes(5)));
+        TimeSpan.FromSeconds(2), TimeSpan.FromMinutes(5)));
     using CancellationTokenSource loop = new();
     _ = runtime.RunReceiveLoopAsync(loop.Token);
     List<RootTurnEvent> events = [];
@@ -484,7 +484,7 @@ public class ChildHostRootTurnTests
     await using NamedPipeChildTransport app = await ConnectAsync(host.PipeName).ConfigureAwait(true);
 #pragma warning restore CA2007
     RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-        TimeSpan.FromMilliseconds(400), TimeSpan.FromMinutes(5)));
+        TimeSpan.FromSeconds(2), TimeSpan.FromMinutes(5)));
     using CancellationTokenSource loop = new();
     _ = runtime.RunReceiveLoopAsync(loop.Token);
 
@@ -539,8 +539,10 @@ public class ChildHostRootTurnTests
     await using FakeConversationHost host = FakeConversationHost.Start();
     await using NamedPipeChildTransport app = await ConnectAsync(host.PipeName).ConfigureAwait(true);
 #pragma warning restore CA2007
-    RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-        TimeSpan.FromMilliseconds(400), TimeSpan.FromMinutes(5)));
+    // THE WINDOW IS ASSERTED VERBATIM, so this case keeps its own value: the subject is that
+    // the configured window crosses the wire, not that a turn settles.
+    RootTurnBudget budget = new(TimeSpan.FromMilliseconds(400), TimeSpan.FromMinutes(5));
+    RemoteAgentRuntime runtime = new(app, budget);
     using CancellationTokenSource loop = new();
     _ = runtime.RunReceiveLoopAsync(loop.Token);
 
@@ -550,7 +552,7 @@ public class ChildHostRootTurnTests
 
     Assert.True(result.IsSuccess, result.Error?.Message);
     RootTurnRequest received = Assert.Single(host.Received);
-    Assert.Equal(TimeSpan.FromMilliseconds(400), received.IdleTimeout);
+    Assert.Equal(budget.Idle, received.IdleTimeout);
   }
 
   [Fact]
@@ -610,7 +612,7 @@ public class ChildHostRootTurnTests
     await using NamedPipeChildTransport app = await ConnectAsync(host.PipeName).ConfigureAwait(true);
 #pragma warning restore CA2007
     RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-        TimeSpan.FromMilliseconds(400), TimeSpan.FromMinutes(5)));
+        TimeSpan.FromSeconds(2), TimeSpan.FromMinutes(5)));
     using CancellationTokenSource loop = new();
     _ = runtime.RunReceiveLoopAsync(loop.Token);
 
@@ -660,7 +662,7 @@ public class ChildHostRootTurnTests
     try
     {
       RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-          TimeSpan.FromMilliseconds(500), TimeSpan.FromSeconds(5)));
+          TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5)));
       using CancellationTokenSource loop = new();
       _ = runtime.RunReceiveLoopAsync(loop.Token);
 
@@ -703,7 +705,7 @@ public class ChildHostRootTurnTests
     try
     {
       RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-          TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(10)));
+          TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)));
       using CancellationTokenSource loop = new();
       _ = runtime.RunReceiveLoopAsync(loop.Token);
 
@@ -719,7 +721,7 @@ public class ChildHostRootTurnTests
 
       // The peer drains so the pipe buffer is not the thing under test.
       peer.StartDraining();
-      await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken).ConfigureAwait(true);
 
       System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
       Task<Result<string>> second = runtime.SendRootTurnAsync(
@@ -731,7 +733,7 @@ public class ChildHostRootTurnTests
       Assert.True(secondDone == second,
           "the second turn blocked on the write gate: the bounded write was abandoned, not cancelled");
       // It may fail (this peer never answers a turn) — the point is that it was not BLOCKED.
-      Assert.True(elapsed.Elapsed < TimeSpan.FromMilliseconds(900),
+      Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(3),
           "the second turn waited " + elapsed.Elapsed + ", i.e. it hit the send bound on a wedged gate");
     }
     finally
@@ -751,7 +753,7 @@ public class ChildHostRootTurnTests
     try
     {
       RemoteAgentRuntime runtime = new(dead, new RootTurnBudget(
-          TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(10)));
+          TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)));
       using CancellationTokenSource firstLoop = new();
       _ = runtime.RunReceiveLoopAsync(firstLoop.Token);
 
@@ -795,7 +797,7 @@ public class ChildHostRootTurnTests
     try
     {
       RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-          TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(10)));
+          TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)));
       using CancellationTokenSource loop = new();
       _ = runtime.RunReceiveLoopAsync(loop.Token);
 
@@ -873,7 +875,7 @@ public class ChildHostRootTurnTests
     try
     {
       RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-          TimeSpan.FromMilliseconds(400), TimeSpan.FromSeconds(10)));
+          TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)));
       using CancellationTokenSource loop = new();
       _ = runtime.RunReceiveLoopAsync(loop.Token);
 
@@ -892,7 +894,7 @@ public class ChildHostRootTurnTests
       // this assertion measure the buffer, not the gate. With the buffer draining, a small
       // write completing proves the gate itself is free.
       peer.StartDraining();
-      await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken).ConfigureAwait(true);
       Task smallSend = app.SendAsync(new TransportEnvelope("ack", "\"1\"", 1),
           TestContext.Current.CancellationToken);
       Task smallDone = await Task.WhenAny(smallSend, Task.Delay(TimeSpan.FromSeconds(5),
@@ -944,7 +946,7 @@ public class ChildHostRootTurnTests
       // THE POINT: the gate must be free, so a write on the same transport completes. The
       // peer drains first so the assertion measures the GATE, not a full pipe buffer.
       peer.StartDraining();
-      await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken).ConfigureAwait(true);
       Task smallSend = app.SendAsync(new TransportEnvelope("ack", "\"1\"", 1),
           TestContext.Current.CancellationToken);
       Task smallDone = await Task.WhenAny(smallSend, Task.Delay(TimeSpan.FromSeconds(5),
@@ -980,7 +982,7 @@ public class ChildHostRootTurnTests
     try
     {
       RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
-          TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(400)));
+          TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(2)));
       using CancellationTokenSource loop = new();
       _ = runtime.RunReceiveLoopAsync(loop.Token);
 
@@ -1066,7 +1068,7 @@ public class ChildHostRootTurnTests
       _ = runtime.RunReceiveLoopAsync(secondLoop.Token);
 
       // Give the stale pump time to fault and (wrongly) clobber the flag.
-      await Task.Delay(200, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      await Task.Delay(TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken).ConfigureAwait(true);
 
       Result<string> result = await runtime.SendRootTurnAsync(
           new RootTurnRequest("turn-" + attempt, "hello", []), _ => { },

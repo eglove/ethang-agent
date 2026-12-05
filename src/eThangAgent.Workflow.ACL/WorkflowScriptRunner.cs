@@ -30,7 +30,7 @@ namespace eThangAgent.Workflow.ACL;
 /// <param name="clock">The clock.</param>
 public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engine,
     IWorkflowSessionRunner sessions, Func<DateTimeOffset>? clock = null)
-    : IWorkflowGraphRunner, IDisposable
+    : IWorkflowGraphRunner, IWorkflowRunLiveness, IDisposable
 {
   private readonly IWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));
   private readonly IExecEngine _engine = engine ?? throw new ArgumentNullException(nameof(engine));
@@ -40,6 +40,9 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
   private readonly ConcurrentDictionary<int, DrivenRun> _driven = new();
   private readonly ConcurrentDictionary<int, RunChannel> _channels = new();
   private bool _disposed;
+
+  /// <inheritdoc />
+  public bool IsBeingDriven(int runId) => _driven.ContainsKey(runId);
 
   public async Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default)
   {
@@ -59,6 +62,14 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     if (_driven.ContainsKey(runId))
     {
       return Result.Failure<bool>(AlreadyDriving(runId));
+    }
+
+    // WHETHER A RUN IS ADVANCING IS THIS PROCESS'S KNOWLEDGE, NOT A STATUS COLUMN'S. A run
+    // left Running by a process that is gone blocks nothing: it is settled here, with the
+    // reason recorded, so one dead process cannot outlive the failure it caused.
+    if (await SettleAbandonedAsync(run, ct).ConfigureAwait(false) is { } alreadyRunning)
+    {
+      return Result.Failure<bool>(alreadyRunning);
     }
 
     Result<WorkflowDefinition> loadedDefinition = await _store.GetAsync(run.WorkflowId, ct)
@@ -398,7 +409,8 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     int runId = run.Id;
     try
     {
-      channel.Publish(WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.RunStarted, null, _clock()));
+      await AnnounceAsync(runId, WorkflowGraphEventKind.RunStarted, null, channel)
+          .ConfigureAwait(false);
       WorkflowReplayEngine replay = await ReplayAsync(runId, driven, channel).ConfigureAwait(false);
       ExecRunResult result = await ExecuteAsync(script, replay, driven.Scope)
           .ConfigureAwait(false);
@@ -505,8 +517,132 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       WorkflowGraphEventKind kind, RunChannel channel)
   {
     _ = await MoveAsync(runId, status, CancellationToken.None).ConfigureAwait(false);
+    await AnnounceAsync(runId, kind, detail, channel).ConfigureAwait(false);
+  }
+
+  /// <summary>Records a run-level line in the run's own log, then publishes the fact.
+  ///     <para>THE LOG LINE IS THE DURABLE HALF. A fact reaches whoever is subscribed at that
+  ///     moment; a run whose subscriber was absent, late or faulted would leave no record of
+  ///     why it stopped, and a failure nobody can read is a failure nobody can repair.</para>
+  ///     <para>A WRITE THAT FAILS DOES NOT FAIL THE SETTLE. The status is already recorded and
+  ///     the run is already over; losing the line costs a reader a detail, not the work.</para>
+  ///     </summary>
+  /// <param name="runId">The run the line belongs to.</param>
+  /// <param name="kind">The fact being recorded.</param>
+  /// <param name="detail">What happened, or null when the kind says it.</param>
+  /// <param name="channel">The run's channel.</param>
+  private async Task AnnounceAsync(int runId, WorkflowGraphEventKind kind, string? detail,
+      RunChannel channel)
+  {
+    await LogAsync(runId, kind, detail).ConfigureAwait(false);
     channel.Publish(WorkflowGraphEvent.Run(runId, kind, detail, _clock()));
   }
+
+  /// <summary>Writes one run-level line into the run's log, or nothing when the fact is not
+  ///     a run-level line.</summary>
+  /// <param name="runId">The run the line belongs to.</param>
+  /// <param name="kind">The fact being recorded.</param>
+  /// <param name="detail">What happened, or null when the kind says it.</param>
+  private async Task LogAsync(int runId, WorkflowGraphEventKind kind, string? detail)
+  {
+    if (!RunLogKinds.TryGetValue(kind, out WorkflowRunLogKind logKind))
+    {
+      return;
+    }
+
+    string text = string.IsNullOrWhiteSpace(detail) ? Said(logKind) : detail;
+    try
+    {
+      _ = await _store.AppendRunLogAsync(runId,
+          WorkflowRunLogEntry.Checked(_clock(), logKind, text, null), CancellationToken.None)
+          .ConfigureAwait(false);
+    }
+    // Named decision (CA1031): the run is already settled, and a log fault must not throw
+    // out of the settle path.
+#pragma warning disable CA1031 // Do not catch general exception types
+    catch (Exception)
+    {
+      // Swallowed deliberately: see the named decision above.
+    }
+#pragma warning restore CA1031
+  }
+
+  /// <summary>What a run-level line says when the fact carried no detail of its own.
+  ///     </summary>
+  /// <param name="kind">The line's kind.</param>
+  private static string Said(WorkflowRunLogKind kind) =>
+      RunSaid.TryGetValue(kind, out string? said) ? said : "a run fact was recorded.";
+
+  /// <summary>What each run-level line says when the fact carried no detail of its own.
+  ///     </summary>
+  private static readonly Dictionary<WorkflowRunLogKind, string> RunSaid =
+      new()
+      {
+        [WorkflowRunLogKind.RunStarted] = "run started.",
+        [WorkflowRunLogKind.RunCompleted] = "run completed.",
+        [WorkflowRunLogKind.RunFailed] = "run failed.",
+        [WorkflowRunLogKind.RunPaused] = "run paused.",
+        [WorkflowRunLogKind.RunCancelled] = "run cancelled.",
+      };
+
+  /// <summary>The log kind each run-level fact becomes. A node fact and a message are the
+  ///     publisher's to record; these are the run's own, and the runner writes them because it
+  ///     is the only party that always exists when a run stops.</summary>
+  private static readonly Dictionary<WorkflowGraphEventKind, WorkflowRunLogKind> RunLogKinds =
+      new()
+      {
+        [WorkflowGraphEventKind.RunStarted] = WorkflowRunLogKind.RunStarted,
+        [WorkflowGraphEventKind.RunCompleted] = WorkflowRunLogKind.RunCompleted,
+        [WorkflowGraphEventKind.RunFailed] = WorkflowRunLogKind.RunFailed,
+        [WorkflowGraphEventKind.RunPaused] = WorkflowRunLogKind.RunPaused,
+        [WorkflowGraphEventKind.RunCancelled] = WorkflowRunLogKind.RunCancelled,
+      };
+
+  /// <summary>Settles every run of <paramref name="load"/>'s definition that is still Running
+  ///     and that nothing in this process is driving, answering the refusal when one IS being
+  ///     driven.
+  ///     <para>TWO RUNS OF ONE SCRIPT IS THE DUPLICATION THIS REFUSES, and only a live driver
+  ///     can cause it. A row left Running by a process that died is not a driver, so it is
+  ///     settled rather than obeyed.</para></summary>
+  /// <param name="load">The run being started.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<DomainError?> SettleAbandonedAsync(WorkflowRun load, CancellationToken ct)
+  {
+    Result<IReadOnlyList<WorkflowRun>> siblings = await _store.ListRunsAsync(load.WorkflowId, ct)
+        .ConfigureAwait(false);
+    if (!siblings.IsSuccess)
+    {
+      return null;
+    }
+
+    foreach (WorkflowRun other in siblings.Value)
+    {
+      if (other.Id == load.Id || other.Status != WorkflowRunStatus.Running)
+      {
+        continue;
+      }
+
+      if (_driven.ContainsKey(other.Id))
+      {
+        return new DomainError("InvalidTransition",
+            $"workflow #{load.WorkflowId} is already running as run #{other.Id}; pause or cancel"
+            + " it before starting another. Running it twice would execute one script as two runs.");
+      }
+
+      await SettleAsync(other.Id, WorkflowRunStatus.Failed, Abandoned(other.Id),
+          WorkflowGraphEventKind.RunFailed,
+          _channels.GetOrAdd(other.Id, _ => new RunChannel())).ConfigureAwait(false);
+    }
+
+    return null;
+  }
+
+  /// <summary>Why a run was settled instead of resumed: nothing in this process was driving
+  ///     it, so its row was the only thing still claiming it was advancing.</summary>
+  /// <param name="runId">The abandoned run.</param>
+  private static string Abandoned(int runId) =>
+      $"run #{runId} was left Running and no process is driving it, so it was settled Failed"
+      + " rather than left as a blocker. Start it again to run it.";
 
   /// <summary>Moves a run to <paramref name="status"/>, leaving a run that already reached a
   ///     terminal status where it is.</summary>

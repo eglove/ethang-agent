@@ -53,6 +53,26 @@ public class WorkflowChangePublisherLogTests
         && line.StepId == "score-0");
   }
 
+  /// <summary>A fact whose write faults does not stop the facts after it.
+  ///     <para>THE DEFECT THIS PINS: the watch wrapped its whole loop in one catch, so a
+  ///     single unwritable fact ended the subscription and every later fact of that run -
+  ///     including the one that says why it failed - was never recorded.</para></summary>
+  [Fact]
+  public async Task AFactWhoseWriteFaults_DoesNotStopTheFactsAfterIt()
+  {
+    RecordingStore store = new();
+    _ = store.Poison.Add("poison");
+    RecordingEvents events = new();
+    using WorkflowChangePublisher publisher = new(new PoisonGraph(), store, events,
+        () => new AgentId(Guid.NewGuid()), () => DateTimeOffset.UnixEpoch);
+
+    _ = await publisher.StartAsync(1, TestContext.Current.CancellationToken);
+    await publisher.WhenRecordedAsync(1, TestContext.Current.CancellationToken);
+
+    Assert.DoesNotContain(store.Log, line => line.Text == "poison");
+    Assert.Contains(store.Log, line => line.Text == "after");
+  }
+
   /// <summary>The store the publisher writes to: it records what it is given and answers
   ///     nothing else, so a test reads exactly what the publisher produced.</summary>
   private sealed class RecordingStore : IWorkflowStore
@@ -60,9 +80,17 @@ public class WorkflowChangePublisherLogTests
     /// <summary>Every line the publisher appended.</summary>
     public List<WorkflowRunLogEntry> Log { get; } = [];
 
+    /// <summary>Texts whose append throws, so a faulting write is observable.</summary>
+    public HashSet<string> Poison { get; } = [];
+
     public Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
         CancellationToken ct = default)
     {
+      if (Poison.Contains(entry.Text))
+      {
+        throw new InvalidOperationException("the store refused this line: " + entry.Text);
+      }
+
       Log.Add(entry);
       return Task.FromResult(Result.Success(entry));
     }
@@ -137,6 +165,33 @@ public class WorkflowChangePublisherLogTests
           "feed captured: 20 results", DateTimeOffset.UnixEpoch);
       yield return WorkflowGraphEvent.Node(runId, WorkflowGraphEventKind.NodeSucceeded,
           "score-0", "scored 4 rows", DateTimeOffset.UnixEpoch);
+      await Task.CompletedTask.ConfigureAwait(false);
+    }
+  }
+
+  /// <summary>A graph runner whose first message cannot be written and whose second
+  ///     can, so one faulting fact sits in front of a healthy one.</summary>
+  private sealed class PoisonGraph : IWorkflowGraphRunner
+  {
+    public Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+
+    public Task<Result<bool>> ResumeAsync(int runId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+
+    public Task<Result<bool>> PauseAsync(int runId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+
+    public Task<Result<bool>> CancelAsync(int runId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+
+    public async IAsyncEnumerable<WorkflowGraphEvent> EventsAsync(int runId,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct = default)
+    {
+      yield return WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.NodeSpoke,
+          "poison", DateTimeOffset.UnixEpoch);
+      yield return WorkflowGraphEvent.Run(runId, WorkflowGraphEventKind.NodeSpoke,
+          "after", DateTimeOffset.UnixEpoch);
       await Task.CompletedTask.ConfigureAwait(false);
     }
   }

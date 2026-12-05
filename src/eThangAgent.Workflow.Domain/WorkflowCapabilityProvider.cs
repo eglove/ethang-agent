@@ -29,6 +29,12 @@ namespace eThangAgent.WorkflowDomain;
 /// <param name="scripts">The workspace's scripts: what the configured directories hold, and
 ///     where a script path is trusted from. A host that wires none can still create and start
 ///     inline scripts; it lists no files and trusts no path.</param>
+/// <param name="liveness">Whether a run is actually advancing, or null when this host drives
+///     nothing. A run left Running by a process that is gone must not block a start or a
+///     delete, and a status column cannot tell that row from a live one.</param>
+// Named decision (S107): the provider's seams are positional and each is independently
+// optional, so grouping them into a record would only move the same list one type away.
+#pragma warning disable S107 // Constructor has too many parameters
 public sealed class WorkflowCapabilityProvider(
     IWorkflowStore store,
     IWorkflowScriptValidator validator,
@@ -36,8 +42,10 @@ public sealed class WorkflowCapabilityProvider(
     IWorkflowReviewStore? reviewStore = null,
     Func<string?>? sessionId = null,
     Func<DateTimeOffset>? clock = null,
-    WorkflowScriptLocator? scripts = null)
+    WorkflowScriptLocator? scripts = null,
+    IWorkflowRunLiveness? liveness = null)
     : ICapabilityProvider
+#pragma warning restore S107
 {
   /// <summary>The provider's id: the prefix every action is addressed by.</summary>
   public const string ProviderId = "workflow";
@@ -77,6 +85,7 @@ public sealed class WorkflowCapabilityProvider(
   private readonly Func<string?> _sessionId = sessionId ?? (() => null);
   private readonly Func<DateTimeOffset> _clock = clock ?? (() => DateTimeOffset.UtcNow);
   private readonly WorkflowScriptLocator _scripts = scripts ?? new WorkflowScriptLocator(null, null);
+  private readonly IWorkflowRunLiveness? _liveness = liveness;
 
   public string Id => ProviderId;
 
@@ -114,7 +123,7 @@ public sealed class WorkflowCapabilityProvider(
           ],
           [IdParam, ScriptParam]),
       new("start", "Create a run of a workflow and hand it to the runner.",
-          "STARTING IS WHAT MAKES A WORKFLOW EXECUTE: it creates a run at the definition's current version and hands it to the runner, which compiles the script and executes it. Every Workflow.Agent call in the script launches a harness session. A STARTING RUN IS THE ONLY ONE: a workflow whose newest run is still Running is refused rather than run twice. Output contract: '[workflow] started run #<runId> of #<id> v<version>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (the script does not compile, or the workflow is already running - the message names which).",
+          "STARTING IS WHAT MAKES A WORKFLOW EXECUTE: it creates a run at the definition's current version and hands it to the runner, which compiles the script and executes it. Every Workflow.Agent call in the script launches a harness session. A RUN SOMETHING IS DRIVING IS THE ONLY ONE: a workflow already advancing is refused rather than run twice, while a run left Running by a process that is gone is settled Failed and the new run proceeds. Output contract: '[workflow] started run #<runId> of #<id> v<version>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (the script does not compile, or the workflow is already running - the message names which).",
           [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1.")],
           [IdParam]),
       new("pause", "Pause a running run at its next step boundary.",
@@ -144,7 +153,7 @@ public sealed class WorkflowCapabilityProvider(
           ],
           [IdParam, VerdictParam, ScoresParam, FindingsParam]),
       new("remove", "Remove a workflow and every run recorded against it.",
-          "A WORKFLOW WITH A RUNNING RUN IS REFUSED: deleting it would leave a run advancing a script that no longer exists. Pause or cancel the run first. Output contract: '[workflow] deleted #<id>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (a run is Running).",
+          "A WORKFLOW WITH A RUN SOMETHING IS DRIVING IS REFUSED: deleting it would leave a run advancing a script that no longer exists. Pause or cancel the run first; a run left Running by a process that is gone does not block the delete. Output contract: '[workflow] deleted #<id>'. Errors: InvalidActionInput (bad params), WorkflowNotFound, InvalidTransition (a run is Running).",
           [new ActionParameter(IdParam, ActionParameterTypes.IntegerType, "Required. Workflow id, >= 1.")],
           [IdParam]),
   ];
@@ -439,18 +448,9 @@ public sealed class WorkflowCapabilityProvider(
           $"workflow #{id} cannot start: " + string.Join("; ", report.Value.Lines));
     }
 
-    Result<IReadOnlyList<WorkflowRun>> runs = await _store.ListRunsAsync(id, ct).ConfigureAwait(false);
-    if (!runs.IsSuccess)
-    {
-      return Gutter(runs.Error);
-    }
-
-    if (runs.Value.FirstOrDefault(run => run.Status == WorkflowRunStatus.Running) is { } running)
-    {
-      return Fail(InvalidTransitionCode,
-          $"workflow #{id} is already running as run #{running.Id}; pause or cancel it before starting another. Running it twice would execute one script as two runs.");
-    }
-
+    // WHETHER A RUN IS ADVANCING IS THE RUNNER'S ANSWER, NOT A STATUS COLUMN'S. A row left
+    // Running by a process that is gone must not block a start, and only the runner can tell
+    // that row from a live one - so the refusal lives there and this action asks it.
     Result<WorkflowRun> created = await _store.CreateRunAsync(
         WorkflowRun.New(id, definition.Version, _sessionId()), ct).ConfigureAwait(false);
     if (!created.IsSuccess)
@@ -503,19 +503,6 @@ public sealed class WorkflowCapabilityProvider(
     {
       return Fail(InvalidTransitionCode,
           $"the script '{path}' cannot start: " + string.Join("; ", report.Value.Lines));
-    }
-
-    Result<IReadOnlyList<WorkflowRun>> runs = await _store.ListRunsAsync(definition.Id, ct)
-        .ConfigureAwait(false);
-    if (!runs.IsSuccess)
-    {
-      return Gutter(runs.Error);
-    }
-
-    if (runs.Value.FirstOrDefault(run => run.Status == WorkflowRunStatus.Running) is { } running)
-    {
-      return Fail(InvalidTransitionCode,
-          $"the script '{path}' is already running as run #{running.Id}; pause or cancel it before starting another. Running it twice would execute one script as two runs.");
     }
 
     Result<WorkflowRun> created = await _store.CreateRunAsync(
@@ -806,7 +793,11 @@ public sealed class WorkflowCapabilityProvider(
       return Gutter(runs.Error);
     }
 
-    if (runs.Value.FirstOrDefault(run => run.Status == WorkflowRunStatus.Running) is { } running)
+    // ONLY A RUN SOMETHING IS DRIVING BLOCKS A DELETE. A row left Running by a process that is
+    // gone is not advancing a script, and refusing over it would make the workflow undeletable
+    // for ever - the same defect the start path had.
+    if (runs.Value.FirstOrDefault(run => run.Status == WorkflowRunStatus.Running
+        && _liveness?.IsBeingDriven(run.Id) == true) is { } running)
     {
       return Fail(InvalidTransitionCode,
           $"workflow #{id} has run #{running.Id} Running; pause or cancel it before deleting the workflow, or the run would advance a script that no longer exists.");

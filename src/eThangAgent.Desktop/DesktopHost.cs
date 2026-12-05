@@ -64,10 +64,14 @@ internal static class DesktopHost
   ///     controls (they are thread-affine and must be built on the UI thread via
   ///     <see cref="CreateMainWindow"/>). No workspace is required up front: agents are
   ///     opened per tab from the shell.</summary>
-  public static async Task<DesktopBootstrap> PrepareAsync()
+  /// <param name="database">The app-owned database to prepare against, or null for the one the
+  ///     host resolves for itself. A caller that already holds the file names it, which is what
+  ///     keeps preparation testable without a process-wide variable deciding where it writes.
+  ///     </param>
+  public static async Task<DesktopBootstrap> PrepareAsync(AppDatabase? database = null)
   {
     // ONE app-owned database for every opened session (rows are keyed by workspace id).
-    AppDatabase database = new();
+    database ??= new AppDatabase();
 
     // Issue #298: dead preference rows left behind by deleted features are swept at
     // startup. The APP owns the schema and is the only writer that migrates, so this is

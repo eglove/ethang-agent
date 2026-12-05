@@ -227,6 +227,30 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
         TestContext.Current.CancellationToken)));
   }
 
+  /// <summary>A run's log lines are the run's children too, so a delete that skipped
+  ///     them left the definition undeletable with a foreign-key fault.
+  ///     <para>THE DEFECT THIS PINS: <c>workflow.remove</c> failed for every workflow whose
+  ///     run had written a log line, which is every workflow that ever ran.</para></summary>
+  [Fact]
+  public async Task Delete_RemovesARunsLogLines()
+  {
+    WorkflowDefinition created = Must(await _store.CreateAsync(Draft(),
+        TestContext.Current.CancellationToken));
+    WorkflowRun run = Must(await _store.CreateRunAsync(
+        WorkflowRun.New(created.Id, created.Version, null),
+        TestContext.Current.CancellationToken));
+    _ = Must(await _store.AppendRunLogAsync(run.Id,
+        WorkflowRunLogEntry.Checked(DateTimeOffset.UnixEpoch, WorkflowRunLogKind.RunStarted,
+            "run started.", null), TestContext.Current.CancellationToken));
+
+    Result<bool> deleted = await _store.DeleteAsync(created.Id,
+        TestContext.Current.CancellationToken);
+
+    Assert.True(deleted.IsSuccess, deleted.Error?.Message);
+    Assert.Empty(Must(await _store.ReadRunLogAsync(run.Id,
+        TestContext.Current.CancellationToken)));
+  }
+
   [Fact]
   public async Task Delete_UnknownId_FailsWorkflowNotFound()
   {

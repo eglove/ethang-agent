@@ -99,7 +99,10 @@ public static class WorkflowServices
             sp.GetRequiredService<IWorkflowReviewStore>(),
             () => sp.GetRequiredService<RootSessionIdentity>().Id?.ToString(),
             () => DateTimeOffset.UtcNow,
-            sp.GetRequiredService<WorkflowScriptLocator>()));
+            sp.GetRequiredService<WorkflowScriptLocator>(),
+            // LIVENESS IS THE RUNNER'S OWN ANSWER, not a status column's: only the process that
+            // would drive a run knows whether anything is driving it.
+            sp.GetRequiredService<WorkflowScriptRunner>()));
   }
 
   /// <summary>The agent a workflow fact is attributed to: the ambient child run when one is

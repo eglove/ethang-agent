@@ -403,4 +403,94 @@ public sealed class WorkflowScriptRunnerTests : IDisposable
     Assert.Equal("do the work", Assert.Single(sessions.Requests).Prompt);
     Assert.Equal("the session said this", settled.ExitValue);
   }
+
+  /// <summary>A failed run records WHY in its own log, with nobody watching.
+  ///     <para>THE DEFECT THIS PINS: the reason travelled only as an in-memory fact, so a
+  ///     run whose subscriber was absent, late or faulted settled Failed with no record of
+  ///     the cause at all - a failure that could only be guessed at.</para></summary>
+  [Fact]
+  public async Task AFailedRun_RecordsItsReason_InTheRunLog_WithNoSubscriber()
+  {
+    const string Script = """
+        Workflow.Step("boom", () => throw new InvalidOperationException("the body broke"));
+        """;
+    int runId = await SeedAsync(Script).ConfigureAwait(true);
+    using WorkflowScriptRunner runner = Runner();
+
+    _ = Must(await runner.StartAsync(runId, TestContext.Current.CancellationToken).ConfigureAwait(true));
+    _ = await SettleAsync(runId).ConfigureAwait(true);
+
+    IReadOnlyList<WorkflowRunLogEntry> log = Must(await _store.ReadRunLogAsync(runId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    WorkflowRunLogEntry failed = Assert.Single(log, line => line.Kind == WorkflowRunLogKind.RunFailed);
+    Assert.Contains("the body broke", failed.Text, StringComparison.Ordinal);
+    Assert.True(failed.IsFailure);
+  }
+
+  /// <summary>A run left Running by a process that is gone is settled, not left as a
+  ///     blocker: the next start succeeds and the abandoned run records why it stopped.
+  ///     <para>THE DEFECT THIS PINS: a Running row with nothing driving it made the workflow
+  ///     permanently unstartable, so one dead process outlived the failure it caused.</para></summary>
+  [Fact]
+  public async Task Start_OfADefinitionWithAnAbandonedRun_SettlesIt_AndStartsTheNewOne()
+  {
+    int abandonedRunId = await SeedAsync("return 1;").ConfigureAwait(true);
+    WorkflowRun abandoned = Must(await _store.GetRunAsync(abandonedRunId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    _ = Must(await _store.UpdateRunAsync(abandoned.Start(Clock),
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    int freshRunId = await SeedRunAsync(abandoned.WorkflowId).ConfigureAwait(true);
+    using WorkflowScriptRunner runner = Runner();
+
+    Result<bool> started = await runner.StartAsync(freshRunId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Assert.True(started.IsSuccess, started.Error?.Message);
+    WorkflowRun settled = await SettleAsync(freshRunId).ConfigureAwait(true);
+    Assert.Equal(WorkflowRunStatus.Completed, settled.Status);
+    WorkflowRun stale = Must(await _store.GetRunAsync(abandonedRunId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    Assert.Equal(WorkflowRunStatus.Failed, stale.Status);
+    IReadOnlyList<WorkflowRunLogEntry> log = Must(await _store.ReadRunLogAsync(abandonedRunId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    Assert.Contains(log, line => line.Kind == WorkflowRunLogKind.RunFailed
+        && line.Text.Contains("no process is driving it", StringComparison.Ordinal));
+  }
+
+  /// <summary>A run this process IS driving still refuses a second one, because two live
+  ///     runs of one script is the duplication the refusal exists to prevent.</summary>
+  [Fact]
+  public async Task Start_WhileThisProcessDrivesARunOfTheSameDefinition_IsRefused()
+  {
+    TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    FakeWorkflowSessionRunner sessions = new() { Hold = release };
+    int liveRunId = await SeedAsync("return Workflow.Agent(\"ask\", \"work\");")
+        .ConfigureAwait(true);
+    WorkflowRun live = Must(await _store.GetRunAsync(liveRunId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    int secondRunId = await SeedRunAsync(live.WorkflowId).ConfigureAwait(true);
+    using WorkflowScriptRunner runner = Runner(sessions);
+    CancellationToken ct = TestContext.Current.CancellationToken;
+
+    _ = Must(await runner.StartAsync(liveRunId, ct).ConfigureAwait(true));
+    await WaitForLaunchAsync(sessions, ct).ConfigureAwait(true);
+    Result<bool> second = await runner.StartAsync(secondRunId, ct).ConfigureAwait(true);
+    _ = release.TrySetResult();
+
+    Assert.False(second.IsSuccess);
+    Assert.Equal("InvalidTransition", second.Error.Code);
+    Assert.Contains("already running", second.Error.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>Stores a Pending run of an existing definition, answering the run id.</summary>
+  /// <param name="workflowId">The definition to run.</param>
+  private async Task<int> SeedRunAsync(int workflowId)
+  {
+    WorkflowDefinition definition = Must(await _store.GetAsync(workflowId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    WorkflowRun run = Must(await _store.CreateRunAsync(
+        WorkflowRun.New(workflowId, definition.Version, null),
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    return run.Id;
+  }
 }

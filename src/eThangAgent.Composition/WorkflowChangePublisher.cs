@@ -127,7 +127,22 @@ public sealed class WorkflowChangePublisher(IWorkflowGraphRunner inner, IWorkflo
       int workflowId = run.IsSuccess ? run.Value.WorkflowId : 0;
       await foreach (WorkflowGraphEvent fact in _inner.EventsAsync(runId, ct).ConfigureAwait(false))
       {
-        await RecordAsync(runId, fact, ct).ConfigureAwait(false);
+        // A FAULT IN ONE FACT IS NOT A FAULT IN THE STREAM. The run keeps producing facts, and
+        // the one that says why it failed is the one a reader needs most, so a fact that cannot
+        // be recorded is skipped and the subscription carries on.
+        try
+        {
+          await RecordAsync(runId, fact, ct).ConfigureAwait(false);
+        }
+        // Named decision (CA1031): a store fault is reported by the run's own record, and the
+        // watch is a subscriber that must never reach the run it observes.
+#pragma warning disable CA1031 // Do not catch general exception types
+        catch (Exception)
+        {
+          // Swallowed deliberately: see the named decision above.
+        }
+#pragma warning restore CA1031
+
         Publish(workflowId, fact);
       }
     }
