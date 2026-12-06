@@ -8,18 +8,19 @@ namespace eThangAgent.Local.ACL;
 ///     server behind a reverse proxy under a prefix is reached rather than silently truncated.
 ///     </para>
 ///     <para>THE DEFAULT IS LM STUDIO'S, because that is the server this vendor exists for and
-///     its default is the address a fresh install listens on. An unstated address is therefore a
-///     WORKING configuration, not an unconfigured one: a vendor that reported itself
-///     unconfigured until a field was filled would be absent from the model search on the one
-///     machine where it would work.</para>
+///     its default is the address a fresh install listens on. It is the value the settings field
+///     OFFERS, not a configuration the harness assumes: an unstated address is an unconfigured
+///     vendor, and <see cref="TryParse"/> refuses it rather than reaching a server the user
+///     never named.</para>
 ///     <para>THE ADDRESS IS PARSED, NEVER GUESSED. <see cref="TryParse"/> refuses anything that
 ///     is not an absolute http or https URL, because a mistyped address must be a stated refusal
 ///     in the settings dialog rather than a connection fault on every turn.</para></summary>
-/// <param name="Address">The address the server is reached on, or null for
-///     <see cref="DefaultBaseUrl"/>.</param>
+/// <param name="Address">The address the server is reached on. Null is refused: a local server
+///     is a vendor the user configured or one that does not exist.</param>
 public sealed record LocalServerConfiguration(string? Address)
 {
-  /// <summary>The address LM Studio listens on out of the box.</summary>
+  /// <summary>The address LM Studio listens on out of the box, offered as the settings field's
+  ///     placeholder.</summary>
 #pragma warning disable S1075 // the local server's published default address, not a machine-local path
   public const string DefaultBaseUrl = "http://127.0.0.1:1234/";
 #pragma warning restore S1075
@@ -38,6 +39,13 @@ public sealed record LocalServerConfiguration(string? Address)
   ///     needs nothing else, so this is the whole of what 'configured' means.</summary>
   public bool IsConfigured => BaseUrl.Scheme is "http" or "https";
 
+  /// <summary>The refusal an unconfigured local server reports, naming the setting that
+  ///     configures it. A vendor reached without an address is a setup gap, not a connection
+  ///     fault, and the message says which one it is.</summary>
+  public const string NotConfiguredMessage =
+      "no local model server address is configured. Enter the server's URL under Settings, "
+      + "API Keys - for example " + DefaultBaseUrl;
+
   /// <summary>Builds an endpoint from a path that starts at the server root.
   ///     <para>The path is appended to whatever path the host already carries, so a base with a
   ///     segment keeps it. Every endpoint this ACL calls MUST be built through this method.
@@ -54,8 +62,10 @@ public sealed record LocalServerConfiguration(string? Address)
     return builder.Uri;
   }
 
-  /// <summary>Reads an address, or states why it cannot be used. A blank address is the
-  ///     default, which is a configuration rather than an error.</summary>
+  /// <summary>Reads an address, or states why it cannot be used. A blank address is REFUSED:
+  ///     an unstated address is a vendor that was never configured, and reaching LM Studio's
+  ///     default on its behalf would report a connection fault for a server the user never named.
+  ///     </summary>
   /// <param name="address">The address as the user typed it.</param>
   /// <param name="parsed">The address, or null when it was refused.</param>
   /// <param name="error">The refusal, or null when the address was accepted.</param>
@@ -63,9 +73,9 @@ public sealed record LocalServerConfiguration(string? Address)
   {
     if (string.IsNullOrWhiteSpace(address))
     {
-      parsed = new Uri(DefaultBaseUrl);
-      error = null;
-      return true;
+      parsed = null;
+      error = NotConfiguredMessage;
+      return false;
     }
 
     // AN ABSOLUTE URL IS THE WHOLE RULE: a bare host or a path cannot be reached, and a scheme
@@ -86,7 +96,7 @@ public sealed record LocalServerConfiguration(string? Address)
   }
 
   /// <summary>The parsed address, refusing one that was never checked.</summary>
-  /// <param name="address">The address, or null for the default.</param>
+  /// <param name="address">The address, or null when none is configured.</param>
   private static Uri ParseOrThrow(string? address)
       => TryParse(address, out Uri? parsed, out string? error)
           ? parsed!

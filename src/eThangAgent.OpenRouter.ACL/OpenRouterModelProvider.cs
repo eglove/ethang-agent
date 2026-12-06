@@ -510,7 +510,12 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   /// <summary>Resolves the usage shape and returns the endpoint slugs it orders, or an empty
   ///     list when the catalog does not justify an order. Nothing here fails a turn: an
   ///     unwired, failing, or empty query falls through the evidence chain to the documented
-  ///     default, and a catalog that names no priced endpoint degrades to no order.</summary>
+  ///     default, and a catalog that names no priced endpoint degrades to no order.
+  ///     <para>AN ENDPOINT THAT MEASURABLY STALLS IS NOT NAMED. The order is a preference, so a
+  ///     listed endpoint that takes longer than <see cref="CheapestLatency.FirstTokenCeiling"/> to
+  ///     send its first token would turn a cheap call into a stalled one - and the user asked for
+  ///     cheap, not cheap-at-any-speed. The measurement is this ledger's own median for that
+  ///     endpoint, so an endpoint nobody has measured stays eligible.</para></summary>
   private async Task<IReadOnlyList<string>> ResolveCheapestSlugsAsync(string baseModel, CancellationToken ct)
   {
     Result<IReadOnlyList<ModelProviderEntry>> entries = await _catalog!.GetAsync(ct).ConfigureAwait(false);
@@ -520,8 +525,9 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
     }
 
     IReadOnlyList<ModelProviderEntry> rows = [.. entries.Value.Where(e => e.ModelId == baseModel)];
+    ProviderPerformanceReport? report = await BoundReportAsync(rows, ct).ConfigureAwait(false);
     CostShapeAssumption assumption = CheapestShapeSource.Resolve(
-        await BoundReportAsync(rows, ct).ConfigureAwait(false),
+        report,
         await WorkspaceShapeAsync(ct).ConfigureAwait(false),
         baseModel,
         endpointSlug: null);
@@ -531,7 +537,9 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
     // endpoints the provider should prefer, and an endpoint whose cost is unknown was never
     // shown to be cheaper than any other.
     IReadOnlyList<ModelProviderEntry> priced = [.. rows.Where(row => CheapestCost.Unit(row, assumption.Shape) is not null)];
-    return priced.Count == 0 ? [] : CheapestOrder.For(priced, assumption.Shape).Slugs;
+    IReadOnlyList<ModelProviderEntry> responsive = CheapestLatency.Responsive(priced,
+        entry => report?.LookupByEndpoint(baseModel, entry.Variant.Slug)?.MedianFirstTokenMs);
+    return priced.Count == 0 ? [] : CheapestOrder.For(responsive, assumption.Shape).Slugs;
   }
 
   /// <summary>The usage report bound to its endpoints, or null when no usage query is wired,

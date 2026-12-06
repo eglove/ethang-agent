@@ -490,8 +490,9 @@ public class ShellViewModelTests
   {
     FakePreferenceStore preferences = new();
     MainViewModel vm = CreateSettingsShell(Settings(), preferences, new FakeKeyProtector());
-    // A LOCAL SERVER NEEDS NO CREDENTIAL, so a shell with no key still has a provider to offer.
-    Assert.Equal([Providers.Local], vm.AvailableProviders.Select(p => p.Id));
+    // NOTHING IS CONFIGURED YET, so the shell offers no vendor at all: a local server needs no
+    // credential but does need an address, and neither is set.
+    Assert.Empty(vm.AvailableProviders);
 
     await vm.ApplySettingsAsync(new SettingsUpdate("  sk-or-v1-abc  ", CommitStyle.Conventional));
 
@@ -521,7 +522,7 @@ public class ShellViewModelTests
          WorkflowDirectoryPreferences.GlobalKey],
         preferences.Deletions);
 
-    Assert.Equal(["openrouter", "local"], vm.AvailableProviders.Select(p => p.Id));
+    Assert.Equal(["openrouter"], vm.AvailableProviders.Select(p => p.Id));
     Assert.True(vm.HasConfiguredProvider);
     Assert.Equal("sk-or-v1-abc", vm.ConfiguredOpenRouterKey);
   }
@@ -533,7 +534,7 @@ public class ShellViewModelTests
     MainViewModel vm = CreateSettingsShell(
         Settings(openRouter: "sk-or-v1-abc"), preferences, new FakeKeyProtector(),
         preferredProviderId: Providers.OpenRouter);
-    Assert.Equal(["openrouter", "local"], vm.AvailableProviders.Select(p => p.Id));
+    Assert.Equal(["openrouter"], vm.AvailableProviders.Select(p => p.Id));
 
     await vm.ApplySettingsAsync(new SettingsUpdate(null, CommitStyle.Conventional));
 
@@ -560,14 +561,10 @@ public class ShellViewModelTests
     // that names one. Asserted over the keys rather than a constant, which no longer exists.
     Assert.DoesNotContain(preferences.Writes, w => w.Key.Contains("handoff", StringComparison.OrdinalIgnoreCase));
     Assert.DoesNotContain(preferences.Deletions, k => k.Contains("handoff", StringComparison.OrdinalIgnoreCase));
-    // THE HOSTED VENDORS ARE GONE, and the local server remains: it needs no credential, so
-    // clearing every key cannot remove it.
-    Assert.Equal([Providers.Local], vm.AvailableProviders.Select(p => p.Id));
-    Assert.True(vm.HasConfiguredProvider);
-    // THE STORED PREFERENCE NAMES A VENDOR THAT IS NO LONGER OFFERED, so the fallback is the
-    // first one that is - which is now the local server, the only vendor that survives a
-    // cleared key.
-    Assert.Equal(Providers.Local, vm.PreferredProviderId);
+    // EVERY VENDOR IS GONE: no hosted credential survives the save, and no local server address
+    // was ever configured, so there is nothing left to offer.
+    Assert.Empty(vm.AvailableProviders);
+    Assert.False(vm.HasConfiguredProvider);
   }
 
   [Fact]

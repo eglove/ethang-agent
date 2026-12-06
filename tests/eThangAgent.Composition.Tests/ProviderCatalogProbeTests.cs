@@ -31,8 +31,9 @@ public class ProviderCatalogProbeTests
     using RecordingHandler handler = new(CloudflareBody);
     ProviderCatalogProbe probe = new(db.Database, () => ClientFor(handler));
 
-    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(ModelVendors.Cloudflare,
-        "acct-7", "token-7", null, TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(
+        new ProviderProbeRequest(ModelVendors.Cloudflare, "acct-7", "token-7"),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     Assert.True(pulled.IsSuccess, pulled.Error?.Message);
     // The embedding model is excluded before any entry is produced, so the count is chat models.
@@ -58,8 +59,9 @@ public class ProviderCatalogProbeTests
     ProviderCatalogProbe probe = new(db.Database, () => ClientFor(handler));
     Uri host = new("https://proxy.test/");
 
-    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(ModelVendors.OpenRouter,
-        null, null, host, TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(
+        new ProviderProbeRequest(ModelVendors.OpenRouter, OpenRouterBaseUrl: host),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     Assert.True(pulled.IsSuccess, pulled.Error?.Message);
     Assert.Equal(1, pulled.Value.ModelCount);
@@ -78,8 +80,9 @@ public class ProviderCatalogProbeTests
     using RecordingHandler handler = new(CloudflareBody);
     ProviderCatalogProbe probe = new(db.Database, () => ClientFor(handler));
 
-    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(ModelVendors.Cloudflare,
-        "acct-7", null, null, TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(
+        new ProviderProbeRequest(ModelVendors.Cloudflare, "acct-7"),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     Assert.False(pulled.IsSuccess);
     Assert.Equal("ProviderNotConfigured", pulled.Error.Code);
@@ -94,8 +97,9 @@ public class ProviderCatalogProbeTests
         HttpStatusCode.Forbidden);
     ProviderCatalogProbe probe = new(db.Database, () => ClientFor(handler));
 
-    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(ModelVendors.Cloudflare,
-        "acct-7", "token-wrong", null, TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(
+        new ProviderProbeRequest(ModelVendors.Cloudflare, "acct-7", "token-wrong"),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     Assert.False(pulled.IsSuccess);
     Assert.Equal("ProviderUnauthorized", pulled.Error.Code);
@@ -109,7 +113,8 @@ public class ProviderCatalogProbeTests
     using RecordingHandler handler = new("{}");
     ProviderCatalogProbe probe = new(db.Database, () => ClientFor(handler));
 
-    Result<ProviderProbeResult> pulled = await probe.ProbeAsync("gopher", null, null, null,
+    Result<ProviderProbeResult> pulled = await probe.ProbeAsync(
+        new ProviderProbeRequest("gopher"),
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     Assert.False(pulled.IsSuccess);

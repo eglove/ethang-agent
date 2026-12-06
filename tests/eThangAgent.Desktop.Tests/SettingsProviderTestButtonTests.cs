@@ -75,9 +75,9 @@ public class SettingsProviderTestButtonTests
     List<(string Vendor, string? AccountId, string? Token)> calls = [];
     SettingsViewModel vm = new(new SettingsValues
     {
-      ProviderProbe = (vendor, accountId, token, _, _) =>
+      ProviderProbe = (request, _) =>
       {
-        calls.Add((vendor, accountId, token));
+        calls.Add((request.Vendor, request.AccountId, request.ApiToken));
         return Task.FromResult(Result.Success(Probe(ModelVendors.Cloudflare, 3)));
       },
     })
@@ -102,9 +102,9 @@ public class SettingsProviderTestButtonTests
     Uri? used = null;
     SettingsViewModel vm = new(new SettingsValues
     {
-      ProviderProbe = (_, _, _, baseUrl, _) =>
+      ProviderProbe = (request, _) =>
       {
-        used = baseUrl;
+        used = request.OpenRouterBaseUrl;
         return Task.FromResult(Result.Success(Probe(ModelVendors.OpenRouter, 1)));
       },
     })
@@ -124,7 +124,7 @@ public class SettingsProviderTestButtonTests
   {
     SettingsViewModel vm = new(new SettingsValues
     {
-      ProviderProbe = (_, _, _, _, _) => Task.FromResult(Result.Failure<ProviderProbeResult>(
+      ProviderProbe = (_, _) => Task.FromResult(Result.Failure<ProviderProbeResult>(
           new DomainError("ProviderUnauthorized", "Cloudflare refused the credential (403): Invalid API Token"))),
     })
     {
@@ -143,7 +143,7 @@ public class SettingsProviderTestButtonTests
   {
     SettingsViewModel vm = new(new SettingsValues
     {
-      ProviderProbe = (_, _, _, _, _) =>
+      ProviderProbe = (_, _) =>
           Task.FromResult(Result.Success(Probe(ModelVendors.Cloudflare, 2))),
     })
     {
@@ -183,8 +183,8 @@ public class SettingsProviderTestButtonTests
     Assert.False(window.GetControl<TextBlock>("CloudflareTestResultText").IsVisible);
   }
 
-  private static Task<Result<ProviderProbeResult>> NeverCalled(string vendor, string? accountId,
-      string? apiToken, Uri? baseUrl, CancellationToken ct)
+  private static Task<Result<ProviderProbeResult>> NeverCalled(ProviderProbeRequest request,
+      CancellationToken ct)
       => Task.FromResult(Result.Failure<ProviderProbeResult>(
           new DomainError("NotWired", "this test never pulls.")));
 }

@@ -86,12 +86,12 @@ internal sealed record SettingsValues
   ///     no sign-in.</summary>
   public Func<Uri, IProviderSignIn>? ProviderSignInFactory { get; init; }
 
-  /// <summary>Pulls one vendor's model catalog with the credential currently in the form, or
-  ///     null when this host wired no probe - the dialog then offers no Test button rather than
-  ///     one that could not answer.
+  /// <summary>Pulls one vendor's model catalog with the values currently in the form, or null
+  ///     when this host wired no probe - the dialog then offers no Test button rather than one
+  ///     that could not answer.
   ///     <para>THE ARGUMENTS ARE THE FORM'S, NOT A SNAPSHOT: a key is tested before it is saved,
   ///     so the probe must read what the user typed.</para></summary>
-  public Func<string, string?, string?, Uri?, CancellationToken, Task<Result<ProviderProbeResult>>>?
+  public Func<ProviderProbeRequest, CancellationToken, Task<Result<ProviderProbeResult>>>?
       ProviderProbe
   { get; init; }
 
@@ -389,7 +389,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
   private Func<Uri, IProviderSignIn>? ProviderSignInFactory { get; }
 
   /// <summary>The host's catalog probe, or null when it wired none.</summary>
-  private Func<string, string?, string?, Uri?, CancellationToken, Task<Result<ProviderProbeResult>>>?
+  private Func<ProviderProbeRequest, CancellationToken, Task<Result<ProviderProbeResult>>>?
       ProviderProbe
   { get; }
 
@@ -681,8 +681,9 @@ internal sealed partial class SettingsViewModel : ObservableObject
     OpenRouterTestResult = null;
     try
     {
-      Result<ProviderProbeResult> outcome = await probe(ModelVendors.OpenRouter, null, null,
-          EffectiveBaseUrl, CancellationToken.None);
+      Result<ProviderProbeResult> outcome = await probe(
+          new ProviderProbeRequest(ModelVendors.OpenRouter, OpenRouterBaseUrl: EffectiveBaseUrl),
+          CancellationToken.None);
       OpenRouterTestResult = outcome.IsSuccess
           ? outcome.Value.Summary
           : $"OpenRouter could not be read: {outcome.Error.Message}";
@@ -706,8 +707,10 @@ internal sealed partial class SettingsViewModel : ObservableObject
     CloudflareTestResult = null;
     try
     {
-      Result<ProviderProbeResult> outcome = await probe(ModelVendors.Cloudflare,
-          CloudflareAccountId.Trim(), CloudflareApiToken.Trim(), null, CancellationToken.None);
+      Result<ProviderProbeResult> outcome = await probe(
+          new ProviderProbeRequest(ModelVendors.Cloudflare, CloudflareAccountId.Trim(),
+              CloudflareApiToken.Trim()),
+          CancellationToken.None);
       CloudflareTestResult = outcome.IsSuccess
           ? outcome.Value.Summary
           : $"Cloudflare could not be read: {outcome.Error.Message}";
@@ -731,8 +734,12 @@ internal sealed partial class SettingsViewModel : ObservableObject
     LocalServerTestResult = null;
     try
     {
-      Result<ProviderProbeResult> outcome = await probe(ModelVendors.Local, null, null,
-          new Uri(Normalize(LocalServerBaseUrl) ?? LocalServerConfiguration.DefaultBaseUrl),
+      // THE ADDRESS IS THE FORM'S, AND A BLANK ONE IS NOT A DEFAULT: the probe is asked to read
+      // the server the user named, so an empty field reports that no server is configured rather
+      // than testing LM Studio on the user's behalf.
+      Result<ProviderProbeResult> outcome = await probe(
+          new ProviderProbeRequest(ModelVendors.Local,
+              LocalServerAddress: LocalServerAddressOrNull()),
           CancellationToken.None);
       LocalServerTestResult = outcome.IsSuccess
           ? outcome.Value.Summary
@@ -918,13 +925,29 @@ internal sealed partial class SettingsViewModel : ObservableObject
   }
 
   /// <summary>The local-server address's problem, or null when it is usable. A blank address is
-  ///     the default, which is a configuration rather than an error; anything else must be an
+  ///     an unconfigured vendor rather than an error - the field is optional, and leaving it
+  ///     empty simply keeps that provider out of the model search. Anything else must be an
   ///     absolute http or https URL, and the refusal names the value so it can be corrected.
   ///     </summary>
   private string? ValidateLocalServerAddress()
-      => LocalServerConfiguration.TryParse(Normalize(LocalServerBaseUrl), out _, out string? error)
-          ? null
-          : error;
+      // A BLANK FIELD IS NO VENDOR, not a default: the provider is simply absent from the model
+      // search until an address is entered, so an empty field is a legal state rather than a
+      // problem to report.
+      => Normalize(LocalServerBaseUrl) is { } address ? RefuseBadAddress(address) : null;
+
+  /// <summary>The refusal for an address that is not an absolute http or https URL, or null when
+  ///     it is usable.</summary>
+  /// <param name="address">The trimmed address text.</param>
+  private static string? RefuseBadAddress(string address)
+      => LocalServerConfiguration.TryParse(address, out _, out string? error) ? null : error;
+
+  /// <summary>The address the local-server test reads, or null when the field holds none. A
+  ///     blank field is not LM Studio's default: the test reads the server the user named, and
+  ///     an unconfigured vendor is what an empty field means.</summary>
+  private Uri? LocalServerAddressOrNull()
+      => Uri.TryCreate(Normalize(LocalServerBaseUrl), UriKind.Absolute, out Uri? parsed)
+          ? parsed
+          : null;
 
   /// <summary>The first validation problem among the three Cloudflare fields, or null when
   ///     clean. The gateway id is optional but is not whitespace-bearing either: it travels as a

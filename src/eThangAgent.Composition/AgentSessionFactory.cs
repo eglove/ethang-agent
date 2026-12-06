@@ -463,10 +463,10 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
     {
       Providers.OpenRouter => _settings.HasOpenRouter,
       Providers.Cloudflare => _settings.HasCloudflare,
-      // A LOCAL SERVER NEEDS NO CREDENTIAL, so the vendor is always configured: a server the
-      // user has not started yet is a connection fault on the turn, not a vendor that should
-      // have been absent from the model search.
-      Providers.Local => true,
+      // A LOCAL SERVER NEEDS NO CREDENTIAL, but it does need an address: until the user names a
+      // server under Settings the vendor does not exist, and a session opened against it would
+      // report a connection fault for something nobody configured.
+      Providers.Local => _settings.HasLocalServer,
       _ => false,
     };
     if (!configured)
@@ -501,7 +501,7 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
   private static string MissingCredential(string providerName) => providerName switch
   {
     Providers.Cloudflare => "account id and API token",
-    Providers.Local => "address",
+    Providers.Local => "server address",
     _ => "API key",
   };
 

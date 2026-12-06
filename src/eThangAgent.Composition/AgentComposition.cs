@@ -101,7 +101,7 @@ public static class AgentComposition
     wired = AddPersistenceServices(wired, host, database);
     wired = AddSkillServices(wired, settings);
     wired = AddMailboxServices(wired);
-    wired = AddModelServices(wired, providerName);
+    wired = AddModelServices(wired, settings, providerName);
     wired = AddAgentRunServices(wired);
     wired = AddCapabilityServices(wired);
     wired = AddCapabilityRegistry(wired);
@@ -1418,14 +1418,19 @@ public static class AgentComposition
   }
 
   /// <summary>A local server's configuration and the named HttpClient every call goes through.
-  ///     <para>NO CREDENTIAL IS REQUIRED AND NONE IS CHECKED, so the transport is registered
-  ///     unconditionally: a server the user has not started yet is a connection fault on the
-  ///     turn, not a vendor that is absent from the model search. Registering it only when a
-  ///     server answered would make the vendor disappear on exactly the machine where the user
-  ///     is about to start one.</para></summary>
+  ///     <para>NO CREDENTIAL IS REQUIRED, but an ADDRESS is: the transport is registered only
+  ///     once the user has named a server under Settings. A server that is configured but not
+  ///     running is still a connection fault on the turn, which is the distinction that matters -
+  ///     the vendor is absent from every surface until it is configured, and present and
+  ///     reachable-or-faulting once it is.</para></summary>
   private static IServiceCollection AddLocalTransport(IServiceCollection services,
       AgentSettings settings)
   {
+    if (!settings.HasLocalServer)
+    {
+      return services;
+    }
+
     LocalServerConfiguration configuration = new(settings.LocalServer?.BaseUrl);
     return services
         .AddSingleton(configuration)
@@ -1518,11 +1523,11 @@ public static class AgentComposition
   ///     its own key, so a Cloudflare read that fails leaves the OpenRouter catalog intact and
   ///     the reverse.</para></summary>
   private static IServiceCollection AddModelServices(IServiceCollection services,
-      string providerName)
+      AgentSettings settings, string providerName)
   {
     IServiceCollection wired = AddOpenRouterModelServices(services);
     wired = AddCloudflareModelServices(wired);
-    wired = AddLocalModelServices(wired);
+    wired = AddLocalModelServices(wired, settings);
 
     return providerName switch
     {
@@ -1546,15 +1551,20 @@ public static class AgentComposition
     };
   }
 
-  /// <summary>A local server's factory and catalog, keyed by its vendor id.</summary>
-  private static IServiceCollection AddLocalModelServices(IServiceCollection services)
+  /// <summary>A local server's factory and catalog, keyed by its vendor id - registered only
+  ///     when an address is configured, so a vendor the user never set up has no catalog to read
+  ///     and reports <c>ProviderNotConfigured</c> rather than a connection fault.</summary>
+  private static IServiceCollection AddLocalModelServices(IServiceCollection services,
+      AgentSettings settings)
   {
-    return services
-        .AddKeyedSingleton<IModelProviderFactory>(Providers.Local, (sp, _) =>
-            new LocalModelProviderFactory(
-                sp.GetRequiredService<LocalServerConfiguration>(),
-                sp.GetRequiredService<IHttpClientFactory>().CreateClient(LocalHttpClientName)))
-        .AddKeyedSingleton<IModelCatalog>(Providers.Local, (sp, _) => LocalCatalog(sp));
+    return settings.HasLocalServer
+        ? services
+            .AddKeyedSingleton<IModelProviderFactory>(Providers.Local, (sp, _) =>
+                new LocalModelProviderFactory(
+                    sp.GetRequiredService<LocalServerConfiguration>(),
+                    sp.GetRequiredService<IHttpClientFactory>().CreateClient(LocalHttpClientName)))
+            .AddKeyedSingleton<IModelCatalog>(Providers.Local, (sp, _) => LocalCatalog(sp))
+        : services;
   }
 
   /// <summary>The local server's catalog client, over the same named client as its provider.

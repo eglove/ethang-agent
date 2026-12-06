@@ -7,6 +7,28 @@ using eThangAgent.Storage.ACL;
 
 namespace eThangAgent.Composition;
 
+/// <summary>What a settings surface asks a probe to read: the vendor, and the values currently
+///     in the form for it.
+///     <para>EVERY FIELD IS NAMED FOR THE VENDOR IT BELONGS TO. A local server's address and an
+///     OpenRouter host are different settings that reach different servers, so a caller that
+///     passed one in the other's slot would read a provider the user never pointed at - and the
+///     mistake would look like a working test.</para></summary>
+/// <param name="Vendor">The vendor id to read.</param>
+/// <param name="AccountId">The Cloudflare account id, or null for a vendor that needs none.
+///     </param>
+/// <param name="ApiToken">The Cloudflare API token, or null for a vendor that needs none.
+///     </param>
+/// <param name="OpenRouterBaseUrl">The OpenRouter host to read, or null for the provider
+///     default.</param>
+/// <param name="LocalServerAddress">The local model server's address to read, or null when the
+///     form holds none.</param>
+public sealed record ProviderProbeRequest(
+    string Vendor,
+    string? AccountId = null,
+    string? ApiToken = null,
+    Uri? OpenRouterBaseUrl = null,
+    Uri? LocalServerAddress = null);
+
 /// <summary>The outcome of pulling one vendor's catalog with a credential that is not saved yet:
 ///     how many models the credential unlocks, or the named reason it unlocks none.
 ///     <para>A COUNT AND A FAILURE ARE DIFFERENT FACTS, so they are different cases rather than
@@ -54,42 +76,37 @@ public sealed class ProviderCatalogProbe(AppDatabase database, Func<HttpClient>?
 
   private readonly Func<HttpClient> _httpFactory = httpFactory ?? DefaultClient;
 
-  /// <summary>Pulls one vendor's catalog with the supplied credential.
+  /// <summary>Pulls one vendor's catalog with the values currently in the form.
   ///     <para>AN UNKNOWN VENDOR IS A NAMED FAILURE, never a silent success: a surface that
   ///     offered a probe for a vendor this build cannot read would report a working credential
   ///     for a provider that does not exist.</para></summary>
-  /// <param name="vendor">The vendor id to read.</param>
-  /// <param name="accountId">The Cloudflare account id, or null for a vendor that needs none.
-  /// </param>
-  /// <param name="apiToken">The Cloudflare API token, or null for a vendor that needs none.
-  /// </param>
-  /// <param name="openRouterBaseUrl">The OpenRouter host to read, or null for the provider
-  ///     default.</param>
+  /// <param name="request">The vendor to read and the form's values for it.</param>
   /// <param name="ct">Cancellation.</param>
-  public async Task<Result<ProviderProbeResult>> ProbeAsync(string vendor, string? accountId,
-      string? apiToken, Uri? openRouterBaseUrl, CancellationToken ct = default)
+  public async Task<Result<ProviderProbeResult>> ProbeAsync(ProviderProbeRequest request,
+      CancellationToken ct = default)
   {
-    ArgumentException.ThrowIfNullOrWhiteSpace(vendor);
+    ArgumentNullException.ThrowIfNull(request);
+    ArgumentException.ThrowIfNullOrWhiteSpace(request.Vendor);
     IModelCatalog catalog;
-    switch (vendor)
+    switch (request.Vendor)
     {
       case ModelVendors.OpenRouter:
-        catalog = OpenRouterCatalog(openRouterBaseUrl);
+        catalog = OpenRouterCatalog(request.OpenRouterBaseUrl);
         break;
       case ModelVendors.Cloudflare:
-        if (string.IsNullOrWhiteSpace(accountId) || string.IsNullOrWhiteSpace(apiToken))
+        if (string.IsNullOrWhiteSpace(request.AccountId) || string.IsNullOrWhiteSpace(request.ApiToken))
         {
           return Result.Failure<ProviderProbeResult>(new DomainError("ProviderNotConfigured",
               "Cloudflare needs both an account id and an API token before its models can be read."));
         }
 
-        catalog = CloudflareCatalog(accountId, apiToken);
+        catalog = CloudflareCatalog(request.AccountId, request.ApiToken);
         break;
       case ModelVendors.Local:
-        // A LOCAL SERVER NEEDS NO CREDENTIAL, so the probe's only input is the address, which
-        // travels in the OpenRouter base-URL slot the settings form already carries.
-        if (!LocalServerConfiguration.TryParse(openRouterBaseUrl?.AbsoluteUri, out Uri? localAddress,
-            out string? addressError))
+        // A LOCAL SERVER NEEDS NO CREDENTIAL, so the address is the whole of what the probe is
+        // handed - and an absent one is the same refusal the provider itself reports.
+        if (!LocalServerConfiguration.TryParse(request.LocalServerAddress?.AbsoluteUri,
+            out Uri? localAddress, out string? addressError))
         {
           return Result.Failure<ProviderProbeResult>(new DomainError("ProviderNotConfigured",
               addressError!));
@@ -99,7 +116,7 @@ public sealed class ProviderCatalogProbe(AppDatabase database, Func<HttpClient>?
         break;
       default:
         return Result.Failure<ProviderProbeResult>(new DomainError("UnknownProvider",
-            $"Unknown provider '{vendor}'. Known providers: {string.Join(", ", ModelVendors.All)}."));
+            $"Unknown provider '{request.Vendor}'. Known providers: {string.Join(", ", ModelVendors.All)}."));
     }
 
     // The catalog owns the client it was built over, so the pull disposes both.
@@ -107,7 +124,7 @@ public sealed class ProviderCatalogProbe(AppDatabase database, Func<HttpClient>?
     Result<IReadOnlyList<ModelProviderEntry>> pulled = await catalog.RefreshAsync(ct)
         .ConfigureAwait(false);
     return pulled.IsSuccess
-        ? Result.Success(new ProviderProbeResult(vendor, pulled.Value))
+        ? Result.Success(new ProviderProbeResult(request.Vendor, pulled.Value))
         : Result.Failure<ProviderProbeResult>(pulled.Error);
   }
 

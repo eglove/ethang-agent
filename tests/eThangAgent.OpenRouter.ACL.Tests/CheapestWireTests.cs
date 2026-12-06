@@ -87,6 +87,57 @@ public class CheapestWireTests
   }
 
   [Fact]
+  public async Task Body_Cheapest_LeavesOutAnEndpointThatMeasurablyStalls()
+  {
+    // The order is a preference, so a listed endpoint that takes seconds to start streaming turns
+    // a cheap call into a stalled one. The measurement is this ledger's own median for that
+    // endpoint, so only the measured-slow one is dropped.
+    ModelProviderEntry[] rows =
+    [
+        Endpoint("a/fp4", 1e-7m, 1e-8m, 2e-7m),
+        Endpoint("b/fp8", 2e-7m, 3e-8m, 4e-7m),
+    ];
+    ProviderPerformanceReport report = new(UsageScope.Workspace, null, 2_000_000, 0, 2, 0,
+        [
+            Measured("a/fp4", medianFirstTokenMs: 250d),
+            Measured("b/fp8", medianFirstTokenMs: 4_500d),
+        ]);
+
+    string body = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
+        new FakeUsageQueries(WorkspaceShape) { Report = report }).ConfigureAwait(true);
+
+    using JsonDocument doc = JsonDocument.Parse(body);
+    Assert.Equal(["a/fp4"], doc.RootElement.GetProperty("provider")
+        .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
+  }
+
+  [Fact]
+  public async Task Body_Cheapest_KeepsAnEndpointNobodyMeasured()
+  {
+    ModelProviderEntry[] rows =
+    [
+        Endpoint("a/fp4", 1e-7m, 1e-8m, 2e-7m),
+        Endpoint("b/fp8", 2e-7m, 3e-8m, 4e-7m),
+    ];
+    ProviderPerformanceReport report = new(UsageScope.Workspace, null, 1_000_000, 0, 1, 1,
+        [Measured("a/fp4", medianFirstTokenMs: 4_500d)]);
+
+    string body = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
+        new FakeUsageQueries(WorkspaceShape) { Report = report }).ConfigureAwait(true);
+
+    using JsonDocument doc = JsonDocument.Parse(body);
+    Assert.Equal(["b/fp8"], doc.RootElement.GetProperty("provider")
+        .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
+  }
+
+  /// <summary>One measured endpoint of the base model, as the ledger reports it.</summary>
+  /// <param name="slug">The endpoint slug the row is bound to.</param>
+  /// <param name="medianFirstTokenMs">Its measured median time to first token.</param>
+  private static ProviderPerformance Measured(string slug, double medianFirstTokenMs)
+      => new(BaseModel, "Provider", 1_200d, 1_500d, medianFirstTokenMs, 40d,
+          1, 1, 1, 0, 1, 1_000_000, 0, ServedEndpoint: slug);
+
+  [Fact]
   public async Task Body_Cheapest_WithNoEndpointSlug_SendsNoProviderObject()
   {
     // An order names endpoints. A catalog that tags none cannot name one, so the variant degrades

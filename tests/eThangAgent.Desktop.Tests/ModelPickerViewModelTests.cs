@@ -680,6 +680,46 @@ public class ModelPickerViewModelTests
   }
 
   [Fact]
+  public async Task CheapestSentence_StatesHowManyEndpointsTheOrderLeavesOutForBeingSlow()
+  {
+    // The sentence describes the order the turn sends, so an endpoint the request will not name
+    // must not be named here either - and the omission is stated rather than silent, because a
+    // shorter list with no explanation reads as a catalog that does not offer the endpoint.
+    ProviderPerformanceReport report = new(UsageScope.Workspace, 0.9013m, 1_000_000_000L,
+        (long)(1_000_000_000m * 0.9013m), 40, 0,
+        [
+            Measured("wafer/fp8", medianFirstTokenMs: 250d),
+            Measured("river/fp8", medianFirstTokenMs: 4_500d),
+        ]);
+    ModelPickerViewModel vm = await CheapestVmAsync(WaferAndRiver(),
+        new CheapestEvidence(report, new CostShape(0.9013m, 0.007284m))).ConfigureAwait(true);
+
+    string sentence = vm.CheapestSentence!;
+    Assert.StartsWith("Cheapest is wafer/fp8.", sentence, StringComparison.Ordinal);
+    Assert.Contains("1 endpoint(s) are left out", sentence, StringComparison.Ordinal);
+    Assert.Contains("over 1 second(s) to start streaming", sentence, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task CheapestSentence_SaysNothingAboutOmissions_WhenNothingWasOmitted()
+  {
+    ModelPickerViewModel vm = await CheapestVmAsync(WaferAndRiver(),
+        new CheapestEvidence(ModelRungReport(), new CostShape(0.9013m, 0.007284m))).ConfigureAwait(true);
+
+    Assert.DoesNotContain("left out", vm.CheapestSentence!, StringComparison.Ordinal);
+  }
+
+  /// <summary>One measured endpoint of the Cheapest model, as the ledger reports it.</summary>
+  /// <param name="slug">The endpoint slug the row is bound to.</param>
+  /// <param name="medianFirstTokenMs">Its measured median time to first token.</param>
+  private static ProviderPerformance Measured(string slug, double medianFirstTokenMs)
+      => new(CheapestModel, slug.Split('/')[0], 1_200d, 1_500d, medianFirstTokenMs, 40d,
+          1, 1, 1, 0, 1, 1_000_000_000L, 0, ServedEndpoint: slug)
+      {
+        OutputTokens = 7_284_000L,
+      };
+
+  [Fact]
   public async Task CheapestSentence_RendersTheRateWithOneDecimalPlace_InvariantCulture()
   {
     // 0.7149 must read 71.5%, never 71,5% (a comma locale) and never 0.715 (the raw rate).

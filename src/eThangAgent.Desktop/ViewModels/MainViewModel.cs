@@ -105,7 +105,7 @@ internal sealed record MainViewModelOptions
   /// <summary>Pulls one vendor's model catalog with credential values that are not saved yet,
   ///     so the settings dialog can prove a key and fill the model search in one action. Null
   ///     (tests, hosts with no app database) means the dialog offers no Test button.</summary>
-  public Func<string, string?, string?, Uri?, CancellationToken, Task<Result<ProviderProbeResult>>>?
+  public Func<ProviderProbeRequest, CancellationToken, Task<Result<ProviderProbeResult>>>?
       ProviderProbe
   { get; init; }
 
@@ -380,7 +380,7 @@ internal sealed partial class MainViewModel : ObservableObject
 
   /// <summary>The catalog probe the settings modal offers, or null when this host wired
   ///     none.</summary>
-  public Func<string, string?, string?, Uri?, CancellationToken, Task<Result<ProviderProbeResult>>>?
+  public Func<ProviderProbeRequest, CancellationToken, Task<Result<ProviderProbeResult>>>?
       ProviderProbe
   { get; }
 
@@ -564,7 +564,7 @@ internal sealed partial class MainViewModel : ObservableObject
       => options?.ProviderSignIn;
 
   /// <summary>The host's catalog probe, or null when it wired none.</summary>
-  private static Func<string, string?, string?, Uri?, CancellationToken, Task<Result<ProviderProbeResult>>>?
+  private static Func<ProviderProbeRequest, CancellationToken, Task<Result<ProviderProbeResult>>>?
       ProbeFrom(MainViewModelOptions? options)
       => options?.ProviderProbe;
 
@@ -903,10 +903,13 @@ internal sealed partial class MainViewModel : ObservableObject
         vendors.Add(ModelVendors.Cloudflare);
       }
 
-      // A LOCAL SERVER NEEDS NO CREDENTIAL, so it is always offered: a server the user has not
-      // started yet is a connection fault the picker states, not a vendor that should have been
-      // absent from the search.
-      vendors.Add(ModelVendors.Local);
+      // A LOCAL SERVER NEEDS NO CREDENTIAL, but it does need an address: a vendor the user never
+      // configured is absent from the search rather than reported as a connection fault.
+      if (_settings?.HasLocalServer is true)
+      {
+        vendors.Add(ModelVendors.Local);
+      }
+
       return vendors;
     }
   }
@@ -1138,32 +1141,26 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     credential that did not include this one.</para>
   ///     <para>A FAILED PULL CHANGES NOTHING: the credential is not pushed onto the carriers, so
   ///     a wrong key cannot break a session that was working.</para></summary>
-  /// <param name="vendor">The vendor to read.</param>
-  /// <param name="accountId">The Cloudflare account id, or null for a vendor that needs none.
-  /// </param>
-  /// <param name="apiToken">The Cloudflare API token, or null for a vendor that needs none.
-  /// </param>
-  /// <param name="openRouterBaseUrl">The OpenRouter host to read, or null for the default.
-  /// </param>
+  /// <param name="request">The vendor to read and the form's values for it.</param>
   /// <param name="ct">Cancellation.</param>
-  public async Task<Result<ProviderProbeResult>> ProbeProviderAsync(string vendor, string? accountId,
-      string? apiToken, Uri? openRouterBaseUrl, CancellationToken ct = default)
+  public async Task<Result<ProviderProbeResult>> ProbeProviderAsync(ProviderProbeRequest request,
+      CancellationToken ct = default)
   {
+    ArgumentNullException.ThrowIfNull(request);
     if (ProviderProbe is not { } probe)
     {
       return Result.Failure<ProviderProbeResult>(new DomainError("ProbeUnavailable",
           "this host has no catalog probe wired, so a credential cannot be tested here."));
     }
 
-    Result<ProviderProbeResult> pulled = await probe(vendor, accountId, apiToken,
-        openRouterBaseUrl, ct).ConfigureAwait(true);
+    Result<ProviderProbeResult> pulled = await probe(request, ct).ConfigureAwait(true);
     if (!pulled.IsSuccess)
     {
       return pulled;
     }
 
-    PushLiveCredential(vendor, accountId, apiToken);
-    await AdoptPulledCatalogAsync(vendor, pulled.Value.Entries, ct).ConfigureAwait(true);
+    PushLiveCredential(request.Vendor, request.AccountId, request.ApiToken);
+    await AdoptPulledCatalogAsync(request.Vendor, pulled.Value.Entries, ct).ConfigureAwait(true);
     return pulled;
   }
 
@@ -1349,8 +1346,12 @@ internal sealed partial class MainViewModel : ObservableObject
       providers.Add(new ProviderOption(Providers.Cloudflare, Providers.DisplayName(Providers.Cloudflare)));
     }
 
-    // A LOCAL SERVER NEEDS NO CREDENTIAL, so it is always offered.
-    providers.Add(new ProviderOption(Providers.Local, Providers.DisplayName(Providers.Local)));
+    // A LOCAL SERVER NEEDS NO CREDENTIAL, but it does need an address.
+    if (settings.HasLocalServer)
+    {
+      providers.Add(new ProviderOption(Providers.Local, Providers.DisplayName(Providers.Local)));
+    }
+
     return providers;
   }
 

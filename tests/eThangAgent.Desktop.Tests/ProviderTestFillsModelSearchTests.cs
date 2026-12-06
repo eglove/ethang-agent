@@ -61,8 +61,9 @@ public class ProviderTestFillsModelSearchTests
     CloudflareCredentialCarrier carrier = services.GetRequiredService<CloudflareCredentialCarrier>();
     Assert.False(carrier.IsConfigured);
 
-    Result<ProviderProbeResult> tested = await shell.ProbeProviderAsync(ModelVendors.Cloudflare,
-        "acct-late", "token-late", null, TestContext.Current.CancellationToken);
+    Result<ProviderProbeResult> tested = await shell.ProbeProviderAsync(
+        new ProviderProbeRequest(ModelVendors.Cloudflare, "acct-late", "token-late"),
+        TestContext.Current.CancellationToken);
 
     Assert.True(tested.IsSuccess, tested.Error?.Message);
     // The credential is live on the session that was already open...
@@ -110,8 +111,9 @@ public class ProviderTestFillsModelSearchTests
     Assert.True(opened.IsSuccess, opened.Error?.Message);
     CloudflareCredentialCarrier carrier = services.GetRequiredService<CloudflareCredentialCarrier>();
 
-    Result<ProviderProbeResult> tested = await shell.ProbeProviderAsync(ModelVendors.Cloudflare,
-        "acct-typo", "token-wrong", null, TestContext.Current.CancellationToken);
+    Result<ProviderProbeResult> tested = await shell.ProbeProviderAsync(
+        new ProviderProbeRequest(ModelVendors.Cloudflare, "acct-typo", "token-wrong"),
+        TestContext.Current.CancellationToken);
 
     Assert.False(tested.IsSuccess);
     // A wrong key must not break the session that was working: the carrier still holds the

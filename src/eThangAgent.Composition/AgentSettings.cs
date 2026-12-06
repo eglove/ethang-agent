@@ -67,12 +67,14 @@ public sealed record CloudflareSettings(string? AccountId, string? ApiToken, str
 }
 
 /// <summary>A model server the user runs on their own machine. There is no credential, so the
-///     address is the whole configuration, and an unstated address is LM Studio's default rather
-///     than an unconfigured vendor: the machine this exists for is the one where that default
-///     works.
+///     address is the whole configuration.
+///     <para>AN UNSTATED ADDRESS IS AN UNCONFIGURED VENDOR, not LM Studio's default. The vendor
+///     is offered only once the user has named a server under Settings: a harness that assumed
+///     one was running would report a connection fault on every model search for a provider the
+///     user never set up.</para>
 ///     <para>THE ADDRESS IS APP-WIDE, like every other provider's configuration: it is not
 ///     scoped to a workspace and is not duplicated per window.</para></summary>
-/// <param name="BaseUrl">The address the server is reached on, or null for the default.
+/// <param name="BaseUrl">The address the server is reached on, or null when none is configured.
 ///     <para>IT IS TEXT, NOT A <see cref="Uri"/>, because it is what the user typed and what a
 ///     settings field shows back; the ACL parses it once, at the point a call is built, and a
 ///     refusal there names the value the user can correct.</para></param>
@@ -83,6 +85,10 @@ public sealed record LocalServerSettings(string? BaseUrl = null)
   /// <summary>App-preference key the Desktop stores the address under. It is not a secret, so it
   ///     is a plaintext preference.</summary>
   public const string BaseUrlPreferenceKey = "local_server_base_url";
+
+  /// <summary>True when an address is configured. A blank address is no vendor, which is what
+  ///     keeps an unconfigured local server out of the model search entirely.</summary>
+  public bool IsConfigured => !string.IsNullOrWhiteSpace(BaseUrl);
 }
 
 /// <summary>Everything a host needs before building the core. ApiKeys may be null —
@@ -120,6 +126,12 @@ public sealed record AgentSettings(
   public bool HasCloudflare =>
       !string.IsNullOrWhiteSpace(Cloudflare?.AccountId)
       && !string.IsNullOrWhiteSpace(Cloudflare?.ApiToken);
+
+  /// <summary>True when a local model server's address is configured. A local server needs no
+  ///     credential, so the address is the whole of what 'configured' means - and an absent one
+  ///     keeps the vendor out of every surface rather than reporting a connection fault for a
+  ///     server the user never set up.</summary>
+  public bool HasLocalServer => LocalServer?.IsConfigured is true;
 
   /// <summary>Returns the same settings with the local server's address replaced. A null
   ///     argument keeps whatever the caller already set - never a clobber.</summary>

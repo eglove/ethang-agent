@@ -1,18 +1,22 @@
 namespace eThangAgent.Local.ACL.Tests;
 
-/// <summary>The host a local server is reached on: one address, defaulted to LM Studio's, and
-///     every endpoint built through it. A local server needs no credential, so the address is
-///     the whole configuration.</summary>
+/// <summary>The host a local server is reached on: one address, and every endpoint built
+///     through it. A local server needs no credential, so the address is the whole
+///     configuration - and an unstated address is an UNCONFIGURED vendor rather than LM Studio's
+///     default, so a harness that was never pointed at a server never reaches one.</summary>
 public class LocalServerConfigurationTests
 {
   [Fact]
-  public void AnUnstatedAddress_IsLMStudiosDefault()
+  public void AnUnstatedAddress_IsRefused_NotDefaulted()
   {
-    LocalServerConfiguration configuration = new(null);
-
-    Assert.Equal(LocalServerConfiguration.DefaultBaseUrl, configuration.BaseUrl.AbsoluteUri);
-    Assert.True(configuration.IsConfigured);
+    Assert.False(LocalServerConfiguration.TryParse(null, out Uri? parsed, out string? error));
+    Assert.Null(parsed);
+    Assert.Equal(LocalServerConfiguration.NotConfiguredMessage, error);
   }
+
+  [Fact]
+  public void AnUnstatedAddress_CannotConstructAConfiguration()
+      => Assert.Throws<ArgumentException>(() => new LocalServerConfiguration(null));
 
   [Fact]
   public void TheDefaultAddress_IsTheLoopbackHostLMStudioListensOn()
@@ -69,12 +73,17 @@ public class LocalServerConfigurationTests
   [InlineData(null)]
   [InlineData("")]
   [InlineData("   ")]
-  public void ABlankAddress_IsTheDefault_NotARefusal(string? address)
+  public void ABlankAddress_IsRefused_AsAnUnconfiguredVendor(string? address)
   {
-    Assert.True(LocalServerConfiguration.TryParse(address, out Uri? parsed, out string? error));
-    Assert.Equal(LocalServerConfiguration.DefaultBaseUrl, parsed!.AbsoluteUri);
-    Assert.Null(error);
+    Assert.False(LocalServerConfiguration.TryParse(address, out Uri? parsed, out string? error));
+    Assert.Null(parsed);
+    Assert.Equal(LocalServerConfiguration.NotConfiguredMessage, error);
   }
+
+  [Fact]
+  public void TheRefusal_NamesTheSettingThatConfiguresIt()
+      => Assert.Contains("Settings", LocalServerConfiguration.NotConfiguredMessage,
+          StringComparison.Ordinal);
 
   [Fact]
   public void ARefusal_QuotesTheAddressThatWasRefused()

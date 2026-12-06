@@ -81,14 +81,12 @@
           <TextBlock
               Text="The account id and API token are both needed: Cloudflare models appear in the model search only while both are configured. The gateway id is optional - it routes every call through that AI Gateway so its logging, caching, and rate limiting apply. Test pulls this account's models with what is in the fields, so a wrong credential is caught before it is saved. Saving then makes those models appear in the model search of the agents already open, with no restart. The credential applies to every workspace and is stored encrypted on this machine (Windows DPAPI), exactly like the OpenRouter key. Leave a field blank to remove it; clearing either removes Cloudflare from the model search. The token needs Workers AI read access on that account."
               Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
-        </StackPanel>
-      </TabItem>
-      <TabItem Header="Skills">
-        <StackPanel Spacing="10">
+
+          <Separator Margin="0,8,0,0"/>
           <TextBlock Text="Local model server" FontWeight="Bold"/>
           <TextBox x:Name="LocalServerBaseUrlBox" Text="{Binding LocalServerBaseUrl}"
-                   PlaceholderText="http://127.0.0.1:1234 (the default)"
-                   ToolTip.Tip="The address of a model server running on this machine or your network. Blank means LM Studio's default, http://127.0.0.1:1234."/>
+                   PlaceholderText="http://127.0.0.1:1234"
+                   ToolTip.Tip="The address of a model server running on this machine or your network, for example http://127.0.0.1:1234. Leave it blank to leave this provider unconfigured."/>
           <StackPanel Orientation="Horizontal" Spacing="8">
             <Button x:Name="TestLocalServerButton" Content="{Binding LocalServerTestLabel}"
                     Command="{Binding TestLocalServerCommand}"
@@ -99,10 +97,14 @@
                      TextWrapping="Wrap" FontSize="12"
                      IsVisible="{Binding HasLocalServerTestResult}"/>
           <TextBlock
-              Text="Run LM Studio, llama.cpp's server, vLLM or Ollama and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. The address is the whole configuration: blank means LM Studio's default of http://127.0.0.1:1234, and any other server is reached by typing its URL. Test reads the server's model list with what is in the field, so a wrong address is caught before it is saved. A server that is not running is not an error here - its models simply do not appear until it is, and the model search says so. The address applies to every workspace."
+              Text="Run LM Studio, llama.cpp's server, vLLM or Ollama and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. The address is the whole configuration and there is nothing else to set up: enter the URL your server listens on, for example http://127.0.0.1:1234, and Test reads its model list so a wrong address is caught before it is saved. Leave the field blank and this provider is not offered at all. A server that is configured but not running is not an error here - its models do not appear until it is, and the model search says so. The address applies to every workspace."
               Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
 
           <Separator Margin="0,8,0,0"/>
+        </StackPanel>
+      </TabItem>
+      <TabItem Header="Skills">
+        <StackPanel Spacing="10">
           <TextBlock Text="Skill registry" FontWeight="Bold"/>
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Text="Default install target" VerticalAlignment="Center"/>

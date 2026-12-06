@@ -112,12 +112,13 @@ public class ProviderDropdownRemovalTests
   // ── the shell's vendor list is a gate, not a selection ────────────────────
 
   [Fact]
-  public void BothConfiguredVendors_AreOffered_AndTheFirstOneIsPreferred()
+  public void EveryConfiguredVendor_IsOffered_AndTheFirstOneIsPreferred()
   {
     AgentSettings settings = new(
         new OpenRouterSettings("sk-or-v1-abc", new Uri("https://openrouter.test")),
         new AgentDomain.AgentRunOptions(null, 2),
-        Cloudflare: new CloudflareSettings("account", "token"));
+        Cloudflare: new CloudflareSettings("account", "token"),
+        LocalServer: new LocalServerSettings("http://127.0.0.1:1234"));
     MainViewModel vm = new(null,
         new MainViewModelOptions
         {
@@ -125,7 +126,6 @@ public class ProviderDropdownRemovalTests
           SessionFactory = new AgentSessionFactory(settings),
         });
 
-    // A LOCAL SERVER NEEDS NO CREDENTIAL, so it is offered beside the two configured vendors.
     Assert.Equal([Providers.OpenRouter, Providers.Cloudflare, Providers.Local],
         vm.AvailableProviders.Select(p => p.Id));
     Assert.Equal(Providers.OpenRouter, vm.PreferredProviderId);
@@ -133,7 +133,7 @@ public class ProviderDropdownRemovalTests
   }
 
   [Fact]
-  public void NoConfiguredVendor_StillOffersTheLocalServer_AndTheWorkspaceGateStillApplies()
+  public void NoConfiguredVendor_OffersNothing_AndTheWorkspaceGateStillApplies()
   {
     AgentSettings settings = new(
         new OpenRouterSettings(null, new Uri("https://openrouter.test")),
@@ -145,17 +145,35 @@ public class ProviderDropdownRemovalTests
           SessionFactory = new AgentSessionFactory(settings),
         });
 
-    // A LOCAL SERVER NEEDS NO CREDENTIAL, so it is the one vendor a shell with no key offers:
-    // the machine may well have a server running, and hiding it would be the vendor being
-    // absent on exactly the machine where it works.
-    Assert.Equal([Providers.Local], vm.AvailableProviders.Select(p => p.Id));
-    Assert.True(vm.HasConfiguredProvider);
+    // A LOCAL SERVER NEEDS NO CREDENTIAL, but it does need an address: until the user names one
+    // under Settings the vendor does not exist, so a shell with nothing configured offers nothing
+    // rather than reporting a connection fault for a server nobody set up.
+    Assert.Empty(vm.AvailableProviders);
+    Assert.False(vm.HasConfiguredProvider);
 
-    // THE PROVIDER GATE NO LONGER REFUSES, but this shell is still unbound to a workspace, so
-    // the command stays unavailable for that reason - the gate that remains, not the one this
-    // test used to be about.
+    // This shell is also unbound to a workspace, so the command stays unavailable for that
+    // reason too.
     Assert.False(vm.HasWorkspace);
     Assert.False(vm.AddAgentCommand.CanExecute(null));
+  }
+
+  [Fact]
+  public void AConfiguredLocalServer_IsOfferedWithNoCredentialAtAll()
+  {
+    AgentSettings settings = new(
+        new OpenRouterSettings(null, new Uri("https://openrouter.test")),
+        new AgentDomain.AgentRunOptions(null, 2),
+        LocalServer: new LocalServerSettings("http://192.168.1.9:8080"));
+    MainViewModel vm = new(null,
+        new MainViewModelOptions
+        {
+          Settings = settings,
+          SessionFactory = new AgentSessionFactory(settings),
+        });
+
+    Assert.Equal([Providers.Local], vm.AvailableProviders.Select(p => p.Id));
+    Assert.Equal(Providers.Local, vm.PreferredProviderId);
+    Assert.True(vm.HasConfiguredProvider);
   }
 
   // ── helpers ───────────────────────────────────────────────────────────────

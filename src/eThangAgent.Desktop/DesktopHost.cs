@@ -433,7 +433,7 @@ internal static class DesktopHost
   ///     from, so a credential tested with no workspace open is in force the moment one opens.
   ///     </summary>
   /// <param name="boot">The bootstrap prepared off the UI thread.</param>
-  private static Func<string, string?, string?, Uri?, CancellationToken, Task<Result<ProviderProbeResult>>>?
+  private static Func<ProviderProbeRequest, CancellationToken, Task<Result<ProviderProbeResult>>>?
       ProbeFrom(DesktopBootstrap boot)
   {
     ArgumentNullException.ThrowIfNull(boot);

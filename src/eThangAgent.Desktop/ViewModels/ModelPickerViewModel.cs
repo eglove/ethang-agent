@@ -219,32 +219,42 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   ///     <para>THE VARIANT IS AN OPENROUTER CONCEPT, so a head entry another vendor serves
   ///     carries no projection and this is null.</para></summary>
   public string? CheapestSentence
+      => SelectedVariantOption.Variant == ModelVariant.Cheapest
+          && HeadEntry is { } head
+          && ServesOpenRouter(head)
+              ? CheapestSentenceFor(head)
+              : null;
+
+  /// <summary>The Cheapest projection for the model that runs, or null when the order could not
+  ///     be resolved at all.
+  ///     <para>THE RANKING COMES FROM THE SAME DOMAIN CALLS THE REQUEST PATH MAKES, so the
+  ///     sentence describes the order the turn sends - including the endpoints that order leaves
+  ///     out for being measurably slow.</para></summary>
+  /// <param name="head">The entry that runs.</param>
+  private string? CheapestSentenceFor(ModelSelectionEntry head)
   {
-    get
+    IReadOnlyList<ModelProviderEntry> rows = PricedEndpointsOf(head);
+    if (rows.Count == 0)
     {
-      if (SelectedVariantOption.Variant != ModelVariant.Cheapest || HeadEntry is not { } head
-          || !ServesOpenRouter(head))
-      {
-        return null;
-      }
-
-      IReadOnlyList<ModelProviderEntry> rows = PricedEndpointsOf(head);
-      if (rows.Count == 0)
-      {
-        return CheapestCouldNotResolve;
-      }
-
-      // The endpoint rung is asked for the model's OWN cheapest endpoint, because that is the
-      // endpoint an order would name first - so the sentence describes the figure the choice
-      // actually rests on rather than a model-wide blend of it.
-      CostShapeAssumption assumption = CheapestShapeSource.Resolve(
-          _cheapestEvidence?.Report?.BindEndpoints(rows), _cheapestEvidence?.WorkspaceShape, head.ModelId,
-          CheapestOrder.For(rows, CostShapeAssumption.Fallback.Shape).WinnerSlug);
-      CheapestRanking ranking = CheapestOrder.For(rows, assumption.Shape);
-      return ranking.WinnerSlug is { } winner
-          ? Sentence(ranking, winner, assumption)
-          : CheapestCouldNotResolve;
+      return CheapestCouldNotResolve;
     }
+
+    // THE SENTENCE DESCRIBES THE ORDER THE TURN SENDS, so the same latency filter applies: an
+    // endpoint the request will not name must not be named as cheapest here.
+    ProviderPerformanceReport? report = _cheapestEvidence?.Report?.BindEndpoints(rows);
+    IReadOnlyList<ModelProviderEntry> orderable = CheapestLatency.Responsive(rows,
+        entry => report?.LookupByEndpoint(head.ModelId, entry.Variant.Slug)?.MedianFirstTokenMs);
+
+    // The endpoint rung is asked for the model's OWN cheapest endpoint, because that is the
+    // endpoint an order would name first - so the sentence describes the figure the choice
+    // actually rests on rather than a model-wide blend of it.
+    CostShapeAssumption assumption = CheapestShapeSource.Resolve(
+        report, _cheapestEvidence?.WorkspaceShape, head.ModelId,
+        CheapestOrder.For(orderable, CostShapeAssumption.Fallback.Shape).WinnerSlug);
+    CheapestRanking ranking = CheapestOrder.For(orderable, assumption.Shape);
+    return ranking.WinnerSlug is { } winner
+        ? Sentence(ranking, winner, assumption) + DroppedClause(rows.Count - orderable.Count)
+        : CheapestCouldNotResolve;
   }
 
   /// <summary>The entry that runs: the head of the ordered list, or null when it is empty.
@@ -260,6 +270,19 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   ///     for it, or none advertising the prices an order needs.</summary>
   private const string CheapestCouldNotResolve =
       "Cheapest could not be resolved for this model, so the provider's own routing applies.";
+
+  /// <summary>The clause stating how many endpoints the order leaves out for being measurably
+  ///     slow, or empty when it leaves none out.
+  ///     <para>THE OMISSION IS STATED, NEVER SILENT: an endpoint that disappeared from the order
+  ///     is a decision the variant made on the user's behalf, and a sentence that ranked the
+  ///     survivors without saying so would describe a shorter list than the catalog offers with
+  ///     no explanation.</para></summary>
+  /// <param name="dropped">How many priced endpoints the order does not name.</param>
+  private static string DroppedClause(int dropped)
+      => dropped <= 0
+          ? string.Empty
+          : $" {dropped} endpoint(s) are left out because they took over "
+              + $"{(int)CheapestLatency.FirstTokenCeiling.TotalSeconds} second(s) to start streaming here.";
 
   /// <summary>The sentence for an order that was computed: the winner, the evidence it rests
   ///     on, and - when the winner does not dominate the runner-up - the hit rate at which the
@@ -385,9 +408,10 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
       + "flex-tier endpoints too, but orders them by advertised cache-read price, so a session "
       + "whose prompts are cached heavily prefers the cheapest cache reads. Cheapest orders them "
       + "by total cost at this workspace's measured usage — input, output and cache-read rates "
-      + "together — and says so when the choice depends on a high cache-hit rate. Billing always "
-      + "follows the tier that actually served, and the usage ledger records the prices it served "
-      + "at.";
+      + "together — and says so when the choice depends on a high cache-hit rate. Cheapest also "
+      + "leaves out an endpoint this workspace has measured taking more than a second to start "
+      + "streaming, and says how many it left out. Billing always follows the tier that actually "
+      + "served, and the usage ledger records the prices it served at.";
 
   /// <param name="loadCatalog">Loads one vendor's catalog (UI thread escape handled here - the
   ///     delegate itself may block on HTTP).</param>
