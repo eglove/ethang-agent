@@ -139,6 +139,7 @@ internal partial class MainWindow : Window
       CloudflareAccountId = _vm.ConfiguredCloudflareAccountId,
       CloudflareApiToken = _vm.ConfiguredCloudflareApiToken,
       CloudflareGatewayId = _vm.ConfiguredCloudflareGatewayId,
+      LocalServerBaseUrl = _vm.ConfiguredLocalServerBaseUrl,
       CommitStyle = _vm.ConfiguredCommitStyle,
       WorkspaceRoot = _vm.SelectedTab?.Container.WorkspaceRoot,
       MaxConcurrentAgentsText = _vm.ConfiguredMaxConcurrentAgents,

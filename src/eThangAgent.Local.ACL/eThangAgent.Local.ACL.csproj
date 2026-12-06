@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <!-- The wire helpers are internal: their contracts are asserted directly, so the test
+         assembly sees them the same way the ACL's own code does. -->
+    <InternalsVisibleTo Include="eThangAgent.Local.ACL.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../eThangAgent.Model.Domain/eThangAgent.Model.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Provider.Wire/eThangAgent.Provider.Wire.csproj" />
+    <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
+  </ItemGroup>
+</Project>

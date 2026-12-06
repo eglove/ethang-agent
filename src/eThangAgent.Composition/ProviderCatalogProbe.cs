@@ -1,4 +1,5 @@
 using eThangAgent.Cloudflare.ACL;
+using eThangAgent.Local.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 using eThangAgent.SharedKernel;
@@ -84,6 +85,18 @@ public sealed class ProviderCatalogProbe(AppDatabase database, Func<HttpClient>?
 
         catalog = CloudflareCatalog(accountId, apiToken);
         break;
+      case ModelVendors.Local:
+        // A LOCAL SERVER NEEDS NO CREDENTIAL, so the probe's only input is the address, which
+        // travels in the OpenRouter base-URL slot the settings form already carries.
+        if (!LocalServerConfiguration.TryParse(openRouterBaseUrl?.AbsoluteUri, out Uri? localAddress,
+            out string? addressError))
+        {
+          return Result.Failure<ProviderProbeResult>(new DomainError("ProviderNotConfigured",
+              addressError!));
+        }
+
+        catalog = LocalCatalog(localAddress!);
+        break;
       default:
         return Result.Failure<ProviderProbeResult>(new DomainError("UnknownProvider",
             $"Unknown provider '{vendor}'. Known providers: {string.Join(", ", ModelVendors.All)}."));
@@ -123,6 +136,13 @@ public sealed class ProviderCatalogProbe(AppDatabase database, Func<HttpClient>?
     return new CloudflareModelCatalog(_httpFactory(), configuration,
         new SqliteModelCatalogCache(_database));
   }
+
+  /// <summary>A local server's catalog over the supplied address, sharing the app's persisted
+  ///     snapshot store under the same address-scoped key the session's catalog uses.</summary>
+  /// <param name="address">The address to read.</param>
+  private LocalModelCatalog LocalCatalog(Uri address)
+      => new(_httpFactory(), new LocalServerConfiguration(address.AbsoluteUri),
+          new SqliteModelCatalogCache(_database));
 
   /// <summary>The client a pull goes through when the host supplied none. The catalog the pull
   ///     builds owns it and disposes it when the pull ends.</summary>

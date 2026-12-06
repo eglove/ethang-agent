@@ -430,6 +430,10 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     unset or settings editing is disabled).</summary>
   public string? ConfiguredCloudflareGatewayId => _settings?.Cloudflare?.GatewayId;
 
+  /// <summary>The configured local model server address — the settings modal's prefill (null
+  ///     when unset, which means the default address).</summary>
+  public string? ConfiguredLocalServerBaseUrl => _settings?.LocalServer?.BaseUrl;
+
   public bool ConfiguredComputerUse => _settings?.ComputerUse ?? false;
 
   /// <summary>The commit style the settings modal prefills; the stored choice, or the
@@ -899,6 +903,10 @@ internal sealed partial class MainViewModel : ObservableObject
         vendors.Add(ModelVendors.Cloudflare);
       }
 
+      // A LOCAL SERVER NEEDS NO CREDENTIAL, so it is always offered: a server the user has not
+      // started yet is a connection fault the picker states, not a vendor that should have been
+      // absent from the search.
+      vendors.Add(ModelVendors.Local);
       return vendors;
     }
   }
@@ -1113,7 +1121,8 @@ internal sealed partial class MainViewModel : ObservableObject
     _settings = rebuilt.WithApiKeys(persisted.OpenRouterKey)
         .WithManagementKey(persisted.ManagementKey)
         .WithCloudflareCredentialSaved(persisted.CloudflareAccountId, persisted.CloudflareApiToken,
-            persisted.CloudflareGatewayId);
+            persisted.CloudflareGatewayId)
+        .WithLocalServer(persisted.LocalServerBaseUrl);
     _sessionFactory = _sessionFactory?.WithSettings(_settings);
 
     PushLiveKeys(persisted.OpenRouterKey, persisted.ManagementKey, _settings);
@@ -1297,7 +1306,8 @@ internal sealed partial class MainViewModel : ObservableObject
 #pragma warning restore S1075
         subAgents,
         Watchdog: watchdog,
-        Cloudflare: BindCloudflare(update));
+        Cloudflare: BindCloudflare(update),
+        LocalServer: BindLocalServer(update));
   }
 
   /// <summary>The Cloudflare credential a store-less rebind carries, or null when the update
@@ -1312,6 +1322,12 @@ internal sealed partial class MainViewModel : ObservableObject
         ? null
         : new CloudflareSettings(accountId, apiToken, gatewayId);
   }
+
+  /// <summary>The local server address a store-less rebind carries, or null when the update
+  ///     states none. Blank text is a cleared field, which means the default address.</summary>
+  /// <param name="update">The confirmed update.</param>
+  private static LocalServerSettings? BindLocalServer(SettingsUpdate update)
+      => Normalize(update.LocalServerBaseUrl) is { } address ? new LocalServerSettings(address) : null;
 
   /// <summary>The vendors this build can serve a session with, as the shell's own surfaces name
   ///     them. Every vendor is offered when its credential is configured: a session's models are
@@ -1333,6 +1349,8 @@ internal sealed partial class MainViewModel : ObservableObject
       providers.Add(new ProviderOption(Providers.Cloudflare, Providers.DisplayName(Providers.Cloudflare)));
     }
 
+    // A LOCAL SERVER NEEDS NO CREDENTIAL, so it is always offered.
+    providers.Add(new ProviderOption(Providers.Local, Providers.DisplayName(Providers.Local)));
     return providers;
   }
 

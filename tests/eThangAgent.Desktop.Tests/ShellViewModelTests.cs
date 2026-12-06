@@ -490,7 +490,8 @@ public class ShellViewModelTests
   {
     FakePreferenceStore preferences = new();
     MainViewModel vm = CreateSettingsShell(Settings(), preferences, new FakeKeyProtector());
-    Assert.False(vm.HasConfiguredProvider);
+    // A LOCAL SERVER NEEDS NO CREDENTIAL, so a shell with no key still has a provider to offer.
+    Assert.Equal([Providers.Local], vm.AvailableProviders.Select(p => p.Id));
 
     await vm.ApplySettingsAsync(new SettingsUpdate("  sk-or-v1-abc  ", CommitStyle.Conventional));
 
@@ -509,7 +510,7 @@ public class ShellViewModelTests
     Assert.Equal(
         [OpenRouterSettings.ManagementKeyPreferenceKey,
          CloudflareSettings.AccountIdPreferenceKey, CloudflareSettings.ApiTokenPreferenceKey,
-         CloudflareSettings.GatewayIdPreferenceKey,
+         CloudflareSettings.GatewayIdPreferenceKey, LocalServerSettings.BaseUrlPreferenceKey,
          AgentPreferenceKeys.MaxConcurrentAgents, AgentPreferenceKeys.DefaultModel,
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,
@@ -520,7 +521,7 @@ public class ShellViewModelTests
          WorkflowDirectoryPreferences.GlobalKey],
         preferences.Deletions);
 
-    Assert.Equal(["openrouter"], vm.AvailableProviders.Select(p => p.Id));
+    Assert.Equal(["openrouter", "local"], vm.AvailableProviders.Select(p => p.Id));
     Assert.True(vm.HasConfiguredProvider);
     Assert.Equal("sk-or-v1-abc", vm.ConfiguredOpenRouterKey);
   }
@@ -532,14 +533,14 @@ public class ShellViewModelTests
     MainViewModel vm = CreateSettingsShell(
         Settings(openRouter: "sk-or-v1-abc"), preferences, new FakeKeyProtector(),
         preferredProviderId: Providers.OpenRouter);
-    Assert.Equal(["openrouter"], vm.AvailableProviders.Select(p => p.Id));
+    Assert.Equal(["openrouter", "local"], vm.AvailableProviders.Select(p => p.Id));
 
     await vm.ApplySettingsAsync(new SettingsUpdate(null, CommitStyle.Conventional));
 
     Assert.Equal(
         [OpenRouterSettings.PreferenceKey, OpenRouterSettings.ManagementKeyPreferenceKey,
          CloudflareSettings.AccountIdPreferenceKey, CloudflareSettings.ApiTokenPreferenceKey,
-         CloudflareSettings.GatewayIdPreferenceKey,
+         CloudflareSettings.GatewayIdPreferenceKey, LocalServerSettings.BaseUrlPreferenceKey,
          AgentPreferenceKeys.MaxConcurrentAgents, AgentPreferenceKeys.DefaultModel,
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,
@@ -559,10 +560,14 @@ public class ShellViewModelTests
     // that names one. Asserted over the keys rather than a constant, which no longer exists.
     Assert.DoesNotContain(preferences.Writes, w => w.Key.Contains("handoff", StringComparison.OrdinalIgnoreCase));
     Assert.DoesNotContain(preferences.Deletions, k => k.Contains("handoff", StringComparison.OrdinalIgnoreCase));
-    Assert.Empty(vm.AvailableProviders);
-    Assert.False(vm.HasConfiguredProvider);
-    // Nothing configured to preselect — the stored preference survives untouched.
-    Assert.Equal(Providers.OpenRouter, vm.PreferredProviderId);
+    // THE HOSTED VENDORS ARE GONE, and the local server remains: it needs no credential, so
+    // clearing every key cannot remove it.
+    Assert.Equal([Providers.Local], vm.AvailableProviders.Select(p => p.Id));
+    Assert.True(vm.HasConfiguredProvider);
+    // THE STORED PREFERENCE NAMES A VENDOR THAT IS NO LONGER OFFERED, so the fallback is the
+    // first one that is - which is now the local server, the only vendor that survives a
+    // cleared key.
+    Assert.Equal(Providers.Local, vm.PreferredProviderId);
   }
 
   [Fact]
@@ -585,7 +590,7 @@ public class ShellViewModelTests
     Assert.Equal(
         [OpenRouterSettings.ManagementKeyPreferenceKey,
          CloudflareSettings.AccountIdPreferenceKey, CloudflareSettings.ApiTokenPreferenceKey,
-         CloudflareSettings.GatewayIdPreferenceKey,
+         CloudflareSettings.GatewayIdPreferenceKey, LocalServerSettings.BaseUrlPreferenceKey,
          AgentPreferenceKeys.MaxConcurrentAgents, AgentPreferenceKeys.DefaultModel,
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,

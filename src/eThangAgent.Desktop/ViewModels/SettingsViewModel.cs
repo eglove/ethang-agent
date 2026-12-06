@@ -3,6 +3,7 @@ using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using eThangAgent.Composition;
+using eThangAgent.Local.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.ToolDomain;
@@ -43,6 +44,10 @@ internal sealed record SettingsValues
   /// <summary>The Cloudflare AI Gateway id the dialog opens with, or null when calls go to
   ///     Workers AI directly. Not a secret, so it is shown in the clear.</summary>
   public string? CloudflareGatewayId { get; init; }
+
+  /// <summary>The local server address the dialog opens with, or null when the default applies.
+  ///     Not a secret, so it is shown in the clear.</summary>
+  public string? LocalServerBaseUrl { get; init; }
 
   public CommitStyle CommitStyle { get; init; } = CommitStyle.Conventional;
   public string? WorkspaceRoot { get; init; }
@@ -118,7 +123,8 @@ internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle Comm
     IReadOnlyList<SessionFileEntry>? GlobalWorkflowDirectories = null,
     string? CloudflareAccountId = null,
     string? CloudflareApiToken = null,
-    string? CloudflareGatewayId = null);
+    string? CloudflareGatewayId = null,
+    string? LocalServerBaseUrl = null);
 
 /// <summary>View-model behind the settings modal: the API-key field, a reveal toggle,
 ///     and their shared validation.
@@ -149,6 +155,11 @@ internal sealed partial class SettingsViewModel : ObservableObject
   /// <summary>Pulls Cloudflare's model catalog with the account id and token in the fields.
   ///     </summary>
   public IAsyncRelayCommand TestCloudflareCommand { get; }
+
+  /// <summary>Pulls the local server's model list with the address in the field, so a wrong
+  ///     address or a server that is not running is caught here rather than on the first
+  ///     turn.</summary>
+  public IAsyncRelayCommand TestLocalServerCommand { get; }
 
   /// <summary>The three commit styles, in display order.</summary>
   public IReadOnlyList<CommitStyleOption> CommitStyles { get; } =
@@ -238,6 +249,15 @@ internal sealed partial class SettingsViewModel : ObservableObject
   [NotifyPropertyChangedFor(nameof(ValidationError))]
   [NotifyPropertyChangedFor(nameof(CanSave))]
   public partial string CloudflareGatewayId { get; set; }
+
+  /// <summary>The local model server's address as raw text - blank means the default, which is
+  ///     LM Studio's. It is not a secret and needs no credential, so it is shown in the clear and
+  ///     gates neither Save nor the vendor's availability.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(ValidationError))]
+  [NotifyPropertyChangedFor(nameof(CanSave))]
+  [NotifyPropertyChangedFor(nameof(CanTestLocalServer))]
+  public partial string LocalServerBaseUrl { get; set; }
 
   /// <summary>Whether both halves of the Cloudflare credential are present in the form. The
   ///     provider is offered only when both are, so the dialog states which half is missing
@@ -469,6 +489,26 @@ internal sealed partial class SettingsViewModel : ObservableObject
   public bool CanTestCloudflare =>
       ProviderProbe is not null && HasCloudflareCredential && !IsTestingCloudflare;
 
+  /// <summary>What the last local-server test found, or null when none ran.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(HasLocalServerTestResult))]
+  public partial string? LocalServerTestResult { get; set; }
+
+  /// <summary>Whether <see cref="LocalServerTestResult"/> has something to show.</summary>
+  public bool HasLocalServerTestResult => LocalServerTestResult is not null;
+
+  /// <summary>True while a local-server test is in flight.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(LocalServerTestLabel))]
+  public partial bool IsTestingLocalServer { get; set; }
+
+  /// <summary>The local-server test button's label.</summary>
+  public string LocalServerTestLabel => IsTestingLocalServer ? "Testing..." : "Test";
+
+  /// <summary>Whether the local-server test is offered: the host wired a probe. There is no
+  ///     credential to check, so the address alone is enough to try.</summary>
+  public bool CanTestLocalServer => ProviderProbe is not null && !IsTestingLocalServer;
+
   /// <summary>Whether a workspace is open.</summary>
   public bool HasWorkspace => WorkspaceRoot is not null;
 
@@ -484,6 +524,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
       Validate(OpenRouterKey)
       ?? Validate(OpenRouterManagementKey)
       ?? ValidateCloudflare()
+      ?? ValidateLocalServerAddress()
       ?? ValidateMaxConcurrent(MaxConcurrentAgentsText)
       ?? ValidateDuration(WatchdogTickText, "Tick interval")
       ?? ValidateDuration(WatchdogIdleText, "Idle threshold")
@@ -502,6 +543,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
     SignInCommand = new AsyncRelayCommand(SignInAsync, () => CanSignIn);
     TestOpenRouterCommand = new AsyncRelayCommand(TestOpenRouterAsync, () => CanTestOpenRouter);
     TestCloudflareCommand = new AsyncRelayCommand(TestCloudflareAsync, () => CanTestCloudflare);
+    TestLocalServerCommand = new AsyncRelayCommand(TestLocalServerAsync, () => CanTestLocalServer);
     PickGlobalFileCommand = new RelayCommand(() => GlobalFilePickRequested?.Invoke(this, EventArgs.Empty));
     PickGlobalSkillDirectoryCommand = new RelayCommand(
         () => GlobalSkillDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
@@ -527,6 +569,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
                 CloudflareAccountId: Normalize(CloudflareAccountId),
                 CloudflareApiToken: Normalize(CloudflareApiToken),
                 CloudflareGatewayId: Normalize(CloudflareGatewayId),
+                LocalServerBaseUrl: Normalize(LocalServerBaseUrl),
                 SkillRegistryDefaultTarget: SkillRegistryTarget,
                 OpenRouterManagementKey: Normalize(OpenRouterManagementKey),
                 RootTurnIdleText: Normalize(RootTurnIdleText),
@@ -675,6 +718,32 @@ internal sealed partial class SettingsViewModel : ObservableObject
     }
   }
 
+  /// <summary>Pulls the local server's model list with the address in the field and states
+  ///     what it found.</summary>
+  private async Task TestLocalServerAsync()
+  {
+    if (ProviderProbe is not { } probe)
+    {
+      return;
+    }
+
+    IsTestingLocalServer = true;
+    LocalServerTestResult = null;
+    try
+    {
+      Result<ProviderProbeResult> outcome = await probe(ModelVendors.Local, null, null,
+          new Uri(Normalize(LocalServerBaseUrl) ?? LocalServerConfiguration.DefaultBaseUrl),
+          CancellationToken.None);
+      LocalServerTestResult = outcome.IsSuccess
+          ? outcome.Value.Summary
+          : $"The local model server could not be read: {outcome.Error.Message}";
+    }
+    finally
+    {
+      IsTestingLocalServer = false;
+    }
+  }
+
   /// <summary>Seeds every observable property from the opening values. Runs AFTER
   ///     SaveCommand exists: each assignment raises the changed hooks, which requery
   ///     save availability.</summary>
@@ -692,6 +761,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
     CloudflareAccountId = values.CloudflareAccountId ?? string.Empty;
     CloudflareApiToken = values.CloudflareApiToken ?? string.Empty;
     CloudflareGatewayId = values.CloudflareGatewayId ?? string.Empty;
+    LocalServerBaseUrl = values.LocalServerBaseUrl ?? string.Empty;
     OpenRouterBaseUrlText = values.OpenRouterBaseUrlText ?? string.Empty;
     SkillRegistryTarget = values.SkillRegistryDefaultTarget ?? string.Empty;
   }
@@ -743,6 +813,16 @@ internal sealed partial class SettingsViewModel : ObservableObject
 
   partial void OnIsTestingCloudflareChanged(bool value) =>
       TestCloudflareCommand.NotifyCanExecuteChanged();
+
+  partial void OnIsTestingLocalServerChanged(bool value) =>
+      TestLocalServerCommand.NotifyCanExecuteChanged();
+
+  partial void OnLocalServerBaseUrlChanged(string value)
+  {
+    SaveCommand.NotifyCanExecuteChanged();
+    TestLocalServerCommand.NotifyCanExecuteChanged();
+    LocalServerTestResult = null;
+  }
 
   partial void OnIsSigningInChanged(bool value) => SignInCommand.NotifyCanExecuteChanged();
 
@@ -836,6 +916,15 @@ internal sealed partial class SettingsViewModel : ObservableObject
         ? "API keys cannot contain whitespace."
         : null;
   }
+
+  /// <summary>The local-server address's problem, or null when it is usable. A blank address is
+  ///     the default, which is a configuration rather than an error; anything else must be an
+  ///     absolute http or https URL, and the refusal names the value so it can be corrected.
+  ///     </summary>
+  private string? ValidateLocalServerAddress()
+      => LocalServerConfiguration.TryParse(Normalize(LocalServerBaseUrl), out _, out string? error)
+          ? null
+          : error;
 
   /// <summary>The first validation problem among the three Cloudflare fields, or null when
   ///     clean. The gateway id is optional but is not whitespace-bearing either: it travels as a

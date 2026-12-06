@@ -33,8 +33,8 @@ public class SettingsViewModelTests
         [
             "CloudflareAccountId", "CloudflareApiToken", "CloudflareGatewayId", "CommitStyle",
             "ComputerUse", "DefaultModelText", "GlobalSessionFiles", "GlobalSkillDirectories",
-            "GlobalWorkflowDirectories", "LanguageServersPage", "MaxConcurrentAgentsText",
-            "OpenRouterBaseUrlText",
+            "GlobalWorkflowDirectories", "LanguageServersPage", "LocalServerBaseUrl",
+            "MaxConcurrentAgentsText", "OpenRouterBaseUrlText",
             "OpenRouterKey", "OpenRouterManagementKey", "PathToolsText", "ProviderProbe",
             "ProviderSignInFactory", "RetentionWindowText", "RootTurnIdleText",
             "SkillRegistryDefaultTarget", "ToolsPage", "WatchdogIdleText", "WatchdogTickText",

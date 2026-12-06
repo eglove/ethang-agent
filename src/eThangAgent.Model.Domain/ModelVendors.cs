@@ -21,13 +21,19 @@ public static class ModelVendors
   /// <summary>Cloudflare Workers AI, served through its own ACL.</summary>
   public const string Cloudflare = "cloudflare";
 
+  /// <summary>A model server the user runs on their own machine, served through its own ACL.
+  ///     <para>IT IS A VENDOR LIKE ANY OTHER: it lists its own models, it is named per selection
+  ///     entry, and nothing about it is special-cased downstream. What differs is only where it
+  ///     is reached - a host the user configures, whose default is LM Studio's.</para></summary>
+  public const string Local = "local";
+
   /// <summary>Every vendor id this build knows, in the order a surface offers them.</summary>
-  public static IReadOnlyList<string> All { get; } = [OpenRouter, Cloudflare];
+  public static IReadOnlyList<string> All { get; } = [OpenRouter, Cloudflare, Local];
 
   /// <summary>True when <paramref name="vendorId"/> names a vendor this build knows. Null and a
   ///     blank string are NOT known: an unnamed vendor is a different fact from a named one.
   ///     </summary>
-  public static bool IsKnown(string? vendorId) => vendorId is OpenRouter or Cloudflare;
+  public static bool IsKnown(string? vendorId) => vendorId is OpenRouter or Cloudflare or Local;
 
   /// <summary>The human-facing name of a vendor, or the raw id when this build does not know it.
   ///     </summary>
@@ -35,6 +41,7 @@ public static class ModelVendors
   {
     OpenRouter => "OpenRouter",
     Cloudflare => "Cloudflare",
+    Local => "LM Studio",
     _ => vendorId,
   };
 }

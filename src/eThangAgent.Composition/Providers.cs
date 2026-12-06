@@ -23,6 +23,9 @@ public static class Providers
   /// <summary>Cloudflare Workers AI's provider id.</summary>
   public const string Cloudflare = ModelVendors.Cloudflare;
 
+  /// <summary>A model server the user runs on their own machine.</summary>
+  public const string Local = ModelVendors.Local;
+
   /// <summary>Preference key under which the last user-chosen provider is persisted
   ///     in the app database.</summary>
   public const string PreferenceKey = "active_provider";
@@ -44,14 +47,26 @@ public static class Providers
   ///     </summary>
   public const string CloudflareDefaultModelId = "@cf/meta/llama-3.1-8b-instruct";
 
-  /// <summary>Fallback model id when selection fails or no selector is wired.</summary>
+  /// <summary>The bootstrap model id a session starts on before any selection is made. It
+  ///     NEVER SERVES A TURN: the resolver re-resolves on every turn and refuses with
+  ///     <c>NoModelSelected</c> when the user has chosen nothing, so this value only fills the
+  ///     row a fresh session stamps.
+  ///     <para>A LOCAL SERVER HAS NO UNIVERSAL MODEL ID - its models are whatever the user
+  ///     loaded - so this is a NAME rather than a claim, and the refusal above is what a session
+  ///     that never chose one reports.</para></summary>
   /// <param name="providerName">The provider id to answer for.</param>
   public static string FallbackModelId(string providerName) => providerName switch
   {
     OpenRouter => RoutingModelId,
     Cloudflare => CloudflareDefaultModelId,
+    Local => LocalBootstrapModelId,
     _ => throw new ArgumentOutOfRangeException(nameof(providerName), providerName, "Unknown provider id.")
   };
+
+  /// <summary>The name a local session's row carries before a model is chosen. It is not a model
+  ///     any server is asked for: the resolver refuses an unchosen session rather than sending
+  ///     it.</summary>
+  public const string LocalBootstrapModelId = "local:unselected";
 
   /// <summary>The OpenRouter server-side routing pseudo-model id. Its context window
   ///     and capability facts resolve from the fetched catalog like every other model —

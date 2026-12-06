@@ -66,6 +66,25 @@ public sealed record CloudflareSettings(string? AccountId, string? ApiToken, str
   public const string GatewayIdPreferenceKey = "cloudflare_gateway_id";
 }
 
+/// <summary>A model server the user runs on their own machine. There is no credential, so the
+///     address is the whole configuration, and an unstated address is LM Studio's default rather
+///     than an unconfigured vendor: the machine this exists for is the one where that default
+///     works.
+///     <para>THE ADDRESS IS APP-WIDE, like every other provider's configuration: it is not
+///     scoped to a workspace and is not duplicated per window.</para></summary>
+/// <param name="BaseUrl">The address the server is reached on, or null for the default.
+///     <para>IT IS TEXT, NOT A <see cref="Uri"/>, because it is what the user typed and what a
+///     settings field shows back; the ACL parses it once, at the point a call is built, and a
+///     refusal there names the value the user can correct.</para></param>
+#pragma warning disable CA1054, CA1056 // the address is user-typed text until the ACL parses it
+public sealed record LocalServerSettings(string? BaseUrl = null)
+#pragma warning restore CA1054, CA1056
+{
+  /// <summary>App-preference key the Desktop stores the address under. It is not a secret, so it
+  ///     is a plaintext preference.</summary>
+  public const string BaseUrlPreferenceKey = "local_server_base_url";
+}
+
 /// <summary>Everything a host needs before building the core. ApiKeys may be null —
 ///     the host decides how to present a missing key (Desktop shows a dialog). There
 ///     is no configured model pin: the model is chosen per session (intelligent
@@ -86,7 +105,8 @@ public sealed record AgentSettings(
     string? TrustedDirectories = null,
     string? WorkspaceId = null,
     string? PathTools = null,
-    CloudflareSettings? Cloudflare = null)
+    CloudflareSettings? Cloudflare = null,
+    LocalServerSettings? LocalServer = null)
 {
   // Watchdog (W1.2): null means no SubAgent:Watchdog configuration — the host watchdog
   // runs WatchdogOptions.Default. The value travels to the child host inside the
@@ -100,6 +120,16 @@ public sealed record AgentSettings(
   public bool HasCloudflare =>
       !string.IsNullOrWhiteSpace(Cloudflare?.AccountId)
       && !string.IsNullOrWhiteSpace(Cloudflare?.ApiToken);
+
+  /// <summary>Returns the same settings with the local server's address replaced. A null
+  ///     argument keeps whatever the caller already set - never a clobber.</summary>
+  /// <param name="baseUrl">The address, or null to keep the current one.</param>
+#pragma warning disable CA1054 // the address is user-typed text until the ACL parses it
+  public AgentSettings WithLocalServer(string? baseUrl) => this with
+#pragma warning restore CA1054
+  {
+    LocalServer = new LocalServerSettings(baseUrl ?? LocalServer?.BaseUrl),
+  };
 
   /// <summary>Returns the same settings with the Cloudflare credential overlaid. A null
   ///     argument keeps whatever the caller already set - never a clobber. Hosts use this

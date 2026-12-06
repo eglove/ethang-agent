@@ -51,7 +51,7 @@ public sealed class RootAgentResolver(
           await MakeAsync(head.ModelId, head.Vendor, ct).ConfigureAwait(false);
       if (!resolved.IsSuccess)
       {
-        return Result.Failure<(ModelConfig, string?)>(resolved.Error);
+        return Result.Failure<(ModelConfig, string?)>(UnchosenOr(resolved.Error, head.ModelId));
       }
 
       string? preferredNotice = await TryPersistModelAsync(head.ModelId, ct).ConfigureAwait(false);
@@ -77,6 +77,22 @@ public sealed class RootAgentResolver(
         "no model is selected for this session, and the harness never substitutes one; "
         + "choose a model in Model Settings and send the turn again."));
   }
+
+  /// <summary>The failure to report for a head that could not be resolved, restated as
+  ///     <c>NoModelSelected</c> when that head is the bootstrap id.
+  ///     <para>THE BOOTSTRAP ID IS NOT ALWAYS A MODEL. A provider whose bootstrap is a real
+  ///     catalog entry - OpenRouter's routing pseudo-model, Cloudflare's default - serves a user
+  ///     who genuinely picks it, so it is only the bootstrap id that FAILS TO RESOLVE that means
+  ///     nothing was chosen. Reporting that as a missing catalog window would name a model the
+  ///     user never picked and never could.</para></summary>
+  /// <param name="error">The failure resolution produced.</param>
+  /// <param name="headModelId">The model the head entry named.</param>
+  private DomainError UnchosenOr(DomainError error, string headModelId)
+      => string.Equals(headModelId, _fallbackModelId, StringComparison.Ordinal)
+          ? new DomainError("NoModelSelected",
+              "no model is selected for this session, and the harness never substitutes one; "
+              + "choose a model in Model Settings and send the turn again.")
+          : error;
 
   /// <summary>The persisted ModelUsed when it names a real selection: non-null and different
   ///     from the fallback id. The bootstrapper stamps the fallback id on fresh rows, so

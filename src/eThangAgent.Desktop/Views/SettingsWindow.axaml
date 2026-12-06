@@ -85,6 +85,24 @@
       </TabItem>
       <TabItem Header="Skills">
         <StackPanel Spacing="10">
+          <TextBlock Text="Local model server" FontWeight="Bold"/>
+          <TextBox x:Name="LocalServerBaseUrlBox" Text="{Binding LocalServerBaseUrl}"
+                   PlaceholderText="http://127.0.0.1:1234 (the default)"
+                   ToolTip.Tip="The address of a model server running on this machine or your network. Blank means LM Studio's default, http://127.0.0.1:1234."/>
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="TestLocalServerButton" Content="{Binding LocalServerTestLabel}"
+                    Command="{Binding TestLocalServerCommand}"
+                    IsVisible="{Binding CanTestLocalServer}"
+                    ToolTip.Tip="Read this server's model list with the address above, so a wrong address or a server that is not running is caught here rather than on the first turn."/>
+          </StackPanel>
+          <TextBlock x:Name="LocalServerTestResultText" Text="{Binding LocalServerTestResult}"
+                     TextWrapping="Wrap" FontSize="12"
+                     IsVisible="{Binding HasLocalServerTestResult}"/>
+          <TextBlock
+              Text="Run LM Studio, llama.cpp's server, vLLM or Ollama and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. The address is the whole configuration: blank means LM Studio's default of http://127.0.0.1:1234, and any other server is reached by typing its URL. Test reads the server's model list with what is in the field, so a wrong address is caught before it is saved. A server that is not running is not an error here - its models simply do not appear until it is, and the model search says so. The address applies to every workspace."
+              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
+
+          <Separator Margin="0,8,0,0"/>
           <TextBlock Text="Skill registry" FontWeight="Bold"/>
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Text="Default install target" VerticalAlignment="Center"/>

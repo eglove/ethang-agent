@@ -21,6 +21,7 @@ public static class AgentPreferenceKeys
   public const string RootTurnIdle = "subagent_root_turn_idle";
   public const string OpenRouterBaseUrl = "openrouter_base_url";
   public const string CloudflareGatewayId = CloudflareSettings.GatewayIdPreferenceKey;
+  public const string LocalServerBaseUrl = LocalServerSettings.BaseUrlPreferenceKey;
 }
 
 /// <summary>Shipped defaults for settings the UI pre-fills. MaxConcurrentAgents is
@@ -58,6 +59,7 @@ public static class AgentSettingsLoader
     string? cloudflareAccountId = await preferences.GetAsync(CloudflareSettings.AccountIdPreferenceKey).ConfigureAwait(false);
     string? cloudflareApiToken = await preferences.GetAsync(CloudflareSettings.ApiTokenPreferenceKey).ConfigureAwait(false);
     string? cloudflareGatewayId = await preferences.GetAsync(CloudflareSettings.GatewayIdPreferenceKey).ConfigureAwait(false);
+    string? localServerBaseUrl = await preferences.GetAsync(LocalServerSettings.BaseUrlPreferenceKey).ConfigureAwait(false);
 
     bool computerUse;
     AgentRunOptions subAgents;
@@ -91,8 +93,17 @@ public static class AgentSettingsLoader
         VerificationGateEnabled: verificationGate,
         Watchdog: watchdog,
         SkillRegistryDefaultTarget: registryTarget,
-        Cloudflare: BindCloudflare(cloudflareAccountId, cloudflareApiToken, cloudflareGatewayId));
+        Cloudflare: BindCloudflare(cloudflareAccountId, cloudflareApiToken, cloudflareGatewayId),
+        LocalServer: BindLocalServer(localServerBaseUrl));
   }
+
+  /// <summary>The stored local-server address, or null when no preference holds one.
+  ///     <para>NULL IS THE DEFAULT ADDRESS, not an unconfigured vendor: LM Studio's default is a
+  ///     working configuration on the machine this exists for, so an absent preference means the
+  ///     default rather than nothing.</para></summary>
+  /// <param name="baseUrl">The stored address, or null.</param>
+  private static LocalServerSettings? BindLocalServer(string? baseUrl)
+      => string.IsNullOrWhiteSpace(baseUrl) ? null : new LocalServerSettings(baseUrl);
 
   /// <summary>The stored Cloudflare credential, or null when no preference holds a value.
   ///     Null is not an error: a host that supplies no Cloudflare credential still builds, and

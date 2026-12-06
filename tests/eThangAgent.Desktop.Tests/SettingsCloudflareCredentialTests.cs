@@ -178,7 +178,7 @@ public class SettingsCloudflareCredentialTests
     FakePreferenceStore preferences = new();
     FakeKeyProtector protector = new();
     MainViewModel vm = Shell(preferences, protector, openRouter: "sk-or-v1-abc");
-    Assert.Equal([Providers.OpenRouter], vm.AvailableProviders.Select(p => p.Id));
+    Assert.Equal([Providers.OpenRouter, Providers.Local], vm.AvailableProviders.Select(p => p.Id));
 
     await vm.ApplySettingsAsync(new SettingsUpdate("sk-or-v1-abc", CommitStyle.Conventional,
         CloudflareAccountId: AccountId, CloudflareApiToken: ApiToken));
@@ -190,7 +190,7 @@ public class SettingsCloudflareCredentialTests
     // The live settings carry the credential, so the next agent opened serves Cloudflare rows.
     Assert.Equal(AccountId, vm.ConfiguredCloudflareAccountId);
     Assert.Equal(ApiToken, vm.ConfiguredCloudflareApiToken);
-    Assert.Equal([Providers.OpenRouter, Providers.Cloudflare],
+    Assert.Equal([Providers.OpenRouter, Providers.Cloudflare, Providers.Local],
         vm.AvailableProviders.Select(p => p.Id));
   }
 
@@ -227,7 +227,7 @@ public class SettingsCloudflareCredentialTests
     FakeKeyProtector protector = new();
     MainViewModel vm = Shell(preferences, protector, openRouter: "sk-or-v1-abc",
         accountId: AccountId, apiToken: ApiToken);
-    Assert.Equal([Providers.OpenRouter, Providers.Cloudflare],
+    Assert.Equal([Providers.OpenRouter, Providers.Cloudflare, Providers.Local],
         vm.AvailableProviders.Select(p => p.Id));
 
     await vm.ApplySettingsAsync(new SettingsUpdate("sk-or-v1-abc", CommitStyle.Conventional,
@@ -236,7 +236,7 @@ public class SettingsCloudflareCredentialTests
     Assert.Contains(preferences.Deletions, k => k == CloudflareSettings.ApiTokenPreferenceKey);
     Assert.Null(vm.ConfiguredCloudflareApiToken);
     // A half credential configures nothing: Cloudflare rows are gone from the next open.
-    Assert.Equal([Providers.OpenRouter], vm.AvailableProviders.Select(p => p.Id));
+    Assert.Equal([Providers.OpenRouter, Providers.Local], vm.AvailableProviders.Select(p => p.Id));
   }
 
   [Fact]
@@ -256,7 +256,7 @@ public class SettingsCloudflareCredentialTests
     // distinction the settings record itself makes.
     Assert.Null(vm.ConfiguredCloudflareAccountId);
     Assert.Null(vm.ConfiguredCloudflareApiToken);
-    Assert.Equal([Providers.OpenRouter], vm.AvailableProviders.Select(p => p.Id));
+    Assert.Equal([Providers.OpenRouter, Providers.Local], vm.AvailableProviders.Select(p => p.Id));
   }
 
   [Fact]

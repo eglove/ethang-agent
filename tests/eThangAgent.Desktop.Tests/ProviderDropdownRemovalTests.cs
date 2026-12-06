@@ -125,14 +125,15 @@ public class ProviderDropdownRemovalTests
           SessionFactory = new AgentSessionFactory(settings),
         });
 
-    Assert.Equal([Providers.OpenRouter, Providers.Cloudflare],
+    // A LOCAL SERVER NEEDS NO CREDENTIAL, so it is offered beside the two configured vendors.
+    Assert.Equal([Providers.OpenRouter, Providers.Cloudflare, Providers.Local],
         vm.AvailableProviders.Select(p => p.Id));
     Assert.Equal(Providers.OpenRouter, vm.PreferredProviderId);
     Assert.True(vm.HasConfiguredProvider);
   }
 
   [Fact]
-  public void NoConfiguredVendor_OffersNothing_AndGatesOpeningAnAgent()
+  public void NoConfiguredVendor_StillOffersTheLocalServer_AndTheWorkspaceGateStillApplies()
   {
     AgentSettings settings = new(
         new OpenRouterSettings(null, new Uri("https://openrouter.test")),
@@ -144,8 +145,16 @@ public class ProviderDropdownRemovalTests
           SessionFactory = new AgentSessionFactory(settings),
         });
 
-    Assert.Empty(vm.AvailableProviders);
-    Assert.False(vm.HasConfiguredProvider);
+    // A LOCAL SERVER NEEDS NO CREDENTIAL, so it is the one vendor a shell with no key offers:
+    // the machine may well have a server running, and hiding it would be the vendor being
+    // absent on exactly the machine where it works.
+    Assert.Equal([Providers.Local], vm.AvailableProviders.Select(p => p.Id));
+    Assert.True(vm.HasConfiguredProvider);
+
+    // THE PROVIDER GATE NO LONGER REFUSES, but this shell is still unbound to a workspace, so
+    // the command stays unavailable for that reason - the gate that remains, not the one this
+    // test used to be about.
+    Assert.False(vm.HasWorkspace);
     Assert.False(vm.AddAgentCommand.CanExecute(null));
   }
 

@@ -12,8 +12,11 @@ namespace eThangAgent.Desktop;
 /// <param name="CloudflareAccountId">The Cloudflare account id.</param>
 /// <param name="CloudflareApiToken">The Cloudflare API token.</param>
 /// <param name="CloudflareGatewayId">The optional Cloudflare AI Gateway id.</param>
+/// <param name="LocalServerBaseUrl">The local model server's address, or null for the
+///     default.</param>
 internal sealed record PersistedSettings(string? OpenRouterKey, string? ManagementKey,
-    string? CloudflareAccountId, string? CloudflareApiToken, string? CloudflareGatewayId = null);
+    string? CloudflareAccountId, string? CloudflareApiToken, string? CloudflareGatewayId = null,
+    string? LocalServerBaseUrl = null);
 
 /// <summary>Writes a confirmed <see cref="SettingsUpdate"/> to the app preference store.
 ///     <para>ONE WRITER, TWO CALLERS. The main window's shell and the launcher's Settings entry
@@ -46,7 +49,8 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
         Normalize(update.OpenRouterManagementKey),
         Normalize(update.CloudflareAccountId),
         Normalize(update.CloudflareApiToken),
-        Normalize(update.CloudflareGatewayId));
+        Normalize(update.CloudflareGatewayId),
+        Normalize(update.LocalServerBaseUrl));
 
     await PersistTextAsync(update, persisted).ConfigureAwait(false);
     PersistScoped(update, preferredProviderId);
@@ -114,6 +118,10 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
     // The gateway id is not a secret: it is an ordinary preference, cleared by a blank field on
     // the same terms as the base URL beside it.
     await PersistPreferenceAsync(CloudflareSettings.GatewayIdPreferenceKey, persisted.CloudflareGatewayId)
+        .ConfigureAwait(false);
+    // The local server's address is not a secret either: an ordinary preference, cleared by a
+    // blank field, which then means the default address rather than no vendor.
+    await PersistPreferenceAsync(LocalServerSettings.BaseUrlPreferenceKey, persisted.LocalServerBaseUrl)
         .ConfigureAwait(false);
     await PersistPreferenceAsync(AppPreferenceCommitStyleProvider.PreferenceKey,
         update.CommitStyle.ToString()).ConfigureAwait(false);

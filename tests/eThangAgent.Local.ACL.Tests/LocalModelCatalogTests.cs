@@ -1,0 +1,166 @@
+using System.Net;
+using System.Text;
+using eThangAgent.ModelDomain;
+using eThangAgent.SharedKernel;
+
+#pragma warning disable CA2007 // test code does not need ConfigureAwait
+#pragma warning disable CA2000 // HttpClient owns the handler; test lifetime bounds it
+// JSON002 fires only in the format/IDE host, which cannot see that these literals are wire
+// fixtures under test - the pragma pair is the repo's named decision for hand-written shapes.
+#pragma warning disable JSON002 // Probable JSON string detected
+
+namespace eThangAgent.Local.ACL.Tests;
+
+/// <summary>The models a local server serves. LM Studio publishes two lists and they answer
+///     different questions: <c>/v1/models</c> is the OpenAI-compatible id list, and
+///     <c>/api/v0/models</c> is LM Studio's own list carrying the facts a selector needs -
+///     context length, whether the model is a chat model or an embedding model, and whether it
+///     accepts images.
+///     <para>THE RICH LIST IS PREFERRED AND THE POOR ONE IS THE FALLBACK, because a server that
+///     is not LM Studio serves only the compatible list, and a catalog that demanded the rich
+///     one would report such a server as broken.</para></summary>
+public class LocalModelCatalogTests
+{
+  private const string RichList = """
+    {
+      "data": [
+        { "id": "qwen4-35b-a3b", "object": "model", "type": "vlm", "publisher": "unsloth",
+          "arch": "qwen4exp", "compatibility_type": "gguf", "quantization": "Q3_K_XL",
+          "state": "loaded", "max_context_length": 1048576, "loaded_context_length": 500224 },
+        { "id": "text-embedding-nomic-embed-text-v1.5", "object": "model", "type": "embeddings",
+          "publisher": "nomic-ai", "arch": "nomic-bert", "compatibility_type": "gguf",
+          "quantization": "Q4_K_M", "state": "not-loaded", "max_context_length": 2048 }
+      ],
+      "object": "list"
+    }
+    """;
+
+  private const string CompatibleList = """
+    {
+      "data": [
+        { "id": "qwen4-35b-a3b", "object": "model", "owned_by": "organization_owner" },
+        { "id": "text-embedding-nomic-embed-text-v1.5", "object": "model", "owned_by": "organization_owner" }
+      ],
+      "object": "list"
+    }
+    """;
+
+  private static LocalServerConfiguration Configuration() => new("http://127.0.0.1:1234");
+
+  private static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK)
+  {
+    Content = new StringContent(body, Encoding.UTF8, "application/json"),
+  };
+
+  /// <summary>A handler that answers the rich list and refuses the compatible one, so a test
+  ///     can prove which list the catalog read.</summary>
+  private static FakeHttpMessageHandler RichOnly() => new(request =>
+      request.RequestUri!.AbsolutePath.Contains("/api/v0/models", StringComparison.Ordinal)
+          ? Json(RichList)
+          : new HttpResponseMessage(HttpStatusCode.NotFound));
+
+  /// <summary>A handler that refuses the rich list and answers the compatible one.</summary>
+  private static FakeHttpMessageHandler CompatibleOnly() => new(request =>
+      request.RequestUri!.AbsolutePath.Contains("/api/v0/models", StringComparison.Ordinal)
+          ? new HttpResponseMessage(HttpStatusCode.NotFound)
+          : Json(CompatibleList));
+
+  [Fact]
+  public async Task TheRichList_SizesEachModelAndExcludesTheOnesThatAreNotChatModels()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(RichOnly()), Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    ModelProviderEntry chat = Assert.Single(read.ValueOrNull!);
+    Assert.Equal("qwen4-35b-a3b", chat.ModelId);
+    Assert.Equal(1_048_576, chat.ContextLength);
+    Assert.True(chat.SupportsToolUse);
+    Assert.True(chat.SupportsVision);
+    Assert.True(chat.SupportsTextOutput);
+    Assert.Equal(ModelVendors.Local, chat.ProviderName);
+  }
+
+  [Fact]
+  public async Task ATextOnlyChatModel_IsNotClaimedToAcceptImages()
+  {
+    const string textOnly = """
+      { "data": [ { "id": "llama-3.1-8b-instruct", "type": "llm", "max_context_length": 131072 } ] }
+      """;
+    LocalModelCatalog catalog = new(new HttpClient(new FakeHttpMessageHandler(_ => Json(textOnly))),
+        Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    ModelProviderEntry entry = Assert.Single(read.ValueOrNull!);
+    Assert.False(entry.SupportsVision);
+    Assert.Equal(131_072, entry.ContextLength);
+  }
+
+  [Fact]
+  public async Task AServerWithoutTheRichList_IsReadFromTheCompatibleOne()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(CompatibleOnly()), Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(["qwen4-35b-a3b", "text-embedding-nomic-embed-text-v1.5"],
+        read.ValueOrNull!.Select(entry => entry.ModelId));
+  }
+
+  [Fact]
+  public async Task AServerThatAnswersNeitherList_IsANamedFailure_NotAnEmptyCatalog()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(new FakeHttpMessageHandler(_ =>
+        new HttpResponseMessage(HttpStatusCode.InternalServerError))), Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.False(read.IsSuccess);
+    Assert.Equal("CatalogUnavailable", read.Error.Code);
+  }
+
+  [Fact]
+  public async Task AServerThatIsNotRunning_IsANamedFailureNamingTheAddress()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(new FakeHttpMessageHandler(_ =>
+        throw new HttpRequestException("connection refused"))),
+        new LocalServerConfiguration("http://127.0.0.1:1234"));
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.False(read.IsSuccess);
+    Assert.Contains("127.0.0.1:1234", read.Error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ASecondReadInsideTheWindow_MakesNoHttpCall()
+  {
+    FakeHttpMessageHandler handler = RichOnly();
+    LocalModelCatalog catalog = new(new HttpClient(handler), Configuration());
+
+    _ = await catalog.GetAsync(TestContext.Current.CancellationToken);
+    int afterFirst = handler.CallCount;
+    _ = await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(afterFirst, handler.CallCount);
+  }
+
+  [Fact]
+  public async Task ARefresh_ReadsTheServerAgain_SoAModelLoadedSinceIsListed()
+  {
+    FakeHttpMessageHandler handler = RichOnly();
+    LocalModelCatalog catalog = new(new HttpClient(handler), Configuration());
+
+    _ = await catalog.GetAsync(TestContext.Current.CancellationToken);
+    int afterFirst = handler.CallCount;
+    _ = await catalog.RefreshAsync(TestContext.Current.CancellationToken);
+
+    Assert.True(handler.CallCount > afterFirst);
+  }
+}

@@ -9,6 +9,7 @@ using eThangAgent.ConversationDomain;
 using eThangAgent.Documents.ACL;
 using eThangAgent.FileSystem.ACL;
 using eThangAgent.ImageComposition.ACL;
+using eThangAgent.Local.ACL;
 using eThangAgent.Mcp.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
@@ -1392,6 +1393,7 @@ public static class AgentComposition
   {
     IServiceCollection wired = AddOpenRouterTransport(services, settings);
     wired = AddCloudflareTransport(wired, settings, providerName);
+    wired = AddLocalTransport(wired, settings);
     wired = wired.AddSingleton<IModelProviderResolver, ProviderResolver>();
 
     return providerName switch
@@ -1407,8 +1409,28 @@ public static class AgentComposition
           .AddSingleton<IModelProvider>(sp => new CloudflareModelProvider(
               sp.GetRequiredService<IHttpClientFactory>().CreateClient(CloudflareHttpClientName),
               sp.GetRequiredService<CloudflareConfiguration>())),
+      Providers.Local => wired
+          .AddSingleton<IModelProvider>(sp => new LocalModelProvider(
+              sp.GetRequiredService<IHttpClientFactory>().CreateClient(LocalHttpClientName),
+              sp.GetRequiredService<LocalServerConfiguration>())),
       _ => throw new ArgumentOutOfRangeException(nameof(providerName), providerName, "Unknown provider id."),
     };
+  }
+
+  /// <summary>A local server's configuration and the named HttpClient every call goes through.
+  ///     <para>NO CREDENTIAL IS REQUIRED AND NONE IS CHECKED, so the transport is registered
+  ///     unconditionally: a server the user has not started yet is a connection fault on the
+  ///     turn, not a vendor that is absent from the model search. Registering it only when a
+  ///     server answered would make the vendor disappear on exactly the machine where the user
+  ///     is about to start one.</para></summary>
+  private static IServiceCollection AddLocalTransport(IServiceCollection services,
+      AgentSettings settings)
+  {
+    LocalServerConfiguration configuration = new(settings.LocalServer?.BaseUrl);
+    return services
+        .AddSingleton(configuration)
+        .AddHttpClient(LocalHttpClientName, client => client.Timeout = TimeSpan.FromSeconds(600))
+        .Services;
   }
 
   /// <summary>OpenRouter's configuration, its live key carriers, and the named HttpClient
@@ -1500,6 +1522,7 @@ public static class AgentComposition
   {
     IServiceCollection wired = AddOpenRouterModelServices(services);
     wired = AddCloudflareModelServices(wired);
+    wired = AddLocalModelServices(wired);
 
     return providerName switch
     {
@@ -1514,9 +1537,32 @@ public static class AgentComposition
               sp.GetRequiredService<CloudflareConfiguration>(),
               sp.GetRequiredService<IHttpClientFactory>().CreateClient(CloudflareHttpClientName)))
           .AddSingleton(sp => sp.GetRequiredKeyedService<IModelCatalog>(Providers.Cloudflare)),
+      Providers.Local => wired
+          .AddSingleton<IModelProviderFactory>(sp => new LocalModelProviderFactory(
+              sp.GetRequiredService<LocalServerConfiguration>(),
+              sp.GetRequiredService<IHttpClientFactory>().CreateClient(LocalHttpClientName)))
+          .AddSingleton(sp => sp.GetRequiredKeyedService<IModelCatalog>(Providers.Local)),
       _ => throw new ArgumentOutOfRangeException(nameof(providerName), providerName, "Unknown provider id."),
     };
   }
+
+  /// <summary>A local server's factory and catalog, keyed by its vendor id.</summary>
+  private static IServiceCollection AddLocalModelServices(IServiceCollection services)
+  {
+    return services
+        .AddKeyedSingleton<IModelProviderFactory>(Providers.Local, (sp, _) =>
+            new LocalModelProviderFactory(
+                sp.GetRequiredService<LocalServerConfiguration>(),
+                sp.GetRequiredService<IHttpClientFactory>().CreateClient(LocalHttpClientName)))
+        .AddKeyedSingleton<IModelCatalog>(Providers.Local, (sp, _) => LocalCatalog(sp));
+  }
+
+  /// <summary>The local server's catalog client, over the same named client as its provider.
+  ///     </summary>
+  private static LocalModelCatalog LocalCatalog(IServiceProvider sp) =>
+      new(sp.GetRequiredService<IHttpClientFactory>().CreateClient(LocalHttpClientName),
+          sp.GetRequiredService<LocalServerConfiguration>(),
+          sp.GetRequiredService<IModelCatalogCache>());
 
   /// <summary>OpenRouter's factory, management client, and catalog, keyed by its vendor id.
   ///     </summary>
@@ -1582,6 +1628,13 @@ public static class AgentComposition
 
   /// <summary>The named HttpClient every Cloudflare request goes through.</summary>
   private const string CloudflareHttpClientName = "Cloudflare";
+
+  /// <summary>The named HttpClient every local-server request goes through.
+  ///     <para>ITS TIMEOUT IS LONG BECAUSE A LOCAL MODEL IS SLOW: a 35B model on a workstation
+  ///     can take minutes to answer a long prompt, and a client timeout tuned to a hosted
+  ///     provider would abandon a call that is working. The turn's own budget is what bounds
+  ///     a genuinely stuck call.</para></summary>
+  private const string LocalHttpClientName = "Local";
 
 
   /// <summary>Best-effort exec-path grant audit (R1.4): a denied dispatch lands as a

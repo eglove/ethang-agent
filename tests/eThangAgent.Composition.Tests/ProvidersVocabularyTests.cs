@@ -13,11 +13,13 @@ public class ProvidersVocabularyTests
   {
     Assert.Equal(Providers.OpenRouter, ModelVendors.OpenRouter);
     Assert.Equal(Providers.Cloudflare, ModelVendors.Cloudflare);
+    Assert.Equal(Providers.Local, ModelVendors.Local);
   }
 
   [Theory]
   [InlineData("openrouter")]
   [InlineData("cloudflare")]
+  [InlineData("local")]
   public void IsKnown_AnswersTrueForEveryKnownVendor(string id)
       => Assert.True(Providers.IsKnown(id));
 
@@ -31,6 +33,7 @@ public class ProvidersVocabularyTests
   [Theory]
   [InlineData("openrouter", "OpenRouter")]
   [InlineData("cloudflare", "Cloudflare")]
+  [InlineData("local", "LM Studio")]
   [InlineData("gopher", "gopher")]
   public void DisplayName_NamesTheVendorAndFallsBackToTheRawId(string id, string expected)
       => Assert.Equal(expected, Providers.DisplayName(id));
@@ -38,4 +41,16 @@ public class ProvidersVocabularyTests
   [Fact]
   public void FallbackModelId_StillAnswersForOpenRouter()
       => Assert.Equal(Providers.RoutingModelId, Providers.FallbackModelId(Providers.OpenRouter));
+
+  /// <summary>Every known vendor answers a bootstrap model id: a session stamps one on its row
+  ///     before any selection exists, and a vendor that threw here would fail to open at
+  ///     all.</summary>
+  [Fact]
+  public void FallbackModelId_AnswersForEveryKnownVendor()
+  {
+    foreach (string vendor in ModelVendors.All)
+    {
+      Assert.False(string.IsNullOrWhiteSpace(Providers.FallbackModelId(vendor)));
+    }
+  }
 }
