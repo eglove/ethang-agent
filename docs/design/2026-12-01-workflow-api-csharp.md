@@ -106,11 +106,11 @@ The hard part, and the reason this needs a real design rather than a loop.
       resume after repair re-runs only the item that failed and the ones that never started.
 - [x] Determinism rule, stated in the skill and enforced where it can be: **no wall-clock,
       randomness, or environment read before the last checkpoint** unless it is inside a `Step`.
-- [x] A replay that reaches a call id the journal does not have, but which the journal shows was
-      *after* a recorded failure, is refused with a named code rather than silently re-running
-      everything.
-- [x] Resume is refused when the script's content fingerprint differs from the one the run
-      started with, unless the caller explicitly accepts the new version.
+- [x] A replay that reaches a call id the journal does not have runs it, whether or not the
+      journal records a failure before it: the journal says what happened, not what the script
+      must contain.
+- [x] A run resumes whatever status it holds. The fingerprint identifies what ran; it does not
+      gate a resume, and neither does a run's status.
 
 ## 3. Run model
 
@@ -120,10 +120,12 @@ Reuse the existing store; the shape of a run changes from nodes-in-a-graph to st
       journal.
 - [x] `WorkflowNodeState` becomes `WorkflowStepState`: id, kind, status, detail, timestamps.
 - [x] Statuses: `Pending`, `Running`, `Paused`, `Completed`, `Failed`, `Cancelled` — unchanged.
+- [x] `Completed` and `Cancelled` end a run; `Failed` does not, because its journal records what
+      settled before it stopped and resuming continues from there.
 - [x] A step's detail carries what it produced (a truncated preview for long values).
 - [x] The run's own record carries the script's exit value.
-- [x] Migration for existing rows: a run recorded under the old shape is readable but not
-      resumable, and says so.
+- [x] Migration for existing rows: a run recorded under the old shape is readable and resumable;
+      its journal answers the calls it recorded and the rest run.
 
 ## 4. Execution
 
@@ -264,7 +266,7 @@ is a switch flipped at the end of its own increment.
 - [x] A script that does not compile is refused before any run row is created.
 - [x] A duplicate step id is refused at validation.
 - [x] The journal survives a process kill and resumes at the right step.
-- [x] A changed script refuses to resume a run started under the old fingerprint.
+- [x] A changed script resumes: the calls the journal records replay and the new ones run.
 - [x] Directory discovery: global, workspace, shadowing, uncompilable file, change detection.
 - [x] Doctrine tests still pass.
 
@@ -392,12 +394,13 @@ of that plan (expression layer, parser, thirty executors, vocabulary) do not exi
   so nothing is lost that a reader cannot get from the tools.
 - **A run's fingerprint is recorded by the runner, not the caller.** The provider creates the run
   before a script has been read; the runner reads the script, fingerprints it and writes it onto
-  the run as it marks it Running. A resume compares the stored fingerprint with the script as it
-  now stands and refuses a mismatch, naming both.
-- **A run with no fingerprint is the old shape, and is readable but not resumable.** The
-  fingerprint is the discriminator: a run recorded before this increment carries none, and
-  `resume-run` refuses it with `LegacyRunNotResumable` rather than replaying a journal that was
-  never written.
+  the run as it marks it Running. It records what ran; it does not gate a resume, because a script
+  edited since its run started is resumed by running the calls the journal never saw.
+- **Nothing about a run's record makes it unresumable.** A run with no fingerprint is the old
+  shape and resumes like any other, and a run that failed, that was cancelled, or that completed
+  and whose script grew a further step resumes the same way: the journal answers the calls it
+  records and the rest run. The only refusal left is a run something is already driving, because
+  two drivers would execute one script twice.
 - **Pause is a gate the replay engine consults before each call, not a cancelled token.** A
   cancelled token would abort the call in flight; the gate blocks the script at its next call
   boundary, which is the contract. `resume-run` releases the gate on a run this process is still

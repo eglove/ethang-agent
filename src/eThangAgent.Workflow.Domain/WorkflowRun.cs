@@ -28,13 +28,11 @@ public sealed record WorkflowRun(
 {
   /// <summary>The fingerprint of the script this run started with, or null on a run recorded
   ///     before scripts carried one.
-  ///     <para>IT IS WHAT MAKES A RESUME SAFE. A replay re-executes the script from the top and
-  ///     matches each call to its journal row by id, so a script edited between two runs would
-  ///     replay a journal that no longer describes it - and the mismatch would surface as a
-  ///     silently skipped step rather than as a refusal. A resume compares this with the script as
-  ///     it now stands and refuses a difference.</para>
+  ///     <para>IT IDENTIFIES WHAT RAN. The script itself is not stored on the run, so this is the
+  ///     only way a reader can tell whether the document a run executed is the one the definition
+  ///     holds now.</para>
   ///     <para>NULL IS THE OLD SHAPE, NOT A MISSING VALUE. A run recorded before scripts were
-  ///     fingerprinted carries none, which reads as 'readable but not resumable' rather than as a
+  ///     fingerprinted carries none, which reads as 'what ran is unidentifiable' rather than as a
   ///     corrupt record.</para></summary>
   public string? ScriptFingerprint { get; init; }
 
@@ -43,10 +41,6 @@ public sealed record WorkflowRun(
   ///     the value it returned. Splitting the two apart would be a guess about a boundary the
   ///     engine does not mark.</para></summary>
   public string? ExitValue { get; init; }
-
-  /// <summary>True when this run was recorded before scripts carried a fingerprint, so its journal
-  ///     cannot be trusted to describe the script that produced it.</summary>
-  public bool IsLegacy => ScriptFingerprint is null;
 
   /// <summary>The calls this run has settled, which is what a replay reads to decide which calls
   ///     to skip and which to execute.
@@ -69,11 +63,12 @@ public sealed record WorkflowRun(
         WorkflowRunStatus.Pending, null, null, sessionId, []);
   }
 
-  /// <summary>True once the run can no longer advance.</summary>
-  public bool IsTerminal => WorkflowRunStatuses.IsTerminal(Status);
+  /// <summary>True once the run reached its end and nothing is left to do.</summary>
+  public bool HasEnded => WorkflowRunStatuses.HasEnded(Status);
 
-  /// <summary>True while the run can still advance.</summary>
-  public bool CanAdvance => !IsTerminal;
+  /// <summary>True while the run can still advance, which includes a run that failed: its journal
+  ///     records what settled before it stopped, so resuming it continues from there.</summary>
+  public bool CanResume => !HasEnded;
 
   /// <summary>Marks the run as started, recording when. A run that already started is
   ///     refused: two starts would advance one run twice.</summary>
@@ -84,20 +79,19 @@ public sealed record WorkflowRun(
               $"run #{Id} already started at {StartedAt:u}; a run starts once.")
           : this with { Status = WorkflowRunStatus.Running, StartedAt = now };
 
-  /// <summary>Moves the run to <paramref name="status"/>. A terminal run is frozen, and a
-  ///     terminal target stamps <paramref name="now"/> as the end.</summary>
+  /// <summary>Moves the run to <paramref name="status"/>, and a status that ends the run stamps
+  ///     <paramref name="now"/> as the end.
+  ///     <para>EVERY MOVE IS ALLOWED. A run is a record of attempts, not a state machine: a run
+  ///     that failed, or one that finished and whose script was then extended, is resumed by
+  ///     moving it back to Running. Whether that is the right thing to do is the caller's
+  ///     judgement, and refusing it here would leave the record unable to say what happened.
+  ///     </para></summary>
   /// <param name="status">The status to move to.</param>
   /// <param name="now">The clock.</param>
   public WorkflowRun SetStatus(WorkflowRunStatus status, DateTimeOffset now)
   {
     WorkflowRunStatus target = WorkflowRunStatuses.Require(status);
-    if (IsTerminal)
-    {
-      throw new WorkflowInputException(
-          $"run #{Id} is {Status}; a terminal run does not change status.");
-    }
-
-    DateTimeOffset? ended = WorkflowRunStatuses.IsTerminal(target) ? now : EndedAt;
+    DateTimeOffset? ended = WorkflowRunStatuses.HasEnded(target) ? now : null;
     return this with { Status = target, EndedAt = ended };
   }
 

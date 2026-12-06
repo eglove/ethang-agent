@@ -98,7 +98,8 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
         CancellationToken ct = default) =>
         Task.FromResult(Result.Success<IReadOnlyList<WorkflowRun>>(
-            [.. Runs.Where(run => !run.IsTerminal)]));
+            [.. Runs.Where(run => run.Status is WorkflowRunStatus.Pending or WorkflowRunStatus.Running
+                or WorkflowRunStatus.Paused or WorkflowRunStatus.Failed)]));
 
     public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default) =>
         Task.FromResult(Result.Success(run));

@@ -79,8 +79,9 @@ internal sealed record WorkflowScriptRowViewModel(string Path, string Name, stri
 internal sealed record WorkflowRunRowViewModel(int RunId, string Display, WorkflowRunStatus Status)
 {
   /// <summary>True while the run can still advance, which the view marks so a settled run and a
-  ///     live one do not read alike.</summary>
-  public bool IsLive => !WorkflowRunStatuses.IsTerminal(Status);
+  ///     live one do not read alike. A failed run is not live, and it is still resumable.
+  ///     </summary>
+  public bool IsLive => !WorkflowRunStatuses.HasEnded(Status);
 
   /// <summary>Renders one run.</summary>
   /// <param name="run">The run.</param>

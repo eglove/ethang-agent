@@ -64,13 +64,15 @@ public interface IWorkflowStore
   /// <param name="ct">Cancellation.</param>
   Task<Result<IReadOnlyList<WorkflowRun>>> ListRunsAsync(int workflowId, CancellationToken ct = default);
 
-  /// <summary>Lists every run of this workspace that has not reached a terminal status, newest
-  ///     first, each with its node states.
+  /// <summary>Lists every run of this workspace that has not ended - Pending, Running, Paused or
+  ///     Failed - newest first, each with its node states.
   ///     <para>THE ANSWER A STARTUP NEEDS. A handover is an ephemeral fact, so a run whose fact
   ///     was published while no cell-owning process was listening - the app was closing, or
   ///     restarting - is left Pending with nothing to wake it. Nothing else in the record can
   ///     name those runs, because a Pending run belongs to a definition the caller does not
-  ///     know.</para></summary>
+  ///     know.</para>
+  ///     <para>A FAILED RUN IS LISTED because it is unfinished work: its journal records what
+  ///     settled, so it is continued rather than re-run from the beginning.</para></summary>
   /// <param name="ct">Cancellation.</param>
   Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(CancellationToken ct = default);
 

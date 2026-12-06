@@ -77,9 +77,11 @@ public sealed class WorkflowScriptRunnerTests : IDisposable
     return run.Id;
   }
 
-  /// <summary>Waits for a run to reach a terminal status, bounded by the ceiling.
+  /// <summary>Waits for a run to stop advancing, bounded by the ceiling.
   ///     <para>THE WAIT IS ON THE RECORD, NOT ON A CLOCK: the runner drives a background task,
   ///     so a case that asserted immediately would assert on a run still in flight.</para>
+  ///     <para>STOPPED IS NOT THE SAME AS ENDED. A failed or paused run has stopped and can still
+  ///     be resumed, so the wait is for a status that is neither Pending nor Running.</para>
   ///     </summary>
   /// <param name="runId">The run to wait for.</param>
   private async Task<WorkflowRun> SettleAsync(int runId)
@@ -89,7 +91,7 @@ public sealed class WorkflowScriptRunnerTests : IDisposable
     {
       WorkflowRun run = Must(await _store.GetRunAsync(runId,
           TestContext.Current.CancellationToken).ConfigureAwait(true));
-      if (run.IsTerminal)
+      if (run.Status is not (WorkflowRunStatus.Pending or WorkflowRunStatus.Running))
       {
         return run;
       }
@@ -215,69 +217,102 @@ public sealed class WorkflowScriptRunnerTests : IDisposable
   }
 
 
-  /// <summary>A script whose two steps each append a line to <paramref name="marker"/>, so a step
+  /// <summary>A script whose steps each append a line to <paramref name="marker"/>, so a step
   ///     that ran is a line and a step that replayed is a line that is not there.
   ///     <para>THE MARKER PATH IS BUILT BY CONCATENATION, not by an interpolated raw string: a
   ///     script's own braces are content, and a raw string with holes cannot carry them.</para>
   ///     </summary>
   /// <param name="marker">The file each step appends to.</param>
-  private static string Script(string marker) =>
+  /// <param name="extra">A further step to append, which is how an edited script is built.</param>
+  private static string Script(string marker, string? extra = null) =>
       "var first = Workflow.Step(\"first\", () =>\n{\n"
       + "  System.IO.File.AppendAllText(@\"" + marker + "\", \"first\\n\");\n"
       + "  return 1;\n});\n"
       + "var second = Workflow.Step(\"second\", () =>\n{\n"
       + "  System.IO.File.AppendAllText(@\"" + marker + "\", \"second\\n\");\n"
       + "  return 2;\n});\n"
+      + (extra is null
+          ? string.Empty
+          : "var " + extra + " = Workflow.Step(\"" + extra + "\", () =>\n{\n"
+              + "  System.IO.File.AppendAllText(@\"" + marker + "\", \"" + extra + "\\n\");\n"
+              + "  return 3;\n});\n")
       + "return first + second;\n";
-  /// <summary>A run recorded before scripts carried a fingerprint is readable but not resumable,
-  ///     and says so.
-  ///     <para>THE FINGERPRINT IS THE DISCRIMINATOR. A legacy run's journal describes a document
-  ///     that no longer exists, so replaying it would answer calls from rows never written for
-  ///     this script.</para></summary>
-  [Fact]
-  public async Task Resume_OfALegacyRun_IsRefusedByName()
-  {
-    int runId = await SeedAsync("return 1;").ConfigureAwait(true);
-    using WorkflowScriptRunner runner = Runner();
-    WorkflowRun run = Must(await _store.GetRunAsync(runId,
-        TestContext.Current.CancellationToken).ConfigureAwait(true));
-    _ = Must(await _store.UpdateRunAsync(
-        run.Start(Clock) with { Status = WorkflowRunStatus.Paused },
-        TestContext.Current.CancellationToken).ConfigureAwait(true));
-
-    Result<bool> resumed = await runner.ResumeAsync(runId,
-        TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-    Assert.False(resumed.IsSuccess);
-    Assert.Equal("LegacyRunNotResumable", resumed.Error.Code);
-  }
-
-  /// <summary>A script edited since its run started is refused, naming both fingerprints.
-  ///     <para>THE MISMATCH MUST BE A REFUSAL, not a replay: a journal that no longer describes
-  ///     the script would answer the wrong calls, and the damage would look like a skipped step.
+  /// <summary>A failed run resumes: its journal answers the calls that settled and the call that
+  ///     failed runs again, which is what repairing a run means.
+  ///     <para>THE MARKER FILE IS THE EVIDENCE. The first call appends a line when it runs, so a
+  ///     resume that re-ran it would leave two lines and one that replayed it leaves one.
   ///     </para></summary>
   [Fact]
-  public async Task Resume_OfARunWhoseScriptChanged_IsRefused()
+  public async Task Resume_OfAFailedRun_RerunsTheFailedCall_AndReplaysTheRest()
   {
-    int runId = await SeedAsync("return 1;").ConfigureAwait(true);
-    using WorkflowScriptRunner runner = Runner();
-    _ = Must(await runner.StartAsync(runId,
-        TestContext.Current.CancellationToken).ConfigureAwait(true));
-    WorkflowRun completed = await SettleAsync(runId).ConfigureAwait(true);
-    _ = Must(await _store.UpdateRunAsync(completed with { Status = WorkflowRunStatus.Paused },
-        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    string marker = Path.Combine(TestTempRoot.Root, "ethang-failed-" + Guid.NewGuid().ToString("N") + ".txt");
+    try
+    {
+      string script = Script(marker);
+      int runId = await SeedAsync(script).ConfigureAwait(true);
+      using WorkflowScriptRunner runner = Runner();
+      _ = Must(await runner.StartAsync(runId,
+          TestContext.Current.CancellationToken).ConfigureAwait(true));
+      _ = await SettleAsync(runId).ConfigureAwait(true);
 
-    WorkflowDefinition definition = Must(await _store.GetAsync(completed.WorkflowId,
-        TestContext.Current.CancellationToken).ConfigureAwait(true));
-    _ = Must(await _store.UpdateAsync(definition.WithScript("return 2;", Clock),
-        definition.Version, TestContext.Current.CancellationToken).ConfigureAwait(true));
+      // THE RUN IS REWOUND TO FAILED with its journal intact, which is the state a fault leaves.
+      WorkflowRun completed = Must(await _store.GetRunAsync(runId,
+          TestContext.Current.CancellationToken).ConfigureAwait(true));
+      _ = Must(await _store.UpdateRunAsync(completed with { Status = WorkflowRunStatus.Failed },
+          TestContext.Current.CancellationToken).ConfigureAwait(true));
+      File.Delete(marker);
 
-    Result<bool> resumed = await runner.ResumeAsync(runId,
-        TestContext.Current.CancellationToken).ConfigureAwait(true);
+      _ = Must(await runner.ResumeAsync(runId,
+          TestContext.Current.CancellationToken).ConfigureAwait(true));
+      WorkflowRun resumed = await SettleAsync(runId).ConfigureAwait(true);
 
-    Assert.False(resumed.IsSuccess);
-    Assert.Equal("ScriptChangedSinceRunStarted", resumed.Error.Code);
-    Assert.Contains(completed.ScriptFingerprint!, resumed.Error.Message, StringComparison.Ordinal);
+      Assert.Equal(WorkflowRunStatus.Completed, resumed.Status);
+      Assert.False(File.Exists(marker), "a failed run's settled calls must replay, not re-run");
+    }
+    finally
+    {
+      File.Delete(marker);
+    }
+  }
+
+  /// <summary>A run whose script was edited since it started resumes: the calls the journal still
+  ///     records replay and the ones it never saw run.
+  ///     <para>THE EDIT IS THE POINT. A run is a record of what happened, not a contract about what
+  ///     the script must contain, so extending a finished script and resuming it is how the new
+  ///     step gets done.</para></summary>
+  [Fact]
+  public async Task Resume_OfARunWhoseScriptChanged_RunsTheNewCall_AndReplaysTheRecordedOnes()
+  {
+    string marker = Path.Combine(TestTempRoot.Root, "ethang-edited-" + Guid.NewGuid().ToString("N") + ".txt");
+    try
+    {
+      int runId = await SeedAsync(Script(marker)).ConfigureAwait(true);
+      using WorkflowScriptRunner runner = Runner();
+      _ = Must(await runner.StartAsync(runId,
+          TestContext.Current.CancellationToken).ConfigureAwait(true));
+      WorkflowRun completed = await SettleAsync(runId).ConfigureAwait(true);
+
+      WorkflowDefinition definition = Must(await _store.GetAsync(completed.WorkflowId,
+          TestContext.Current.CancellationToken).ConfigureAwait(true));
+      _ = Must(await _store.UpdateAsync(
+          definition.WithScript(Script(marker, "third"), Clock), definition.Version,
+          TestContext.Current.CancellationToken).ConfigureAwait(true));
+      File.Delete(marker);
+
+      _ = Must(await runner.ResumeAsync(runId,
+          TestContext.Current.CancellationToken).ConfigureAwait(true));
+      WorkflowRun resumed = await SettleAsync(runId).ConfigureAwait(true);
+
+      Assert.Equal(WorkflowRunStatus.Completed, resumed.Status);
+      Assert.Equal(["first", "second", "third"],
+          [.. resumed.Journal.Steps.Select(step => step.StepId)]);
+      Assert.Equal(["third"],
+          await File.ReadAllLinesAsync(marker, TestContext.Current.CancellationToken).ConfigureAwait(true));
+    }
+    finally
+    {
+      File.Delete(marker);
+    }
   }
 
   /// <summary>A pause lands between calls, never mid-call: the call in flight settles and the run
@@ -358,12 +393,12 @@ public sealed class WorkflowScriptRunnerTests : IDisposable
     throw new InvalidOperationException($"run #{runId} never reached {status} within the ceiling.");
   }
 
-  /// <summary>Cancelling a run cancels it, and it cannot be resumed afterwards.
-  ///     <para>THE CANCELLED RUN IS TERMINAL, which is what makes the command's promise true:
-  ///     a run that could be resumed after a cancel would have stopped for no reason.</para>
-  ///     </summary>
+  /// <summary>Cancelling a run settles it Cancelled, and nothing about that locks it out: a run
+  ///     nothing is driving is resumed whatever status it holds.
+  ///     <para>THE RUN IS NOT CANCELLED TWICE. A cancel of a run that has already ended is
+  ///     refused, which is the only refusal left in the run commands.</para></summary>
   [Fact]
-  public async Task Cancel_SettlesTheRunCancelled_AndItCannotBeResumed()
+  public async Task Cancel_SettlesTheRunCancelled_AndTheRunIsStillResumable()
   {
     int runId = await SeedAsync("return 1;").ConfigureAwait(true);
     using WorkflowScriptRunner runner = Runner();
@@ -379,10 +414,15 @@ public sealed class WorkflowScriptRunnerTests : IDisposable
         TestContext.Current.CancellationToken).ConfigureAwait(true));
     Assert.Equal(WorkflowRunStatus.Cancelled, settled.Status);
 
+    Result<bool> cancelledAgain = await runner.CancelAsync(runId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Assert.False(cancelledAgain.IsSuccess);
+    Assert.Equal("InvalidTransition", cancelledAgain.Error.Code);
+
     Result<bool> resumed = await runner.ResumeAsync(runId,
         TestContext.Current.CancellationToken).ConfigureAwait(true);
-    Assert.False(resumed.IsSuccess);
-    Assert.Equal("InvalidTransition", resumed.Error.Code);
+    Assert.True(resumed.IsSuccess, resumed.Error?.Message);
+    Assert.Equal(WorkflowRunStatus.Completed, (await SettleAsync(runId).ConfigureAwait(true)).Status);
   }
 
   /// <summary>A script's Agent call launches one session and records its report as the step's

@@ -233,14 +233,13 @@ A failed run's journal tells you which step stopped it and why — `workflow.run
 every recorded step with its detail. To repair it:
 
 1. Read the failing step's detail. It carries the exception's own message.
-2. Fix the cause: the code, the input, the environment. Not the script, unless the script was
-   wrong — and if you change the script, the run cannot be resumed and a new run is the honest
-   answer.
+2. Fix the cause: the code, the input, the environment, or the script itself.
 3. `workflow.resume-run` with the run id. The script re-executes from the top, every step already
    recorded answers from the journal, and the failing step runs for real.
 
-A run recorded before scripts carried a fingerprint is readable but not resumable, and says so.
-A script edited since its run started is refused the same way, naming both fingerprints.
+ANY run resumes that nothing is driving — failed, paused, left Running by a closed app, or
+finished and then extended with a further step. A script edited since its run started resumes
+too: a call the journal never saw runs, and a call it recorded as succeeded replays.
 
 ## Checking where a run stands
 

@@ -23,7 +23,12 @@ namespace eThangAgent.Workflow.ACL;
 ///     never mid-call.</para>
 ///     <para>ONE DRIVER PER RUN. Two drivers on one run would execute the script twice and
 ///     record every step twice, so a start or a resume of a run this process is already driving
-///     is refused rather than duplicated.</para></summary>
+///     is refused rather than duplicated.</para>
+///     <para>NOTHING ELSE IS REFUSED. A run is resumable whenever it is not being driven, so a
+///     failed run, a run whose script has since been edited, and a run that finished all resume
+///     the same way: the script re-executes and the journal answers for the calls it still
+///     records. Judging whether a resume is worthwhile is the caller's, not this runner's.
+///     </para></summary>
 /// <param name="store">The definitions, runs and journals.</param>
 /// <param name="engine">The exec engine whose compilation and execution path is reused.</param>
 /// <param name="sessions">The launcher a <c>Workflow.Agent</c> call goes through.</param>
@@ -122,7 +127,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     }
 
     WorkflowRun run = loaded.Value;
-    if (Resumable(run) is { } refusal)
+    if (Driving(run.Id) is { } refusal)
     {
       return Result.Failure<bool>(refusal);
     }
@@ -139,11 +144,6 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     if (!script.IsSuccess)
     {
       return Result.Failure<bool>(script.Error);
-    }
-
-    if (Changed(run, script.Value) is { } changed)
-    {
-      return Result.Failure<bool>(changed);
     }
 
     Result<WorkflowScriptReport> report = ScriptValidator.Validate(script.Value);
@@ -168,27 +168,6 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     Drive(resumed.Value, script.Value, definition.MaxConcurrency);
     return Result.Success(true);
   }
-
-  /// <summary>Why <paramref name="run"/> may not be resumed, or null when it may.
-  ///     <para>A RUN RECORDED BEFORE SCRIPTS CARRIED A FINGERPRINT IS READABLE BUT NOT RESUMABLE.
-  ///     Its journal describes a document that no longer exists, so replaying it would answer
-  ///     calls from rows that were never written for this script.</para></summary>
-  /// <param name="run">The run to check.</param>
-  private DomainError? Resumable(WorkflowRun run) =>
-      run.Status is not (WorkflowRunStatus.Paused or WorkflowRunStatus.Running)
-          ? new DomainError("InvalidTransition",
-              $"run #{run.Id} is {run.Status}; only a Paused or Running run can resume.")
-          : NotResumable(run);
-
-  /// <summary>Why a Paused or Running run still may not be resumed, or null when it may.
-  ///     </summary>
-  /// <param name="run">The run to check.</param>
-  private DomainError? NotResumable(WorkflowRun run) =>
-      run.IsLegacy
-          ? new DomainError("LegacyRunNotResumable",
-              $"run #{run.Id} was recorded before scripts carried a fingerprint, so its journal cannot" +
-              " be replayed against the script as it now stands. Start a new run.")
-          : Driving(run.Id);
 
   /// <summary>Why a run this process is already driving may not be driven again, or null when
   ///     nothing is driving it.</summary>
@@ -233,21 +212,6 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       new("WorkflowScriptUnreadable",
           $"the workflow script '{path}' could not be read: {ex.Message}");
 
-  /// <summary>Why the script no longer describes <paramref name="run"/>'s journal, or null when
-  ///     it still does.</summary>
-  /// <param name="run">The run being resumed.</param>
-  /// <param name="script">The script as it now stands.</param>
-  private static DomainError? Changed(WorkflowRun run, string script)
-  {
-    string fingerprint = Fingerprint(script);
-    return string.Equals(fingerprint, run.ScriptFingerprint, StringComparison.Ordinal)
-        ? null
-        : new DomainError("ScriptChangedSinceRunStarted",
-            $"run #{run.Id} started with script {run.ScriptFingerprint} and the script is now" +
-            $" {fingerprint}, so its journal no longer describes the script that would replay it." +
-            " Start a new run, or restore the script the run started with.");
-  }
-
   /// <summary>Asks a Running run to stop at its next call boundary, leaving it resumable.
   ///     <para>A RUN NOTHING IS DRIVING IS ALREADY AT A BOUNDARY, so it settles here rather than
   ///     waiting for a stop that will never come - which is the state a run left by a closed app
@@ -272,7 +236,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       return Result.Success(true);
     }
 
-    return await MoveAsync(runId, WorkflowRunStatus.Paused, ct).ConfigureAwait(false);
+    return await MoveAsync(runId, WorkflowRunStatus.Paused, driven: false, ct).ConfigureAwait(false);
   }
 
   public async Task<Result<bool>> CancelAsync(int runId, CancellationToken ct = default)
@@ -283,10 +247,10 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       return Result.Failure<bool>(loaded.Error);
     }
 
-    if (loaded.Value.IsTerminal)
+    if (loaded.Value.HasEnded)
     {
       return Result.Failure<bool>(new DomainError("InvalidTransition",
-          $"run #{runId} is {loaded.Value.Status}; a terminal run cannot be cancelled."));
+          $"run #{runId} is {loaded.Value.Status}; a run that has ended cannot be cancelled."));
     }
 
     if (_driven.TryGetValue(runId, out DrivenRun? driven))
@@ -294,7 +258,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       driven.Scope.Cancel();
     }
 
-    return await MoveAsync(runId, WorkflowRunStatus.Cancelled, ct).ConfigureAwait(false);
+    return await MoveAsync(runId, WorkflowRunStatus.Cancelled, driven: false, ct).ConfigureAwait(false);
   }
 
   public async IAsyncEnumerable<WorkflowGraphEvent> EventsAsync(int runId,
@@ -516,7 +480,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
   private async Task SettleAsync(int runId, WorkflowRunStatus status, string? detail,
       WorkflowGraphEventKind kind, RunChannel channel)
   {
-    _ = await MoveAsync(runId, status, CancellationToken.None).ConfigureAwait(false);
+    _ = await MoveAsync(runId, status, driven: true, CancellationToken.None).ConfigureAwait(false);
     await AnnounceAsync(runId, kind, detail, channel).ConfigureAwait(false);
   }
 
@@ -644,12 +608,18 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       $"run #{runId} was left Running and no process is driving it, so it was settled Failed"
       + " rather than left as a blocker. Start it again to run it.";
 
-  /// <summary>Moves a run to <paramref name="status"/>, leaving a run that already reached a
-  ///     terminal status where it is.</summary>
+  /// <summary>Moves a run to <paramref name="status"/>.
+  ///     <para>THE DRIVER IS THE ONLY SETTLER. A run this process is driving is left alone here:
+  ///     the script unwinds on its own token and the driver records where it stopped, so a pause
+  ///     or a cancel that wrote its own status would race that settle and could overwrite it with
+  ///     a status the run never reached. A run nothing is driving is settled here, because no
+  ///     driver will ever do it.</para></summary>
   /// <param name="runId">The run to settle.</param>
   /// <param name="status">The status to move to.</param>
   /// <param name="ct">Cancellation.</param>
-  private async Task<Result<bool>> MoveAsync(int runId, WorkflowRunStatus status, CancellationToken ct)
+  /// <param name="driven">True when the caller is the run's own driver.</param>
+  private async Task<Result<bool>> MoveAsync(int runId, WorkflowRunStatus status,
+      bool driven, CancellationToken ct)
   {
     Result<WorkflowRun> loaded = await _store.GetRunAsync(runId, ct).ConfigureAwait(false);
     if (!loaded.IsSuccess)
@@ -657,7 +627,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       return Result.Failure<bool>(loaded.Error);
     }
 
-    if (loaded.Value.IsTerminal || loaded.Value.Status == status)
+    if (loaded.Value.Status == status || (!driven && _driven.ContainsKey(runId)))
     {
       return Result.Success(true);
     }

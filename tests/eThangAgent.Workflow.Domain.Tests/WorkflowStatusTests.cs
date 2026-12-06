@@ -20,20 +20,23 @@ public class WorkflowStatusTests
 
   [Theory]
   [InlineData(WorkflowRunStatus.Completed)]
-  [InlineData(WorkflowRunStatus.Failed)]
   [InlineData(WorkflowRunStatus.Cancelled)]
-  public void CompletedFailedAndCancelled_AreTerminal(WorkflowRunStatus status)
+  public void CompletedAndCancelled_HaveEnded(WorkflowRunStatus status)
   {
-    Assert.True(WorkflowRunStatuses.IsTerminal(status));
+    Assert.True(WorkflowRunStatuses.HasEnded(status));
     Assert.True(WorkflowRunStatuses.IsDefined(status));
   }
 
+  /// <summary>A failed run has not ended: its journal records what settled, so it is resumed
+  ///     rather than left behind.</summary>
+  /// <param name="status">The status to check.</param>
   [Theory]
   [InlineData(WorkflowRunStatus.Pending)]
   [InlineData(WorkflowRunStatus.Running)]
   [InlineData(WorkflowRunStatus.Paused)]
-  public void PendingRunningAndPaused_AreNotTerminal(WorkflowRunStatus status) =>
-      Assert.False(WorkflowRunStatuses.IsTerminal(status));
+  [InlineData(WorkflowRunStatus.Failed)]
+  public void PendingRunningPausedAndFailed_HaveNotEnded(WorkflowRunStatus status) =>
+      Assert.False(WorkflowRunStatuses.HasEnded(status));
 
   [Fact]
   public void AnUndefinedRunStatus_IsRefusedNamingTheValue()

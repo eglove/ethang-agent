@@ -133,7 +133,7 @@ public sealed class WorkflowScriptAcceptanceTests : IDisposable
     {
       WorkflowRun run = Must(await _store.GetRunAsync(runId,
           TestContext.Current.CancellationToken).ConfigureAwait(true));
-      if (run.IsTerminal)
+      if (run.HasEnded)
       {
         return run;
       }

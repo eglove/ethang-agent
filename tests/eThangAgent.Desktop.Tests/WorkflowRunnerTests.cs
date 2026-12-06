@@ -479,6 +479,23 @@ public class WorkflowRunnerTests
     Assert.Equal(["start 4", "start 9"], graph.Calls);
   }
 
+  /// <summary>A run the workspace left FAILED is continued when a tab opens, not left behind.
+  ///     <para>A FAILED RUN IS UNFINISHED WORK. Its journal records what settled before it stopped,
+  ///     so resuming it continues from there - and a workspace that ignored it would leave a run
+  ///     nothing can pick up again.</para></summary>
+  [Fact]
+  public async Task RecoverOpenRuns_ResumesEveryRunTheWorkspaceLeftFailed()
+  {
+    FakeGraphRunner graph = new();
+    OpenRunStore store = new(WorkflowRunStatus.Failed);
+    WorkflowRunner runner = Runner(graph, new FakeSettlement(), new WorkflowOwnerCarrier(), [],
+        store: store);
+
+    await runner.RecoverOpenRunsAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Assert.Equal(["resume 4", "resume 9"], graph.Calls);
+  }
+
   /// <summary>A handed-over CANCEL cancels the run, and never starts it.
   ///     <para>THE RUN IS STILL PENDING when a cancel is handed over - the process that owned no
   ///     cell never started it - so a runner that decided from the run's status alone would read

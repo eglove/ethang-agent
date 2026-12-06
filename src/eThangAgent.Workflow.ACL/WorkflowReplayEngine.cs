@@ -234,24 +234,13 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   ///     when the call must execute.
   ///     <para>ONLY A SUCCEEDED ROW REPLAYS. A failed row re-executes, and a row that is still
   ///     Running belongs to a call the process died inside, so it re-executes too.</para>
-  ///     <para>A CALL THE JOURNAL HAS NEVER SEEN, SITTING AFTER A RECORDED FAILURE, IS REFUSED.
-  ///     The script has reached a call the run never got to, which means the script changed
-  ///     shape since the run started; re-running from here would silently redo work the journal
-  ///     already covers, so the misalignment is named instead.</para></summary>
+  ///     <para>A CALL WITH NO ROW RUNS. The journal is a record of what happened, not a contract
+  ///     about what the script must contain: a script edited since its run started simply has
+  ///     calls the journal never saw, and they run the way they would on a fresh run.</para>
+  ///     </summary>
   /// <param name="stepId">The call's id.</param>
-  private WorkflowStepState? Replay(string stepId)
-  {
-    WorkflowStepState? recorded = _journal.Find(stepId);
-    return recorded switch
-    {
-      { IsSucceeded: true } => recorded,
-      null when _journal.IsAfterAFailure(stepId) => throw new InvalidOperationException(
-          $"the step '{stepId}' has no recorded outcome but sits after a recorded failure; the "
-          + "script no longer lines up with the journal this run recorded, so it cannot be resumed "
-          + "from here."),
-      _ => null,
-    };
-  }
+  private WorkflowStepState? Replay(string stepId) =>
+      _journal.Find(stepId) is { IsSucceeded: true } recorded ? recorded : null;
 
   /// <summary>Runs the pending items with at most <paramref name="maxConcurrency"/> in flight,
   ///     recording each item's outcome as it settles.
@@ -322,7 +311,7 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   private ConcurrentDictionary<int, WorkflowItemRecord> RecordedItems(string stepId)
   {
     WorkflowStepState? row = _journal.Find(stepId);
-    if (row is not { IsSucceeded: true } || string.IsNullOrEmpty(row.Value))
+    if (row is null || string.IsNullOrEmpty(row.Value))
     {
       return new ConcurrentDictionary<int, WorkflowItemRecord>();
     }

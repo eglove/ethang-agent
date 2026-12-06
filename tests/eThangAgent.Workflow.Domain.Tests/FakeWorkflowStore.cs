@@ -128,7 +128,8 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
       CancellationToken ct = default)
   {
     IReadOnlyList<WorkflowRun> runs = [.. _runs.Values
-        .Where(run => !run.IsTerminal)
+        .Where(run => run.Status is WorkflowRunStatus.Pending or WorkflowRunStatus.Running
+            or WorkflowRunStatus.Paused or WorkflowRunStatus.Failed)
         .OrderByDescending(run => run.Id)
         .Select(run => run with { Nodes = [.. _nodes[run.Id]], Journal = JournalOf(run.Id) })];
     return Task.FromResult(Result.Success(runs));

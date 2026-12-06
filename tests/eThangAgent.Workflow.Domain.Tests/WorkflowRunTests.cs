@@ -41,33 +41,48 @@ public class WorkflowRunTests
   }
 
   [Fact]
-  public void ATerminalStatus_StampsTheEnd()
+  public void AStatusThatEndsTheRun_StampsTheEnd()
   {
     WorkflowRun run = WorkflowRun.New(1, 1, null).Start(Now)
         .SetStatus(WorkflowRunStatus.Completed, Now.AddMinutes(5));
     Assert.Equal(WorkflowRunStatus.Completed, run.Status);
     Assert.Equal(Now.AddMinutes(5), run.EndedAt);
-    Assert.True(run.IsTerminal);
-    Assert.False(run.CanAdvance);
+    Assert.True(run.HasEnded);
+    Assert.False(run.CanResume);
   }
 
   [Fact]
-  public void ANonTerminalStatus_LeavesTheEndUnset()
+  public void AStatusThatLeavesTheRunOpen_LeavesTheEndUnset()
   {
     WorkflowRun run = WorkflowRun.New(1, 1, null).Start(Now)
         .SetStatus(WorkflowRunStatus.Paused, Now.AddMinutes(5));
     Assert.Equal(WorkflowRunStatus.Paused, run.Status);
     Assert.Null(run.EndedAt);
-    Assert.True(run.CanAdvance);
+    Assert.True(run.CanResume);
+  }
+
+  /// <summary>A failed run is resumable, and a finished one is too: a run is a record of attempts,
+  ///     not a state machine, so moving it back to Running is how it is continued.</summary>
+  [Fact]
+  public void AFailedRun_IsResumable_AndMovingItToRunningClearsTheEnd()
+  {
+    WorkflowRun failed = WorkflowRun.New(1, 1, null).Start(Now)
+        .SetStatus(WorkflowRunStatus.Failed, Now.AddMinutes(5));
+    Assert.True(failed.CanResume);
+
+    WorkflowRun resumed = failed.SetStatus(WorkflowRunStatus.Running, Now.AddMinutes(6));
+    Assert.Equal(WorkflowRunStatus.Running, resumed.Status);
+    Assert.Null(resumed.EndedAt);
   }
 
   [Fact]
-  public void ATerminalRun_DoesNotChangeStatus()
+  public void ACompletedRun_MovesBackToRunning_ForAScriptThatGrewAStep()
   {
     WorkflowRun done = WorkflowRun.New(1, 1, null).Start(Now)
         .SetStatus(WorkflowRunStatus.Completed, Now.AddMinutes(5));
-    _ = Assert.Throws<WorkflowInputException>(
-        () => done.SetStatus(WorkflowRunStatus.Running, Now.AddMinutes(6)));
+    WorkflowRun resumed = done.SetStatus(WorkflowRunStatus.Running, Now.AddMinutes(6));
+    Assert.Equal(WorkflowRunStatus.Running, resumed.Status);
+    Assert.Null(resumed.EndedAt);
   }
 
   [Fact]

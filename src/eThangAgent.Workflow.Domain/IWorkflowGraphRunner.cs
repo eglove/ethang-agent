@@ -4,8 +4,8 @@ namespace eThangAgent.WorkflowDomain;
 
 /// <summary>Starts, advances, pauses and resumes a run, and streams the facts it produces.
 ///     <para>EVERY COMMAND ANSWERS WITH A <see cref="Result"/>. A run that cannot start - an
-///     unknown id, a terminal run, a document with no runnable node - is a named refusal, not an
-///     exception and not a silent no-op.</para>
+///     unknown id, a run something is already driving, a script that does not compile - is a
+///     named refusal, not an exception and not a silent no-op.</para>
 ///     <para>THE STREAM IS THE PROGRESS, SO NOTHING POLLS. A caller that wants to know where a
 ///     run stands subscribes; the runner publishes a fact when something happens rather than a
 ///     caller asking whether it has.</para>
@@ -20,9 +20,10 @@ public interface IWorkflowGraphRunner
   /// <param name="ct">Cancellation.</param>
   Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default);
 
-  /// <summary>Resumes a Paused run from its last checkpoint, without re-running the nodes the
-  ///     checkpoint already covers. Fails with <c>RunNotFound</c> or <c>InvalidTransition</c>.
-  ///     </summary>
+  /// <summary>Resumes a run from its journal, whatever status it holds, without re-running the
+  ///     calls the journal records as succeeded. Fails with <c>RunNotFound</c>,
+  ///     <c>InvalidTransition</c> when something is already driving the run, or
+  ///     <c>InvalidWorkflowScript</c> when the script no longer compiles.</summary>
   /// <param name="runId">The run to resume.</param>
   /// <param name="ct">Cancellation.</param>
   Task<Result<bool>> ResumeAsync(int runId, CancellationToken ct = default);

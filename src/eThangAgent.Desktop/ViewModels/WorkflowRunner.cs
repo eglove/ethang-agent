@@ -116,8 +116,9 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   ///     there the run's status is what decides: Pending is STARTED, because Pending is the state
   ///     a run is left in by the process that could not perform it - a conversation host owns no
   ///     cell, so it publishes the start and answers, and the tab that owns the cell is what
-  ///     performs it. A Running or Paused run is resumed, and a terminal run is left alone.
-  ///     </para>
+  ///     performs it. Every other run is RESUMED, whatever it holds: a failed run whose cause was
+  ///     repaired and a completed run whose script grew a further step are both continued from
+  ///     the journal they recorded.</para>
   ///     <para>A START RETIRES NOTHING. The run records the session that created it, and that
   ///     session keeps its cell: a node's session is a sibling of the author, so the two never
   ///     contend for one cell and the author's chat stays usable.</para></summary>
@@ -151,7 +152,7 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
       }
 
       Result<WorkflowRun> loaded = await _store.GetRunAsync(runId, ct).ConfigureAwait(true);
-      return loaded.IsSuccess && !loaded.Value.IsTerminal
+      return loaded.IsSuccess
           && (loaded.Value.Status == WorkflowRunStatus.Pending
               ? await StartAsync(runId, ct).ConfigureAwait(true) is { IsSuccess: true }
               : await _graph.ResumeAsync(runId, ct).ConfigureAwait(true) is { IsSuccess: true });
@@ -173,10 +174,10 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   ///     belongs to a definition no caller knows. A tab that owns a cell is the only thing that
   ///     can perform one, so it asks the record when it opens.
   ///     </para>
-  ///     <para>EVERY OPEN RUN IS OFFERED, and the advance decides: a Pending run is started, a
-  ///     Running or Paused one is resumed, and one that is already advancing in this process is
-  ///     refused by the gate. A fault on one run never stops the others, because they are
-  ///     unrelated pieces of work that happen to share a workspace.</para></summary>
+  ///     <para>EVERY OPEN RUN IS OFFERED, and the advance decides: a Pending run is started, any
+  ///     other one is resumed, and one that is already advancing in this process is refused by
+  ///     the gate. A fault on one run never stops the others, because they are unrelated pieces
+  ///     of work that happen to share a workspace.</para></summary>
   /// <param name="ct">Cancellation.</param>
   internal async Task RecoverOpenRunsAsync(CancellationToken ct = default)
   {

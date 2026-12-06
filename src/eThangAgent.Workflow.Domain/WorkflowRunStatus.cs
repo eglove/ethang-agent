@@ -16,7 +16,7 @@ public enum WorkflowRunStatus
   /// <summary>Reached the end of the graph.</summary>
   Completed,
 
-  /// <summary>A node failed, so the run stopped.</summary>
+  /// <summary>Stopped on a fault, with its journal intact, so it can resume.</summary>
   Failed,
 
   /// <summary>Stopped on request.</summary>
@@ -34,11 +34,14 @@ public static class WorkflowRunStatuses
   /// <param name="status">The status to check.</param>
   public static bool IsDefined(WorkflowRunStatus status) => Enum.IsDefined(status);
 
-  /// <summary>True when the run can no longer advance: it completed, failed, or was cancelled.
-  ///     </summary>
+  /// <summary>True when the run reached its end and nothing is left to do: it completed, or it
+  ///     was cancelled on request.
+  ///     <para>A FAILED RUN HAS NOT ENDED. Its journal records every call that settled before it
+  ///     stopped, so resuming it continues from there - which is what recording a journal is
+  ///     for.</para></summary>
   /// <param name="status">The status to check.</param>
-  public static bool IsTerminal(WorkflowRunStatus status) =>
-      status is WorkflowRunStatus.Completed or WorkflowRunStatus.Failed or WorkflowRunStatus.Cancelled;
+  public static bool HasEnded(WorkflowRunStatus status) =>
+      status is WorkflowRunStatus.Completed or WorkflowRunStatus.Cancelled;
 
   /// <summary>Returns <paramref name="status"/> when it is defined, and refuses it otherwise
   ///     with a message naming the value and the allowed set.</summary>

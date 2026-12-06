@@ -90,7 +90,7 @@ public class WritingWorkflowsSkillTests
     Assert.Contains("safe to run twice", body, StringComparison.Ordinal);
     Assert.Contains("## Repairing a failed run, then resuming", body, StringComparison.Ordinal);
     Assert.Contains("`workflow.resume-run`", body, StringComparison.Ordinal);
-    Assert.Contains("readable but not resumable", body, StringComparison.Ordinal);
+    Assert.Contains("ANY run resumes that nothing is driving", body, StringComparison.Ordinal);
   }
 
   /// <summary>The script header, the validate-before-save rule, and the trust statement are what

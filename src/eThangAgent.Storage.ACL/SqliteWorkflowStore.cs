@@ -401,17 +401,20 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       await using SqliteConnection connection = _database.Open();
 #pragma warning restore CA2007
       using SqliteCommand command = connection.CreateCommand();
+      // A FAILED RUN IS OPEN. Its journal records every call that settled before it stopped, so
+      // it is a run a workspace picks up and continues rather than one it leaves behind.
       command.CommandText = """
           SELECT id, workflow_id, definition_version, status, started_at, ended_at,
               session_id, script_fingerprint, exit_value
           FROM workflow_runs
-          WHERE workspace_id=@ws AND status NOT IN (@completed, @failed, @cancelled)
+          WHERE workspace_id=@ws AND status IN (@pending, @running, @paused, @failed)
           ORDER BY id DESC;
           """;
       Add(command, "@ws", _workspaceId);
-      Add(command, "@completed", WorkflowRunStatus.Completed.ToString());
+      Add(command, "@pending", WorkflowRunStatus.Pending.ToString());
+      Add(command, "@running", WorkflowRunStatus.Running.ToString());
+      Add(command, "@paused", WorkflowRunStatus.Paused.ToString());
       Add(command, "@failed", WorkflowRunStatus.Failed.ToString());
-      Add(command, "@cancelled", WorkflowRunStatus.Cancelled.ToString());
 
       List<RunRow> rows = [];
       using (SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))

@@ -81,22 +81,4 @@ public sealed record WorkflowJournal
 
     return new WorkflowJournal(steps);
   }
-
-  /// <summary>The first call recorded as failed, in script order, or null when none is.
-  ///     <para>IT ANSWERS WHERE A REPLAY STANDS. A journal whose last settled call failed is a
-  ///     run that stopped there, so a replay that reaches a call the journal does not have has
-  ///     passed the point the run died and is out of alignment with it.</para></summary>
-  public WorkflowStepState? FirstFailure => Steps.FirstOrDefault(step => step.IsFailed);
-
-  /// <summary>True when the call <paramref name="stepId"/> sits after a recorded failure in the
-  ///     journal's own order, so a replay reaching it has skipped past the point the run stopped.
-  ///     </summary>
-  /// <param name="stepId">The call the replay has reached.</param>
-  public bool IsAfterAFailure(string stepId)
-  {
-    int at = Steps.ToList().FindIndex(step =>
-        string.Equals(step.StepId, stepId, StringComparison.Ordinal));
-    int failure = Steps.ToList().FindIndex(step => step.IsFailed);
-    return failure >= 0 && at > failure;
-  }
 }

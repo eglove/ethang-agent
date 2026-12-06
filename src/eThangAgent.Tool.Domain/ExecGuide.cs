@@ -142,9 +142,10 @@ public static class ExecGuide
     sibling beside you rather than a successor that replaces you. A session never watches a
     sibling - it works its own call and finishes, and the run record is what both sides read.
     A run that failed is repaired and then resumed: resume-run replays the script, every
-    recorded call answers from the journal, and the failing call runs for real. A script
-    edited since its run started is refused a resume by name, because its journal no longer
-    describes it.
+    recorded call answers from the journal, and the failing call runs for real. ANY run that
+    nothing is driving resumes - failed, paused, left Running by a closed app, or finished and
+    then extended - and a script edited since its run started resumes too, because a call the
+    journal never saw simply runs.
 
     Errors are results, not script-fatal — with ONE exception, and the split is worth knowing:
 
