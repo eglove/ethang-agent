@@ -113,6 +113,69 @@ public class CheapestWireTests
         .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
   }
 
+  /// <summary>A refusal learned AFTER the order was cached still takes effect on the next
+  ///     request. The order's expensive half - the catalog read and the workspace shape - is
+  ///     cached per conversation, but the refusals are not: they are the one input that changes
+  ///     while a conversation is open, and caching them left a refused endpoint named first for
+  ///     the rest of the session.
+  ///     </summary>
+  [Fact]
+  public async Task Body_Cheapest_ReflectsARefusalLearnedAfterTheOrderWasCached()
+  {
+    ModelProviderEntry[] rows =
+    [
+        Endpoint("sail-research/fp4", "Sail Research", 1e-7m, 1e-8m, 2e-7m),
+        Endpoint("parasail/fp4", "Parasail", 2e-7m, 3e-8m, 4e-7m),
+    ];
+    MutableRefusals refusals = new();
+    List<string> bodies = [];
+    FakeHttpMessageHandler handler = new(async req =>
+    {
+      Assert.NotNull(req.Content);
+      bodies.Add(await req.Content.ReadAsStringAsync().ConfigureAwait(false));
+      return Wire.Ok();
+    });
+    using HttpClient http = new(handler);
+    OpenRouterModelProvider provider = new(http, Config, catalog: new FakeCatalog(rows),
+        usageQueries: new FakeUsageQueries(WorkspaceShape), refusalStore: refusals)
+    { WorkspaceId = "ws-1" };
+    ModelConfig config = Model(ModelVariant.Cheapest);
+
+    _ = await provider.SendAsync(config, Request(), TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+    refusals.Add(new EndpointRefusal(BaseModel, "Sail Research", "RateLimited",
+        DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5)));
+    _ = await provider.SendAsync(config, Request(), TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    using JsonDocument first = JsonDocument.Parse(bodies[0]);
+    Assert.Equal(["sail-research/fp4", "parasail/fp4"], first.RootElement
+        .GetProperty("provider").GetProperty("order").EnumerateArray().Select(e => e.GetString()));
+    using JsonDocument second = JsonDocument.Parse(bodies[1]);
+    Assert.Equal(["parasail/fp4"], second.RootElement
+        .GetProperty("provider").GetProperty("order").EnumerateArray().Select(e => e.GetString()));
+  }
+
+  /// <summary>A refusal ledger a test can add to between calls, so a refusal learned mid-
+  ///     conversation is observable rather than assumed.</summary>
+  private sealed class MutableRefusals : IEndpointRefusalStore
+  {
+    private readonly List<EndpointRefusal> _refusals = [];
+
+    public void Add(EndpointRefusal refusal) => _refusals.Add(refusal);
+
+    public Task<Result<bool>> RecordAsync(string workspaceId, EndpointRefusal refusal,
+        CancellationToken ct = default)
+    {
+      _refusals.Add(refusal);
+      return Task.FromResult(Result.Success(true));
+    }
+
+    public Task<Result<EndpointRefusals>> ReadAsync(string workspaceId, DateTimeOffset now,
+        CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new EndpointRefusals([.. _refusals])));
+  }
+
   [Fact]
   public async Task Body_Cheapest_KeepsAnEndpointNobodyRefused()
   {

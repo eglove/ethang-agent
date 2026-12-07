@@ -88,12 +88,18 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   /// <summary>Guards the Cheapest resolution cache below.</summary>
   private readonly Lock _cheapestGate = new();
 
-  /// <summary>The last Cheapest order resolved, with the model and workspace it was resolved
-  ///     for. The workspace shape costs hundreds of milliseconds over a large ledger and the
-  ///     order changes only as the catalog or the ledger does, so it is computed once per
-  ///     model and workspace and reused for every later turn of the same conversation.
+  /// <summary>The priced endpoints the last Cheapest order was ranked from, with the shape it
+  ///     was ranked at and the model and workspace it was resolved for. The catalog read and
+  ///     the workspace shape cost hundreds of milliseconds over a large ledger and change only
+  ///     as the catalog or the ledger does, so they are computed once per model and workspace
+  ///     and reused for every later turn of the same conversation.
+  ///     <para>THE REFUSALS ARE NOT CACHED WITH THEM. A refusal is the one input that changes
+  ///     while a conversation is open - it is learned from a failed call and expires minutes
+  ///     later - so it is read afresh and applied to the cached rows on every request. Caching
+  ///     it would name a refused endpoint first for the rest of the session.</para>
   ///     </summary>
-  private IReadOnlyList<string> _cheapestOrder = [];
+  private IReadOnlyList<ModelProviderEntry> _cheapestPriced = [];
+  private CostShape _cheapestShape;
   private string? _cheapestModel;
   private string? _cheapestWorkspace;
   private bool _cheapestCached;
@@ -497,30 +503,49 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
         };
   }
 
-  /// <summary>The Cheapest order for one model, from the cache when it was already resolved for
-  ///     this model and workspace and afresh otherwise.</summary>
+  /// <summary>The Cheapest order for one model: the priced rows and the shape from the cache
+  ///     when they were already resolved for this model and workspace, and afresh otherwise -
+  ///     then the refusals in force applied to whichever of the two was used.</summary>
   private async Task<IReadOnlyList<string>> CheapestSlugsAsync(string baseModel, CancellationToken ct)
   {
+    IReadOnlyList<ModelProviderEntry> priced;
+    CostShape shape;
     lock (_cheapestGate)
     {
       if (_cheapestCached
           && string.Equals(_cheapestModel, baseModel, StringComparison.Ordinal)
           && string.Equals(_cheapestWorkspace, WorkspaceId, StringComparison.Ordinal))
       {
-        return _cheapestOrder;
+        priced = _cheapestPriced;
+        shape = _cheapestShape;
+      }
+      else
+      {
+        priced = [];
+        shape = default;
       }
     }
 
-    IReadOnlyList<string> resolved = await ResolveCheapestSlugsAsync(baseModel, ct).ConfigureAwait(false);
-    lock (_cheapestGate)
+    if (priced.Count == 0)
     {
-      _cheapestOrder = resolved;
-      _cheapestModel = baseModel;
-      _cheapestWorkspace = WorkspaceId;
-      _cheapestCached = true;
+      (priced, shape) = await ResolveCheapestRowsAsync(baseModel, ct).ConfigureAwait(false);
+      lock (_cheapestGate)
+      {
+        _cheapestPriced = priced;
+        _cheapestShape = shape;
+        _cheapestModel = baseModel;
+        _cheapestWorkspace = WorkspaceId;
+        _cheapestCached = true;
+      }
     }
 
-    return resolved;
+    if (priced.Count == 0)
+    {
+      return [];
+    }
+
+    EndpointRefusals refusals = await RefusalsAsync(ct).ConfigureAwait(false);
+    return CheapestOrder.For(refusals.Reachable(priced, DateTimeOffset.UtcNow), shape).Slugs;
   }
 
   /// <summary>Resolves the usage shape and returns the endpoint slugs it orders, or an empty
@@ -531,12 +556,13 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   ///     so leaving a refused provider out of it puts the next best endpoint first while the
   ///     refused one stays reachable through the provider's own routing - which is the correct
   ///     degradation for a capacity signal that recovers in minutes.</para></summary>
-  private async Task<IReadOnlyList<string>> ResolveCheapestSlugsAsync(string baseModel, CancellationToken ct)
+  private async Task<(IReadOnlyList<ModelProviderEntry> Priced, CostShape Shape)> ResolveCheapestRowsAsync(
+      string baseModel, CancellationToken ct)
   {
     Result<IReadOnlyList<ModelProviderEntry>> entries = await _catalog!.GetAsync(ct).ConfigureAwait(false);
     if (!entries.IsSuccess)
     {
-      return [];
+      return ([], default);
     }
 
     IReadOnlyList<ModelProviderEntry> rows = [.. entries.Value.Where(e => e.ModelId == baseModel)];
@@ -552,9 +578,7 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
     // endpoints the provider should prefer, and an endpoint whose cost is unknown was never
     // shown to be cheaper than any other.
     IReadOnlyList<ModelProviderEntry> priced = [.. rows.Where(row => CheapestCost.Unit(row, assumption.Shape) is not null)];
-    EndpointRefusals refusals = await RefusalsAsync(ct).ConfigureAwait(false);
-    IReadOnlyList<ModelProviderEntry> reachable = refusals.Reachable(priced, DateTimeOffset.UtcNow);
-    return priced.Count == 0 ? [] : CheapestOrder.For(reachable, assumption.Shape).Slugs;
+    return (priced, assumption.Shape);
   }
 
   /// <summary>The refusals in force for this workspace, or none when no store is wired or the

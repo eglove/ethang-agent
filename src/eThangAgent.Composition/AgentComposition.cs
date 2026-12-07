@@ -1401,13 +1401,12 @@ public static class AgentComposition
 
     return providerName switch
     {
+      // THE ROOT PROVIDER IS BUILT BY THE SAME SEAM SET AS EVERY OTHER ONE. The workspace id
+      // it carries is what scopes the refusal ledger, and a container-activated provider is
+      // constructed without it - so the Cheapest order silently stops dropping the endpoints
+      // whose providers refused.
       Providers.OpenRouter => wired
-          .AddHttpClient<IModelProvider, OpenRouterModelProvider>(client =>
-          {
-            client.Timeout = TimeSpan.FromSeconds(120);
-            OpenRouterAppAttribution.Apply(client);
-          })
-          .Services,
+          .AddSingleton<IModelProvider>(OpenRouterProvider),
       Providers.Cloudflare => wired
           .AddSingleton<IModelProvider>(sp => new CloudflareModelProvider(
               sp.GetRequiredService<IHttpClientFactory>().CreateClient(CloudflareHttpClientName),
@@ -1620,7 +1619,21 @@ public static class AgentComposition
           sp.GetRequiredKeyedService<IModelCatalog>(Providers.OpenRouter),
           sp.GetRequiredService<OpenRouterApiKeyCarrier>(),
           sp.GetRequiredService<IUsageQueries>(),
-          sp.GetRequiredService<IEndpointRefusalStore>());
+          sp.GetRequiredService<IEndpointRefusalStore>(),
+          sp.GetRequiredService<IWorkspaceContext>().WorkspaceId);
+
+  /// <summary>One OpenRouter provider over every seam this composition wires, bound to the
+  ///     workspace it serves. The root session's provider and every provider the factory
+  ///     creates are built from this same set, so no path can arrive without the workspace the
+  ///     refusal ledger and the Cheapest order are both scoped by.</summary>
+  private static OpenRouterModelProvider OpenRouterProvider(IServiceProvider sp) =>
+      new(sp.GetRequiredService<IHttpClientFactory>().CreateClient(OpenRouterHttpClientName),
+          sp.GetRequiredService<OpenRouterConfiguration>(),
+          catalog: sp.GetRequiredKeyedService<IModelCatalog>(Providers.OpenRouter),
+          keySource: sp.GetRequiredService<OpenRouterApiKeyCarrier>(),
+          usageQueries: sp.GetRequiredService<IUsageQueries>(),
+          refusalStore: sp.GetRequiredService<IEndpointRefusalStore>())
+      { WorkspaceId = sp.GetRequiredService<IWorkspaceContext>().WorkspaceId };
 
   /// <summary>The OpenRouter catalog client.</summary>
   private static OpenRouterCatalogClient OpenRouterCatalog(IServiceProvider sp) =>
