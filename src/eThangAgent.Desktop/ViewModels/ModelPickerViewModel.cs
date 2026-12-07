@@ -117,9 +117,13 @@ internal sealed record ModelSectionSeams(
 ///     answerable.</param>
 /// <param name="WorkspaceShape">The ledger's median shape, or null when no model in it
 ///     qualifies.</param>
+/// <param name="Refusals">The refusals in force for this workspace, or null when none could be
+///     read. Null drops nothing, which is the state a workspace that has seen no refusal is in.
+///     </param>
 internal sealed record CheapestEvidence(
     ProviderPerformanceReport? Report,
-    CostShape? WorkspaceShape);
+    CostShape? WorkspaceShape,
+    EndpointRefusals? Refusals = null);
 
 /// <summary>View-model behind the model section: the ORDERED selection (entry 1 runs, the rest
 ///     are ordered backups), the merged search list that feeds additions, and the
@@ -229,7 +233,7 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   ///     be resolved at all.
   ///     <para>THE RANKING COMES FROM THE SAME DOMAIN CALLS THE REQUEST PATH MAKES, so the
   ///     sentence describes the order the turn sends - including the endpoints that order leaves
-  ///     out for being measurably slow.</para></summary>
+  ///     out because their provider recently refused.</para></summary>
   /// <param name="head">The entry that runs.</param>
   private string? CheapestSentenceFor(ModelSelectionEntry head)
   {
@@ -239,11 +243,11 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
       return CheapestCouldNotResolve;
     }
 
-    // THE SENTENCE DESCRIBES THE ORDER THE TURN SENDS, so the same latency filter applies: an
+    // THE SENTENCE DESCRIBES THE ORDER THE TURN SENDS, so the same refusal filter applies: an
     // endpoint the request will not name must not be named as cheapest here.
     ProviderPerformanceReport? report = _cheapestEvidence?.Report?.BindEndpoints(rows);
-    IReadOnlyList<ModelProviderEntry> orderable = CheapestLatency.Responsive(rows,
-        entry => report?.LookupByEndpoint(head.ModelId, entry.Variant.Slug)?.MedianFirstTokenMs);
+    IReadOnlyList<ModelProviderEntry> orderable = (_cheapestEvidence?.Refusals ?? EndpointRefusals.None)
+        .Reachable(rows, DateTimeOffset.UtcNow);
 
     // The endpoint rung is asked for the model's OWN cheapest endpoint, because that is the
     // endpoint an order would name first - so the sentence describes the figure the choice
@@ -271,8 +275,8 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   private const string CheapestCouldNotResolve =
       "Cheapest could not be resolved for this model, so the provider's own routing applies.";
 
-  /// <summary>The clause stating how many endpoints the order leaves out for being measurably
-  ///     slow, or empty when it leaves none out.
+  /// <summary>The clause stating how many endpoints the order leaves out because their provider
+  ///     recently refused, or empty when it leaves none out.
   ///     <para>THE OMISSION IS STATED, NEVER SILENT: an endpoint that disappeared from the order
   ///     is a decision the variant made on the user's behalf, and a sentence that ranked the
   ///     survivors without saying so would describe a shorter list than the catalog offers with
@@ -281,8 +285,7 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   private static string DroppedClause(int dropped)
       => dropped <= 0
           ? string.Empty
-          : $" {dropped} endpoint(s) are left out because they took over "
-              + $"{(int)CheapestLatency.FirstTokenCeiling.TotalSeconds} second(s) to start streaming here.";
+          : $" {dropped} endpoint(s) are left out because their provider recently refused a call.";
 
   /// <summary>The sentence for an order that was computed: the winner, the evidence it rests
   ///     on, and - when the winner does not dominate the runner-up - the hit rate at which the
@@ -409,9 +412,9 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
       + "whose prompts are cached heavily prefers the cheapest cache reads. Cheapest orders them "
       + "by total cost at this workspace's measured usage — input, output and cache-read rates "
       + "together — and says so when the choice depends on a high cache-hit rate. Cheapest also "
-      + "leaves out an endpoint this workspace has measured taking more than a second to start "
-      + "streaming, and says how many it left out. Billing always follows the tier that actually "
-      + "served, and the usage ledger records the prices it served at.";
+      + "leaves out an endpoint whose provider recently refused a call, and says how many it left "
+      + "out. Billing always follows the tier that actually served, and the usage ledger records "
+      + "the prices it served at.";
 
   /// <param name="loadCatalog">Loads one vendor's catalog (UI thread escape handled here - the
   ///     delegate itself may block on HTTP).</param>

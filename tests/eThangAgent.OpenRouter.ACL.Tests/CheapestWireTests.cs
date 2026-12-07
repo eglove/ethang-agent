@@ -19,7 +19,11 @@ public class CheapestWireTests
   private static readonly CostShape WorkspaceShape = new(0.9013m, 0.007284m);
 
   private static ModelProviderEntry Endpoint(string? slug, decimal? input, decimal? cacheRead, decimal? output)
-      => new(BaseModel, "Provider", input, cacheRead, output, 128_000, 8_192,
+      => Endpoint(slug, "Provider", input, cacheRead, output);
+
+  private static ModelProviderEntry Endpoint(string? slug, string provider, decimal? input,
+      decimal? cacheRead, decimal? output)
+      => new(BaseModel, provider, input, cacheRead, output, 128_000, 8_192,
           SupportsToolUse: true, SupportsVision: false, SupportsTextOutput: true,
           IntelligenceScore: null, CodingScore: null, AgenticScore: null,
           LatencyMs: null, ThroughputTokensPerSec: null, Description: null)
@@ -87,55 +91,45 @@ public class CheapestWireTests
   }
 
   [Fact]
-  public async Task Body_Cheapest_LeavesOutAnEndpointThatMeasurablyStalls()
+  public async Task Body_Cheapest_LeavesOutAnEndpointWhoseProviderRefused()
   {
-    // The order is a preference, so a listed endpoint that takes seconds to start streaming turns
-    // a cheap call into a stalled one. The measurement is this ledger's own median for that
-    // endpoint, so only the measured-slow one is dropped.
+    // The order is a preference, so leaving a refused provider out of it puts the next best
+    // endpoint first - measured live, an endpoint omitted from order is not chosen while the
+    // named ones are healthy.
     ModelProviderEntry[] rows =
     [
-        Endpoint("a/fp4", 1e-7m, 1e-8m, 2e-7m),
-        Endpoint("b/fp8", 2e-7m, 3e-8m, 4e-7m),
+        Endpoint("sail-research/fp4", "Sail Research", 1e-7m, 1e-8m, 2e-7m),
+        Endpoint("parasail/fp4", "Parasail", 2e-7m, 3e-8m, 4e-7m),
     ];
-    ProviderPerformanceReport report = new(UsageScope.Workspace, null, 2_000_000, 0, 2, 0,
-        [
-            Measured("a/fp4", medianFirstTokenMs: 250d),
-            Measured("b/fp8", medianFirstTokenMs: 4_500d),
-        ]);
+    FakeEndpointRefusals refusals = new(
+        new EndpointRefusal(BaseModel, "Sail Research", "RateLimited",
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5)));
 
     string body = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
-        new FakeUsageQueries(WorkspaceShape) { Report = report }).ConfigureAwait(true);
+        new FakeUsageQueries(WorkspaceShape), refusals: refusals).ConfigureAwait(true);
 
     using JsonDocument doc = JsonDocument.Parse(body);
-    Assert.Equal(["a/fp4"], doc.RootElement.GetProperty("provider")
+    Assert.Equal(["parasail/fp4"], doc.RootElement.GetProperty("provider")
         .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
   }
 
   [Fact]
-  public async Task Body_Cheapest_KeepsAnEndpointNobodyMeasured()
+  public async Task Body_Cheapest_KeepsAnEndpointNobodyRefused()
   {
     ModelProviderEntry[] rows =
     [
-        Endpoint("a/fp4", 1e-7m, 1e-8m, 2e-7m),
-        Endpoint("b/fp8", 2e-7m, 3e-8m, 4e-7m),
+        Endpoint("sail-research/fp4", "Sail Research", 1e-7m, 1e-8m, 2e-7m),
+        Endpoint("parasail/fp4", "Parasail", 2e-7m, 3e-8m, 4e-7m),
     ];
-    ProviderPerformanceReport report = new(UsageScope.Workspace, null, 1_000_000, 0, 1, 1,
-        [Measured("a/fp4", medianFirstTokenMs: 4_500d)]);
 
     string body = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
-        new FakeUsageQueries(WorkspaceShape) { Report = report }).ConfigureAwait(true);
+        new FakeUsageQueries(WorkspaceShape), refusals: FakeEndpointRefusals.None)
+        .ConfigureAwait(true);
 
     using JsonDocument doc = JsonDocument.Parse(body);
-    Assert.Equal(["b/fp8"], doc.RootElement.GetProperty("provider")
+    Assert.Equal(["sail-research/fp4", "parasail/fp4"], doc.RootElement.GetProperty("provider")
         .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
   }
-
-  /// <summary>One measured endpoint of the base model, as the ledger reports it.</summary>
-  /// <param name="slug">The endpoint slug the row is bound to.</param>
-  /// <param name="medianFirstTokenMs">Its measured median time to first token.</param>
-  private static ProviderPerformance Measured(string slug, double medianFirstTokenMs)
-      => new(BaseModel, "Provider", 1_200d, 1_500d, medianFirstTokenMs, 40d,
-          1, 1, 1, 0, 1, 1_000_000, 0, ServedEndpoint: slug);
 
   [Fact]
   public async Task Body_Cheapest_WithNoEndpointSlug_SendsNoProviderObject()
@@ -344,7 +338,8 @@ public class CheapestWireTests
   private static async Task<string> CaptureBodyAsync(ModelVariant variant,
       IReadOnlyList<ModelProviderEntry> endpoints, FakeUsageQueries? usage,
       RetentionPolicy retention = RetentionPolicy.RetentionAndTraining,
-      IReadOnlyList<string>? eligible = null)
+      IReadOnlyList<string>? eligible = null,
+      IEndpointRefusalStore? refusals = null)
   {
     string? captured = null;
     FakeHttpMessageHandler handler = new(async req =>
@@ -355,7 +350,8 @@ public class CheapestWireTests
     });
     using HttpClient http = new(handler);
     OpenRouterModelProvider provider = new(http, Config,
-        catalog: new FakeCatalog(endpoints, eligible), usageQueries: usage)
+        catalog: new FakeCatalog(endpoints, eligible), usageQueries: usage,
+        refusalStore: refusals)
     { WorkspaceId = "ws-1" };
 
     ModelConfig config = ModelConfig.Create(BaseModel, 64, 0.7f, 4096, variant: variant,
@@ -384,6 +380,26 @@ public class CheapestWireTests
     public Task<Result<IReadOnlyList<ModelProviderEntry>>> GetAsync(CancellationToken ct = default)
         => Task.FromResult(Result.Failure<IReadOnlyList<ModelProviderEntry>>(
             new DomainError("CatalogUnavailable", "the catalog could not be read.")));
+  }
+
+  /// <summary>The refusal ledger as the provider sees it: a fixed set of refusals, and a record
+  ///     of what the provider wrote so the write side is observable rather than assumed.</summary>
+  private sealed class FakeEndpointRefusals(params EndpointRefusal[] refusals) : IEndpointRefusalStore
+  {
+    public static FakeEndpointRefusals None { get; } = new();
+
+    public List<EndpointRefusal> Recorded { get; } = [];
+
+    public Task<Result<bool>> RecordAsync(string workspaceId, EndpointRefusal refusal,
+        CancellationToken ct = default)
+    {
+      Recorded.Add(refusal);
+      return Task.FromResult(Result.Success(true));
+    }
+
+    public Task<Result<EndpointRefusals>> ReadAsync(string workspaceId, DateTimeOffset now,
+        CancellationToken ct = default)
+      => Task.FromResult(Result.Success(new EndpointRefusals(refusals)));
   }
 
   /// <summary>The usage ledger as the provider sees it, counting the reads so the caching

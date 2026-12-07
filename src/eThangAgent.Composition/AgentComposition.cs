@@ -481,6 +481,9 @@ public static class AgentComposition
         // writes, on the read-only connection. A session's spend is the rows carrying its
         // own agent id; cross-session attribution belongs to the chain's step session.
         .AddSingleton<IUsageQueries, SqliteUsageQueries>()
+        // The endpoint-refusal ledger the Cheapest order is built against: what the wire has
+        // recently said about which providers cannot serve which models.
+        .AddSingleton<IEndpointRefusalStore, SqliteEndpointRefusalStore>()
         .AddSingleton<ICommitStyleProvider, AppPreferenceCommitStyleProvider>()
         // Content-true workspace snapshots (issue #283): the exec change report and the
         // completion gate's freshness check both ask 'is the tree the same as it was'.
@@ -1616,7 +1619,8 @@ public static class AgentComposition
           sp.GetRequiredService<IHttpClientFactory>().CreateClient(OpenRouterHttpClientName),
           sp.GetRequiredKeyedService<IModelCatalog>(Providers.OpenRouter),
           sp.GetRequiredService<OpenRouterApiKeyCarrier>(),
-          sp.GetRequiredService<IUsageQueries>());
+          sp.GetRequiredService<IUsageQueries>(),
+          sp.GetRequiredService<IEndpointRefusalStore>());
 
   /// <summary>The OpenRouter catalog client.</summary>
   private static OpenRouterCatalogClient OpenRouterCatalog(IServiceProvider sp) =>

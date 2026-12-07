@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 56;
+  public const int LatestSchemaVersion = 57;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -165,6 +165,7 @@ public sealed class AppDatabase
     (54, ApplyV54),
     (55, ApplyV55),
     (56, ApplyV56),
+    (57, ApplyV57),
   ];
 
   private void Migrate()
@@ -2496,6 +2497,32 @@ public sealed class AppDatabase
         + "step_id TEXT"
         + ");"
         + "CREATE INDEX IF NOT EXISTS ix_workflow_run_log_run ON workflow_run_log (run_id, id);";
+    Execute(connection, sql);
+  }
+
+  /// <summary>V57 adds the endpoint-refusal ledger the Cheapest order is built against: one row
+  ///     per (workspace, model, provider) that recently refused a call with a 4xx, carrying the
+  ///     instant the refusal stops applying.
+  ///     <para>THE KEY IS THE PROVIDER, NOT THE ENDPOINT: a refusal body names the provider that
+  ///     refused and never the endpoint tag, so a row cannot identify one endpoint of a provider
+  ///     and must not pretend to. One row per provider per model is the finest granularity the
+  ///     wire supports.</para>
+  ///     <para>THE PRIMARY KEY IS THE REPLACEMENT RULE: a provider that refuses again updates its
+  ///     own row, so the newer window wins and the table cannot grow by repetition.</para>
+  ///     </summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV57(SqliteConnection connection)
+  {
+    string sql = "CREATE TABLE IF NOT EXISTS endpoint_refusals ("
+        + "workspace_id TEXT NOT NULL,"
+        + "model_id TEXT NOT NULL,"
+        + "provider_name TEXT NOT NULL,"
+        + "code TEXT NOT NULL,"
+        + "observed_at TEXT NOT NULL,"
+        + "expires_at TEXT NOT NULL,"
+        + "PRIMARY KEY (workspace_id, model_id, provider_name)"
+        + ");"
+        + "CREATE INDEX IF NOT EXISTS ix_endpoint_refusals_expiry ON endpoint_refusals (expires_at);";
     Execute(connection, sql);
   }
 }

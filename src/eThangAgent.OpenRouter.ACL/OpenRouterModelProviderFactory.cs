@@ -9,7 +9,8 @@ namespace eThangAgent.OpenRouter.ACL;
 ///     </remarks>
 public sealed class OpenRouterModelProviderFactory(OpenRouterConfiguration baseConfig, HttpClient http,
     IModelCatalog? catalog = null, OpenRouterApiKeyCarrier? keySource = null,
-    IUsageQueries? usageQueries = null) : IModelProviderFactory
+    IUsageQueries? usageQueries = null,
+    IEndpointRefusalStore? refusalStore = null) : IModelProviderFactory
 {
   private readonly HttpClient _http = http ?? throw new ArgumentNullException(nameof(http));
   private readonly OpenRouterConfiguration _baseConfig = baseConfig ?? throw new ArgumentNullException(nameof(baseConfig));
@@ -19,6 +20,6 @@ public sealed class OpenRouterModelProviderFactory(OpenRouterConfiguration baseC
   {
     ArgumentNullException.ThrowIfNull(config);
     return new OpenRouterModelProvider(_http, _baseConfig, catalog: catalog, keySource: _keySource,
-        usageQueries: usageQueries);
+        usageQueries: usageQueries, refusalStore: refusalStore);
   }
 }

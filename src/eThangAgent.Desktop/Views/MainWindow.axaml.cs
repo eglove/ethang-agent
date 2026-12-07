@@ -262,22 +262,28 @@ internal partial class MainWindow : Window
       AgentTabViewModel tab)
   {
     IUsageQueries? usage = tab.Container.Services.GetService<IUsageQueries>();
+    IEndpointRefusalStore? refusals = tab.Container.Services.GetService<IEndpointRefusalStore>();
     string? workspaceId = tab.WorkspaceId;
     return usage is null || workspaceId is null
         ? null
-        : ct => ReadCheapestEvidenceAsync(usage, workspaceId, ct);
+        : ct => ReadCheapestEvidenceAsync(usage, refusals, workspaceId, ct);
   }
 
-  /// <summary>One tab's evidence, read off the UI thread: the workspace's per-provider report and
-  ///     its median shape, each absent rather than fatal when its query fails.</summary>
+  /// <summary>One tab's evidence, read off the UI thread: the workspace's per-provider report,
+  ///     its median shape, and the refusals in force, each absent rather than fatal when its read
+  ///     fails.</summary>
   private static async Task<CheapestEvidence> ReadCheapestEvidenceAsync(IUsageQueries usage,
-      string workspaceId, CancellationToken ct)
+      IEndpointRefusalStore? refusals, string workspaceId, CancellationToken ct)
   {
     Result<ProviderPerformanceReport> report = await usage
         .ProviderPerformanceAsync(ProviderPerformanceRequest.ForWorkspace(workspaceId), ct)
         .ConfigureAwait(false);
     Result<CostShape?> shape = await usage.WorkspaceShapeAsync(ct).ConfigureAwait(false);
-    return new CheapestEvidence(report.ValueOrNull, shape.ValueOrNull);
+    EndpointRefusals? inForce = refusals is null
+        ? null
+        : (await refusals.ReadAsync(workspaceId, DateTimeOffset.UtcNow, ct).ConfigureAwait(false))
+            .ValueOrNull;
+    return new CheapestEvidence(report.ValueOrNull, shape.ValueOrNull, inForce);
   }
 
   /// <summary>Shows the MCP servers dialog (issue #106) over the selected tab's
