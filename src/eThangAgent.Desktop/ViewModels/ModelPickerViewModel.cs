@@ -246,8 +246,11 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
     // THE SENTENCE DESCRIBES THE ORDER THE TURN SENDS, so the same refusal filter applies: an
     // endpoint the request will not name must not be named as cheapest here.
     ProviderPerformanceReport? report = _cheapestEvidence?.Report?.BindEndpoints(rows);
-    IReadOnlyList<ModelProviderEntry> orderable = (_cheapestEvidence?.Refusals ?? EndpointRefusals.None)
+    IReadOnlyList<ModelProviderEntry> unrefused = (_cheapestEvidence?.Refusals ?? EndpointRefusals.None)
         .Reachable(rows, DateTimeOffset.UtcNow);
+    // AND THE SAME HEALTH FILTER: an endpoint the catalog publishes as serving nothing is dropped
+    // from the order the turn sends, so naming it as cheapest here would describe a different order.
+    IReadOnlyList<ModelProviderEntry> orderable = EndpointHealth.Of(unrefused).Reachable(unrefused);
 
     // The endpoint rung is asked for the model's OWN cheapest endpoint, because that is the
     // endpoint an order would name first - so the sentence describes the figure the choice

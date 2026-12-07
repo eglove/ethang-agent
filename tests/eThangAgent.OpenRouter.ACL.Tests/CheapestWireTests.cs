@@ -113,6 +113,53 @@ public class CheapestWireTests
         .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
   }
 
+  [Fact]
+  public async Task Body_Cheapest_LeavesOutAnEndpointTheCatalogPublishesAsServingNothing()
+  {
+    // MEASURED LIVE 2026-12-07 on deepseek/deepseek-v4.1-flash-1017: the two Sail Research
+    // endpoints published 0% uptime AND were the two cheapest, so a price-only order named them
+    // first on every request. A request whose order led with them answered 200 in 19.5s; the same
+    // order with them removed answered in 0.4s. The turn succeeds, so no 4xx ever reaches the
+    // refusal ledger - the published uptime is the only evidence the harness can act on.
+    ModelProviderEntry[] rows =
+    [
+        WithUptime(Endpoint("sail-research/fp4/us", "Sail Research", 2e-8m, 1e-9m, 2e-7m), 0d, 0d, 0d),
+        WithUptime(Endpoint("sail-research/fp4", "Sail Research", 2e-8m, 1e-9m, 2e-7m), null, null, 0d),
+        WithUptime(Endpoint("tenstorrent/fp8", "Tenstorrent", 5.1e-8m, 2.1e-9m, 2.5e-7m), 100d, 100d, 99.6d),
+    ];
+
+    string body = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
+        new FakeUsageQueries(WorkspaceShape)).ConfigureAwait(true);
+
+    using JsonDocument doc = JsonDocument.Parse(body);
+    Assert.Equal(["tenstorrent/fp8"], doc.RootElement.GetProperty("provider")
+        .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
+  }
+
+  [Fact]
+  public async Task Body_Cheapest_NamesEveryEndpointWhenTheCatalogPublishesAllOfThemAsDown()
+  {
+    // A routing preference must never fail a turn: with nothing healthy left the order is the whole
+    // list and the provider's own routing decides, exactly as the all-refused case does.
+    ModelProviderEntry[] rows =
+    [
+        WithUptime(Endpoint("a/fp4", 1e-7m, 1e-8m, 2e-7m), 0d, 0d, 0d),
+        WithUptime(Endpoint("b/fp8", 2e-7m, 3e-8m, 4e-7m), 0d, 0d, 0d),
+    ];
+
+    string body = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
+        new FakeUsageQueries(WorkspaceShape)).ConfigureAwait(true);
+
+    using JsonDocument doc = JsonDocument.Parse(body);
+    Assert.Equal(["a/fp4", "b/fp8"], doc.RootElement.GetProperty("provider")
+        .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
+  }
+
+  /// <summary>The same endpoint carrying the uptime the catalog published for it.</summary>
+  private static ModelProviderEntry WithUptime(ModelProviderEntry entry, double? uptime5m,
+      double? uptime30m, double? uptime1d)
+      => entry with { UptimeLast5m = uptime5m, UptimeLast30m = uptime30m, UptimeLast1d = uptime1d };
+
   /// <summary>A refusal learned AFTER the order was cached still takes effect on the next
   ///     request. The order's expensive half - the catalog read and the workspace shape - is
   ///     cached per conversation, but the refusals are not: they are the one input that changes

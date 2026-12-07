@@ -149,9 +149,14 @@ public sealed class SingleInstanceGate : IDisposable
         client.Flush();
         return true;
       }
+      // A CONNECT TIMEOUT MEANS THE OWNER IS THERE AND BUSY, so the wait continues inside the
+      // window: on Windows a name nobody owns fails at once with "file not found", never with a
+      // timeout, so a timeout is evidence of an owner that has not reached its accept yet - the
+      // opposite of what an absent owner looks like. Returning false here reported a live owner
+      // as absent, which is the one answer that lets a second window open on the same workspace.
       catch (TimeoutException)
       {
-        return false;
+        // Keep waiting: the owner is present and has not reached its accept yet.
       }
       catch (IOException)
       {

@@ -545,7 +545,9 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
     }
 
     EndpointRefusals refusals = await RefusalsAsync(ct).ConfigureAwait(false);
-    return CheapestOrder.For(refusals.Reachable(priced, DateTimeOffset.UtcNow), shape).Slugs;
+    IReadOnlyList<ModelProviderEntry> reachable =
+        refusals.Reachable(priced, DateTimeOffset.UtcNow);
+    return CheapestOrder.For(EndpointHealth.Of(reachable).Reachable(reachable), shape).Slugs;
   }
 
   /// <summary>Resolves the usage shape and returns the endpoint slugs it orders, or an empty

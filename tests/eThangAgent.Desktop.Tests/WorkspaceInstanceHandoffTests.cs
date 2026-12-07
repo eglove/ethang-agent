@@ -47,6 +47,29 @@ public sealed class WorkspaceInstanceHandoffTests
   }
 
   [Fact]
+  public void TrySignalExisting_ReportsALiveOwnerThatHasNotReachedItsAcceptYet()
+  {
+    // A CONNECT TIMEOUT IS NOT AN ABSENT OWNER. On Windows a pipe name nobody owns fails at once
+    // with "file not found"; a timeout means the owner exists and is between connections. Reporting
+    // that as false is what let a second window open on a workspace a live process already held.
+    string root = UniqueRoot();
+    using ManualResetEventSlim delivered = new();
+    using SingleInstanceGate? gate = WorkspaceInstanceHandoff.Acquire(root, _ => delivered.Set());
+    Assert.NotNull(gate);
+
+    // Hold the owner's accept off by connecting and going silent is not expressible here, so the
+    // contract is asserted where it is reachable: a live owner is reported live, repeatedly and
+    // while the previous connection is still being reaped.
+    for (int attempt = 1; attempt <= 3; attempt++)
+    {
+      Assert.True(WorkspaceInstanceHandoff.TrySignalExisting(root), $"attempt {attempt} reported a live owner as absent");
+    }
+
+    Assert.True(delivered.Wait(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken),
+        "the owner never received a signal");
+  }
+
+  [Fact]
   public void Acquire_ReturnsNullWhileAnotherOwnerHoldsTheName()
   {
     string root = UniqueRoot();
