@@ -481,9 +481,6 @@ public static class AgentComposition
         // writes, on the read-only connection. A session's spend is the rows carrying its
         // own agent id; cross-session attribution belongs to the chain's step session.
         .AddSingleton<IUsageQueries, SqliteUsageQueries>()
-        // The endpoint-refusal ledger the Cheapest order is built against: what the wire has
-        // recently said about which providers cannot serve which models.
-        .AddSingleton<IEndpointRefusalStore, SqliteEndpointRefusalStore>()
         .AddSingleton<ICommitStyleProvider, AppPreferenceCommitStyleProvider>()
         // Content-true workspace snapshots (issue #283): the exec change report and the
         // completion gate's freshness check both ask 'is the tree the same as it was'.
@@ -1619,7 +1616,6 @@ public static class AgentComposition
           sp.GetRequiredKeyedService<IModelCatalog>(Providers.OpenRouter),
           sp.GetRequiredService<OpenRouterApiKeyCarrier>(),
           sp.GetRequiredService<IUsageQueries>(),
-          sp.GetRequiredService<IEndpointRefusalStore>(),
           sp.GetRequiredService<IWorkspaceContext>().WorkspaceId);
 
   /// <summary>One OpenRouter provider over every seam this composition wires, bound to the
@@ -1631,8 +1627,7 @@ public static class AgentComposition
           sp.GetRequiredService<OpenRouterConfiguration>(),
           catalog: sp.GetRequiredKeyedService<IModelCatalog>(Providers.OpenRouter),
           keySource: sp.GetRequiredService<OpenRouterApiKeyCarrier>(),
-          usageQueries: sp.GetRequiredService<IUsageQueries>(),
-          refusalStore: sp.GetRequiredService<IEndpointRefusalStore>())
+          usageQueries: sp.GetRequiredService<IUsageQueries>())
       { WorkspaceId = sp.GetRequiredService<IWorkspaceContext>().WorkspaceId };
 
   /// <summary>The OpenRouter catalog client.</summary>

@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 57;
+  public const int LatestSchemaVersion = 58;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -166,6 +166,7 @@ public sealed class AppDatabase
     (55, ApplyV55),
     (56, ApplyV56),
     (57, ApplyV57),
+    (58, ApplyV58),
   ];
 
   private void Migrate()
@@ -2524,5 +2525,19 @@ public sealed class AppDatabase
         + ");"
         + "CREATE INDEX IF NOT EXISTS ix_endpoint_refusals_expiry ON endpoint_refusals (expires_at);";
     Execute(connection, sql);
+  }
+
+  /// <summary>V58 drops the endpoint-refusal ledger: the Cheapest order is built from the
+  ///     health the catalog publishes, so nothing writes or reads these rows.
+  ///     <para>THE CREATING STEP IS LEFT ALONE, following the V18/V22/V30 precedent: a shipped
+  ///     database already carries the table, and only a versioned step can take it away, while a
+  ///     fresh one walks the same path an existing one did so the two cannot diverge.</para>
+  ///     <para>THE DROP IS FOLLOWED BY A VACUUM, because dropping a table frees its pages rather
+  ///     than returning them.</para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV58(SqliteConnection connection)
+  {
+    Execute(connection, "DROP INDEX IF EXISTS ix_endpoint_refusals_expiry; DROP TABLE IF EXISTS endpoint_refusals;");
+    Execute(connection, "VACUUM;");
   }
 }

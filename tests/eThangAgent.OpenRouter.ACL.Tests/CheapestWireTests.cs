@@ -91,29 +91,6 @@ public class CheapestWireTests
   }
 
   [Fact]
-  public async Task Body_Cheapest_LeavesOutAnEndpointWhoseProviderRefused()
-  {
-    // The order is a preference, so leaving a refused provider out of it puts the next best
-    // endpoint first - measured live, an endpoint omitted from order is not chosen while the
-    // named ones are healthy.
-    ModelProviderEntry[] rows =
-    [
-        Endpoint("sail-research/fp4", "Sail Research", 1e-7m, 1e-8m, 2e-7m),
-        Endpoint("parasail/fp4", "Parasail", 2e-7m, 3e-8m, 4e-7m),
-    ];
-    FakeEndpointRefusals refusals = new(
-        new EndpointRefusal(BaseModel, "Sail Research", "RateLimited",
-            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5)));
-
-    string body = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
-        new FakeUsageQueries(WorkspaceShape), refusals: refusals).ConfigureAwait(true);
-
-    using JsonDocument doc = JsonDocument.Parse(body);
-    Assert.Equal(["parasail/fp4"], doc.RootElement.GetProperty("provider")
-        .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
-  }
-
-  [Fact]
   public async Task Body_Cheapest_LeavesOutAnEndpointTheCatalogPublishesAsServingNothing()
   {
     // MEASURED LIVE 2026-12-07 on deepseek/deepseek-v4.1-flash-1017: the two Sail Research
@@ -159,87 +136,6 @@ public class CheapestWireTests
   private static ModelProviderEntry WithUptime(ModelProviderEntry entry, double? uptime5m,
       double? uptime30m, double? uptime1d)
       => entry with { UptimeLast5m = uptime5m, UptimeLast30m = uptime30m, UptimeLast1d = uptime1d };
-
-  /// <summary>A refusal learned AFTER the order was cached still takes effect on the next
-  ///     request. The order's expensive half - the catalog read and the workspace shape - is
-  ///     cached per conversation, but the refusals are not: they are the one input that changes
-  ///     while a conversation is open, and caching them left a refused endpoint named first for
-  ///     the rest of the session.
-  ///     </summary>
-  [Fact]
-  public async Task Body_Cheapest_ReflectsARefusalLearnedAfterTheOrderWasCached()
-  {
-    ModelProviderEntry[] rows =
-    [
-        Endpoint("sail-research/fp4", "Sail Research", 1e-7m, 1e-8m, 2e-7m),
-        Endpoint("parasail/fp4", "Parasail", 2e-7m, 3e-8m, 4e-7m),
-    ];
-    MutableRefusals refusals = new();
-    List<string> bodies = [];
-    FakeHttpMessageHandler handler = new(async req =>
-    {
-      Assert.NotNull(req.Content);
-      bodies.Add(await req.Content.ReadAsStringAsync().ConfigureAwait(false));
-      return Wire.Ok();
-    });
-    using HttpClient http = new(handler);
-    OpenRouterModelProvider provider = new(http, Config, catalog: new FakeCatalog(rows),
-        usageQueries: new FakeUsageQueries(WorkspaceShape), refusalStore: refusals)
-    { WorkspaceId = "ws-1" };
-    ModelConfig config = Model(ModelVariant.Cheapest);
-
-    _ = await provider.SendAsync(config, Request(), TestContext.Current.CancellationToken)
-        .ConfigureAwait(true);
-    refusals.Add(new EndpointRefusal(BaseModel, "Sail Research", "RateLimited",
-        DateTimeOffset.UtcNow, DateTimeOffset.UtcNow.AddMinutes(5)));
-    _ = await provider.SendAsync(config, Request(), TestContext.Current.CancellationToken)
-        .ConfigureAwait(true);
-
-    using JsonDocument first = JsonDocument.Parse(bodies[0]);
-    Assert.Equal(["sail-research/fp4", "parasail/fp4"], first.RootElement
-        .GetProperty("provider").GetProperty("order").EnumerateArray().Select(e => e.GetString()));
-    using JsonDocument second = JsonDocument.Parse(bodies[1]);
-    Assert.Equal(["parasail/fp4"], second.RootElement
-        .GetProperty("provider").GetProperty("order").EnumerateArray().Select(e => e.GetString()));
-  }
-
-  /// <summary>A refusal ledger a test can add to between calls, so a refusal learned mid-
-  ///     conversation is observable rather than assumed.</summary>
-  private sealed class MutableRefusals : IEndpointRefusalStore
-  {
-    private readonly List<EndpointRefusal> _refusals = [];
-
-    public void Add(EndpointRefusal refusal) => _refusals.Add(refusal);
-
-    public Task<Result<bool>> RecordAsync(string workspaceId, EndpointRefusal refusal,
-        CancellationToken ct = default)
-    {
-      _refusals.Add(refusal);
-      return Task.FromResult(Result.Success(true));
-    }
-
-    public Task<Result<EndpointRefusals>> ReadAsync(string workspaceId, DateTimeOffset now,
-        CancellationToken ct = default)
-        => Task.FromResult(Result.Success(new EndpointRefusals([.. _refusals])));
-  }
-
-  [Fact]
-  public async Task Body_Cheapest_KeepsAnEndpointNobodyRefused()
-  {
-    ModelProviderEntry[] rows =
-    [
-        Endpoint("sail-research/fp4", "Sail Research", 1e-7m, 1e-8m, 2e-7m),
-        Endpoint("parasail/fp4", "Parasail", 2e-7m, 3e-8m, 4e-7m),
-    ];
-
-    string body = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
-        new FakeUsageQueries(WorkspaceShape), refusals: FakeEndpointRefusals.None)
-        .ConfigureAwait(true);
-
-    using JsonDocument doc = JsonDocument.Parse(body);
-    Assert.Equal(["sail-research/fp4", "parasail/fp4"], doc.RootElement.GetProperty("provider")
-        .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
-  }
 
   [Fact]
   public async Task Body_Cheapest_WithNoEndpointSlug_SendsNoProviderObject()
@@ -448,8 +344,7 @@ public class CheapestWireTests
   private static async Task<string> CaptureBodyAsync(ModelVariant variant,
       IReadOnlyList<ModelProviderEntry> endpoints, FakeUsageQueries? usage,
       RetentionPolicy retention = RetentionPolicy.RetentionAndTraining,
-      IReadOnlyList<string>? eligible = null,
-      IEndpointRefusalStore? refusals = null)
+      IReadOnlyList<string>? eligible = null)
   {
     string? captured = null;
     FakeHttpMessageHandler handler = new(async req =>
@@ -460,8 +355,7 @@ public class CheapestWireTests
     });
     using HttpClient http = new(handler);
     OpenRouterModelProvider provider = new(http, Config,
-        catalog: new FakeCatalog(endpoints, eligible), usageQueries: usage,
-        refusalStore: refusals)
+        catalog: new FakeCatalog(endpoints, eligible), usageQueries: usage)
     { WorkspaceId = "ws-1" };
 
     ModelConfig config = ModelConfig.Create(BaseModel, 64, 0.7f, 4096, variant: variant,
@@ -490,26 +384,6 @@ public class CheapestWireTests
     public Task<Result<IReadOnlyList<ModelProviderEntry>>> GetAsync(CancellationToken ct = default)
         => Task.FromResult(Result.Failure<IReadOnlyList<ModelProviderEntry>>(
             new DomainError("CatalogUnavailable", "the catalog could not be read.")));
-  }
-
-  /// <summary>The refusal ledger as the provider sees it: a fixed set of refusals, and a record
-  ///     of what the provider wrote so the write side is observable rather than assumed.</summary>
-  private sealed class FakeEndpointRefusals(params EndpointRefusal[] refusals) : IEndpointRefusalStore
-  {
-    public static FakeEndpointRefusals None { get; } = new();
-
-    public List<EndpointRefusal> Recorded { get; } = [];
-
-    public Task<Result<bool>> RecordAsync(string workspaceId, EndpointRefusal refusal,
-        CancellationToken ct = default)
-    {
-      Recorded.Add(refusal);
-      return Task.FromResult(Result.Success(true));
-    }
-
-    public Task<Result<EndpointRefusals>> ReadAsync(string workspaceId, DateTimeOffset now,
-        CancellationToken ct = default)
-      => Task.FromResult(Result.Success(new EndpointRefusals(refusals)));
   }
 
   /// <summary>The usage ledger as the provider sees it, counting the reads so the caching

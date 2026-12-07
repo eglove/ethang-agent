@@ -680,25 +680,27 @@ public class ModelPickerViewModelTests
   }
 
   [Fact]
-  public async Task CheapestSentence_StatesHowManyEndpointsTheOrderLeavesOutForARefusal()
+  public async Task CheapestSentence_StatesHowManyEndpointsTheOrderLeavesOutAsServingNothing()
   {
     // The sentence describes the order the turn sends, so an endpoint the request will not name
     // must not be named here either - and the omission is stated rather than silent, because a
     // shorter list with no explanation reads as a catalog that does not offer the endpoint.
-    DateTimeOffset now = DateTimeOffset.UtcNow;
-    EndpointRefusals refusals = new(
-        [new EndpointRefusal(CheapestModel, "river", "RateLimited", now, now.AddMinutes(5))]);
-    ModelPickerViewModel vm = await CheapestVmAsync(WaferAndRiver(),
-        new CheapestEvidence(ModelRungReport(), new CostShape(0.9013m, 0.007284m), refusals))
+    ModelProviderEntry[] rows =
+    [
+        Endpoint("wafer/fp8", 5.1e-8m, 1.8e-8m, 5.67e-7m) with { UptimeLast30m = 0d },
+        Endpoint("river/fp8", 9.6e-8m, 1.92e-9m, 3.84e-7m) with { UptimeLast30m = 100d },
+    ];
+    ModelPickerViewModel vm = await CheapestVmAsync(rows,
+        new CheapestEvidence(ModelRungReport(), new CostShape(0.9013m, 0.007284m)))
         .ConfigureAwait(true);
 
     string sentence = vm.CheapestSentence!;
     Assert.Contains("1 endpoint(s) are left out", sentence, StringComparison.Ordinal);
-    Assert.Contains("recently refused a call", sentence, StringComparison.Ordinal);
+    Assert.Contains("serving no traffic", sentence, StringComparison.Ordinal);
   }
 
   [Fact]
-  public async Task CheapestSentence_SaysNothingAboutOmissions_WhenNothingWasRefused()
+  public async Task CheapestSentence_SaysNothingAboutOmissions_WhenEveryEndpointIsServing()
   {
     ModelPickerViewModel vm = await CheapestVmAsync(WaferAndRiver(),
         new CheapestEvidence(ModelRungReport(), new CostShape(0.9013m, 0.007284m))).ConfigureAwait(true);

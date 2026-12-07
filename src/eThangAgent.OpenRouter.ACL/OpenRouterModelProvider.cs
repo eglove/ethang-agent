@@ -13,8 +13,7 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
     Func<double>? jitter = null,
     IModelCatalog? catalog = null,
     OpenRouterApiKeyCarrier? keySource = null,
-    IUsageQueries? usageQueries = null,
-    IEndpointRefusalStore? refusalStore = null) : IModelProvider
+    IUsageQueries? usageQueries = null) : IModelProvider
 #pragma warning restore S107
 {
   private const string ProviderError = "ProviderError";
@@ -43,12 +42,6 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   ];
   private const int MaxErrorBodyCharacters = 512;
 
-  /// <summary>How long a refusal drops an endpoint when the provider sends no Retry-After hint.
-  ///     Five minutes is long enough to walk past a saturated endpoint for the rest of a turn
-  ///     and short enough that capacity which comes back is used again without the user having
-  ///     to do anything.</summary>
-  private static readonly TimeSpan DefaultRefusalWindow = TimeSpan.FromMinutes(5);
-
   /// <summary>OpenRouter's session_id length limit (256 characters), enforced at the
   ///     request boundary: a longer id is a named failure, never a truncated key.</summary>
   private const int MaxSessionIdCharacters = 256;
@@ -70,11 +63,6 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   ///     none. OPTIONAL ON PURPOSE: the variant then prices at the documented default shape
   ///     instead of failing a turn over a missing seam.</summary>
   private readonly IUsageQueries? _usageQueries = usageQueries;
-
-  /// <summary>The endpoint-refusal ledger, or null when the caller wired none. OPTIONAL ON
-  ///     PURPOSE: an unwired store drops nothing, so the order is built from the catalog alone
-  ///     rather than failing a turn over a missing seam.</summary>
-  private readonly IEndpointRefusalStore? _refusalStore = refusalStore;
 
   /// <summary>The workspace whose history the Cheapest order measures, or null when the caller
   ///     wired none. A performance query needs a scope, so an absent id leaves the model and
@@ -162,7 +150,7 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
       using HttpResponseMessage response = await _http.SendAsync(httpRequest, ct).ConfigureAwait(false);
       if (!response.IsSuccessStatusCode)
       {
-        return await StatusOutcomeAsync(response, config.ModelId, ct).ConfigureAwait(false);
+        return await StatusOutcomeAsync(response, ct).ConfigureAwait(false);
       }
 
       Result<ModelResponse> parsed = await ReadJsonBodyAsync(response, ct).ConfigureAwait(false);
@@ -248,7 +236,7 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
       using HttpResponseMessage response = await _http.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
       if (!response.IsSuccessStatusCode)
       {
-        return await StatusOutcomeAsync(response, config.ModelId, ct).ConfigureAwait(false);
+        return await StatusOutcomeAsync(response, ct).ConfigureAwait(false);
       }
 
       string? contentType = response.Content.Headers.ContentType?.MediaType;
@@ -539,15 +527,9 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
       }
     }
 
-    if (priced.Count == 0)
-    {
-      return [];
-    }
-
-    EndpointRefusals refusals = await RefusalsAsync(ct).ConfigureAwait(false);
-    IReadOnlyList<ModelProviderEntry> reachable =
-        refusals.Reachable(priced, DateTimeOffset.UtcNow);
-    return CheapestOrder.For(EndpointHealth.Of(reachable).Reachable(reachable), shape).Slugs;
+    return priced.Count == 0
+        ? []
+        : CheapestOrder.For(EndpointHealth.Of(priced).Reachable(priced), shape).Slugs;
   }
 
   /// <summary>Resolves the usage shape and returns the endpoint slugs it orders, or an empty
@@ -581,21 +563,6 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
     // shown to be cheaper than any other.
     IReadOnlyList<ModelProviderEntry> priced = [.. rows.Where(row => CheapestCost.Unit(row, assumption.Shape) is not null)];
     return (priced, assumption.Shape);
-  }
-
-  /// <summary>The refusals in force for this workspace, or none when no store is wired or the
-  ///     read failed. None is an answer: an unwired or unreadable store drops nothing, which is
-  ///     the same state a workspace that has seen no refusal is in.</summary>
-  private async Task<EndpointRefusals> RefusalsAsync(CancellationToken ct)
-  {
-    if (_refusalStore is null || WorkspaceId is null)
-    {
-      return EndpointRefusals.None;
-    }
-
-    Result<EndpointRefusals> read = await _refusalStore.ReadAsync(WorkspaceId, DateTimeOffset.UtcNow, ct)
-        .ConfigureAwait(false);
-    return read.IsSuccess ? read.Value : EndpointRefusals.None;
   }
 
   /// <summary>The usage report bound to its endpoints, or null when no usage query is wired,
@@ -1027,79 +994,14 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   ///     immediately. The response body — OpenRouter's JSON error naming the actual
   ///     fault — is read (capped) and included in the message: an error is
   ///     information for whoever can act on it, never a bare status code.</summary>
-  private async Task<AttemptOutcome> StatusOutcomeAsync(HttpResponseMessage response,
-      string modelId, CancellationToken ct)
+  private static async Task<AttemptOutcome> StatusOutcomeAsync(HttpResponseMessage response,
+      CancellationToken ct)
   {
     string? detail = await ErrorDetailAsync(response, ct).ConfigureAwait(false);
     TimeSpan? retryAfter = response.Headers.RetryAfter?.Delta;
-    await RecordRefusalAsync(response.StatusCode, detail, modelId, retryAfter, ct).ConfigureAwait(false);
     return new AttemptOutcome(StatusFailure(response.StatusCode, detail),
         Retryable: IsRetryableStatus(response.StatusCode),
         RetryAfter: retryAfter);
-  }
-
-  /// <summary>Records the endpoint that refused, when the failure is a 4xx whose body names one.
-  ///     <para>ONLY A 4XX THAT NAMES A PROVIDER IS A REFUSAL. A 5xx is the router or the network
-  ///     failing rather than a verdict about an endpoint, and a 4xx with no provider name is the
-  ///     account's own limit (a spent budget, a free-tier cap) - dropping an endpoint for either
-  ///     would remove capacity that never refused anything.</para>
-  ///     <para>RECORDING NEVER FAILS A TURN: a refusal that cannot be written is a lost
-  ///     optimisation, not a lost call, so the write is awaited and its failure ignored.</para>
-  ///     </summary>
-  /// <param name="status">The status the provider answered with.</param>
-  /// <param name="detail">The (capped) error body, or null when none could be read.</param>
-  /// <param name="modelId">The model the refused call was for, as the request named it.</param>
-  /// <param name="retryAfter">The provider's own wait hint, when it sent one.</param>
-  /// <param name="ct">Cancellation.</param>
-  private async Task RecordRefusalAsync(HttpStatusCode status, string? detail, string modelId,
-      TimeSpan? retryAfter, CancellationToken ct)
-  {
-    if (_refusalStore is null || WorkspaceId is null || (int)status is < 400 or >= 500)
-    {
-      return;
-    }
-
-    if (RefusingProvider(detail) is not { } provider)
-    {
-      return;
-    }
-
-    DateTimeOffset now = DateTimeOffset.UtcNow;
-    string code = StatusFailure(status, detail).Error?.Code ?? ProviderError;
-    EndpointRefusal refusal = new(ModelVariants.BaseOf(modelId), provider, code,
-        now, now + (retryAfter ?? DefaultRefusalWindow));
-    _ = await _refusalStore.RecordAsync(WorkspaceId, refusal, ct).ConfigureAwait(false);
-  }
-
-  /// <summary>The provider the error body names as having refused, or null when it names none.
-  ///     <para>THE NAME IS READ FROM <c>error.metadata.provider_name</c>, which is what the wire
-  ///     actually reports - measured live, a 429 carries
-  ///     <c>{"error":{"message":"Provider returned error","code":429,"metadata":{"provider_name":"Sail Research"}}}</c>.
-  ///     A body that is not JSON, or that carries no name, yields null: an unparseable body is
-  ///     not evidence about an endpoint.</para></summary>
-  /// <param name="detail">The (capped) error body, or null.</param>
-  private static string? RefusingProvider(string? detail)
-  {
-    if (detail is null)
-    {
-      return null;
-    }
-
-    try
-    {
-      using JsonDocument doc = JsonDocument.Parse(detail);
-      return doc.RootElement.TryGetProperty("error", out JsonElement error)
-          && error.TryGetProperty("metadata", out JsonElement metadata)
-          && metadata.TryGetProperty("provider_name", out JsonElement name)
-          && name.ValueKind == JsonValueKind.String
-          && name.GetString() is { Length: > 0 } provider
-              ? provider
-              : null;
-    }
-    catch (JsonException)
-    {
-      return null;
-    }
   }
 
   /// <summary>Caps an error body at the wire limit; the ellipsis rides only a
