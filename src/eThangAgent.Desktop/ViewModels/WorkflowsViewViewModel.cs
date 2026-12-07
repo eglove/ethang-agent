@@ -32,12 +32,14 @@ internal sealed partial class WorkflowsViewViewModel(
     Action<Action> marshal,
     TimeSpan? pollInterval = null,
     IAgentEvents? events = null,
-    WorkflowScriptLocator? scripts = null) : ObservableObject, IDisposable
+    WorkflowScriptLocator? scripts = null,
+    IWorkflowRunLiveness? liveness = null) : ObservableObject, IDisposable
 {
   private readonly IWorkflowStore? _store = store;
   private readonly WorkflowScriptLocator? _scripts = scripts;
   private readonly IAgentEvents? _events = events;
   private readonly IChangeSignal? _signal = signal;
+  private readonly IWorkflowRunLiveness? _liveness = liveness;
   private readonly Action<Action> _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
   private readonly TimeSpan _pollInterval = pollInterval ?? TimeSpan.FromSeconds(1);
   private readonly CancellationTokenSource _cts = new();
@@ -138,6 +140,24 @@ internal sealed partial class WorkflowsViewViewModel(
   /// <summary>True when the selected workflow has no run at all, which is a fact about the
   ///     workflow rather than a failure to read it.</summary>
   public bool HasNoRuns => HasSelection && Runs.Count == 0;
+
+  /// <summary>The sentence the pane shows when the selected run can still advance and nothing is
+  ///     advancing it, or null when there is nothing to say.
+  ///     <para>NOTHING CONTINUES A RUN ON ITS OWN. A run left behind by a closed app, a failed run
+  ///     and a paused run all wait for a resume, and a reader who saw only the status would wait
+  ///     for work that is never coming.</para></summary>
+  public string? StalledRun
+  {
+    get
+    {
+      WorkflowRunRowViewModel? run = Runs.FirstOrDefault(row => row.RunId == SelectedRunId);
+      return run is { Status: WorkflowRunStatus.Pending or WorkflowRunStatus.Running } && !run.IsLive
+          ? string.Create(CultureInfo.InvariantCulture,
+              $"run #{run.RunId} is not advancing: nothing in this app is driving it. "
+              + $"Resume it with workflow.resume-run {run.RunId}.")
+          : null;
+    }
+  }
 
   /// <summary>Starts the realtime sources. Idempotent: a second call is a no-op.
   ///     <para>Called when the view is SELECTED (the other rail views' rule), so a view nobody
@@ -284,6 +304,7 @@ internal sealed partial class WorkflowsViewViewModel(
       Graph = WorkflowGraphViewModel.For(run.Journal, WaitingOn(run));
       Script = definition.IsSuccess ? definition.Value.Script : Script;
       RenderLog(lines);
+      OnPropertyChanged(nameof(StalledRun));
     });
   }
 
@@ -397,7 +418,7 @@ internal sealed partial class WorkflowsViewViewModel(
     Runs.Clear();
     foreach (WorkflowRun run in runs.OrderByDescending(run => run.Id))
     {
-      Runs.Add(WorkflowRunRowViewModel.For(run));
+      Runs.Add(WorkflowRunRowViewModel.For(run, _liveness?.IsBeingDriven(run.Id) == true));
     }
 
     LoadError = failure is null ? null : $"runs unavailable: {failure}";
@@ -411,11 +432,15 @@ internal sealed partial class WorkflowsViewViewModel(
       SelectedRunId = null;
       Graph = WorkflowGraphViewModel.Empty(
           "this workflow has no run yet; its graph appears when one starts.");
+      OnPropertyChanged(nameof(StalledRun));
       return;
     }
 
     SelectedRunId = selected.Id;
     Graph = WorkflowGraphViewModel.For(selected.Journal, WaitingOn(selected));
+    // AFTER THE SELECTION IS SETTLED, so the sentence describes the run now open rather than the
+    // one that was open before this render.
+    OnPropertyChanged(nameof(StalledRun));
   }
 
   /// <summary>The session the run's in-flight step is waiting for, or null when nothing is in

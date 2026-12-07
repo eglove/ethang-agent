@@ -120,6 +120,12 @@
                    IsVisible="{Binding Runs.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
         <TextBlock Text="This workflow has no run yet." Opacity="0.55" Margin="0,4"
                    IsVisible="{Binding HasNoRuns, Mode=OneWay}"/>
+        <!-- A RUN NOTHING IS DRIVING SAYS SO. Nothing continues a run on its own, so a run a
+             closed app left behind holds the same status as one in flight and would otherwise
+             read as work still happening. -->
+        <SelectableTextBlock Text="{Binding StalledRun, Mode=OneWay}" Foreground="#FFCC80"
+                             FontSize="11" TextWrapping="Wrap" Margin="0,2,0,4"
+                             IsVisible="{Binding StalledRun, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         <ItemsControl x:Name="WorkflowRunList" ItemsSource="{Binding Runs, Mode=OneWay}">
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:WorkflowRunRowViewModel">

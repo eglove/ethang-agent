@@ -184,9 +184,6 @@ public class WorkflowScriptExecutionTests
     public Task<Result<IReadOnlyList<WorkflowRun>>> ListRunsAsync(int workflowId,
         CancellationToken ct = default) => throw new NotSupportedException();
 
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-        CancellationToken ct = default) => throw new NotSupportedException();
-
     public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default) =>
         throw new NotSupportedException();
 

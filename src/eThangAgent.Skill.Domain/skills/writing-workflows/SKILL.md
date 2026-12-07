@@ -241,6 +241,9 @@ ANY run resumes that nothing is driving — failed, paused, left Running by a cl
 finished and then extended with a further step. A script edited since its run started resumes
 too: a call the journal never saw runs, and a call it recorded as succeeded replays.
 
+NOTHING RESUMES BY ITSELF. Opening the workspace performs no run and continues none: a run a
+closed app left behind waits for `workflow.resume-run`, and a failed run waits for its repair.
+
 ## Checking where a run stands
 
 - `workflow.show` with the workflow id: the script verbatim, the runs, and each run's journal.

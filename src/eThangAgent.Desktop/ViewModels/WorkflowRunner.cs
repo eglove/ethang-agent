@@ -25,9 +25,6 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   /// <param name="label">The caption its cell shows.</param>
   internal delegate Task<Result<AgentId>> NodeLauncher(string brief, string label);
 
-  /// <summary>The tag a resume carries.</summary>
-  internal const string ResumeTag = "resumed";
-
   /// <summary>The tag a handed-over pause carries.</summary>
   internal const string PauseTag = "pause";
 
@@ -163,33 +160,6 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
       {
         _ = _advancing.Remove(runId);
       }
-    }
-  }
-
-  /// <summary>Performs every run this workspace left open, which is what makes a handover
-  ///     survive the process that missed it.
-  ///     <para>A HANDOVER IS AN EPHEMERAL FACT. A run whose start was published while no
-  ///     cell-owning process was listening - the app was closing, or restarting - is left Pending
-  ///     with nothing to wake it, and nothing else in the record names it, because a Pending run
-  ///     belongs to a definition no caller knows. A tab that owns a cell is the only thing that
-  ///     can perform one, so it asks the record when it opens.
-  ///     </para>
-  ///     <para>EVERY OPEN RUN IS OFFERED, and the advance decides: a Pending run is started, any
-  ///     other one is resumed, and one that is already advancing in this process is refused by
-  ///     the gate. A fault on one run never stops the others, because they are unrelated pieces
-  ///     of work that happen to share a workspace.</para></summary>
-  /// <param name="ct">Cancellation.</param>
-  internal async Task RecoverOpenRunsAsync(CancellationToken ct = default)
-  {
-    Result<IReadOnlyList<WorkflowRun>> open = await _store.ListOpenRunsAsync(ct).ConfigureAwait(true);
-    if (!open.IsSuccess)
-    {
-      return;
-    }
-
-    foreach (WorkflowRun run in open.Value)
-    {
-      _ = await AdvanceAsync(run.Id, ResumeTag, ct).ConfigureAwait(true);
     }
   }
 

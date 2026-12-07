@@ -357,12 +357,6 @@ runner,
         Task.FromResult(Result.Success<IReadOnlyList<WorkflowRun>>(
             [.. _runs.Where(run => run.WorkflowId == workflowId)]));
 
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-        CancellationToken ct = default) =>
-        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRun>>(
-            [.. _runs.Where(run => run.Status is WorkflowRunStatus.Pending or WorkflowRunStatus.Running
-                or WorkflowRunStatus.Paused or WorkflowRunStatus.Failed)]));
-
     public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default) =>
         Task.FromResult(Result.Success(run));
 

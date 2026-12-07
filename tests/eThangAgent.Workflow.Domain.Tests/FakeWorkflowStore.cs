@@ -124,17 +124,6 @@ internal sealed class FakeWorkflowStore : IWorkflowStore
     return Task.FromResult(Result.Success(runs));
   }
 
-  public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-      CancellationToken ct = default)
-  {
-    IReadOnlyList<WorkflowRun> runs = [.. _runs.Values
-        .Where(run => run.Status is WorkflowRunStatus.Pending or WorkflowRunStatus.Running
-            or WorkflowRunStatus.Paused or WorkflowRunStatus.Failed)
-        .OrderByDescending(run => run.Id)
-        .Select(run => run with { Nodes = [.. _nodes[run.Id]], Journal = JournalOf(run.Id) })];
-    return Task.FromResult(Result.Success(runs));
-  }
-
   public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default)
   {
     ArgumentNullException.ThrowIfNull(run);

@@ -95,12 +95,6 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
         Task.FromResult(Result.Success<IReadOnlyList<WorkflowRun>>(
             [.. Runs.Where(run => run.WorkflowId == workflowId)]));
 
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-        CancellationToken ct = default) =>
-        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRun>>(
-            [.. Runs.Where(run => run.Status is WorkflowRunStatus.Pending or WorkflowRunStatus.Running
-                or WorkflowRunStatus.Paused or WorkflowRunStatus.Failed)]));
-
     public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default) =>
         Task.FromResult(Result.Success(run));
 
@@ -138,8 +132,18 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
   }
 
   private WorkflowsViewViewModel Build(FakeWorkflowStore store, IChangeSignal? signal = null,
-      WorkflowScriptLocator? scripts = null) =>
-      Own(new WorkflowsViewViewModel(store, signal, render => render(), scripts: scripts));
+      WorkflowScriptLocator? scripts = null, IWorkflowRunLiveness? liveness = null) =>
+      Own(new WorkflowsViewViewModel(store, signal, render => render(), scripts: scripts,
+          liveness: liveness));
+
+  /// <summary>A liveness answer the test states: the runs this process is driving, and nothing
+  ///     else.
+  ///     <para>IT IS THE ONLY THING THAT SEPARATES A RUN IN FLIGHT FROM ONE A CLOSED APP LEFT
+  ///     BEHIND, because the two hold the same status.</para></summary>
+  private sealed class Driving(params int[] runIds) : IWorkflowRunLiveness
+  {
+    public bool IsBeingDriven(int runId) => runIds.Contains(runId);
+  }
 
   /// <summary>A locator over one directory of scripts, compiled by a validator that accepts
   ///     everything - so a case here asserts what the pane renders, not what compiles.</summary>
@@ -350,6 +354,55 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
         .Select(property => property.Name)];
 
     Assert.Empty(commands);
+  }
+
+  /// <summary>A RUN NOTHING IS DRIVING IS NAMED, not left reading as work in flight: nothing
+  ///     continues a run on its own, so a run a closed app left Running would otherwise look
+  ///     like one still advancing.
+  ///     <para>THE STATUS IS THE SAME IN BOTH CASES and cannot tell them apart; liveness is the
+  ///     only answer, which is why the pane asks it rather than reading the status.</para></summary>
+  [Fact]
+  public async Task SelectingARun_NamesItAsStalled_WhenNothingIsDrivingIt()
+  {
+    FakeWorkflowStore store = new();
+    WorkflowDefinition definition = Value(await store.CreateAsync(Definition(TwoStepScript),
+        TestContext.Current.CancellationToken));
+    WorkflowRun run = Value(await store.CreateRunAsync(
+        WorkflowRun.New(definition.Id, definition.Version, null) with
+        {
+          Status = WorkflowRunStatus.Running,
+          StartedAt = DateTimeOffset.UnixEpoch,
+        }, TestContext.Current.CancellationToken));
+    WorkflowsViewViewModel vm = Build(store, liveness: new Driving());
+
+    await vm.SelectAsync(definition.Id, TestContext.Current.CancellationToken);
+
+    WorkflowRunRowViewModel row = Assert.Single(vm.Runs);
+    Assert.False(row.IsLive, "a run nothing is driving is not live");
+    Assert.NotNull(vm.StalledRun);
+    Assert.Contains($"workflow.resume-run {run.Id}", vm.StalledRun, StringComparison.Ordinal);
+  }
+
+  /// <summary>A run this process IS advancing says nothing, because there is nothing to say: the
+  ///     sentence exists to warn a reader off waiting for work that will never start.</summary>
+  [Fact]
+  public async Task SelectingARun_SaysNothing_WhenThisProcessIsDrivingIt()
+  {
+    FakeWorkflowStore store = new();
+    WorkflowDefinition definition = Value(await store.CreateAsync(Definition(TwoStepScript),
+        TestContext.Current.CancellationToken));
+    WorkflowRun run = Value(await store.CreateRunAsync(
+        WorkflowRun.New(definition.Id, definition.Version, null) with
+        {
+          Status = WorkflowRunStatus.Running,
+          StartedAt = DateTimeOffset.UnixEpoch,
+        }, TestContext.Current.CancellationToken));
+    WorkflowsViewViewModel vm = Build(store, liveness: new Driving(run.Id));
+
+    await vm.SelectAsync(definition.Id, TestContext.Current.CancellationToken);
+
+    Assert.True(Assert.Single(vm.Runs).IsLive);
+    Assert.Null(vm.StalledRun);
   }
 
   /// <summary>A view with no seams renders its unavailable state rather than a blank pane.

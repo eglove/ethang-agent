@@ -76,21 +76,26 @@ internal sealed record WorkflowScriptRowViewModel(string Path, string Name, stri
 /// <param name="RunId">The run id.</param>
 /// <param name="Display">The run's line: its id, status and version.</param>
 /// <param name="Status">Where the run stands.</param>
-internal sealed record WorkflowRunRowViewModel(int RunId, string Display, WorkflowRunStatus Status)
+/// <param name="IsBeingDriven">Whether this process is advancing the run right now.</param>
+internal sealed record WorkflowRunRowViewModel(int RunId, string Display, WorkflowRunStatus Status,
+    bool IsBeingDriven)
 {
-  /// <summary>True while the run can still advance, which the view marks so a settled run and a
-  ///     live one do not read alike. A failed run is not live, and it is still resumable.
-  ///     </summary>
-  public bool IsLive => !WorkflowRunStatuses.HasEnded(Status);
+  /// <summary>True while something is advancing the run, which the view marks so a run in flight
+  ///     and one nothing is driving do not read alike.
+  ///     <para>IT IS LIVENESS, NOT STATUS. A run left Running by a closed app holds the same status
+  ///     as one being driven, and nothing continues the first on its own - so a reader who could
+  ///     not tell them apart would wait for work that is never coming.</para></summary>
+  public bool IsLive => IsBeingDriven;
 
   /// <summary>Renders one run.</summary>
   /// <param name="run">The run.</param>
-  public static WorkflowRunRowViewModel For(WorkflowRun run)
+  /// <param name="isBeingDriven">Whether this process is advancing it.</param>
+  public static WorkflowRunRowViewModel For(WorkflowRun run, bool isBeingDriven)
   {
     ArgumentNullException.ThrowIfNull(run);
     return new WorkflowRunRowViewModel(run.Id,
         string.Create(CultureInfo.InvariantCulture,
             $"run #{run.Id} \u00B7 {run.Status} \u00B7 v{run.DefinitionVersion}"),
-        run.Status);
+        run.Status, isBeingDriven);
   }
 }

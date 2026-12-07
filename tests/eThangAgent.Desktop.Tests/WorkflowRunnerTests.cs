@@ -8,6 +8,7 @@ using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
+using eThangAgent.Workflow.ACL;
 using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -20,6 +21,14 @@ namespace eThangAgent.Desktop.Tests;
 ///     session's business.</para></summary>
 public class WorkflowRunnerTests
 {
+  /// <summary>The value of a successful result, or a failure naming the error - so a test that
+  ///     seeded its fixture wrong fails on the seed rather than on a null dereference.</summary>
+  private static T Must<T>(Result<T> result)
+  {
+    Assert.True(result.IsSuccess, result.Error?.Message ?? "expected a successful call");
+    return result.Value;
+  }
+
   /// <summary>A graph runner that records what it was asked and answers from a script.</summary>
   private sealed class FakeGraphRunner : IWorkflowGraphRunner
   {
@@ -70,69 +79,6 @@ public class WorkflowRunnerTests
     private static Result<bool> Answer() => Result.Success(true);
   }
 
-  /// <summary>A store that reports two open runs, so a recovery is observed as the advances it
-  ///     asked for rather than as a count.</summary>
-  private sealed class OpenRunStore(WorkflowRunStatus status) : IWorkflowStore
-  {
-    public Task<Result<WorkflowDefinition>> CreateAsync(WorkflowDefinition draft,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowDefinition>> GetAsync(int id, CancellationToken ct = default) =>
-        throw new NotSupportedException();
-
-    public Task<Result<WorkflowCatalog>> ListAsync(WorkflowRunStatus? status,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowDefinition>> UpdateAsync(WorkflowDefinition workflow,
-        int expectedVersion, CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<bool>> DeleteAsync(int id, CancellationToken ct = default) =>
-        throw new NotSupportedException();
-
-    public Task<Result<WorkflowRun>> CreateRunAsync(WorkflowRun run,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowRun>> GetRunAsync(int id, CancellationToken ct = default) =>
-        Task.FromResult(Result.Success(Run(id, status)));
-
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListRunsAsync(int workflowId,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-        CancellationToken ct = default) => Task.FromResult(
-            Result.Success<IReadOnlyList<WorkflowRun>>([Run(4, status), Run(9, status)]));
-
-    public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowNodeState>> RecordNodeAsync(int runId, WorkflowNodeState node,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<IReadOnlyList<WorkflowNodeState>>> ListNodeStatesAsync(int runId,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowStepState>> RecordStepAsync(int runId,
-        WorkflowStepState recorded, CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowJournal>> ReadJournalAsync(int runId,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<WorkflowRunLogEntry>> AppendRunLogAsync(int runId, WorkflowRunLogEntry entry,
-        CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
-        CancellationToken ct = default) =>
-        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>([]));
-
-    private static WorkflowRun Run(int id, WorkflowRunStatus status) =>
-        WorkflowRun.New(1, 1, null) with
-        {
-          Id = id,
-          Status = status,
-          StartedAt = status == WorkflowRunStatus.Pending ? null : DateTimeOffset.UnixEpoch,
-        };
-  }
-
   /// <summary>A store whose every run carries one status, which is what decides whether an
   ///     advance starts it or resumes it.</summary>
   private sealed class FixedRunStore(WorkflowRunStatus status) : IWorkflowStore
@@ -165,10 +111,6 @@ public class WorkflowRunnerTests
 
     public Task<Result<IReadOnlyList<WorkflowRun>>> ListRunsAsync(int workflowId,
         CancellationToken ct = default) => throw new NotSupportedException();
-
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-        CancellationToken ct = default) =>
-        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRun>>([]));
 
     public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run,
         CancellationToken ct = default) => throw new NotSupportedException();
@@ -345,6 +287,62 @@ public class WorkflowRunnerTests
         "a completed run carries the fingerprint a resume compares against");
   }
 
+  /// <summary>OPENING A WORKSPACE PERFORMS NOTHING. A run the workspace left behind - Pending from
+  ///     a handover nobody heard, Failed from a fault, or Running from a process that closed - is
+  ///     left exactly where it is, and the user decides when it continues.
+  ///     <para>THE RUN IS THE ASSERTION, not a count of calls. A start or a resume moves the run
+  ///     and drives it, so a run still Pending after the tab is attached is a run nothing
+  ///     performed - and the second read is what gives a fire-and-forget recovery its chance to
+  ///     be caught rather than merely missed.</para></summary>
+  [Fact]
+  [Trait("Category", "Process")]
+  public async Task OpeningAWorkspace_PerformsNoRunTheWorkspaceLeftBehind()
+  {
+    using TestAppDatabase db = TestAppDatabase.Create();
+    AgentSettings settings = new(
+        new OpenRouterSettings("sk-or-test", new Uri("https://openrouter.test")),
+        new AgentRunOptions(null, 2));
+    using ServiceProvider services = new ServiceCollection()
+        .AddEThangAgentCore(settings, Providers.OpenRouter,
+            ModelConfig.Create("test/model", 512, 0.5f, 8192).Value!,
+            new AgentHostOptions(FixedWorkspaceContext.ForPath("app"), new UnrootedPathResolver()),
+            db.Database)
+        .BuildServiceProvider();
+    AgentSession session = new(services, AgentId.NewId(),
+        services.GetRequiredService<Conversation>(),
+        services.GetRequiredService<SendMessageCommandHandler>(),
+        services.GetRequiredService<RootSessionLifecycle>(),
+        services.GetRequiredService<ModelConfig>(), "C:\\app", Providers.OpenRouter,
+        services.GetRequiredService<IAgentInbox>(), services.GetRequiredService<IAgentRuntime>());
+    IWorkflowStore store = services.GetRequiredService<IWorkflowStore>();
+    CancellationToken ct = TestContext.Current.CancellationToken;
+
+    // A RUN THE WORKSPACE LEFT BEHIND, recorded directly: the subject is the open, not a start.
+    WorkflowDefinition definition = Must(await store.CreateAsync(WorkflowDefinition.New("probe",
+        "return 1;", null, null, null, DateTimeOffset.UnixEpoch), ct).ConfigureAwait(true));
+    int runId = Must(await store.CreateRunAsync(
+        WorkflowRun.New(definition.Id, definition.Version, null), ct).ConfigureAwait(true)).Id;
+
+    MainViewModel shell = await MainViewModel.ForPrebuiltSessionAsync(session).ConfigureAwait(true);
+    WorkflowScriptRunner driver = services.GetRequiredService<WorkflowScriptRunner>();
+
+    // A SECOND READ, awaited: anything the attach started has had its own round trip.
+    Result<WorkflowRun> after = await store.GetRunAsync(runId, ct).ConfigureAwait(true);
+    Result<IReadOnlyList<WorkflowRunLogEntry>> log =
+        await store.ReadRunLogAsync(runId, ct).ConfigureAwait(true);
+
+    Assert.True(after.IsSuccess, after.Error?.Message);
+    Assert.Equal(WorkflowRunStatus.Pending, after.Value.Status);
+    Assert.Null(after.Value.StartedAt);
+    Assert.False(driver.IsBeingDriven(runId), "nothing may drive a run the workspace left behind");
+    // A START WRITES ITS OWN LOG LINE, so an empty log is the second durable proof that no
+    // start happened - the status alone would read the same if a start had been attempted and
+    // refused.
+    Assert.True(log.IsSuccess, log.Error?.Message);
+    Assert.Empty(log.Value);
+    Assert.NotNull(shell);
+  }
+
   /// <summary>STARTING A RUN RETIRES NOTHING. The author's chat stays open and usable: the run's
   ///     sessions are agents it launched, not successors that replace it, and a start that ended
   ///     the authoring session made the agent that started a workflow uninteractable.</summary>
@@ -458,42 +456,6 @@ public class WorkflowRunnerTests
 
     Assert.True(advanced);
     Assert.Equal(["start 7"], graph.Calls);
-  }
-
-  /// <summary>A run left open by a process that missed its handover is performed when a tab
-  ///     opens, which is what makes a start survive the app closing.
-  ///     <para>THE FACT IS EPHEMERAL, THE RUN IS DURABLE. A start published while no cell-owning
-  ///     process was listening leaves the run Pending with nothing to wake it, so the tab asks
-  ///     the record what this workspace left open rather than trusting that every fact arrived.
-  ///     </para></summary>
-  [Fact]
-  public async Task RecoverOpenRuns_StartsEveryRunTheWorkspaceLeftPending()
-  {
-    FakeGraphRunner graph = new();
-    OpenRunStore store = new(WorkflowRunStatus.Pending);
-    WorkflowRunner runner = Runner(graph, new FakeSettlement(), new WorkflowOwnerCarrier(), [],
-        store: store);
-
-    await runner.RecoverOpenRunsAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-    Assert.Equal(["start 4", "start 9"], graph.Calls);
-  }
-
-  /// <summary>A run the workspace left FAILED is continued when a tab opens, not left behind.
-  ///     <para>A FAILED RUN IS UNFINISHED WORK. Its journal records what settled before it stopped,
-  ///     so resuming it continues from there - and a workspace that ignored it would leave a run
-  ///     nothing can pick up again.</para></summary>
-  [Fact]
-  public async Task RecoverOpenRuns_ResumesEveryRunTheWorkspaceLeftFailed()
-  {
-    FakeGraphRunner graph = new();
-    OpenRunStore store = new(WorkflowRunStatus.Failed);
-    WorkflowRunner runner = Runner(graph, new FakeSettlement(), new WorkflowOwnerCarrier(), [],
-        store: store);
-
-    await runner.RecoverOpenRunsAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
-
-    Assert.Equal(["resume 4", "resume 9"], graph.Calls);
   }
 
   /// <summary>A handed-over CANCEL cancels the run, and never starts it.

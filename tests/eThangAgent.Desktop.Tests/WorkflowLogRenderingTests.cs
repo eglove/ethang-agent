@@ -197,10 +197,6 @@ public class WorkflowLogRenderingTests
           },
         ]));
 
-    public Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-        CancellationToken ct = default) =>
-        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRun>>([]));
-
     public Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run,
         CancellationToken ct = default) => throw new NotSupportedException();
 

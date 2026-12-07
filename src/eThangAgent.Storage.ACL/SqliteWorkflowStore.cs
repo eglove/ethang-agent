@@ -391,63 +391,6 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     }
   }
 
-  public async Task<Result<IReadOnlyList<WorkflowRun>>> ListOpenRunsAsync(
-      CancellationToken ct = default)
-  {
-    try
-    {
-      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-#pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-#pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      // A FAILED RUN IS OPEN. Its journal records every call that settled before it stopped, so
-      // it is a run a workspace picks up and continues rather than one it leaves behind.
-      command.CommandText = """
-          SELECT id, workflow_id, definition_version, status, started_at, ended_at,
-              session_id, script_fingerprint, exit_value
-          FROM workflow_runs
-          WHERE workspace_id=@ws AND status IN (@pending, @running, @paused, @failed)
-          ORDER BY id DESC;
-          """;
-      Add(command, "@ws", _workspaceId);
-      Add(command, "@pending", WorkflowRunStatus.Pending.ToString());
-      Add(command, "@running", WorkflowRunStatus.Running.ToString());
-      Add(command, "@paused", WorkflowRunStatus.Paused.ToString());
-      Add(command, "@failed", WorkflowRunStatus.Failed.ToString());
-
-      List<RunRow> rows = [];
-      using (SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
-      {
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-          if (!TryReadRunRow(reader, out RunRow? row, out string? reason))
-          {
-            return Result.Failure<IReadOnlyList<WorkflowRun>>(new DomainError("CorruptRunRow",
-                $"an open run could not be read: {reason}"));
-          }
-
-          rows.Add(row);
-        }
-      }
-
-      List<WorkflowRun> runs = [];
-      foreach (RunRow row in rows)
-      {
-        IReadOnlyList<WorkflowNodeState> nodes = await ReadNodesAsync(connection, row.Id, ct)
-            .ConfigureAwait(false);
-        WorkflowJournal journal = await ReadJournalAsync(connection, row.Id, ct).ConfigureAwait(false);
-        runs.Add(row.ToRun(nodes, journal));
-      }
-
-      return Result.Success<IReadOnlyList<WorkflowRun>>(runs);
-    }
-    catch (SqliteException ex)
-    {
-      return Result.Failure<IReadOnlyList<WorkflowRun>>(Unavailable(ex));
-    }
-  }
-
   public async Task<Result<WorkflowRun>> UpdateRunAsync(WorkflowRun run, CancellationToken ct = default)
   {
     ArgumentNullException.ThrowIfNull(run);

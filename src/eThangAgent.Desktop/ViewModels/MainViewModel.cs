@@ -2765,7 +2765,10 @@ internal sealed partial class MainViewModel : ObservableObject
           session.Services.GetService<IChangeSignal>(),
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
           events: session.Services.GetService<IAgentEvents>(),
-          scripts: session.Services.GetService<WorkflowScriptLocator>()),
+          scripts: session.Services.GetService<WorkflowScriptLocator>(),
+          // A run's status is a record, not a liveness signal: a run left Running by a closed
+          // app reads exactly like one being driven, and nothing continues the first on its own.
+          liveness: session.Services.GetService<IWorkflowRunLiveness>()),
       // The git view watches the WORKSPACE ROOT (never .git): working-tree edits are the thing
       // it exists to show, and they never touch .git.
       new GitViewViewModel(
@@ -2909,6 +2912,7 @@ internal sealed partial class MainViewModel : ObservableObject
           // renders the view's unavailable state, never a blank pane.
           Workflows = session.Services.GetService<IWorkflowStore>(),
           WorkflowScripts = session.Services.GetService<WorkflowScriptLocator>(),
+          WorkflowLiveness = session.Services.GetService<IWorkflowRunLiveness>(),
           ChangeSignal = session.Services.GetService<IChangeSignal>(),
           // The INSTANT path for the Workflows view: workflow-change facts ride the
           // session's event stream, which the ChildHost forwards over the wire.
@@ -3094,11 +3098,6 @@ internal sealed partial class MainViewModel : ObservableObject
     tab.WorkflowRunner = runner;
     tab.AttachWorkflowFacts(session.RootId, events.Subscribe(new WorkflowAdvanceSubscriber(
         (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change))));
-    // A HANDOVER THAT LANDED WHILE NOBODY WAS LISTENING IS STILL A RUN. The fact is ephemeral
-    // and the run is durable, so the tab asks the record what this workspace left open rather
-    // than trusting that every start reached it: the app may have been closing, or restarting,
-    // when the model started the workflow.
-    _ = runner.RecoverOpenRunsAsync();
   }
 
   /// <summary>Advances one run, on the UI thread: a run fact arrived and the runner performs

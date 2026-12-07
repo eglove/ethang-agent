@@ -172,6 +172,14 @@ internal sealed record AgentSessionViewModelOptions
   ///     </summary>
   public WorkflowScriptLocator? WorkflowScripts { get; init; }
 
+  /// <summary>Whether a run is actually advancing, answered by the process driving it. Null = this
+  ///     host drives nothing, so every run it lists reads as not advancing - which is the honest
+  ///     answer for a host that hands its runs over.
+  ///     <para>A RUN'S STATUS IS A RECORD, NOT A LIVENESS SIGNAL. Nothing continues a run on its
+  ///     own, so a run left Running by a closed app and one being driven hold the same status and
+  ///     differ only in this answer.</para></summary>
+  public IWorkflowRunLiveness? WorkflowLiveness { get; init; }
+
   public IChangeSignal? ChangeSignal { get; init; }
 
   /// <summary>The session's agent event stream: the workbench's Workflows view subscribes it
@@ -811,7 +819,8 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
           options.ChangeSignal,
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
           events: options.Events,
-          scripts: options.WorkflowScripts),
+          scripts: options.WorkflowScripts,
+          liveness: options.WorkflowLiveness),
       // The git view watches the WORKSPACE ROOT (never .git): working-tree edits are the
       // thing it exists to show, and they never touch .git.
       new GitViewViewModel(

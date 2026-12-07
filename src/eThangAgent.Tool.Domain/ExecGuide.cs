@@ -145,7 +145,8 @@ public static class ExecGuide
     recorded call answers from the journal, and the failing call runs for real. ANY run that
     nothing is driving resumes - failed, paused, left Running by a closed app, or finished and
     then extended - and a script edited since its run started resumes too, because a call the
-    journal never saw simply runs.
+    journal never saw simply runs. NOTHING RESUMES BY ITSELF: opening a workspace starts and
+    continues no run, so a run a closed app left behind waits for resume-run.
 
     Errors are results, not script-fatal — with ONE exception, and the split is worth knowing:
 
