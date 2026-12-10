@@ -10,6 +10,7 @@ using eThangAgent.Documents.ACL;
 using eThangAgent.FileSystem.ACL;
 using eThangAgent.ImageComposition.ACL;
 using eThangAgent.Local.ACL;
+using eThangAgent.Markdown.ACL;
 using eThangAgent.Mcp.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
@@ -165,6 +166,7 @@ public static class AgentComposition
         .AddSingleton<ISkillRegistryAccess, GitSkillRegistryAccess>()
         .AddSingleton<ISkillsShAccess, HttpSkillsShAccess>()
         .AddSingleton<IHtmlToMarkdown, HtmlAgilityMarkdownConverter>()
+        .AddSingleton<IMarkdownNormalizer, MarkdigMarkdownNormalizer>()
         .AddSingleton<IDocxAccess, DirectDocxAccess>()
         .AddSingleton<IPdfAccess, DirectPdfAccess>()
         .AddSingleton<IPptxAccess, DirectPptxAccess>()
@@ -228,8 +230,9 @@ public static class AgentComposition
           "Create or overwrite a workspace file."),
       new AgentToolBinding(
           new WriteMarkdownTool(Resolver(sp),
-              sp.GetRequiredService<IFileWriteAccess>()),
-          "Render a structured JSON document into markdown; return it or write it to a workspace file."),
+              sp.GetRequiredService<IFileWriteAccess>(),
+              sp.GetRequiredService<IMarkdownNormalizer>()),
+          "Normalize markdown into well-formed markdown; return it or write it to a workspace file."),
       new AgentToolBinding(
           new EditTool(Resolver(sp),
               sp.GetRequiredService<IFileEditAccess>(),

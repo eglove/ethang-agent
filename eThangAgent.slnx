@@ -12,6 +12,7 @@
     <Project Path="src/eThangAgent.Transport.ACL/eThangAgent.Transport.ACL.csproj" />
     <Project Path="src/eThangAgent.Vision.ACL/eThangAgent.Vision.ACL.csproj" />
     <Project Path="src/eThangAgent.Web.ACL/eThangAgent.Web.ACL.csproj" />
+    <Project Path="src/eThangAgent.Markdown.ACL/eThangAgent.Markdown.ACL.csproj" />
     <Project Path="src/eThangAgent.PDF.ACL/eThangAgent.PDF.ACL.csproj" />
     <Project Path="src/eThangAgent.ImageComposition.ACL/eThangAgent.ImageComposition.ACL.csproj" />
     <Project Path="src/eThangAgent.Presentation.ACL/eThangAgent.Presentation.ACL.csproj" />
@@ -25,6 +26,7 @@
     <Project Path="tests/eThangAgent.TestSupport/eThangAgent.TestSupport.csproj" />
     <Project Path="tests/eThangAgent.Transport.ACL.Tests/eThangAgent.Transport.ACL.Tests.csproj" />
     <Project Path="tests/eThangAgent.Web.ACL.Tests/eThangAgent.Web.ACL.Tests.csproj" />
+    <Project Path="tests/eThangAgent.Markdown.ACL.Tests/eThangAgent.Markdown.ACL.Tests.csproj" />
     <Project Path="tests/eThangAgent.PDF.ACL.Tests/eThangAgent.PDF.ACL.Tests.csproj" />
     <Project Path="tests/eThangAgent.ImageComposition.ACL.Tests/eThangAgent.ImageComposition.ACL.Tests.csproj" />
     <Project Path="tests/eThangAgent.Presentation.ACL.Tests/eThangAgent.Presentation.ACL.Tests.csproj" />
