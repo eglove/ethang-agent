@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Text.Json;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace eThangAgent.Storage.ACL;
 
@@ -37,13 +39,6 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
   private const string BusyTimeoutCommand = "PRAGMA busy_timeout = 2000;";
   private const string QueryFailedCode = "UsageQueryFailed";
 
-  /// <summary>One session's usage rows. Parameterized on the session id only.</summary>
-  private const string SessionUsageSql =
-      @"SELECT e.payload_json
-        FROM agent_events e
-        WHERE e.type = 'usage' AND e.agent_id = @root
-        ORDER BY e.id;";
-
   /// <summary>The most rows one performance read will scan (issue #295). A cap exists
   ///     because the ledger grows without bound and a projection that took a second to open a
   ///     picker would be worse than one resting on the newest rows; when it bites, the report
@@ -62,18 +57,18 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
   ///     <para>A row that names no model is excluded: it cannot be a model's measured shape.
   ///     </para></summary>
   private const string WorkspaceShapeSql =
-      @"SELECT json_extract(payload_json, '$.ModelId') AS model_id,
-               SUM(CAST(json_extract(payload_json, '$.InputTokens') AS INTEGER)) AS input_tokens,
-               SUM(COALESCE(CAST(json_extract(payload_json, '$.CachedInputTokens') AS INTEGER), 0)) AS cached_tokens,
-               SUM(COALESCE(CAST(json_extract(payload_json, '$.OutputTokens') AS INTEGER), 0)) AS output_tokens
+      @"SELECT json_extract(payload_json, '$.ModelId') AS ""ModelId"",
+               SUM(CAST(json_extract(payload_json, '$.InputTokens') AS INTEGER)) AS ""InputTokens"",
+               SUM(COALESCE(CAST(json_extract(payload_json, '$.CachedInputTokens') AS INTEGER), 0)) AS ""CachedTokens"",
+               SUM(COALESCE(CAST(json_extract(payload_json, '$.OutputTokens') AS INTEGER), 0)) AS ""OutputTokens""
          FROM agent_events
          WHERE type = 'usage'
            AND json_valid(payload_json)
            AND json_type(payload_json, '$.ModelId') = 'text'
            AND json_type(payload_json, '$.InputTokens') IN ('integer', 'real')
            AND json_extract(payload_json, '$.ModelId') <> ''
-         GROUP BY model_id
-         HAVING input_tokens >= @floor;";
+         GROUP BY ""ModelId""
+         HAVING SUM(CAST(json_extract(payload_json, '$.InputTokens') AS INTEGER)) >= @floor;";
 
   /// <summary>The 90th percentile, as the reliability signal's percentile (issue #295).</summary>
   private const double SlowTailPercentile = 0.9;
@@ -85,29 +80,13 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
   ///     skipped by the reader anyway, and it must not fail the whole query on its way there.
   ///     </summary>
   private const string WorkspaceUsageSql =
-      @"SELECT e.payload_json
+      @"SELECT e.payload_json AS ""PayloadJson""
         FROM agent_events e
         LEFT JOIN agents a ON a.id = e.agent_id
         WHERE e.type = 'usage'
           AND json_valid(e.payload_json)
           AND (json_extract(e.payload_json, '$.WorkspaceId') = @scope
                OR (json_extract(e.payload_json, '$.WorkspaceId') IS NULL AND a.workspace_id = @scope))
-        ORDER BY e.id DESC
-        LIMIT @cap;";
-
-  /// <summary>Every usage row in the ledger, newest first, capped.</summary>
-  private const string GlobalUsageSql =
-      @"SELECT payload_json
-        FROM agent_events
-        WHERE type = 'usage' AND json_valid(payload_json)
-        ORDER BY id DESC
-        LIMIT @cap;";
-
-  /// <summary>The session rung of the fallback chain, newest first, capped.</summary>
-  private const string SessionUsageCappedSql =
-      @"SELECT e.payload_json
-        FROM agent_events e
-        WHERE e.type = 'usage' AND e.agent_id = @scope
         ORDER BY e.id DESC
         LIMIT @cap;";
 
@@ -132,10 +111,10 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.OpenReadOnly();
+      await using AppDbContext context = _database.CreateReadOnlyContext();
 #pragma warning restore CA2007
-      await RaiseBusyTimeoutAsync(connection, ct).ConfigureAwait(false);
-      List<UsageRow> rows = await ReadRowsAsync(connection, sessionId, ct).ConfigureAwait(false);
+      _ = await RaiseBusyTimeoutAsync(context, ct).ConfigureAwait(false);
+      List<UsageRow> rows = await ReadRowsAsync(context, sessionId, ct).ConfigureAwait(false);
       return Result.Success(Rollup(rows));
     }
     catch (SqliteException ex)
@@ -172,12 +151,12 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.OpenReadOnly();
+      await using AppDbContext context = _database.CreateReadOnlyContext();
 #pragma warning restore CA2007
-      await RaiseBusyTimeoutAsync(connection, ct).ConfigureAwait(false);
+      _ = await RaiseBusyTimeoutAsync(context, ct).ConfigureAwait(false);
       foreach ((UsageScope scope, string? id) in ScopeChain(request))
       {
-        List<UsageRow> rows = await ReadScopedRowsAsync(connection, scope, id, ct).ConfigureAwait(false);
+        List<UsageRow> rows = await ReadScopedRowsAsync(context, scope, id, ct).ConfigureAwait(false);
         if (rows.Count > 0)
         {
           return Result.Success(Aggregate(scope, rows, rows.Count >= PerformanceRowCap));
@@ -223,10 +202,10 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.OpenReadOnly();
+      await using AppDbContext context = _database.CreateReadOnlyContext();
 #pragma warning restore CA2007
-      await RaiseBusyTimeoutAsync(connection, ct).ConfigureAwait(false);
-      CostShape? shape = await ReadWorkspaceShapeAsync(connection, ct).ConfigureAwait(false);
+      _ = await RaiseBusyTimeoutAsync(context, ct).ConfigureAwait(false);
+      CostShape? shape = await ReadWorkspaceShapeAsync(context, ct).ConfigureAwait(false);
       lock (_workspaceShapeGate)
       {
         _workspaceShape = shape;
@@ -242,27 +221,24 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
   }
 
   /// <summary>Runs the workspace aggregate and reduces it to the median model's shape.</summary>
-  private static async Task<CostShape?> ReadWorkspaceShapeAsync(SqliteConnection connection,
+  private static async Task<CostShape?> ReadWorkspaceShapeAsync(AppDbContext context,
       CancellationToken ct)
   {
-    // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-#pragma warning disable CA2007
-    await using SqliteCommand command = connection.CreateCommand();
-#pragma warning restore CA2007
-    command.CommandText = WorkspaceShapeSql;
-    _ = command.Parameters.AddWithValue("@floor", CheapestShapeSource.EvidenceFloorTokens);
+    // THE AGGREGATE IS SQL AND STAYS SQL: it groups by a JSON member and sums extracted
+    // members, which is not a shape EF can compose from the model. It runs through EF's
+    // read-only connection so the parameters and the connection have one owner.
+    List<WorkspaceShapeRow> rows = await context.Database
+        .SqlQueryRaw<WorkspaceShapeRow>(WorkspaceShapeSql,
+            new SqliteParameter("@floor", CheapestShapeSource.EvidenceFloorTokens))
+        .ToListAsync(ct).ConfigureAwait(false);
     List<decimal> hitRates = [];
     List<decimal> ratios = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    foreach (WorkspaceShapeRow row in rows)
     {
-      long inputTokens = reader.GetInt64(1);
-      long cachedTokens = reader.GetInt64(2);
-      long outputTokens = reader.GetInt64(3);
-      if (UsageStatistics.HitRate(cachedTokens, inputTokens) is { } hitRate)
+      if (UsageStatistics.HitRate(row.CachedTokens, row.InputTokens) is { } hitRate)
       {
         hitRates.Add(hitRate);
-        ratios.Add((decimal)outputTokens / inputTokens);
+        ratios.Add((decimal)row.OutputTokens / row.InputTokens);
       }
     }
 
@@ -291,33 +267,38 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
   }
 
   /// <summary>Reads the rows for one rung of the chain, newest first and capped.</summary>
-  private static async Task<List<UsageRow>> ReadScopedRowsAsync(SqliteConnection connection,
+  private static async Task<List<UsageRow>> ReadScopedRowsAsync(AppDbContext context,
       UsageScope scope, string? id, CancellationToken ct)
   {
-    string sql = scope switch
+    List<string> payloads = scope switch
     {
-      UsageScope.Session => SessionUsageCappedSql,
-      UsageScope.Workspace => WorkspaceUsageSql,
-      UsageScope.Global => GlobalUsageSql,
-      _ => throw new ArgumentOutOfRangeException(nameof(scope), scope,
-          "Unknown usage scope."),
+      UsageScope.Session => await context.AgentEvents
+          .AsNoTracking()
+          .Where(row => row.Type == "usage" && row.AgentId == id)
+          .OrderByDescending(row => row.Id)
+          .Take(PerformanceRowCap)
+          .Select(row => row.PayloadJson)
+          .ToListAsync(ct).ConfigureAwait(false),
+      // THE WORKSPACE RUNG IS SQL AND STAYS SQL: it attributes a row by a JSON member and falls
+      // back to the writing agent's workspace, which is not a shape EF can compose from the model.
+      UsageScope.Workspace => await context.Database
+          .SqlQueryRaw<string>(WorkspaceUsageSql,
+              new SqliteParameter("@scope", id),
+              new SqliteParameter("@cap", PerformanceRowCap))
+          .ToListAsync(ct).ConfigureAwait(false),
+      UsageScope.Global => await context.AgentEvents
+          .AsNoTracking()
+          .Where(row => row.Type == "usage")
+          .OrderByDescending(row => row.Id)
+          .Take(PerformanceRowCap)
+          .Select(row => row.PayloadJson)
+          .ToListAsync(ct).ConfigureAwait(false),
+      _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, "Unknown usage scope."),
     };
-    // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-#pragma warning disable CA2007
-    await using SqliteCommand command = connection.CreateCommand();
-#pragma warning restore CA2007
-    command.CommandText = sql;
-    if (id is not null)
-    {
-      _ = command.Parameters.AddWithValue("@scope", id);
-    }
-
-    _ = command.Parameters.AddWithValue("@cap", PerformanceRowCap);
     List<UsageRow> rows = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    foreach (string payload in payloads)
     {
-      if (ParseRow(reader.GetString(0)) is { } row)
+      if (ParseRow(payload) is { } row)
       {
         rows.Add(row);
       }
@@ -414,20 +395,19 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
     return tally;
   }
 
-  private static async Task<List<UsageRow>> ReadRowsAsync(SqliteConnection connection, string rootId,
+  private static async Task<List<UsageRow>> ReadRowsAsync(AppDbContext context, string rootId,
       CancellationToken ct)
   {
-    // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-#pragma warning disable CA2007
-    await using SqliteCommand command = connection.CreateCommand();
-#pragma warning restore CA2007
-    command.CommandText = SessionUsageSql;
-    _ = command.Parameters.AddWithValue("@root", rootId);
+    List<string> payloads = await context.AgentEvents
+        .AsNoTracking()
+        .Where(row => row.Type == "usage" && row.AgentId == rootId)
+        .OrderBy(row => row.Id)
+        .Select(row => row.PayloadJson)
+        .ToListAsync(ct).ConfigureAwait(false);
     List<UsageRow> rows = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    foreach (string payload in payloads)
     {
-      if (ParseRow(reader.GetString(0)) is { } row)
+      if (ParseRow(payload) is { } row)
       {
         rows.Add(row);
       }
@@ -523,13 +503,17 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
           : null;
   /// <summary>Raises the read connection's busy timeout so a rollup that lands mid-write
   ///     waits for the file lock instead of failing instantly.</summary>
-  private static async Task RaiseBusyTimeoutAsync(SqliteConnection connection, CancellationToken ct)
-  {
-    // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-#pragma warning disable CA2007
-    await using SqliteCommand busy = connection.CreateCommand();
-#pragma warning restore CA2007
-    busy.CommandText = BusyTimeoutCommand;
-    _ = await busy.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-  }
+  // Named decision (CA2100): the text is a call-site constant.
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+  private static Task<int> RaiseBusyTimeoutAsync(AppDbContext context, CancellationToken ct) =>
+      context.Database.ExecuteSqlRawAsync(BusyTimeoutCommand, ct);
+#pragma warning restore CA2100 // Review SQL query for security vulnerabilities
+
+  /// <summary>One row of the workspace aggregate, named to match the query's column aliases.
+  ///     <para>Named decision (CA1812): EF constructs this type by reflection when it
+  ///     materializes the raw query, so no call site ever writes <c>new</c>.</para></summary>
+#pragma warning disable CA1812 // Avoid uninstantiated internal classes
+  private sealed record WorkspaceShapeRow(string ModelId, long InputTokens, long CachedTokens,
+      long OutputTokens);
+#pragma warning restore CA1812 // Avoid uninstantiated internal classes
 }

@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using eThangAgent.SharedKernel;
-using Microsoft.Data.Sqlite;
+using eThangAgent.Storage.ACL.Ef;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace eThangAgent.Storage.ACL;
 
@@ -65,64 +67,52 @@ public static class DeadPreferenceSweep
     try
     {
 #pragma warning disable CA2007
-      await using SqliteConnection connection = database.Open();
+      await using AppDbContext context = database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
       List<string> removed = [];
-#pragma warning disable CA2007
-      await using SqliteTransaction transaction =
-          (SqliteTransaction)await connection.BeginTransactionAsync(ct).ConfigureAwait(false);
-#pragma warning restore CA2007
-      // Prefixes match by PREFIX; exact keys match by EQUALITY. Both ride PARAMETERS (never
-      // interpolation) and LIKE's own wildcards are escaped, so a prefix containing '%' or
-      // '_' matches literally - the whole point of naming prefixes is that nothing
-      // unintended is eaten.
+      // Prefixes match by PREFIX; exact keys match by EQUALITY, and LIKE's own wildcards are
+      // escaped, so a prefix containing '%' or '_' matches literally - the whole point of naming
+      // prefixes is that nothing unintended is eaten.
       foreach (string prefix in DeadKeyPrefixes)
       {
-        await CollectAsync(
-            static command => command.CommandText =
-                "SELECT key FROM app_preferences WHERE key LIKE $value ESCAPE '\\' ORDER BY key;",
-            EscapeLike(prefix) + "%").ConfigureAwait(false);
-      }
-      foreach (string key in DeadKeys)
-      {
-        await CollectAsync(
-            static command => command.CommandText =
-                "SELECT key FROM app_preferences WHERE key = $value ORDER BY key;",
-            key).ConfigureAwait(false);
+        string pattern = EscapeLike(prefix) + "%";
+        removed.AddRange(await context.AppPreferences
+            .AsNoTracking()
+            .Where(row => EF.Functions.Like(row.Key, pattern, "\\"))
+            .OrderBy(row => row.Key)
+            .Select(row => row.Key)
+            .ToListAsync(ct).ConfigureAwait(false));
       }
 
-      async Task CollectAsync(Action<SqliteCommand> setSql, string value)
+      foreach (string dead in DeadKeys)
       {
-        using SqliteCommand select = connection.CreateCommand();
-        select.Transaction = transaction;
-        setSql(select);
-        _ = select.Parameters.AddWithValue("$value", value);
-        using SqliteDataReader reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-          removed.Add(reader.GetString(0));
-        }
-        await reader.CloseAsync().ConfigureAwait(false);
+        string exact = dead;
+        removed.AddRange(await context.AppPreferences
+            .AsNoTracking()
+            .Where(row => row.Key == exact)
+            .OrderBy(row => row.Key)
+            .Select(row => row.Key)
+            .ToListAsync(ct).ConfigureAwait(false));
       }
 
-      foreach (string key in removed)
+      if (removed.Count > 0)
       {
-        using SqliteCommand delete = connection.CreateCommand();
-        delete.Transaction = transaction;
-        delete.CommandText = "DELETE FROM app_preferences WHERE key = $key;";
-        _ = delete.Parameters.AddWithValue("$key", key);
-        _ = await delete.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        List<string> keys = [.. removed];
+        _ = await context.AppPreferences
+            .Where(row => keys.Contains(row.Key))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
       }
 
       // MEMBER-LEVEL sweep for a payload whose CONTAINER survives (routing removal):
       // the row stays because it still carries live sections, so the dead member is
       // stripped from the JSON in place and the key is reported as '<key>#routing'.
-      await StripDeadMembersAsync(connection, transaction, removed, ct).ConfigureAwait(false);
+      await StripDeadMembersAsync(context, removed, ct).ConfigureAwait(false);
 
       // STATE rows whose whole namespace is dead (issue #310): reported as
       // 'state:<ns>/<name>' so a workspace whose todos vanish is announced, never a
       // silent data loss.
-      await SweepDeadStateNamespacesAsync(connection, transaction, removed, ct).ConfigureAwait(false);
+      await SweepDeadStateNamespacesAsync(context, removed, ct).ConfigureAwait(false);
 
       await transaction.CommitAsync(ct).ConfigureAwait(false);
       return Result.Success<IReadOnlyList<string>>(removed);
@@ -159,42 +149,45 @@ public static class DeadPreferenceSweep
   ///     unparseable, or whose payload is not an object, is LEFT ALONE and reported - corrupt
   ///     storage is an infrastructure fault, and a cleanup that rewrote it would destroy
   ///     evidence a human needs.</summary>
-  private static async Task StripDeadMembersAsync(SqliteConnection connection,
-      SqliteTransaction transaction, List<string> removed, CancellationToken ct)
+  private static async Task StripDeadMembersAsync(AppDbContext context,
+      List<string> removed, CancellationToken ct)
   {
     foreach ((string prefix, IReadOnlyList<string> members) in DeadMembersByKeyPrefix)
     {
-      List<(string Key, string Json)> rows = [];
-      using (SqliteCommand select = connection.CreateCommand())
-      {
-        select.Transaction = transaction;
-        select.CommandText = "SELECT key, value FROM app_preferences WHERE key LIKE $value ESCAPE '\\' ORDER BY key;";
-        _ = select.Parameters.AddWithValue("$value", EscapeLike(prefix) + "%");
-        using SqliteDataReader reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-          rows.Add((reader.GetString(0), reader.GetString(1)));
-        }
-      }
+      string pattern = EscapeLike(prefix) + "%";
+      List<PreferencePayload> rows = await context.AppPreferences
+          .AsNoTracking()
+          .Where(row => EF.Functions.Like(row.Key, pattern, "\\"))
+          .OrderBy(row => row.Key)
+          .Select(row => new PreferencePayload(row.Key, row.Value))
+          .ToListAsync(ct).ConfigureAwait(false);
 
-      foreach ((string key, string json) in rows)
+      foreach (PreferencePayload row in rows)
       {
-        if (StripMembers(json, members) is not { } stripped)
+        if (StripMembers(row.Value, members) is not { } stripped)
         {
           continue;
         }
 
-        using SqliteCommand update = connection.CreateCommand();
-        update.Transaction = transaction;
-        update.CommandText = "UPDATE app_preferences SET value = $value, updated_at = $at WHERE key = $key;";
-        _ = update.Parameters.AddWithValue("$value", stripped.Json);
-        _ = update.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-        _ = update.Parameters.AddWithValue("$key", key);
-        _ = await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        string key = row.Key;
+        string json = stripped.Json;
+        DateTimeOffset at = DateTimeOffset.UtcNow;
+        _ = await context.AppPreferences
+            .Where(candidate => candidate.Key == key)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(candidate => candidate.Value, json)
+                    .SetProperty(candidate => candidate.UpdatedAt, at),
+                ct).ConfigureAwait(false);
         removed.AddRange(stripped.RemovedMembers.Select(member => key + "#" + member));
       }
     }
   }
+
+  /// <summary>One preference row's key and stored payload.</summary>
+#pragma warning disable CA1812 // Avoid uninstantiated internal classes
+  private sealed record PreferencePayload(string Key, string Value);
+#pragma warning restore CA1812 // Avoid uninstantiated internal classes
 
   /// <summary>Deletes every <c>state_keys</c> row whose namespace is one of
   ///     <see cref="DeadStateNamespaces"/>, reporting each as <c>state:&lt;ns&gt;/&lt;name&gt;</c>.
@@ -203,35 +196,28 @@ public static class DeadPreferenceSweep
   ///     80 KB row that nothing can read and nothing can delete. The namespace match is an
   ///     EQUALITY test - a prefix test would eat a hypothetical <c>todos</c> namespace, and
   ///     the whole point of naming namespaces is that nothing unintended goes.</para></summary>
-  private static async Task SweepDeadStateNamespacesAsync(SqliteConnection connection,
-      SqliteTransaction transaction, List<string> removed, CancellationToken ct)
+  private static async Task SweepDeadStateNamespacesAsync(AppDbContext context,
+      List<string> removed, CancellationToken ct)
   {
     foreach (string ns in DeadStateNamespaces)
     {
-      List<(string WorkspaceId, string Name)> rows = [];
-      using (SqliteCommand select = connection.CreateCommand())
+      string dead = ns;
+      List<string> names = await context.StateKeys
+          .AsNoTracking()
+          .Where(row => row.Ns == dead)
+          .OrderBy(row => row.WorkspaceId)
+          .ThenBy(row => row.Name)
+          .Select(row => row.Name)
+          .ToListAsync(ct).ConfigureAwait(false);
+      if (names.Count == 0)
       {
-        select.Transaction = transaction;
-        select.CommandText = "SELECT workspace_id, name FROM state_keys WHERE ns = $ns ORDER BY workspace_id, name;";
-        _ = select.Parameters.AddWithValue("$ns", ns);
-        using SqliteDataReader reader = await select.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-          rows.Add((reader.GetString(0), reader.GetString(1)));
-        }
+        continue;
       }
 
-      foreach ((string workspaceId, string name) in rows)
-      {
-        using SqliteCommand delete = connection.CreateCommand();
-        delete.Transaction = transaction;
-        delete.CommandText = "DELETE FROM state_keys WHERE workspace_id = $w AND ns = $ns AND name = $n;";
-        _ = delete.Parameters.AddWithValue("$w", workspaceId);
-        _ = delete.Parameters.AddWithValue("$ns", ns);
-        _ = delete.Parameters.AddWithValue("$n", name);
-        _ = await delete.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        removed.Add("state:" + ns + "/" + name);
-      }
+      _ = await context.StateKeys
+          .Where(row => row.Ns == dead)
+          .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+      removed.AddRange(names.Select(name => "state:" + dead + "/" + name));
     }
   }
 

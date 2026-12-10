@@ -5,8 +5,11 @@ using System.Text.Json.Serialization;
 using eThangAgent.AgentDomain;
 using eThangAgent.ConversationDomain;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.ToolDomain;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace eThangAgent.Storage.ACL;
 
@@ -217,15 +220,10 @@ public sealed class SqliteAgentStore(
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = """
-                INSERT INTO agents (id, status, failure_reason, model_used, label, task_prompt, created_at, completed_at, final_report, workspace_id, provider, attempts, phase, contract)
-                VALUES (@id, @status, @failure, @model, @label, @prompt, @created, @completed, @report, @workspace, @provider, @attempts, @phase, @contract);
-                """;
-      BindRecord(command, record);
-      _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+      _ = context.Agents.Add(ToRow(record));
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       return Result.Success(record.Id.ToString());
     }
     finally
@@ -247,20 +245,32 @@ public sealed class SqliteAgentStore(
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = """
-                UPDATE agents SET status=@status, failure_reason=@failure,
-                    model_used=@model, label=@label, task_prompt=@prompt, created_at=@created,
-                    completed_at=@completed, final_report=@report, workspace_id=@workspace, provider=@provider,
-                    attempts=@attempts, phase=@phase, contract=@contract
-                WHERE id=@id;
-                """;
-      BindRecord(command, record);
-      return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0
+      string id = record.Id.ToString();
+      // Parentage and depth are not written here: they belong to a retired shape, and an
+      // update that named them would rewrite columns this record does not carry.
+      int updated = await context.Agents
+          .Where(row => row.Id == id)
+          .ExecuteUpdateAsync(
+              setters => setters
+                  .SetProperty(row => row.Status, (int)record.Status)
+                  .SetProperty(row => row.FailureReason, record.FailureReason == null ? null : (int?)record.FailureReason.Value)
+                  .SetProperty(row => row.ModelUsed, record.ModelUsed)
+                  .SetProperty(row => row.Label, record.Label)
+                  .SetProperty(row => row.TaskPrompt, record.TaskPrompt)
+                  .SetProperty(row => row.CreatedAt, record.CreatedAt)
+                  .SetProperty(row => row.CompletedAt, record.CompletedAt)
+                  .SetProperty(row => row.FinalReport, record.FinalReport)
+                  .SetProperty(row => row.WorkspaceId, record.WorkspaceId)
+                  .SetProperty(row => row.Provider, record.Provider)
+                  .SetProperty(row => row.Attempts, record.Attempts)
+                  .SetProperty(row => row.Phase, record.Phase == null ? null : (int?)record.Phase.Value)
+                  .SetProperty(row => row.Contract, record.Contract),
+              ct).ConfigureAwait(false);
+      return updated == 0
           ? Result.Failure<string>(NotFound(record.Id))
-          : Result.Success(record.Id.ToString());
+          : Result.Success(id);
     }
     finally
     {
@@ -272,59 +282,45 @@ public sealed class SqliteAgentStore(
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-    await using SqliteConnection connection = _database.Open();
+    await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = """
-            SELECT id, status, failure_reason, model_used, label, task_prompt,
-                   created_at, completed_at, final_report, workspace_id, provider, attempts, phase, contract
-            FROM agents WHERE id=@id;
-            """;
-    Add(command, "@id", id.ToString());
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    return await reader.ReadAsync(ct).ConfigureAwait(false)
-        ? Result.Success(ReadRecord(reader))
-        : Result.Failure<AgentRecord>(NotFound(id));
+    string key = id.ToString();
+    AgentRow? row = await context.Agents
+        .AsNoTracking()
+        .SingleOrDefaultAsync(candidate => candidate.Id == key, ct).ConfigureAwait(false);
+    return row is null
+        ? Result.Failure<AgentRecord>(NotFound(id))
+        : Result.Success(Map(row));
   }
 
   public async Task<Result<string>> AppendMessageAsync(AgentId id, Message message, CancellationToken ct = default)
   {
+    ArgumentNullException.ThrowIfNull(message);
     await _writeGate.WaitAsync(ct).ConfigureAwait(false);
     try
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-#pragma warning disable CA2007
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
-#pragma warning restore CA2007
-
-      if (!await AgentExistsAsync(connection, transaction, id, ct).ConfigureAwait(false))
+      string key = id.ToString();
+      if (!await AgentExistsAsync(context, key, ct).ConfigureAwait(false))
       {
         await transaction.RollbackAsync(ct).ConfigureAwait(false);
         return Result.Failure<string>(NotFound(id));
       }
 
-      using SqliteCommand command = connection.CreateCommand();
-      command.Transaction = transaction;
-      command.CommandText = """
-                INSERT INTO agent_messages (agent_id, seq, role, content, meta_json)
-                VALUES (@id, (SELECT COALESCE(MAX(seq), -1) + 1 FROM agent_messages WHERE agent_id=@id), @role, @content, @meta);
-                """;
-      ArgumentNullException.ThrowIfNull(message);
-      IReadOnlyList<MessageMetaPart?>? parts = await ToMetaPartsAsync(
-          message.Parts, id.ToString(), ct).ConfigureAwait(false);
-      Add(command, "@id", id.ToString());
-      Add(command, "@role", message.Role.ToString());
-      Add(command, "@content", ContentNamingStoredImages(message.Content, message.Parts, parts));
-      Add(command, "@meta", JsonSerializer.Serialize(
-          new MessageMeta(message.Timestamp, message.ToolCalls, message.ToolCallId, parts,
-              message.UserMessageId, message.ReasoningJson)));
-      _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+      // THE NEXT SEQ IS READ, NOT COMPUTED IN THE INSERT. The write gate serializes every
+      // mutation in this process and the transaction holds the file, so nothing can take the
+      // same seq between the read and the write.
+      int next = (await context.AgentMessages
+          .Where(row => row.AgentId == key)
+          .MaxAsync(row => (int?)row.Seq, ct).ConfigureAwait(false) ?? -1) + 1;
+      _ = context.AgentMessages.Add(await ToMessageRowAsync(key, next, message, ct).ConfigureAwait(false));
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       await transaction.CommitAsync(ct).ConfigureAwait(false);
-      return Result.Success(id.ToString());
+      return Result.Success(key);
     }
     finally
     {
@@ -347,47 +343,28 @@ public sealed class SqliteAgentStore(
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-#pragma warning disable CA2007
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
-#pragma warning restore CA2007
-
-      if (!await AgentExistsAsync(connection, transaction, id, ct).ConfigureAwait(false))
+      string key = id.ToString();
+      if (!await AgentExistsAsync(context, key, ct).ConfigureAwait(false))
       {
         await transaction.RollbackAsync(ct).ConfigureAwait(false);
         return Result.Failure<string>(NotFound(id));
       }
 
-      using SqliteCommand command = connection.CreateCommand();
-      command.Transaction = transaction;
-      command.CommandText = "DELETE FROM agent_messages WHERE agent_id=@id;";
-      Add(command, "@id", id.ToString());
-      _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-
-      command.CommandText = "INSERT INTO agent_messages (agent_id, seq, role, content, meta_json) "
-          + "VALUES (@id, @seq, @role, @content, @meta);";
-
-
+      _ = await context.AgentMessages
+          .Where(row => row.AgentId == key)
+          .ExecuteDeleteAsync(ct).ConfigureAwait(false);
       for (int seq = 0; seq < messages.Count; seq++)
       {
-        Message message = messages[seq];
-        command.Parameters.Clear();
-        Add(command, "@id", id.ToString());
-        Add(command, "@seq", seq);
-        Add(command, "@role", message.Role.ToString());
-        IReadOnlyList<MessageMetaPart?>? parts = await ToMetaPartsAsync(
-            message.Parts, id.ToString(), ct).ConfigureAwait(false);
-        Add(command, "@content", ContentNamingStoredImages(message.Content, message.Parts, parts));
-        Add(command, "@meta", JsonSerializer.Serialize(
-            new MessageMeta(message.Timestamp, message.ToolCalls, message.ToolCallId, parts,
-                message.UserMessageId, message.ReasoningJson)));
-        _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        _ = context.AgentMessages.Add(
+            await ToMessageRowAsync(key, seq, messages[seq], ct).ConfigureAwait(false));
       }
 
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       await transaction.CommitAsync(ct).ConfigureAwait(false);
-      return Result.Success(id.ToString());
+      return Result.Success(key);
     }
     finally
     {
@@ -399,43 +376,37 @@ public sealed class SqliteAgentStore(
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-    await using SqliteConnection connection = _database.Open();
+    await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-    if (!await AgentExistsAsync(connection, transaction: null, id, ct).ConfigureAwait(false))
+    string key = id.ToString();
+    if (!await AgentExistsAsync(context, key, ct).ConfigureAwait(false))
     {
       return Result.Failure<IReadOnlyList<Message>>(NotFound(id));
     }
 
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = "SELECT role, content, meta_json FROM agent_messages WHERE agent_id=@id ORDER BY seq;";
-    Add(command, "@id", id.ToString());
-    List<Message> messages = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
-    {
-      MessageMeta meta = JsonSerializer.Deserialize<MessageMeta>(reader.GetString(2))!;
-      messages.Add(new Message(
-          Enum.Parse<Role>(reader.GetString(0)),
-          reader.GetString(1),
-          meta.Timestamp,
-          meta.ToolCalls,
-          meta.ToolCallId,
-          Parts: FromMetaParts(meta.Parts),
-          UserMessageId: meta.UserMessageId,
-          ReasoningJson: meta.ReasoningJson));
-    }
-    return Result.Success<IReadOnlyList<Message>>(messages);
+    List<MessageRow> rows = await context.AgentMessages
+        .AsNoTracking()
+        .Where(row => row.AgentId == key)
+        .OrderBy(row => row.Seq)
+        .Select(row => new MessageRow(row.Role, row.Content, row.MetaJson!))
+        .ToListAsync(ct).ConfigureAwait(false);
+    return Result.Success<IReadOnlyList<Message>>([.. rows.Select(MapMessage)]);
   }
 
   /// <summary>The transcript from <paramref name="fromSeq"/> onward.</summary>
   public async Task<Result<TranscriptTail>> GetTranscriptTailAsync(AgentId id, int fromSeq,
       CancellationToken ct = default)
   {
+    // THIS ONE METHOD DOES NOT GO THROUGH EF, AND THE REASON IS MEASURED. It is the poll path:
+    // a read that finds nothing new must cost a count, and a context plus a query costs three
+    // times what the statement does - the allocation test beside this store fails otherwise.
+    // The SQL is the shape it has always been, on the connection the database hands out.
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
     await using SqliteConnection connection = _database.Open();
 #pragma warning restore CA2007
-    if (!await AgentExistsAsync(connection, transaction: null, id, ct).ConfigureAwait(false))
+    string key = id.ToString();
+    if (!await AgentExistsAsync(connection, key, ct).ConfigureAwait(false))
     {
       return Result.Failure<TranscriptTail>(NotFound(id));
     }
@@ -444,51 +415,39 @@ public sealed class SqliteAgentStore(
     // The COUNT comes first in the same statement so the total and the tail describe one
     // snapshot: two statements could straddle a concurrent append and report a count that
     // does not belong to the tail beside it.
-    command.CommandText = """
+    command.CommandText =
+        """
         SELECT role, content, meta_json,
                (SELECT COUNT(*) FROM agent_messages WHERE agent_id=@id)
         FROM agent_messages WHERE agent_id=@id AND seq >= @from ORDER BY seq;
         """;
-    Add(command, "@id", id.ToString());
-    Add(command, "@from", fromSeq);
+    _ = command.Parameters.AddWithValue("@id", key);
+    _ = command.Parameters.AddWithValue("@from", fromSeq);
     List<Message> messages = [];
-    int total = 0;
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    long total = 0;
+    using (SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
     {
-      total = reader.GetInt32(3);
-      MessageMeta meta = JsonSerializer.Deserialize<MessageMeta>(reader.GetString(2))!;
-      messages.Add(new Message(
-          Enum.Parse<Role>(reader.GetString(0)),
-          reader.GetString(1),
-          meta.Timestamp,
-          meta.ToolCalls,
-          meta.ToolCallId,
-          Parts: FromMetaParts(meta.Parts),
-          UserMessageId: meta.UserMessageId,
-          ReasoningJson: meta.ReasoningJson));
+      while (await reader.ReadAsync(ct).ConfigureAwait(false))
+      {
+        total = reader.GetInt64(3);
+        messages.Add(MapMessage(new MessageRow(reader.GetString(0), reader.GetString(1), reader.GetString(2))));
+      }
     }
 
     if (messages.Count == 0)
     {
       // No row carried the count, so the total is read on its own. This is the common case for
       // a poll that found nothing new, and it is one indexed count rather than a transcript.
-      total = await CountMessagesAsync(connection, id, ct).ConfigureAwait(false);
+      using SqliteCommand count = connection.CreateCommand();
+      count.CommandText = "SELECT COUNT(*) FROM agent_messages WHERE agent_id=@id;";
+      _ = count.Parameters.AddWithValue("@id", key);
+      total = Convert.ToInt64(await count.ExecuteScalarAsync(ct).ConfigureAwait(false),
+          CultureInfo.InvariantCulture);
     }
 
-    return Result.Success(new TranscriptTail(messages, total));
+    return Result.Success(new TranscriptTail(messages, (int)total));
   }
 
-  /// <summary>How many messages the agent's transcript holds.</summary>
-  private static async Task<int> CountMessagesAsync(SqliteConnection connection, AgentId id,
-      CancellationToken ct)
-  {
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = "SELECT COUNT(*) FROM agent_messages WHERE agent_id=@id;";
-    Add(command, "@id", id.ToString());
-    return Convert.ToInt32(await command.ExecuteScalarAsync(ct).ConfigureAwait(false),
-        CultureInfo.InvariantCulture);
-  }
 
   /// <summary>Every stored-image path the agent's PERSISTED transcript names - the reference
   ///     set an orphan sweep is measured against.
@@ -504,23 +463,25 @@ public sealed class SqliteAgentStore(
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-    await using SqliteConnection connection = _database.Open();
+    await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-    if (!await AgentExistsAsync(connection, transaction: null, id, ct).ConfigureAwait(false))
+    string key = id.ToString();
+    if (!await AgentExistsAsync(context, key, ct).ConfigureAwait(false))
     {
       return Result.Failure<IReadOnlySet<string>>(NotFound(id));
     }
 
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = "SELECT meta_json FROM agent_messages WHERE agent_id=@id AND meta_json IS NOT NULL;";
-    Add(command, "@id", id.ToString());
+    List<string> payloads = await context.AgentMessages
+        .AsNoTracking()
+        .Where(row => row.AgentId == key && row.MetaJson != null)
+        .Select(row => row.MetaJson!)
+        .ToListAsync(ct).ConfigureAwait(false);
     List<string> paths = [];
     try
     {
-      using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-      while (await reader.ReadAsync(ct).ConfigureAwait(false))
+      foreach (string payload in payloads)
       {
-        MessageMeta meta = JsonSerializer.Deserialize<MessageMeta>(reader.GetString(0))!;
+        MessageMeta meta = JsonSerializer.Deserialize<MessageMeta>(payload)!;
         paths.AddRange((meta.Parts ?? []).OfType<MessageMetaPart>()
             .Where(part => part.Path is not null)
             .Select(part => part.Path!));
@@ -537,27 +498,17 @@ public sealed class SqliteAgentStore(
     return Result.Success<IReadOnlySet<string>>(paths.ToHashSet(StringComparer.OrdinalIgnoreCase));
   }
 
-
   public async Task<Result<IReadOnlyList<AgentRecord>>> ListAllAsync(CancellationToken ct = default)
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-    await using SqliteConnection connection = _database.Open();
+    await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = """
-            SELECT id, status, failure_reason, model_used, label, task_prompt,
-                   created_at, completed_at, final_report, workspace_id, provider, attempts, phase, contract
-            FROM agents ORDER BY created_at;
-            """;
-    List<AgentRecord> records = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
-    {
-      records.Add(ReadRecord(reader));
-    }
-
-    return Result.Success<IReadOnlyList<AgentRecord>>(records);
+    List<AgentRow> rows = await context.Agents
+        .AsNoTracking()
+        .OrderBy(row => row.CreatedAt)
+        .ToListAsync(ct).ConfigureAwait(false);
+    return Result.Success<IReadOnlyList<AgentRecord>>([.. rows.Select(Map)]);
   }
 
   /// <summary>Reads one workspace's rows only: the Sessions catalog's scope lives in this
@@ -569,23 +520,14 @@ public sealed class SqliteAgentStore(
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-    await using SqliteConnection connection = _database.Open();
+    await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = """
-            SELECT id, status, failure_reason, model_used, label, task_prompt,
-                   created_at, completed_at, final_report, workspace_id, provider, attempts, phase, contract
-            FROM agents WHERE workspace_id = @workspace COLLATE NOCASE ORDER BY created_at;
-            """;
-    Add(command, "@workspace", workspaceId);
-    List<AgentRecord> records = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
-    {
-      records.Add(ReadRecord(reader));
-    }
-
-    return Result.Success<IReadOnlyList<AgentRecord>>(records);
+    List<AgentRow> rows = await context.Agents
+        .AsNoTracking()
+        .Where(row => EF.Functions.Collate(row.WorkspaceId, "NOCASE") == workspaceId)
+        .OrderBy(row => row.CreatedAt)
+        .ToListAsync(ct).ConfigureAwait(false);
+    return Result.Success<IReadOnlyList<AgentRecord>>([.. rows.Select(Map)]);
   }
 
   /// <summary>Persists an agent domain event as an agent_events row (state_events-style append).
@@ -603,15 +545,16 @@ public sealed class SqliteAgentStore(
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = "INSERT INTO agent_events (agent_id, occurred_at, type, payload_json) VALUES (@id, @at, @type, @payload);";
-      Add(command, "@id", domainEvent.AgentId.ToString());
-      Add(command, "@at", domainEvent.OccurredAt.ToString("o"));
-      Add(command, "@type", EventTypeOf(domainEvent));
-      Add(command, "@payload", JsonSerializer.Serialize(domainEvent, domainEvent.GetType()));
-      _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+      _ = context.AgentEvents.Add(new AgentEventRow
+      {
+        AgentId = domainEvent.AgentId.ToString(),
+        OccurredAt = domainEvent.OccurredAt,
+        Type = EventTypeOf(domainEvent),
+        PayloadJson = JsonSerializer.Serialize(domainEvent, domainEvent.GetType()),
+      });
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       return Result.Success(domainEvent.AgentId.ToString());
     }
     finally
@@ -625,32 +568,35 @@ public sealed class SqliteAgentStore(
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-    await using SqliteConnection connection = _database.Open();
+    await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = "SELECT type, payload_json FROM agent_events WHERE agent_id=@id ORDER BY id;";
-    Add(command, "@id", agentId.ToString());
+    string key = agentId.ToString();
+    List<StoredEventRow> rows = await context.AgentEvents
+        .AsNoTracking()
+        .Where(row => row.AgentId == key)
+        .OrderBy(row => row.Id)
+        .Select(row => new StoredEventRow(row.Type, row.PayloadJson))
+        .ToListAsync(ct).ConfigureAwait(false);
     List<AgentDomainEvent> events = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    foreach (StoredEventRow row in rows)
     {
-      string type = reader.GetString(0);
-      AgentDomainEvent? domainEvent = type switch
+      AgentDomainEvent? domainEvent = row.Type switch
       {
-        SpawnedEventType => JsonSerializer.Deserialize<AgentSpawned>(reader.GetString(1)),
-        CompletedEventType => JsonSerializer.Deserialize<AgentCompleted>(reader.GetString(1)),
-        ReasoningEventType => JsonSerializer.Deserialize<AgentReasoningRecorded>(reader.GetString(1)),
-        UsageEventType => JsonSerializer.Deserialize<AgentUsageRecorded>(reader.GetString(1)),
+        SpawnedEventType => JsonSerializer.Deserialize<AgentSpawned>(row.PayloadJson),
+        CompletedEventType => JsonSerializer.Deserialize<AgentCompleted>(row.PayloadJson),
+        ReasoningEventType => JsonSerializer.Deserialize<AgentReasoningRecorded>(row.PayloadJson),
+        UsageEventType => JsonSerializer.Deserialize<AgentUsageRecorded>(row.PayloadJson),
         _ => null,
       };
       if (domainEvent is null)
       {
         return Result.Failure<IReadOnlyList<AgentDomainEvent>>(
-            new DomainError("UnknownEventType", $"agent event type '{type}' is not recognized."));
+            new DomainError("UnknownEventType", $"agent event type '{row.Type}' is not recognized."));
       }
 
       events.Add(domainEvent);
     }
+
     return Result.Success<IReadOnlyList<AgentDomainEvent>>(events);
   }
 
@@ -665,18 +611,52 @@ public sealed class SqliteAgentStore(
               $"unknown agent domain event type {domainEvent.GetType().Name}"),
       };
 
-  private static async Task<bool> AgentExistsAsync(SqliteConnection connection, SqliteTransaction? transaction,
-      AgentId id, CancellationToken ct)
+  private static async Task<bool> AgentExistsAsync(AppDbContext context, string id, CancellationToken ct) =>
+      await context.Agents.AsNoTracking().AnyAsync(row => row.Id == id, ct).ConfigureAwait(false);
+  /// <summary>Whether the agent row exists, for the paths that read the transcript directly.
+  ///     </summary>
+  private static async Task<bool> AgentExistsAsync(SqliteConnection connection, string id,
+      CancellationToken ct)
   {
     using SqliteCommand command = connection.CreateCommand();
-    if (transaction is not null)
-    {
-      command.Transaction = transaction;
-    }
-
     command.CommandText = "SELECT COUNT(*) FROM agents WHERE id=@id;";
-    Add(command, "@id", id.ToString());
-    return Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture) > 0;
+    _ = command.Parameters.AddWithValue("@id", id);
+    return Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false),
+        CultureInfo.InvariantCulture) > 0;
+  }
+
+  /// <summary>Builds the row for one message, persisting any over-threshold image payload first.
+  ///     </summary>
+  private async Task<AgentMessageRow> ToMessageRowAsync(string agentId, int seq, Message message,
+      CancellationToken ct)
+  {
+    IReadOnlyList<MessageMetaPart?>? parts = await ToMetaPartsAsync(
+        message.Parts, agentId, ct).ConfigureAwait(false);
+    return new AgentMessageRow
+    {
+      AgentId = agentId,
+      Seq = seq,
+      Role = message.Role.ToString(),
+      Content = ContentNamingStoredImages(message.Content, message.Parts, parts),
+      MetaJson = JsonSerializer.Serialize(
+          new MessageMeta(message.Timestamp, message.ToolCalls, message.ToolCallId, parts,
+              message.UserMessageId, message.ReasoningJson)),
+    };
+  }
+
+  /// <summary>Rebuilds one stored message from its row.</summary>
+  private static Message MapMessage(MessageRow row)
+  {
+    MessageMeta meta = JsonSerializer.Deserialize<MessageMeta>(row.MetaJson)!;
+    return new Message(
+        Enum.Parse<Role>(row.Role),
+        row.Content,
+        meta.Timestamp,
+        meta.ToolCalls,
+        meta.ToolCallId,
+        Parts: FromMetaParts(meta.Parts),
+        UserMessageId: meta.UserMessageId,
+        ReasoningJson: meta.ReasoningJson);
   }
 
   /// <summary>The named refusal for a row whose workspace id is a second spelling of one
@@ -697,58 +677,48 @@ public sealed class SqliteAgentStore(
             $"the agent row's workspace id '{workspaceId}' is not a normalized workspace identity; the normalized form is '{normalized}'.");
   }
 
-  private static void BindRecord(SqliteCommand command, AgentRecord record)
+  private static AgentRow ToRow(AgentRecord record) => new()
   {
-    BindIdentity(command, record);
-    BindOutcome(command, record);
-  }
+    Id = record.Id.ToString(),
+    Status = (int)record.Status,
+    FailureReason = record.FailureReason is { } failure ? (int)failure : null,
+    ModelUsed = record.ModelUsed,
+    Label = record.Label,
+    TaskPrompt = record.TaskPrompt,
+    CreatedAt = record.CreatedAt,
+    CompletedAt = record.CompletedAt,
+    FinalReport = record.FinalReport,
+    WorkspaceId = record.WorkspaceId,
+    Provider = record.Provider,
+    Attempts = record.Attempts,
+    Phase = record.Phase is { } phase ? (int)phase : null,
+    Contract = record.Contract,
+  };
 
-  /// <summary>Binds the agent identity and lifecycle columns (id through created_at).</summary>
-  private static void BindIdentity(SqliteCommand command, AgentRecord record)
-  {
-    Add(command, "@id", record.Id.ToString());
-    Add(command, "@status", (long)record.Status);
-    Add(command, "@failure",
-        record.FailureReason is null ? DBNull.Value : (long)record.FailureReason.Value);
-    Add(command, "@model", record.ModelUsed);
-    Add(command, "@label", (object?)record.Label ?? DBNull.Value);
-    Add(command, "@prompt", record.TaskPrompt);
-    Add(command, "@created", record.CreatedAt.ToString("o"));
-  }
-
-  /// <summary>Binds the run-outcome and context columns (completed_at through contract).</summary>
-  private static void BindOutcome(SqliteCommand command, AgentRecord record)
-  {
-    Add(command, "@completed", (object?)record.CompletedAt?.ToString("o") ?? DBNull.Value);
-    Add(command, "@report", (object?)record.FinalReport ?? DBNull.Value);
-    Add(command, "@workspace", (object?)record.WorkspaceId ?? DBNull.Value);
-    Add(command, "@provider", (object?)record.Provider ?? DBNull.Value);
-    Add(command, "@attempts", (long)record.Attempts);
-    Add(command, "@phase", (object?)(record.Phase is { } phase ? (long)phase : null) ?? DBNull.Value);
-    Add(command, "@contract", (object?)record.Contract ?? DBNull.Value);
-  }
-
-  private static AgentRecord ReadRecord(SqliteDataReader reader) => new(
-      new AgentId(Guid.Parse(reader.GetString(0))),
-      (AgentStatus)reader.GetInt32(1),
-      reader.IsDBNull(2) ? null : (AgentFailureReason?)reader.GetInt32(2),
-      reader.GetString(3),
-      reader.IsDBNull(4) ? null : reader.GetString(4),
-      reader.GetString(5),
-      DateTimeOffset.Parse(reader.GetString(6), CultureInfo.InvariantCulture),
-      reader.IsDBNull(7) ? null : DateTimeOffset.Parse(reader.GetString(7), CultureInfo.InvariantCulture),
-      reader.IsDBNull(8) ? null : reader.GetString(8),
-      reader.IsDBNull(9) ? null : reader.GetString(9),
-      reader.IsDBNull(10) ? null : reader.GetString(10),
-      reader.GetInt32(11),
-      reader.IsDBNull(12) ? null : (AgentPhase?)reader.GetInt32(12),
-      reader.IsDBNull(13) ? null : reader.GetString(13));
+  private static AgentRecord Map(AgentRow row) => new(
+      new AgentId(Guid.Parse(row.Id)),
+      (AgentStatus)row.Status,
+      row.FailureReason is { } failure ? (AgentFailureReason)failure : null,
+      row.ModelUsed,
+      row.Label,
+      row.TaskPrompt,
+      row.CreatedAt,
+      row.CompletedAt,
+      row.FinalReport,
+      row.WorkspaceId,
+      row.Provider,
+      row.Attempts,
+      row.Phase is { } phase ? (AgentPhase)phase : null,
+      row.Contract);
 
   private static DomainError NotFound(AgentId id)
       => new("NotFound", $"agent {id} was not found.");
 
-  private static void Add(SqliteCommand command, string name, object value)
-      => command.Parameters.AddWithValue(name, value);
+  /// <summary>One stored message as the transcript reads it.</summary>
+  private sealed record MessageRow(string Role, string Content, string MetaJson);
+
+  /// <summary>One tail row: the message columns plus the transcript's total, from one statement.</summary>
+  /// <summary>One stored domain event as the log reads it.</summary>
+  private sealed record StoredEventRow(string Type, string PayloadJson);
 }
-#pragma warning restore CA1001 // Types that own disposable fields should be disposable
 #pragma warning restore CA1001 // Types that own disposable fields should be disposable

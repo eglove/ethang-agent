@@ -1,12 +1,14 @@
-using System.Globalization;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.ToolDomain;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace eThangAgent.Storage.ACL;
 
-/// <summary>SQLite-backed workspace identity bindings (issue #317 D5): the one table that maps a
-///     stable workspace id to the directory path it currently lives at.
+/// <summary>Workspace identity bindings (issue #317 D5): the one table that maps a stable
+///     workspace id to the directory path it currently lives at.
 ///     <para>This store is deliberately UNSCOPED - it is the table that DEFINES the scopes, so
 ///     binding it to one workspace at construction (the pattern every other store follows) would
 ///     make it unable to answer the question it exists for. It is the only Storage ACL store with
@@ -21,7 +23,7 @@ public sealed class SqliteWorkspaceIdentityStore(AppDatabase database) : IWorksp
   public async Task<Result<WorkspaceIdentityBinding?>> FindByIdAsync(string id, CancellationToken ct = default)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(id);
-    return await FindAsync("SELECT id, root FROM workspace_identities WHERE id=@key;", id, ct).ConfigureAwait(false);
+    return await FindAsync(row => row.Id == id.Trim(), ct).ConfigureAwait(false);
   }
 
   public async Task<Result<WorkspaceIdentityBinding?>> FindByRootAsync(string root, CancellationToken ct = default)
@@ -29,8 +31,8 @@ public sealed class SqliteWorkspaceIdentityStore(AppDatabase database) : IWorksp
     ArgumentException.ThrowIfNullOrWhiteSpace(root);
     // Roots are compared in their NORMALIZED form on both sides: the resolver stores what the
     // caller opened, and a trailing separator is not a different directory.
-    return await FindAsync("SELECT id, root FROM workspace_identities WHERE root=@key;",
-        WorkspaceIdentity.Normalize(root), ct).ConfigureAwait(false);
+    string normalized = WorkspaceIdentity.Normalize(root);
+    return await FindAsync(row => row.Root == normalized, ct).ConfigureAwait(false);
   }
 
   public async Task<Result<WorkspaceIdentityBinding>> BindAsync(string id, string root,
@@ -38,41 +40,37 @@ public sealed class SqliteWorkspaceIdentityStore(AppDatabase database) : IWorksp
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(id);
     ArgumentException.ThrowIfNullOrWhiteSpace(root);
+    string trimmed = id.Trim();
     string normalized = WorkspaceIdentity.Normalize(root);
     try
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
 
       // Both sides are cleared first. A MOVE re-points one id at a new path, and a COPY mints a
       // fresh id for a path the original still claims - either way a stale row on the other side
       // would leave two identities fighting over one directory, which is exactly what D6 forbids.
-      using (SqliteCommand clear = connection.CreateCommand())
+      _ = await context.WorkspaceIdentities
+          .Where(row => row.Id == trimmed || row.Root == normalized)
+          .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+      _ = context.WorkspaceIdentities.Add(new WorkspaceIdentityRow
       {
-        clear.Transaction = transaction;
-        clear.CommandText = "DELETE FROM workspace_identities WHERE id=@id OR root=@root;";
-        _ = clear.Parameters.AddWithValue("@id", id.Trim());
-        _ = clear.Parameters.AddWithValue("@root", normalized);
-        _ = await clear.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-      }
-
-      using (SqliteCommand insert = connection.CreateCommand())
-      {
-        insert.Transaction = transaction;
-        insert.CommandText = "INSERT INTO workspace_identities (id, root, bound_at) VALUES (@id, @root, @at);";
-        _ = insert.Parameters.AddWithValue("@id", id.Trim());
-        _ = insert.Parameters.AddWithValue("@root", normalized);
-        _ = insert.Parameters.AddWithValue("@at", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
-        _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-      }
-
+        Id = trimmed,
+        Root = normalized,
+        BoundAt = DateTimeOffset.UtcNow,
+      });
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       await transaction.CommitAsync(ct).ConfigureAwait(false);
-      return Result.Success(new WorkspaceIdentityBinding(id.Trim(), normalized));
+      return Result.Success(new WorkspaceIdentityBinding(trimmed, normalized));
     }
     catch (SqliteException ex)
+    {
+      return Result.Failure<WorkspaceIdentityBinding>(Unavailable(ex));
+    }
+    catch (DbUpdateException ex)
     {
       return Result.Failure<WorkspaceIdentityBinding>(Unavailable(ex));
     }
@@ -84,17 +82,14 @@ public sealed class SqliteWorkspaceIdentityStore(AppDatabase database) : IWorksp
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = "SELECT id, root FROM workspace_identities ORDER BY bound_at DESC, id;";
-      List<WorkspaceIdentityBinding> bindings = [];
-      using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-      while (await reader.ReadAsync(ct).ConfigureAwait(false))
-      {
-        bindings.Add(new WorkspaceIdentityBinding(reader.GetString(0), reader.GetString(1)));
-      }
-
+      List<WorkspaceIdentityBinding> bindings = await context.WorkspaceIdentities
+          .AsNoTracking()
+          .OrderByDescending(row => row.BoundAt)
+          .ThenBy(row => row.Id)
+          .Select(row => new WorkspaceIdentityBinding(row.Id, row.Root))
+          .ToListAsync(ct).ConfigureAwait(false);
       return Result.Success<IReadOnlyList<WorkspaceIdentityBinding>>(bindings);
     }
     catch (SqliteException ex)
@@ -103,25 +98,21 @@ public sealed class SqliteWorkspaceIdentityStore(AppDatabase database) : IWorksp
     }
   }
 
-  private async Task<Result<WorkspaceIdentityBinding?>> FindAsync(string sql, string key, CancellationToken ct)
+  private async Task<Result<WorkspaceIdentityBinding?>> FindAsync(
+      System.Linq.Expressions.Expression<Func<WorkspaceIdentityRow, bool>> predicate, CancellationToken ct)
   {
     try
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      // Named decision (CA2100): every caller passes a call-site-constant statement; the only
-      // variable part is the bound @key parameter.
-#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
-      command.CommandText = sql;
-#pragma warning restore CA2100 // Review SQL query for security vulnerabilities
-      _ = command.Parameters.AddWithValue("@key", key);
-      using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-      return await reader.ReadAsync(ct).ConfigureAwait(false)
-          ? Result.Success<WorkspaceIdentityBinding?>(new WorkspaceIdentityBinding(reader.GetString(0), reader.GetString(1)))
-          : Result.Success<WorkspaceIdentityBinding?>(null);
+      WorkspaceIdentityBinding? binding = await context.WorkspaceIdentities
+          .AsNoTracking()
+          .Where(predicate)
+          .Select(row => new WorkspaceIdentityBinding(row.Id, row.Root))
+          .SingleOrDefaultAsync(ct).ConfigureAwait(false);
+      return Result.Success(binding);
     }
     catch (SqliteException ex)
     {
@@ -129,6 +120,6 @@ public sealed class SqliteWorkspaceIdentityStore(AppDatabase database) : IWorksp
     }
   }
 
-  private static DomainError Unavailable(SqliteException ex) => new("StorageUnavailable",
+  private static DomainError Unavailable(Exception ex) => new("StorageUnavailable",
       $"the workspace identity table could not be read or written: {ex.Message}");
 }

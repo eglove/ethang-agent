@@ -1,8 +1,9 @@
-using System.Globalization;
 using System.Text.Json;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace eThangAgent.Storage.ACL;
 
@@ -17,13 +18,6 @@ namespace eThangAgent.Storage.ACL;
 #pragma warning disable CA1001 // Types that own disposable fields should be disposable
 public sealed class SqliteModelCatalogCache(AppDatabase database) : IModelCatalogCache
 {
-  private const string SelectSql =
-      "SELECT payload_json, fetched_at FROM model_catalog_cache WHERE provider = @provider;";
-
-  private const string UpsertSql =
-      "INSERT INTO model_catalog_cache (provider, payload_json, fetched_at) VALUES (@provider, @payload, @fetched) " +
-      "ON CONFLICT(provider) DO UPDATE SET payload_json = excluded.payload_json, fetched_at = excluded.fetched_at;";
-
   private readonly AppDatabase _database = database ?? throw new ArgumentNullException(nameof(database));
   private readonly SemaphoreSlim _writeGate = new(1, 1);
 
@@ -34,20 +28,21 @@ public sealed class SqliteModelCatalogCache(AppDatabase database) : IModelCatalo
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = SelectSql;
-      _ = command.Parameters.AddWithValue("@provider", provider);
-      using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-      if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+      var stored = await context.ModelCatalogCaches
+          .AsNoTracking()
+          .Where(row => row.Provider == provider)
+          .Select(row => new { row.PayloadJson, row.FetchedAt })
+          .SingleOrDefaultAsync(ct).ConfigureAwait(false);
+      if (stored is null)
       {
         return Result.Failure<ModelCatalogSnapshot>(new DomainError("CatalogCacheMiss",
             $"No persisted catalog is stored for provider '{provider}'."));
       }
 
-      string payload = reader.GetString(0);
-      DateTimeOffset fetchedAt = DateTimeOffset.Parse(reader.GetString(1), CultureInfo.InvariantCulture);
+      string payload = stored.PayloadJson;
+      DateTimeOffset fetchedAt = stored.FetchedAt;
       ModelCatalogSnapshot? snapshot;
       try
       {
@@ -92,14 +87,21 @@ public sealed class SqliteModelCatalogCache(AppDatabase database) : IModelCatalo
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = UpsertSql;
-      _ = command.Parameters.AddWithValue("@provider", provider);
-      _ = command.Parameters.AddWithValue("@payload", payload);
-      _ = command.Parameters.AddWithValue("@fetched", snapshot.FetchedAt.ToString("O", CultureInfo.InvariantCulture));
-      _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+      // EF HAS NO UPSERT, and SQLite's ON CONFLICT is the statement that expresses one. The
+      // stamp is formatted here because a parameter of a raw statement carries no property for
+      // the timestamp converter to reach.
+      string fetched = snapshot.FetchedAt.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+      FormattableString upsert =
+          $"""
+          INSERT INTO model_catalog_cache (provider, payload_json, fetched_at)
+          VALUES ({provider}, {payload}, {fetched})
+          ON CONFLICT(provider) DO UPDATE SET
+              payload_json = {payload},
+              fetched_at   = {fetched};
+          """;
+      _ = await context.Database.ExecuteSqlAsync(upsert, ct).ConfigureAwait(false);
       return Result.Success(true);
     }
     catch (SqliteException ex)

@@ -1,18 +1,20 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using System.Text.Json;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.ToolDomain;
 using eThangAgent.WorkflowDomain;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace eThangAgent.Storage.ACL;
 
-/// <summary>SQLite-backed workflow review persistence: one <c>workflow_reviews</c> row per review,
-///     bound to the workspace given at construction.
+/// <summary>Workflow review persistence: one <c>workflow_reviews</c> row per review, bound to the
+///     workspace given at construction.
 ///     <para>WORKSPACE ISOLATION IS BY OWNERSHIP, NOT BY A COLUMN. The table carries no
 ///     <c>workspace_id</c>: a review is a child of a workflow, and the workflow already carries
-///     the workspace, so every statement joins through <c>workflows</c> and a review of another
+///     the workspace, so every read joins through <c>workflows</c> and a review of another
 ///     workspace's workflow is invisible - a create on one fails <c>WorkflowNotFound</c> rather
 ///     than leaking. A duplicated column would be a second copy of one fact that could disagree
 ///     with the first.</para>
@@ -42,54 +44,41 @@ public sealed class SqliteWorkflowReviewStore(AppDatabase database, string works
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-
-      if (!await WorkflowExistsAsync(connection, transaction, review.WorkflowId, ct).ConfigureAwait(false))
+      if (!await WorkflowExistsAsync(context, review.WorkflowId, ct).ConfigureAwait(false))
       {
         await transaction.RollbackAsync(ct).ConfigureAwait(false);
         return Result.Failure<WorkflowReview>(NotFound(review.WorkflowId));
       }
 
-      using (SqliteCommand insert = connection.CreateCommand())
+      WorkflowReviewRow row = new()
       {
-        insert.Transaction = transaction;
-        insert.CommandText = """
-            INSERT INTO workflow_reviews (workflow_id, workflow_version, verdict,
-                reviewer_session_id, reviewer_model, requirement_coverage, testability,
-                blast_radius, step_design, findings_json, notes, created_at)
-            VALUES (@workflowId, @workflowVersion, @verdict, @session, @model, @coverage,
-                @testability, @blast, @stepDesign, @findings, @notes, @created);
-            """;
-        Add(insert, "@workflowId", review.WorkflowId);
-        Add(insert, "@workflowVersion", review.WorkflowVersion);
-        Add(insert, "@verdict", WorkflowReviewVerdictCodec.Encode(review.Verdict));
-        Add(insert, "@session", review.ReviewerSessionId);
-        Add(insert, "@model", review.ReviewerModel);
-        Add(insert, "@coverage", review.Scores.RequirementCoverage);
-        Add(insert, "@testability", review.Scores.Testability);
-        Add(insert, "@blast", review.Scores.BlastRadius);
-        Add(insert, "@stepDesign", review.Scores.StepDesign);
-        Add(insert, "@findings", SerializeFindings(review.Findings));
-        Add(insert, "@notes", review.Notes);
-        Add(insert, "@created", Format(review.CreatedAt));
-        _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-      }
-
-      int id;
-      using (SqliteCommand idCommand = connection.CreateCommand())
-      {
-        idCommand.Transaction = transaction;
-        idCommand.CommandText = "SELECT last_insert_rowid();";
-        id = Convert.ToInt32(await idCommand.ExecuteScalarAsync(ct).ConfigureAwait(false),
-            CultureInfo.InvariantCulture);
-      }
-
+        WorkflowId = review.WorkflowId,
+        WorkflowVersion = review.WorkflowVersion,
+        Verdict = WorkflowReviewVerdictCodec.Encode(review.Verdict),
+        // Validate() refuses a review with no provenance, so the session id is present here.
+        ReviewerSessionId = review.ReviewerSessionId!,
+        ReviewerModel = review.ReviewerModel,
+        RequirementCoverage = review.Scores.RequirementCoverage,
+        Testability = review.Scores.Testability,
+        BlastRadius = review.Scores.BlastRadius,
+        StepDesign = review.Scores.StepDesign,
+        FindingsJson = SerializeFindings(review.Findings),
+        Notes = review.Notes,
+        CreatedAt = review.CreatedAt,
+      };
+      _ = context.WorkflowReviews.Add(row);
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       await transaction.CommitAsync(ct).ConfigureAwait(false);
-      return Result.Success(valid.Value with { Id = id });
+      return Result.Success(valid.Value with { Id = row.Id });
     }
     catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowReview>(Unavailable(ex));
+    }
+    catch (DbUpdateException ex)
     {
       return Result.Failure<WorkflowReview>(Unavailable(ex));
     }
@@ -102,13 +91,28 @@ public sealed class SqliteWorkflowReviewStore(AppDatabase database, string works
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
+      // The join is what enforces workspace isolation: a review is visible only through a
+      // workflow this workspace owns, because the table carries no workspace column of its own.
+      string workspace = _workspaceId;
+      List<WorkflowReviewRow> rows = await context.WorkflowReviews
+          .AsNoTracking()
+          .Where(row => row.WorkflowId == workflowId && row.Workflow.WorkspaceId == workspace)
+          .OrderBy(row => row.Id)
+          .ToListAsync(ct).ConfigureAwait(false);
       List<WorkflowReview> reviews = [];
-      string? corrupt = await ReadReviewsAsync(connection, workflowId, reviews, ct).ConfigureAwait(false);
-      return corrupt is null
-          ? Result.Success<IReadOnlyList<WorkflowReview>>(reviews)
-          : Result.Failure<IReadOnlyList<WorkflowReview>>(Corrupt(workflowId, corrupt));
+      foreach (WorkflowReviewRow row in rows)
+      {
+        if (!TryMap(row, out WorkflowReview? review, out string? reason))
+        {
+          return Result.Failure<IReadOnlyList<WorkflowReview>>(Corrupt(workflowId, reason));
+        }
+
+        reviews.Add(review);
+      }
+
+      return Result.Success<IReadOnlyList<WorkflowReview>>(reviews);
     }
     catch (SqliteException ex)
     {
@@ -130,73 +134,41 @@ public sealed class SqliteWorkflowReviewStore(AppDatabase database, string works
   private static WorkflowReview? LastOrNull(IReadOnlyList<WorkflowReview> reviews) =>
       reviews.Count == 0 ? null : reviews[^1];
 
-  /// <summary>Reads a workflow's reviews in creation order, appending to <paramref name="into"/>.
+  /// <summary>Materializes one row.
   ///     <para>A ROW THAT CANNOT BE MATERIALIZED IS REPORTED BY ITS REASON rather than silently
   ///     skipped: a review the caller cannot see is a verdict it would then guess about, and
   ///     guessing is what the record exists to end.</para></summary>
-  private async Task<string?> ReadReviewsAsync(SqliteConnection connection, int workflowId,
-      List<WorkflowReview> into, CancellationToken ct)
-  {
-    using SqliteCommand command = connection.CreateCommand();
-    // The join is what enforces workspace isolation: a review is visible only through a
-    // workflow this workspace owns, because the table carries no workspace column of its own.
-    command.CommandText = """
-        SELECT r.id, r.workflow_id, r.workflow_version, r.verdict, r.reviewer_session_id,
-            r.reviewer_model, r.requirement_coverage, r.testability, r.blast_radius,
-            r.step_design, r.findings_json, r.notes, r.created_at
-        FROM workflow_reviews r
-        JOIN workflows w ON w.id = r.workflow_id
-        WHERE r.workflow_id = @workflowId AND w.workspace_id = @ws
-        ORDER BY r.id;
-        """;
-    Add(command, "@workflowId", workflowId);
-    Add(command, "@ws", _workspaceId);
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
-    {
-      if (!TryReadReview(reader, out WorkflowReview? review, out string? reason))
-      {
-        return reason;
-      }
-
-      into.Add(review);
-    }
-
-    return null;
-  }
-
-  private static bool TryReadReview(SqliteDataReader reader,
+  private static bool TryMap(WorkflowReviewRow row,
       [NotNullWhen(true)] out WorkflowReview? review, [NotNullWhen(false)] out string? reason)
   {
-    int id = reader.GetInt32(0);
-    Result<WorkflowReviewVerdict> decoded = WorkflowReviewVerdictCodec.Decode(reader.GetString(3));
+    Result<WorkflowReviewVerdict> decoded = WorkflowReviewVerdictCodec.Decode(row.Verdict);
     if (!decoded.IsSuccess)
     {
       review = null;
-      reason = $"review #{id}: {decoded.Error.Message}";
+      reason = $"review #{row.Id}: {decoded.Error.Message}";
       return false;
     }
 
-    if (!TryReadFindings(reader.GetString(10), out List<WorkflowReviewFinding>? findings,
+    if (!TryReadFindings(row.FindingsJson, out List<WorkflowReviewFinding>? findings,
         out string? findingReason))
     {
       review = null;
-      reason = $"review #{id}: {findingReason}";
+      reason = $"review #{row.Id}: {findingReason}";
       return false;
     }
 
     review = new WorkflowReview(
-        id,
-        reader.GetInt32(1),
-        reader.GetInt32(2),
+        row.Id,
+        row.WorkflowId,
+        row.WorkflowVersion,
         decoded.Value,
-        reader.GetString(4),
-        reader.IsDBNull(5) ? null : reader.GetString(5),
-        new WorkflowReviewScores(reader.GetInt32(6), reader.GetInt32(7), reader.GetInt32(8),
-            reader.GetInt32(9)),
+        row.ReviewerSessionId,
+        row.ReviewerModel,
+        new WorkflowReviewScores(row.RequirementCoverage, row.Testability, row.BlastRadius,
+            row.StepDesign),
         findings,
-        reader.IsDBNull(11) ? null : reader.GetString(11),
-        ParseTimestamp(reader.GetString(12)));
+        row.Notes,
+        row.CreatedAt);
     reason = null;
     return true;
   }
@@ -232,22 +204,13 @@ public sealed class SqliteWorkflowReviewStore(AppDatabase database, string works
   private static string SerializeFindings(IReadOnlyList<WorkflowReviewFinding> findings) =>
       JsonSerializer.Serialize(findings);
 
-  private async Task<bool> WorkflowExistsAsync(SqliteConnection connection,
-      SqliteTransaction transaction, int workflowId, CancellationToken ct)
+  private async Task<bool> WorkflowExistsAsync(AppDbContext context, int workflowId, CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.Transaction = transaction;
-    command.CommandText = "SELECT 1 FROM workflows WHERE id=@id AND workspace_id=@ws;";
-    Add(command, "@id", workflowId);
-    Add(command, "@ws", _workspaceId);
-    return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) is not null;
+    string workspace = _workspaceId;
+    return await context.Workflows
+        .AsNoTracking()
+        .AnyAsync(row => row.Id == workflowId && row.WorkspaceId == workspace, ct).ConfigureAwait(false);
   }
-
-  private static DateTimeOffset ParseTimestamp(string value) =>
-      DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
-
-  private static string Format(DateTimeOffset value) =>
-      value.ToString("o", CultureInfo.InvariantCulture);
 
   private static DomainError NotFound(int workflowId) => new("WorkflowNotFound",
       $"workflow #{workflowId} was not found in this workspace, so it cannot be reviewed.");
@@ -255,9 +218,6 @@ public sealed class SqliteWorkflowReviewStore(AppDatabase database, string works
   private static DomainError Corrupt(int workflowId, string reason) => new("CorruptReviewRow",
       $"a review of workflow #{workflowId} could not be read: {reason}");
 
-  private static DomainError Unavailable(SqliteException ex) => new("StorageUnavailable",
+  private static DomainError Unavailable(Exception ex) => new("StorageUnavailable",
       $"the workflow review store could not complete the operation: {ex.Message}");
-
-  private static void Add(SqliteCommand command, string name, object? value) =>
-      command.Parameters.AddWithValue(name, value ?? DBNull.Value);
 }

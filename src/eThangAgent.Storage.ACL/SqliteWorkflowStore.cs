@@ -1,9 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
-using System.Globalization;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.ToolDomain;
 using eThangAgent.WorkflowDomain;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace eThangAgent.Storage.ACL;
 
@@ -32,45 +34,30 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-
-      using (SqliteCommand insert = connection.CreateCommand())
+      WorkflowRow row = new()
       {
-        insert.Transaction = transaction;
-        insert.CommandText = """
-            INSERT INTO workflows (workspace_id, name, description, yaml, version, evidence_json,
-                max_concurrency, created_at, updated_at, script_path)
-            VALUES (@ws, @name, @description, @yaml, @version, @evidence, @concurrency, @created, @updated,
-                @scriptPath);
-            """;
-        Add(insert, "@ws", _workspaceId);
-        Add(insert, "@name", draft.Name);
-        Add(insert, "@description", draft.Description);
-        Add(insert, "@yaml", draft.Script);
-        Add(insert, "@version", WorkflowDefinition.FirstVersion);
-        Add(insert, "@evidence", draft.EvidenceJson);
-        Add(insert, "@concurrency", draft.MaxConcurrency);
-        Add(insert, "@created", Format(draft.CreatedAt));
-        Add(insert, "@updated", Format(draft.UpdatedAt));
-        Add(insert, "@scriptPath", draft.ScriptPath);
-        _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-      }
-
-      int id;
-      using (SqliteCommand idCommand = connection.CreateCommand())
-      {
-        idCommand.Transaction = transaction;
-        idCommand.CommandText = "SELECT last_insert_rowid();";
-        id = Convert.ToInt32(await idCommand.ExecuteScalarAsync(ct).ConfigureAwait(false),
-            CultureInfo.InvariantCulture);
-      }
-
-      await transaction.CommitAsync(ct).ConfigureAwait(false);
-      return Result.Success(draft with { Id = id, Version = WorkflowDefinition.FirstVersion });
+        WorkspaceId = _workspaceId,
+        Name = draft.Name,
+        Description = draft.Description,
+        Yaml = draft.Script,
+        Version = WorkflowDefinition.FirstVersion,
+        EvidenceJson = draft.EvidenceJson,
+        MaxConcurrency = draft.MaxConcurrency,
+        CreatedAt = draft.CreatedAt,
+        UpdatedAt = draft.UpdatedAt,
+        ScriptPath = draft.ScriptPath,
+      };
+      _ = context.Workflows.Add(row);
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
+      return Result.Success(draft with { Id = row.Id, Version = WorkflowDefinition.FirstVersion });
     }
     catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowDefinition>(Unavailable(ex));
+    }
+    catch (DbUpdateException ex)
     {
       return Result.Failure<WorkflowDefinition>(Unavailable(ex));
     }
@@ -82,9 +69,9 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      (WorkflowRow? row, string? reason) = await ReadAsync(connection, id, ct).ConfigureAwait(false);
+      (WorkflowRecord? row, string? reason) = await ReadAsync(context, id, ct).ConfigureAwait(false);
       return (row, reason) switch
       {
         (_, { } why) => Result.Failure<WorkflowDefinition>(Corrupt(id, why)),
@@ -105,41 +92,37 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      // The status filter reads the NEWEST run, which is the run a catalog line reports.
-      command.CommandText = """
-          SELECT id, name, description, yaml, version, evidence_json, max_concurrency, created_at,
-              updated_at, script_path
-          FROM workflows
-          WHERE workspace_id=@ws
-            AND (@status IS NULL
-                 OR (SELECT r.status FROM workflow_runs r
-                     WHERE r.workflow_id=workflows.id AND r.workspace_id=workflows.workspace_id
-                     ORDER BY r.id DESC LIMIT 1) = @status)
-          ORDER BY id;
-          """;
-      Add(command, "@ws", _workspaceId);
-      Add(command, "@status", status is { } filter ? filter.ToString() : null);
+      string workspace = _workspaceId;
+      IQueryable<WorkflowRow> query = context.Workflows
+          .AsNoTracking()
+          .Where(row => row.WorkspaceId == workspace);
+      if (status is { } filter)
+      {
+        // The status filter reads the NEWEST run, which is the run a catalog line reports.
+        string wanted = filter.ToString();
+        query = query.Where(row => context.WorkflowRuns
+            .Where(run => run.WorkflowId == row.Id && run.WorkspaceId == row.WorkspaceId)
+            .OrderByDescending(run => run.Id)
+            .Select(run => run.Status)
+            .FirstOrDefault() == wanted);
+      }
 
+      List<WorkflowRow> rows = await query.OrderBy(row => row.Id).ToListAsync(ct).ConfigureAwait(false);
       List<WorkflowDefinition> workflows = [];
       List<CorruptWorkflowRow> corrupt = [];
-      using (SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+      foreach (WorkflowRow row in rows)
       {
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        // The id is read BEFORE the columns that can be corrupt, so a reported row is
+        // always identifiable.
+        if (TryMap(row, out WorkflowRecord? record, out string? reason))
         {
-          // The id is read BEFORE the columns that can be corrupt, so a reported row is
-          // always identifiable.
-          int rowId = reader.GetInt32(0);
-          if (TryReadRow(reader, out WorkflowRow? row, out string? reason))
-          {
-            workflows.Add(row.ToDefinition());
-          }
-          else
-          {
-            corrupt.Add(new CorruptWorkflowRow(rowId, reason));
-          }
+          workflows.Add(record.ToDefinition());
+        }
+        else
+        {
+          corrupt.Add(new CorruptWorkflowRow(row.Id, reason));
         }
       }
 
@@ -159,39 +142,34 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-      using SqliteCommand update = connection.CreateCommand();
-      update.Transaction = transaction;
-      update.CommandText = """
-          UPDATE workflows
-          SET name=@name, description=@description, yaml=@yaml, evidence_json=@evidence,
-              max_concurrency=@concurrency, version=version+1, updated_at=@updated,
-              script_path=@scriptPath
-          WHERE id=@id AND workspace_id=@ws AND version=@expected;
-          """;
-      Add(update, "@name", workflow.Name);
-      Add(update, "@description", workflow.Description);
-      Add(update, "@yaml", workflow.Script);
-      Add(update, "@evidence", workflow.EvidenceJson);
-      Add(update, "@concurrency", workflow.MaxConcurrency);
-      Add(update, "@updated", Format(workflow.UpdatedAt));
-      Add(update, "@scriptPath", workflow.ScriptPath);
-      Add(update, "@id", workflow.Id);
-      Add(update, "@ws", _workspaceId);
-      Add(update, "@expected", expectedVersion);
-      if (await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0)
+      string workspace = _workspaceId;
+      int id = workflow.Id;
+      int updated = await context.Workflows
+          .Where(row => row.Id == id && row.WorkspaceId == workspace && row.Version == expectedVersion)
+          .ExecuteUpdateAsync(
+              setters => setters
+                  .SetProperty(row => row.Name, workflow.Name)
+                  .SetProperty(row => row.Description, workflow.Description)
+                  .SetProperty(row => row.Yaml, workflow.Script)
+                  .SetProperty(row => row.EvidenceJson, workflow.EvidenceJson)
+                  .SetProperty(row => row.MaxConcurrency, workflow.MaxConcurrency)
+                  .SetProperty(row => row.Version, row => row.Version + 1)
+                  .SetProperty(row => row.UpdatedAt, workflow.UpdatedAt)
+                  .SetProperty(row => row.ScriptPath, workflow.ScriptPath),
+              ct).ConfigureAwait(false);
+      if (updated == 0)
       {
-        // The UPDATE's WHERE owned both checks: no matching row means either this workspace
+        // The update's predicate owned both checks: no matching row means either this workspace
         // cannot see the definition (WorkflowNotFound) or the version is stale - a real CAS
         // conflict, with the current version read back to name it.
-        int? current = await CurrentVersionAsync(connection, transaction, workflow.Id, ct)
-            .ConfigureAwait(false);
+        int? current = await CurrentVersionAsync(context, id, ct).ConfigureAwait(false);
         Result<WorkflowDefinition> miss = current is { } version
             ? Result.Failure<WorkflowDefinition>(new DomainError("VersionConflict",
-                $"workflow #{workflow.Id} changed under you: expected version {expectedVersion}, current version is {version}."))
-            : Result.Failure<WorkflowDefinition>(NotFound(workflow.Id));
+                $"workflow #{id} changed under you: expected version {expectedVersion}, current version is {version}."))
+            : Result.Failure<WorkflowDefinition>(NotFound(id));
         await transaction.RollbackAsync(ct).ConfigureAwait(false);
         return miss;
       }
@@ -211,38 +189,39 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
+      string workspace = _workspaceId;
+      if (!await DefinitionExistsAsync(context, id, ct).ConfigureAwait(false))
+      {
+        await transaction.RollbackAsync(ct).ConfigureAwait(false);
+        return Result.Failure<bool>(NotFound(id));
+      }
 
       // The children go first: a review names its definition, a run names it too, and a node
       // names its run.
-      foreach (string sql in (string[])
-      [
-          "DELETE FROM workflow_reviews WHERE workflow_id=@id AND workflow_id IN (SELECT id FROM workflows WHERE id=@id AND workspace_id=@ws);",
-          "DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws);",
-          "DELETE FROM workflow_nodes WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws);",
-          "DELETE FROM workflow_run_log WHERE run_id IN (SELECT id FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws);",
-          "DELETE FROM workflow_runs WHERE workflow_id=@id AND workspace_id=@ws;",
-          "DELETE FROM workflows WHERE id=@id AND workspace_id=@ws;",
-      ])
+      List<int> runIds = await context.WorkflowRuns
+          .AsNoTracking()
+          .Where(row => row.WorkflowId == id && row.WorkspaceId == workspace)
+          .Select(row => row.Id)
+          .ToListAsync(ct).ConfigureAwait(false);
+      if (runIds.Count > 0)
       {
-        using SqliteCommand command = connection.CreateCommand();
-        command.Transaction = transaction;
-        // Named decision (CA2100): each statement is a literal from the list above.
-#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
-        command.CommandText = sql;
-#pragma warning restore CA2100 // Review SQL query for security vulnerabilities
-        Add(command, "@id", id);
-        Add(command, "@ws", _workspaceId);
-        int affected = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-        if (affected == 0 && sql.StartsWith("DELETE FROM workflows", StringComparison.Ordinal))
-        {
-          await transaction.RollbackAsync(ct).ConfigureAwait(false);
-          return Result.Failure<bool>(NotFound(id));
-        }
+        _ = await context.WorkflowSteps.Where(row => runIds.Contains(row.RunId))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        _ = await context.WorkflowNodes.Where(row => runIds.Contains(row.RunId))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        _ = await context.WorkflowRunLogs.Where(row => runIds.Contains(row.RunId))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        _ = await context.WorkflowRuns.Where(row => runIds.Contains(row.Id))
+            .ExecuteDeleteAsync(ct).ConfigureAwait(false);
       }
 
+      _ = await context.WorkflowReviews.Where(row => row.WorkflowId == id)
+          .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+      _ = await context.Workflows.Where(row => row.Id == id && row.WorkspaceId == workspace)
+          .ExecuteDeleteAsync(ct).ConfigureAwait(false);
       await transaction.CommitAsync(ct).ConfigureAwait(false);
       return Result.Success(true);
     }
@@ -259,51 +238,38 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-
       // The foreign key proves the definition exists SOMEWHERE; this proves it exists HERE.
-      if (!await DefinitionExistsAsync(connection, transaction, run.WorkflowId, ct).ConfigureAwait(false))
+      if (!await DefinitionExistsAsync(context, run.WorkflowId, ct).ConfigureAwait(false))
       {
         await transaction.RollbackAsync(ct).ConfigureAwait(false);
         return Result.Failure<WorkflowRun>(NotFound(run.WorkflowId));
       }
 
-      using (SqliteCommand insert = connection.CreateCommand())
+      WorkflowRunRow row = new()
       {
-        insert.Transaction = transaction;
-        insert.CommandText = """
-            INSERT INTO workflow_runs (workspace_id, workflow_id, definition_version, status,
-                started_at, ended_at, session_id, script_fingerprint, exit_value)
-            VALUES (@ws, @workflow, @version, @status, @started, @ended, @session,
-                @fingerprint, @exit);
-            """;
-        Add(insert, "@ws", _workspaceId);
-        Add(insert, "@workflow", run.WorkflowId);
-        Add(insert, "@version", run.DefinitionVersion);
-        Add(insert, "@status", run.Status.ToString());
-        Add(insert, "@started", run.StartedAt is { } started ? Format(started) : null);
-        Add(insert, "@ended", run.EndedAt is { } ended ? Format(ended) : null);
-        Add(insert, "@session", run.SessionId);
-        Add(insert, "@fingerprint", run.ScriptFingerprint);
-        Add(insert, "@exit", run.ExitValue);
-        _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-      }
-
-      int id;
-      using (SqliteCommand idCommand = connection.CreateCommand())
-      {
-        idCommand.Transaction = transaction;
-        idCommand.CommandText = "SELECT last_insert_rowid();";
-        id = Convert.ToInt32(await idCommand.ExecuteScalarAsync(ct).ConfigureAwait(false),
-            CultureInfo.InvariantCulture);
-      }
-
+        WorkspaceId = _workspaceId,
+        WorkflowId = run.WorkflowId,
+        DefinitionVersion = run.DefinitionVersion,
+        Status = run.Status.ToString(),
+        StartedAt = run.StartedAt,
+        EndedAt = run.EndedAt,
+        SessionId = run.SessionId,
+        ScriptFingerprint = run.ScriptFingerprint,
+        ExitValue = run.ExitValue,
+      };
+      _ = context.WorkflowRuns.Add(row);
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       await transaction.CommitAsync(ct).ConfigureAwait(false);
-      return Result.Success(run with { Id = id });
+      return Result.Success(run with { Id = row.Id });
     }
     catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowRun>(Unavailable(ex));
+    }
+    catch (DbUpdateException ex)
     {
       return Result.Failure<WorkflowRun>(Unavailable(ex));
     }
@@ -315,9 +281,9 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      (RunRow? row, string? reason) = await ReadRunAsync(connection, id, ct).ConfigureAwait(false);
+      (RunRecord? row, string? reason) = await ReadRunAsync(context, id, ct).ConfigureAwait(false);
       if (reason is not null)
       {
         return Result.Failure<WorkflowRun>(new DomainError("CorruptRunRow",
@@ -329,8 +295,8 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
         return Result.Failure<WorkflowRun>(RunNotFound(id));
       }
 
-      IReadOnlyList<WorkflowNodeState> nodes = await ReadNodesAsync(connection, id, ct).ConfigureAwait(false);
-      WorkflowJournal journal = await ReadJournalAsync(connection, id, ct).ConfigureAwait(false);
+      IReadOnlyList<WorkflowNodeState> nodes = await ReadNodesAsync(context, id, ct).ConfigureAwait(false);
+      WorkflowJournal journal = await ReadJournalAsync(context, id, ct).ConfigureAwait(false);
       return Result.Success(row.ToRun(nodes, journal));
     }
     catch (SqliteException ex)
@@ -346,41 +312,33 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = """
-          SELECT id, workflow_id, definition_version, status, started_at, ended_at,
-              session_id, script_fingerprint, exit_value
-          FROM workflow_runs
-          WHERE workspace_id=@ws AND workflow_id=@workflow
-          ORDER BY id DESC;
-          """;
-      Add(command, "@ws", _workspaceId);
-      Add(command, "@workflow", workflowId);
-
-      List<RunRow> rows = [];
-      using (SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))
+      string workspace = _workspaceId;
+      List<WorkflowRunRow> rows = await context.WorkflowRuns
+          .AsNoTracking()
+          .Where(row => row.WorkspaceId == workspace && row.WorkflowId == workflowId)
+          .OrderByDescending(row => row.Id)
+          .ToListAsync(ct).ConfigureAwait(false);
+      List<RunRecord> records = [];
+      foreach (WorkflowRunRow row in rows)
       {
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        if (!TryMapRun(row, out RunRecord? record, out string? reason))
         {
-          if (!TryReadRunRow(reader, out RunRow? row, out string? reason))
-          {
-            return Result.Failure<IReadOnlyList<WorkflowRun>>(new DomainError("CorruptRunRow",
-                $"a run of workflow #{workflowId} could not be read: {reason}"));
-          }
-
-          rows.Add(row);
+          return Result.Failure<IReadOnlyList<WorkflowRun>>(new DomainError("CorruptRunRow",
+              $"a run of workflow #{workflowId} could not be read: {reason}"));
         }
+
+        records.Add(record);
       }
 
       List<WorkflowRun> runs = [];
-      foreach (RunRow row in rows)
+      foreach (RunRecord record in records)
       {
-        IReadOnlyList<WorkflowNodeState> nodes = await ReadNodesAsync(connection, row.Id, ct)
+        IReadOnlyList<WorkflowNodeState> nodes = await ReadNodesAsync(context, record.Id, ct)
             .ConfigureAwait(false);
-        WorkflowJournal journal = await ReadJournalAsync(connection, row.Id, ct).ConfigureAwait(false);
-        runs.Add(row.ToRun(nodes, journal));
+        WorkflowJournal journal = await ReadJournalAsync(context, record.Id, ct).ConfigureAwait(false);
+        runs.Add(record.ToRun(nodes, journal));
       }
 
       return Result.Success<IReadOnlyList<WorkflowRun>>(runs);
@@ -398,25 +356,23 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand update = connection.CreateCommand();
-      update.CommandText = """
-          UPDATE workflow_runs
-          SET status=@status, started_at=@started, ended_at=@ended,
-              session_id=@session, script_fingerprint=@fingerprint, exit_value=@exit
-          WHERE id=@id AND workspace_id=@ws;
-          """;
-      Add(update, "@status", run.Status.ToString());
-      Add(update, "@started", run.StartedAt is { } started ? Format(started) : null);
-      Add(update, "@ended", run.EndedAt is { } ended ? Format(ended) : null);
-      Add(update, "@session", run.SessionId);
-      Add(update, "@fingerprint", run.ScriptFingerprint);
-      Add(update, "@exit", run.ExitValue);
-      Add(update, "@id", run.Id);
-      Add(update, "@ws", _workspaceId);
-      return await update.ExecuteNonQueryAsync(ct).ConfigureAwait(false) == 0
-          ? Result.Failure<WorkflowRun>(RunNotFound(run.Id))
+      string workspace = _workspaceId;
+      int id = run.Id;
+      int updated = await context.WorkflowRuns
+          .Where(row => row.Id == id && row.WorkspaceId == workspace)
+          .ExecuteUpdateAsync(
+              setters => setters
+                  .SetProperty(row => row.Status, run.Status.ToString())
+                  .SetProperty(row => row.StartedAt, run.StartedAt)
+                  .SetProperty(row => row.EndedAt, run.EndedAt)
+                  .SetProperty(row => row.SessionId, run.SessionId)
+                  .SetProperty(row => row.ScriptFingerprint, run.ScriptFingerprint)
+                  .SetProperty(row => row.ExitValue, run.ExitValue),
+              ct).ConfigureAwait(false);
+      return updated == 0
+          ? Result.Failure<WorkflowRun>(RunNotFound(id))
           : Result.Success(run);
     }
     catch (SqliteException ex)
@@ -424,7 +380,6 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       return Result.Failure<WorkflowRun>(Unavailable(ex));
     }
   }
-
   public async Task<Result<WorkflowNodeState>> RecordNodeAsync(int runId, WorkflowNodeState node,
       CancellationToken ct = default)
   {
@@ -433,41 +388,50 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-
-      if (!await RunExistsAsync(connection, transaction, runId, ct).ConfigureAwait(false))
+      if (!await RunExistsAsync(context, runId, ct).ConfigureAwait(false))
       {
         await transaction.RollbackAsync(ct).ConfigureAwait(false);
         return Result.Failure<WorkflowNodeState>(RunNotFound(runId));
       }
 
-      using (SqliteCommand upsert = connection.CreateCommand())
+      // REPLACING RATHER THAN APPENDING: a node re-runs after an interruption, and the record
+      // must show where it stands now rather than every attempt it made. The update lands on the
+      // row the (run, action) key names, and the insert that follows a miss is the row a second
+      // writer would have updated.
+      int updated = await context.WorkflowNodes
+          .Where(row => row.RunId == runId && row.ActionId == node.ActionId)
+          .ExecuteUpdateAsync(
+              setters => setters
+                  .SetProperty(row => row.Status, node.Status.ToString())
+                  .SetProperty(row => row.StartedAt, node.StartedAt)
+                  .SetProperty(row => row.EndedAt, node.EndedAt)
+                  .SetProperty(row => row.Detail, node.Detail),
+              ct).ConfigureAwait(false);
+      if (updated == 0)
       {
-        upsert.Transaction = transaction;
-        // REPLACING RATHER THAN APPENDING: a node re-runs after an interruption, and the
-        // record must show where it stands now rather than every attempt it made.
-        upsert.CommandText = """
-            INSERT INTO workflow_nodes (run_id, action_id, status, started_at, ended_at, detail)
-            VALUES (@run, @action, @status, @started, @ended, @detail)
-            ON CONFLICT (run_id, action_id) DO UPDATE SET
-                status=excluded.status, started_at=excluded.started_at,
-                ended_at=excluded.ended_at, detail=excluded.detail;
-            """;
-        Add(upsert, "@run", runId);
-        Add(upsert, "@action", node.ActionId);
-        Add(upsert, "@status", node.Status.ToString());
-        Add(upsert, "@started", node.StartedAt is { } started ? Format(started) : null);
-        Add(upsert, "@ended", node.EndedAt is { } ended ? Format(ended) : null);
-        Add(upsert, "@detail", node.Detail);
-        _ = await upsert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        _ = context.WorkflowNodes.Add(new WorkflowNodeRow
+        {
+          RunId = runId,
+          ActionId = node.ActionId,
+          Status = node.Status.ToString(),
+          StartedAt = node.StartedAt,
+          EndedAt = node.EndedAt,
+          Detail = node.Detail,
+        });
+        _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       }
 
       await transaction.CommitAsync(ct).ConfigureAwait(false);
       return Result.Success(node);
     }
     catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowNodeState>(Unavailable(ex));
+    }
+    catch (DbUpdateException ex)
     {
       return Result.Failure<WorkflowNodeState>(Unavailable(ex));
     }
@@ -480,9 +444,9 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      return Result.Success(await ReadNodesAsync(connection, runId, ct).ConfigureAwait(false));
+      return Result.Success(await ReadNodesAsync(context, runId, ct).ConfigureAwait(false));
     }
     catch (SqliteException ex)
     {
@@ -494,39 +458,26 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
   ///     in start order, then the ones that have not started, in the order they were recorded.
   ///     </summary>
   private static async Task<IReadOnlyList<WorkflowNodeState>> ReadNodesAsync(
-      SqliteConnection connection, int runId, CancellationToken ct)
+      AppDbContext context, int runId, CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = """
-        SELECT action_id, status, started_at, ended_at, detail
-        FROM workflow_nodes
-        WHERE run_id=@run
-        ORDER BY started_at IS NULL, started_at, rowid;
-        """;
-    Add(command, "@run", runId);
+    List<WorkflowNodeRow> rows = await context.WorkflowNodes
+        .AsNoTracking()
+        .Where(row => row.RunId == runId)
+        .OrderBy(row => row.StartedAt == null)
+        .ThenBy(row => row.StartedAt)
+        .ThenBy(row => row.ActionId)
+        .ToListAsync(ct).ConfigureAwait(false);
     List<WorkflowNodeState> nodes = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    foreach (WorkflowNodeRow row in rows)
     {
-      string rawStatus = reader.GetString(1);
-      if (!TryParseNodeStatus(rawStatus, out WorkflowNodeStatus status))
+      if (!TryParseNodeStatus(row.Status, out WorkflowNodeStatus status))
       {
         // A node row outside its enum cannot be rendered as a number; the run it belongs to
         // already records what happened, so the row is dropped rather than invented.
         continue;
       }
 
-      string actionId = reader.GetString(0);
-      DateTimeOffset? startedAt = await reader.IsDBNullAsync(2, ct).ConfigureAwait(false)
-          ? null
-          : ParseTimestamp(reader.GetString(2));
-      DateTimeOffset? endedAt = await reader.IsDBNullAsync(3, ct).ConfigureAwait(false)
-          ? null
-          : ParseTimestamp(reader.GetString(3));
-      string? detail = await reader.IsDBNullAsync(4, ct).ConfigureAwait(false)
-          ? null
-          : reader.GetString(4);
-      nodes.Add(WorkflowNodeState.Checked(actionId, status, startedAt, endedAt, detail));
+      nodes.Add(WorkflowNodeState.Checked(row.ActionId, status, row.StartedAt, row.EndedAt, row.Detail));
     }
 
     return nodes;
@@ -540,11 +491,10 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-
-      if (!await RunExistsAsync(connection, transaction, runId, ct).ConfigureAwait(false))
+      if (!await RunExistsAsync(context, runId, ct).ConfigureAwait(false))
       {
         await transaction.RollbackAsync(ct).ConfigureAwait(false);
         return Result.Failure<WorkflowStepState>(RunNotFound(runId));
@@ -552,50 +502,55 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
 
       // THE ORDINAL IS THE SCRIPT'S ORDER, and a call that re-runs keeps the place it already
       // holds so a replay still walks the journal the way the script walks its calls.
-      int ordinal;
-      using (SqliteCommand position = connection.CreateCommand())
-      {
-        position.Transaction = transaction;
-        position.CommandText = """
-            SELECT COALESCE((SELECT ordinal FROM workflow_steps WHERE run_id=@run AND step_id=@step),
-                (SELECT COALESCE(MAX(ordinal), -1) + 1 FROM workflow_steps WHERE run_id=@run));
-            """;
-        Add(position, "@run", runId);
-        Add(position, "@step", recorded.StepId);
-        ordinal = Convert.ToInt32(await position.ExecuteScalarAsync(ct).ConfigureAwait(false),
-            CultureInfo.InvariantCulture);
-      }
+      string stepId = recorded.StepId;
+      int? existing = await context.WorkflowSteps
+          .AsNoTracking()
+          .Where(row => row.RunId == runId && row.StepId == stepId)
+          .Select(row => (int?)row.Ordinal)
+          .SingleOrDefaultAsync(ct).ConfigureAwait(false);
+      int ordinal = existing ?? ((await context.WorkflowSteps
+          .Where(row => row.RunId == runId)
+          .MaxAsync(row => (int?)row.Ordinal, ct).ConfigureAwait(false) ?? -1) + 1);
 
-      using (SqliteCommand upsert = connection.CreateCommand())
+      // REPLACING RATHER THAN APPENDING: a call recorded as failed re-executes on resume, and
+      // the record must show where that call stands now rather than every attempt it made.
+      int updated = await context.WorkflowSteps
+          .Where(row => row.RunId == runId && row.StepId == stepId)
+          .ExecuteUpdateAsync(
+              setters => setters
+                  .SetProperty(row => row.Kind, recorded.Kind.ToString())
+                  .SetProperty(row => row.Status, recorded.Status.ToString())
+                  .SetProperty(row => row.ValueJson, recorded.Value)
+                  .SetProperty(row => row.StartedAt, recorded.StartedAt)
+                  .SetProperty(row => row.EndedAt, recorded.EndedAt)
+                  .SetProperty(row => row.Detail, recorded.Detail)
+                  .SetProperty(row => row.Ordinal, ordinal),
+              ct).ConfigureAwait(false);
+      if (updated == 0)
       {
-        upsert.Transaction = transaction;
-        // REPLACING RATHER THAN APPENDING: a call recorded as failed re-executes on resume, and
-        // the record must show where that call stands now rather than every attempt it made.
-        upsert.CommandText = """
-            INSERT INTO workflow_steps (run_id, step_id, kind, status, value_json, started_at,
-                ended_at, detail, ordinal)
-            VALUES (@run, @step, @kind, @status, @value, @started, @ended, @detail, @ordinal)
-            ON CONFLICT (run_id, step_id) DO UPDATE SET
-                kind=excluded.kind, status=excluded.status, value_json=excluded.value_json,
-                started_at=excluded.started_at, ended_at=excluded.ended_at,
-                detail=excluded.detail, ordinal=excluded.ordinal;
-            """;
-        Add(upsert, "@run", runId);
-        Add(upsert, "@step", recorded.StepId);
-        Add(upsert, "@kind", recorded.Kind.ToString());
-        Add(upsert, "@status", recorded.Status.ToString());
-        Add(upsert, "@value", recorded.Value);
-        Add(upsert, "@started", recorded.StartedAt is { } started ? Format(started) : null);
-        Add(upsert, "@ended", recorded.EndedAt is { } ended ? Format(ended) : null);
-        Add(upsert, "@detail", recorded.Detail);
-        Add(upsert, "@ordinal", ordinal);
-        _ = await upsert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+        _ = context.WorkflowSteps.Add(new WorkflowStepRow
+        {
+          RunId = runId,
+          StepId = stepId,
+          Kind = recorded.Kind.ToString(),
+          Status = recorded.Status.ToString(),
+          ValueJson = recorded.Value,
+          StartedAt = recorded.StartedAt,
+          EndedAt = recorded.EndedAt,
+          Detail = recorded.Detail,
+          Ordinal = ordinal,
+        });
+        _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       }
 
       await transaction.CommitAsync(ct).ConfigureAwait(false);
       return Result.Success(recorded);
     }
     catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowStepState>(Unavailable(ex));
+    }
+    catch (DbUpdateException ex)
     {
       return Result.Failure<WorkflowStepState>(Unavailable(ex));
     }
@@ -608,9 +563,9 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      return Result.Success(await ReadJournalAsync(connection, runId, ct).ConfigureAwait(false));
+      return Result.Success(await ReadJournalAsync(context, runId, ct).ConfigureAwait(false));
     }
     catch (SqliteException ex)
     {
@@ -622,41 +577,25 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
   ///     <para>A ROW OUTSIDE ITS ENUMS IS SKIPPED, not rendered as a number and not thrown over:
   ///     the run it belongs to already records what happened, so one unreadable call must not
   ///     blank the journal a replay needs for every other call.</para></summary>
-  private static async Task<WorkflowJournal> ReadJournalAsync(SqliteConnection connection,
+  private static async Task<WorkflowJournal> ReadJournalAsync(AppDbContext context,
       int runId, CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = """
-        SELECT step_id, kind, status, value_json, started_at, ended_at, detail
-        FROM workflow_steps
-        WHERE run_id=@run
-        ORDER BY ordinal;
-        """;
-    Add(command, "@run", runId);
+    List<WorkflowStepRow> rows = await context.WorkflowSteps
+        .AsNoTracking()
+        .Where(row => row.RunId == runId)
+        .OrderBy(row => row.Ordinal)
+        .ToListAsync(ct).ConfigureAwait(false);
     List<WorkflowStepState> steps = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
+    foreach (WorkflowStepRow row in rows)
     {
-      if (!TryParseStepKind(reader.GetString(1), out WorkflowStepKind kind)
-          || !TryParseNodeStatus(reader.GetString(2), out WorkflowNodeStatus status))
+      if (!TryParseStepKind(row.Kind, out WorkflowStepKind kind)
+          || !TryParseNodeStatus(row.Status, out WorkflowNodeStatus status))
       {
         continue;
       }
 
-      string stepId = reader.GetString(0);
-      string? value = await reader.IsDBNullAsync(3, ct).ConfigureAwait(false)
-          ? null
-          : reader.GetString(3);
-      DateTimeOffset? startedAt = await reader.IsDBNullAsync(4, ct).ConfigureAwait(false)
-          ? null
-          : ParseTimestamp(reader.GetString(4));
-      DateTimeOffset? endedAt = await reader.IsDBNullAsync(5, ct).ConfigureAwait(false)
-          ? null
-          : ParseTimestamp(reader.GetString(5));
-      string? detail = await reader.IsDBNullAsync(6, ct).ConfigureAwait(false)
-          ? null
-          : reader.GetString(6);
-      steps.Add(WorkflowStepState.Checked(stepId, kind, status, value, startedAt, endedAt, detail));
+      steps.Add(WorkflowStepState.Checked(row.StepId, kind, status, row.ValueJson, row.StartedAt,
+          row.EndedAt, row.Detail));
     }
 
     return WorkflowJournal.Of(steps);
@@ -670,37 +609,34 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
-      await using SqliteTransaction transaction = (SqliteTransaction)await connection.BeginTransactionAsync(ct);
+      await using AppDbContext context = _database.CreateDbContext();
+      await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-
-      if (!await RunExistsAsync(connection, transaction, runId, ct).ConfigureAwait(false))
+      if (!await RunExistsAsync(context, runId, ct).ConfigureAwait(false))
       {
         await transaction.RollbackAsync(ct).ConfigureAwait(false);
         return Result.Failure<WorkflowRunLogEntry>(RunNotFound(runId));
       }
 
-      using (SqliteCommand insert = connection.CreateCommand())
+      // APPENDED, NOT UPSERTED: the log is what a person reads, so a step that re-runs on a
+      // resume contributes a second line rather than overwriting the first.
+      _ = context.WorkflowRunLogs.Add(new WorkflowRunLogRow
       {
-        insert.Transaction = transaction;
-        // APPENDED, NOT UPSERTED: the log is what a person reads, so a step that re-runs on a
-        // resume contributes a second line rather than overwriting the first.
-        insert.CommandText = """
-            INSERT INTO workflow_run_log (run_id, at, kind, text, step_id)
-            VALUES (@run, @at, @kind, @text, @step);
-            """;
-        Add(insert, "@run", runId);
-        Add(insert, "@at", Format(entry.At));
-        Add(insert, "@kind", entry.Kind.ToString());
-        Add(insert, "@text", entry.Text);
-        Add(insert, "@step", entry.StepId);
-        _ = await insert.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-      }
-
+        RunId = runId,
+        At = entry.At,
+        Kind = entry.Kind.ToString(),
+        Text = entry.Text,
+        StepId = entry.StepId,
+      });
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
       await transaction.CommitAsync(ct).ConfigureAwait(false);
       return Result.Success(entry);
     }
     catch (SqliteException ex)
+    {
+      return Result.Failure<WorkflowRunLogEntry>(Unavailable(ex));
+    }
+    catch (DbUpdateException ex)
     {
       return Result.Failure<WorkflowRunLogEntry>(Unavailable(ex));
     }
@@ -713,9 +649,25 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      return Result.Success(await ReadRunLogAsync(connection, runId, ct).ConfigureAwait(false));
+      List<WorkflowRunLogRow> rows = await context.WorkflowRunLogs
+          .AsNoTracking()
+          .Where(row => row.RunId == runId)
+          .OrderBy(row => row.Id)
+          .ToListAsync(ct).ConfigureAwait(false);
+      List<WorkflowRunLogEntry> lines = [];
+      foreach (WorkflowRunLogRow row in rows)
+      {
+        if (!TryParseLogKind(row.Kind, out WorkflowRunLogKind kind))
+        {
+          continue;
+        }
+
+        lines.Add(new WorkflowRunLogEntry(row.At, kind, row.Text, row.StepId));
+      }
+
+      return Result.Success<IReadOnlyList<WorkflowRunLogEntry>>(lines);
     }
     catch (SqliteException ex)
     {
@@ -723,192 +675,132 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     }
   }
 
-  /// <summary>A run's log in the order it was written.
-  ///     <para>A ROW OUTSIDE ITS ENUM IS SKIPPED, not rendered as a number and not thrown over:
-  ///     one unreadable line must not blank the log a reader is looking at.</para></summary>
-  private static async Task<IReadOnlyList<WorkflowRunLogEntry>> ReadRunLogAsync(
-      SqliteConnection connection, int runId, CancellationToken ct)
-  {
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = """
-        SELECT at, kind, text, step_id
-        FROM workflow_run_log
-        WHERE run_id=@run
-        ORDER BY id;
-        """;
-    Add(command, "@run", runId);
-    List<WorkflowRunLogEntry> lines = [];
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    while (await reader.ReadAsync(ct).ConfigureAwait(false))
-    {
-      if (!TryParseLogKind(reader.GetString(1), out WorkflowRunLogKind kind))
-      {
-        continue;
-      }
-
-      DateTimeOffset at = ParseTimestamp(reader.GetString(0));
-      string text = reader.GetString(2);
-      string? stepId = await reader.IsDBNullAsync(3, ct).ConfigureAwait(false)
-          ? null
-          : reader.GetString(3);
-      lines.Add(new WorkflowRunLogEntry(at, kind, text, stepId));
-    }
-
-    return lines;
-  }
-
-  private async Task<(WorkflowRow? Row, string? Reason)> ReadAsync(SqliteConnection connection,
+  private async Task<(WorkflowRecord? Row, string? Reason)> ReadAsync(AppDbContext context,
       int id, CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = """
-        SELECT id, name, description, yaml, version, evidence_json, max_concurrency, created_at,
-            updated_at, script_path
-        FROM workflows
-        WHERE id=@id AND workspace_id=@ws;
-        """;
-    Add(command, "@id", id);
-    Add(command, "@ws", _workspaceId);
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+    string workspace = _workspaceId;
+    WorkflowRow? row = await context.Workflows
+        .AsNoTracking()
+        .SingleOrDefaultAsync(candidate => candidate.Id == id && candidate.WorkspaceId == workspace, ct)
+        .ConfigureAwait(false);
+    if (row is null)
     {
       return (null, null);
     }
 
-    return TryReadRow(reader, out WorkflowRow? row, out string? reason) ? (row, null) : (null, reason);
+    return TryMap(row, out WorkflowRecord? record, out string? reason) ? (record, null) : (null, reason);
   }
 
-  private async Task<(RunRow? Row, string? Reason)> ReadRunAsync(SqliteConnection connection,
+  private async Task<(RunRecord? Row, string? Reason)> ReadRunAsync(AppDbContext context,
       int id, CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = """
-        SELECT id, workflow_id, definition_version, status, started_at, ended_at,
-            session_id, script_fingerprint, exit_value
-        FROM workflow_runs
-        WHERE id=@id AND workspace_id=@ws;
-        """;
-    Add(command, "@id", id);
-    Add(command, "@ws", _workspaceId);
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    if (!await reader.ReadAsync(ct).ConfigureAwait(false))
+    string workspace = _workspaceId;
+    WorkflowRunRow? row = await context.WorkflowRuns
+        .AsNoTracking()
+        .SingleOrDefaultAsync(candidate => candidate.Id == id && candidate.WorkspaceId == workspace, ct)
+        .ConfigureAwait(false);
+    if (row is null)
     {
       return (null, null);
     }
 
-    return TryReadRunRow(reader, out RunRow? row, out string? reason) ? (row, null) : (null, reason);
+    return TryMapRun(row, out RunRecord? record, out string? reason) ? (record, null) : (null, reason);
   }
 
-  private async Task<bool> DefinitionExistsAsync(SqliteConnection connection,
-      SqliteTransaction transaction, int workflowId, CancellationToken ct)
+  private async Task<bool> DefinitionExistsAsync(AppDbContext context, int workflowId, CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.Transaction = transaction;
-    command.CommandText = "SELECT COUNT(*) FROM workflows WHERE id=@id AND workspace_id=@ws;";
-    Add(command, "@id", workflowId);
-    Add(command, "@ws", _workspaceId);
-    return Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false),
-        CultureInfo.InvariantCulture) > 0;
+    string workspace = _workspaceId;
+    return await context.Workflows
+        .AsNoTracking()
+        .AnyAsync(row => row.Id == workflowId && row.WorkspaceId == workspace, ct).ConfigureAwait(false);
   }
 
-  private async Task<bool> RunExistsAsync(SqliteConnection connection, SqliteTransaction transaction,
-      int runId, CancellationToken ct)
+  private async Task<bool> RunExistsAsync(AppDbContext context, int runId, CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.Transaction = transaction;
-    command.CommandText = "SELECT COUNT(*) FROM workflow_runs WHERE id=@id AND workspace_id=@ws;";
-    Add(command, "@id", runId);
-    Add(command, "@ws", _workspaceId);
-    return Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false),
-        CultureInfo.InvariantCulture) > 0;
+    string workspace = _workspaceId;
+    return await context.WorkflowRuns
+        .AsNoTracking()
+        .AnyAsync(row => row.Id == runId && row.WorkspaceId == workspace, ct).ConfigureAwait(false);
   }
 
-  private async Task<int?> CurrentVersionAsync(SqliteConnection connection,
-      SqliteTransaction transaction, int workflowId, CancellationToken ct)
+  private async Task<int?> CurrentVersionAsync(AppDbContext context, int workflowId, CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.Transaction = transaction;
-    command.CommandText = "SELECT version FROM workflows WHERE id=@id AND workspace_id=@ws;";
-    Add(command, "@id", workflowId);
-    Add(command, "@ws", _workspaceId);
-    using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-    return await reader.ReadAsync(ct).ConfigureAwait(false) ? reader.GetInt32(0) : null;
+    string workspace = _workspaceId;
+    return await context.Workflows
+        .AsNoTracking()
+        .Where(row => row.Id == workflowId && row.WorkspaceId == workspace)
+        .Select(row => (int?)row.Version)
+        .SingleOrDefaultAsync(ct).ConfigureAwait(false);
   }
 
-  private static bool TryReadRow(SqliteDataReader reader, [NotNullWhen(true)] out WorkflowRow? row,
+  private static bool TryMap(WorkflowRow row, [NotNullWhen(true)] out WorkflowRecord? record,
       [NotNullWhen(false)] out string? reason)
   {
-    int id = reader.GetInt32(0);
-    string name = reader.GetString(1);
-    string yaml = reader.GetString(3);
-    int version = reader.GetInt32(4);
-    int concurrency = reader.GetInt32(6);
-    if (string.IsNullOrWhiteSpace(name))
+    if (string.IsNullOrWhiteSpace(row.Name))
     {
-      row = null;
+      record = null;
       reason = "the name is blank";
       return false;
     }
 
-    if (string.IsNullOrWhiteSpace(yaml))
+    if (string.IsNullOrWhiteSpace(row.Yaml))
     {
-      row = null;
+      record = null;
       reason = "the yaml is blank";
       return false;
     }
 
-    if (version < WorkflowDefinition.FirstVersion)
+    if (row.Version < WorkflowDefinition.FirstVersion)
     {
-      row = null;
-      reason = $"version {version} is below the first version a saved definition carries";
+      record = null;
+      reason = $"version {row.Version} is below the first version a saved definition carries";
       return false;
     }
 
     // ZERO IS A VALID ROW: it means the definition declares no ceiling, which is what a
     // definition created from a file carries. Only a NEGATIVE number is a corrupt row.
-    if (concurrency < WorkflowDefinition.NoConcurrencyLimit)
+    if (row.MaxConcurrency < WorkflowDefinition.NoConcurrencyLimit)
     {
-      row = null;
-      reason = $"max_concurrency is {concurrency}; it must be at least 0, where 0 means no ceiling";
+      record = null;
+      reason = $"max_concurrency is {row.MaxConcurrency}; it must be at least 0, where 0 means no ceiling";
       return false;
     }
 
-    row = new WorkflowRow(
-        id,
-        name,
-        reader.IsDBNull(2) ? null : reader.GetString(2),
-        yaml,
-        version,
-        reader.IsDBNull(5) ? null : reader.GetString(5),
-        concurrency,
-        ParseTimestamp(reader.GetString(7)),
-        ParseTimestamp(reader.GetString(8)),
-        reader.IsDBNull(9) ? null : reader.GetString(9));
+    record = new WorkflowRecord(
+        row.Id,
+        row.Name,
+        row.Description,
+        row.Yaml,
+        row.Version,
+        row.EvidenceJson,
+        row.MaxConcurrency,
+        row.CreatedAt,
+        row.UpdatedAt,
+        row.ScriptPath);
     reason = null;
     return true;
   }
 
-  private static bool TryReadRunRow(SqliteDataReader reader, [NotNullWhen(true)] out RunRow? row,
+  private static bool TryMapRun(WorkflowRunRow row, [NotNullWhen(true)] out RunRecord? record,
       [NotNullWhen(false)] out string? reason)
   {
-    string rawStatus = reader.GetString(3);
-    if (!TryParseRunStatus(rawStatus, out WorkflowRunStatus status))
+    if (!TryParseRunStatus(row.Status, out WorkflowRunStatus status))
     {
-      row = null;
-      reason = UnknownStatusReason("status", rawStatus);
+      record = null;
+      reason = UnknownStatusReason("status", row.Status);
       return false;
     }
 
-    row = new RunRow(
-        reader.GetInt32(0),
-        reader.GetInt32(1),
-        reader.GetInt32(2),
+    record = new RunRecord(
+        row.Id,
+        row.WorkflowId,
+        row.DefinitionVersion,
         status,
-        reader.IsDBNull(4) ? null : ParseTimestamp(reader.GetString(4)),
-        reader.IsDBNull(5) ? null : ParseTimestamp(reader.GetString(5)),
-        reader.IsDBNull(6) ? null : reader.GetString(6),
-        reader.IsDBNull(7) ? null : reader.GetString(7),
-        reader.IsDBNull(8) ? null : reader.GetString(8));
+        row.StartedAt,
+        row.EndedAt,
+        row.SessionId,
+        row.ScriptFingerprint,
+        row.ExitValue);
     reason = null;
     return true;
   }
@@ -963,12 +855,6 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
     return false;
   }
 
-  private static DateTimeOffset ParseTimestamp(string value)
-      => DateTimeOffset.Parse(value, CultureInfo.InvariantCulture);
-
-  private static string Format(DateTimeOffset value)
-      => value.ToString("o", CultureInfo.InvariantCulture);
-
   private static DomainError NotFound(int id)
       => new("WorkflowNotFound", $"workflow #{id} was not found in this workspace.");
 
@@ -978,14 +864,11 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
   private static DomainError Corrupt(int id, string reason)
       => new("CorruptWorkflowRow", $"workflow #{id} could not be read: {reason}");
 
-  private static DomainError Unavailable(SqliteException ex)
+  private static DomainError Unavailable(Exception ex)
       => new("StorageUnavailable", $"the workflow store could not complete the operation: {ex.Message}");
 
-  private static void Add(SqliteCommand command, string name, object? value)
-      => command.Parameters.AddWithValue(name, value ?? DBNull.Value);
-
   /// <summary>Internal read model mirroring the workflows row before hydration.</summary>
-  private sealed record WorkflowRow(int Id, string Name, string? Description, string Yaml, int Version,
+  private sealed record WorkflowRecord(int Id, string Name, string? Description, string Yaml, int Version,
       string? EvidenceJson, int MaxConcurrency, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
       string? ScriptPath)
   {
@@ -997,7 +880,7 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
   }
 
   /// <summary>Internal read model mirroring the workflow_runs row before hydration.</summary>
-  private sealed record RunRow(int Id, int WorkflowId, int DefinitionVersion, WorkflowRunStatus Status,
+  private sealed record RunRecord(int Id, int WorkflowId, int DefinitionVersion, WorkflowRunStatus Status,
       DateTimeOffset? StartedAt, DateTimeOffset? EndedAt, string? SessionId,
       string? ScriptFingerprint, string? ExitValue)
   {

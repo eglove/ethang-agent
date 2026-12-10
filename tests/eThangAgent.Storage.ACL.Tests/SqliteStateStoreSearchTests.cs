@@ -36,7 +36,7 @@ public sealed class SqliteStateStoreSearchTests : IDisposable
   {
     _ = await _store.SetKeyCasAsync("ws1", "plans", "alpha", "rewrite the SDD ledger flow", null, ct: TestContext.Current.CancellationToken);
     Result<IReadOnlyList<StateSearchHit>> r = await _store.SearchKeysAsync("ws1", "ledger", 20, ct: TestContext.Current.CancellationToken);
-    Assert.True(r.IsSuccess);
+    Assert.True(r.IsSuccess, r.Error?.Message);
     StateSearchHit hit = Assert.Single(r.Value);
     Assert.Equal("plans", hit.Ns);
     Assert.Equal("alpha", hit.Name);

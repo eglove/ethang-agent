@@ -20,6 +20,7 @@ public sealed class AppDatabase : IDbContextFactory<AppDbContext>
   private readonly string _connectionString;
   private readonly string _readOnlyConnectionString;
   private readonly DbContextOptions<AppDbContext> _contextOptions;
+  private readonly DbContextOptions<AppDbContext> _readOnlyContextOptions;
 
   /// <summary>Process-wide migration gate. Containers may be constructed concurrently
   ///     (one per session), and two Migrate() passes over the same file must not
@@ -81,6 +82,9 @@ public sealed class AppDatabase : IDbContextFactory<AppDbContext>
     _contextOptions = new DbContextOptionsBuilder<AppDbContext>()
         .UseSqlite(_connectionString)
         .Options;
+    _readOnlyContextOptions = new DbContextOptionsBuilder<AppDbContext>()
+        .UseSqlite(_readOnlyConnectionString)
+        .Options;
     if (migrate)
     {
       MigrationGate.Wait();
@@ -118,6 +122,12 @@ public sealed class AppDatabase : IDbContextFactory<AppDbContext>
   ///     they opened a connection per call.</summary>
   /// <returns>A context the caller disposes.</returns>
   public AppDbContext CreateDbContext() => new(_contextOptions);
+
+  /// <summary>A context over the READ-ONLY connection: SQLite rejects every write at the engine
+  ///     level, so a read model that measures the ledger cannot mutate it, whatever the query
+  ///     says. Same rule as <see cref="OpenReadOnly"/>.</summary>
+  /// <returns>A context the caller disposes.</returns>
+  public AppDbContext CreateReadOnlyContext() => new(_readOnlyContextOptions);
 
   /// <summary>The version the legacy migration table ends at. FROZEN: the table below built
   ///     every database that existed before EF Core took the schema over, and it stays only to

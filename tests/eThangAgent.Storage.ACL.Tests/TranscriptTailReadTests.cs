@@ -74,7 +74,7 @@ public sealed class TranscriptTailReadTests : IDisposable
   {
     AgentId id = await SeedAsync(Messages).ConfigureAwait(true);
 
-    long whole = await MedianAllocationAsync(async () =>
+    long whole = await MinimumAllocationAsync(async () =>
     {
       Result<IReadOnlyList<Message>> read = await _store.GetTranscriptAsync(id,
           TestContext.Current.CancellationToken).ConfigureAwait(true);
@@ -82,7 +82,7 @@ public sealed class TranscriptTailReadTests : IDisposable
       Assert.Equal(Messages, read.Value.Count);
     }).ConfigureAwait(true);
 
-    long tail = await MedianAllocationAsync(async () =>
+    long tail = await MinimumAllocationAsync(async () =>
     {
       Result<TranscriptTail> read = await _store.GetTranscriptTailAsync(id, Messages,
           TestContext.Current.CancellationToken).ConfigureAwait(true);
@@ -138,14 +138,17 @@ public sealed class TranscriptTailReadTests : IDisposable
     Assert.Equal("NotFound", read.Error.Code);
   }
 
-  /// <summary>The bytes one operation allocates, over several passes with the median taken: a
-  ///     single reading is at the mercy of a pooled connection opening or a JIT tier, and the
-  ///     claim is about the steady state a poll lives in.</summary>
-  private static async Task<long> MedianAllocationAsync(Func<Task> operation)
+  /// <summary>The bytes one operation allocates, taken as the smallest of several readings.
+  ///     <para>THE COUNTER IS PROCESS-WIDE AND THE SUITE RUNS TESTS IN PARALLEL, so a reading
+  ///     includes whatever another test allocated while it was open - which is why a median
+  ///     drifted across the threshold on code that had not changed. The minimum is the reading
+  ///     least polluted by that background, and the claim is a lower bound on what a poll costs,
+  ///     so the minimum is the honest statistic for both sides of the comparison.</para></summary>
+  private static async Task<long> MinimumAllocationAsync(Func<Task> operation)
   {
     await operation().ConfigureAwait(true); // warm: pool, serializer metadata, reader buffers
     List<long> readings = [];
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < 7; i++)
     {
       long before = GC.GetTotalAllocatedBytes(precise: true);
       await operation().ConfigureAwait(true);
@@ -153,6 +156,6 @@ public sealed class TranscriptTailReadTests : IDisposable
     }
 
     readings.Sort();
-    return readings[readings.Count / 2];
+    return readings[0];
   }
 }

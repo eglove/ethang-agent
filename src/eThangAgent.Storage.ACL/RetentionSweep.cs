@@ -1,7 +1,10 @@
 using System.Globalization;
 using eThangAgent.AgentDomain;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace eThangAgent.Storage.ACL;
 
@@ -81,40 +84,46 @@ public sealed class RetentionSweep(AppDatabase database, IAppPreferenceStore pre
 
     // ONE TRANSACTION: a sweep that deleted transcripts and then could not delete their agents
     // would leave rows pointing at records nobody can find. All of it lands or none of it does.
+    // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-    await using SqliteConnection connection = _database.Open();
+    await using AppDbContext context = _database.CreateDbContext();
+    await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
-    // Named decision (CA1849, S6966): a SQLite transaction is a statement on the connection and
-    // there is no asynchronous form to await; the call is the same one every other store in this
-    // assembly makes, and it does not wait on I/O.
-#pragma warning disable CA1849, S6966 // Call async methods when in an async method
-    // THE TABLE LIST IS EXACT AND NAMED (issue #246). A table a database from an older build
-    // does not have is SKIPPED rather than fatal: a migration runs against every historical
-    // shape, and a sweep that failed on a table it was told to touch would stop retaining
-    // anything at all on such a database.
-    (string Table, string Sql)[] sweeps =
-    [
-      ("agents", "DELETE FROM agents WHERE created_at < $cutoff;"),
-      ("tool_output_archive", "DELETE FROM tool_output_archive WHERE created_at < $cutoff;"),
-      ("command_runs", "DELETE FROM command_runs WHERE ran_at < $cutoff;"),
-      ("state_keys", "DELETE FROM state_keys WHERE updated_at < $cutoff;"),
-      ("watchdog_events", "DELETE FROM watchdog_events WHERE COALESCE(last_seen_at, created_at) < $cutoff;"),
-    ];
 
-    using (SqliteTransaction transaction = connection.BeginTransaction())
-#pragma warning restore CA1849, S6966
-    {
-      deleted["agent_messages"] = await DeleteAgentMessagesAsync(connection, transaction, stamp, ct)
-          .ConfigureAwait(false);
-      foreach ((string table, string sql) in sweeps)
-      {
-        deleted[table] = HasTable(connection, transaction, table)
-            ? await ExecuteAsync(connection, transaction, sql, stamp, ct).ConfigureAwait(false)
-            : 0;
-      }
+    // THE TRANSCRIPTS GO FIRST, BEFORE THE AGENTS THEY BELONG TO, so no message row is left
+    // pointing at an agent that is gone. agent_messages has no foreign key to enforce that, so
+    // the order here is the only thing that does.
+    List<string> expired = await context.Agents
+        .AsNoTracking()
+        .Where(row => row.CreatedAt < cutoff)
+        .Select(row => row.Id)
+        .ToListAsync(ct).ConfigureAwait(false);
+    deleted["agent_messages"] = await context.AgentMessages
+        .Where(row => expired.Contains(row.AgentId))
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["agents"] = await context.Agents
+        .Where(row => row.CreatedAt < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["command_runs"] = await context.CommandRuns
+        .Where(row => row.RanAt < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["state_keys"] = await context.StateKeys
+        .Where(row => row.UpdatedAt < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["watchdog_events"] = await context.WatchdogEvents
+        .Where(row => (row.LastSeenAt ?? row.CreatedAt) < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
 
-      await transaction.CommitAsync(ct).ConfigureAwait(false);
-    }
+    // tool_output_archive IS NOT IN THE EF MODEL - it was created by a build the migration table
+    // no longer contains and nothing reads it - so its rows are deleted with SQL, and a database
+    // that never had the table is skipped rather than failed.
+    deleted["tool_output_archive"] = await TableExistsAsync(context, "tool_output_archive", ct)
+        .ConfigureAwait(false)
+        ? await context.Database.ExecuteSqlAsync(
+            $"DELETE FROM tool_output_archive WHERE created_at < {stamp};", ct).ConfigureAwait(false)
+        : 0;
+
+    await transaction.CommitAsync(ct).ConfigureAwait(false);
 
     string? reclaimFailure = await ReclaimAsync(ct).ConfigureAwait(false);
     long bytesAfter = await ScalarAsync("PRAGMA page_count;", ct).ConfigureAwait(false)
@@ -144,44 +153,17 @@ public sealed class RetentionSweep(AppDatabase database, IAppPreferenceStore pre
         : Result.Failure<RetentionRun?>(run.Error);
   }
 
-  /// <summary>Whether a table exists on this connection's database, read through the transaction
-  ///     the sweep is running in so the answer belongs to the same snapshot as its deletes.
-  ///     </summary>
-  private static bool HasTable(SqliteConnection connection, SqliteTransaction transaction, string table)
+  /// <summary>Whether a table exists, read through the context's transaction so the answer
+  ///     belongs to the same snapshot as the deletes beside it.</summary>
+  private static async Task<bool> TableExistsAsync(AppDbContext context, string table,
+      CancellationToken ct)
   {
-    using SqliteCommand command = connection.CreateCommand();
-    command.Transaction = transaction;
-    command.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = $name;";
-    _ = command.Parameters.AddWithValue("$name", table);
-    return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture) > 0;
-  }
-
-  /// <summary>Deletes the transcripts of agents created before the cutoff, BEFORE those agents
-  ///     are deleted, so no message row is left pointing at an agent that is gone.</summary>
-  private static async Task<int> DeleteAgentMessagesAsync(SqliteConnection connection,
-      SqliteTransaction transaction, string cutoff, CancellationToken ct)
-  {
-    using SqliteCommand command = connection.CreateCommand();
-    command.Transaction = transaction;
-    command.CommandText = """
-        DELETE FROM agent_messages
-         WHERE agent_id IN (SELECT id FROM agents WHERE created_at < $cutoff);
-        """;
-    _ = command.Parameters.AddWithValue("$cutoff", cutoff);
-    return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
-  }
-
-  private static async Task<int> ExecuteAsync(SqliteConnection connection, SqliteTransaction transaction,
-      string sql, string cutoff, CancellationToken ct)
-  {
-    using SqliteCommand command = connection.CreateCommand();
-    command.Transaction = transaction;
-    // Named decision (CA2100): every caller passes a literal declared in this class.
-#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
-    command.CommandText = sql;
-#pragma warning restore CA2100
-    _ = command.Parameters.AddWithValue("$cutoff", cutoff);
-    return await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+    List<int> found = await context.Database
+        .SqlQueryRaw<int>(
+            "SELECT COUNT(*) AS \"Value\" FROM sqlite_master WHERE type = 'table' AND name = {0};",
+            table)
+        .ToListAsync(ct).ConfigureAwait(false);
+    return found.Count > 0 && found[0] > 0;
   }
 
   /// <summary>Compacts the file so the deleted rows' space returns to the disk. Returns the
