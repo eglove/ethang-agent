@@ -55,10 +55,10 @@ digraph when_to_use {
     "Is the workflow started?" [shape=diamond];
     "Work your node, then finish" [shape=box];
     "Start it, then finish this turn" [shape=box];
-    "grill first" [shape=box];
+    "plan first" [shape=box];
 
     "Have a workflow record?" -> "Is the workflow started?" [label="yes"];
-    "Have a workflow record?" -> "grill first" [label="no"];
+    "Have a workflow record?" -> "plan first" [label="no"];
     "Is the workflow started?" -> "Work your node, then finish" [label="yes"];
     "Is the workflow started?" -> "Start it, then finish this turn" [label="no"];
 }

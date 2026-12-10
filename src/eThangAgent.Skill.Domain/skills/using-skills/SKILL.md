@@ -1,6 +1,6 @@
 ---
 name: using-skills
-description: Session contract for skill use: prefer a matching skill over improvising, announce the skill, load its body with skill_view, and follow it; user instructions always outrank skills
+description: Session contract for skill use: prefer a matching skill over improvising, announce the skill, load its body with skill_view, and follow it; user instructions always outrank skills. Use when starting any conversation, before improvising a procedure a skill already carries.
 ---
 
 # Using Skills

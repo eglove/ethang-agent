@@ -12,7 +12,7 @@ public class EmbeddedSkillCatalogTests
       "commit-style-conventional", "commit-style-gitmoji",
         "commit-style-none", "dispatching-parallel-agents", "ethang-tools-mapping",
         "experiment-driven-development",
-        "finishing-a-development-branch", "grill",
+        "finishing-a-development-branch", "plan",
         "receiving-code-review", "requesting-code-review", "reviewing-workflows", "scientific-method",
         "systematic-debugging",
         "test-driven-development", "using-git-worktrees", "using-skills",
@@ -37,7 +37,7 @@ public class EmbeddedSkillCatalogTests
   [Fact]
   public async Task Get_ReturnsVerbatimBody_AfterFrontmatterSplit()
   {
-    Result<SkillDefinition> r = await _catalog.GetAsync("grill", ct: TestContext.Current.CancellationToken);
+    Result<SkillDefinition> r = await _catalog.GetAsync("plan", ct: TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess);
     string body = r.Value.Body;
     // Body preserved verbatim after frontmatter split: the frontmatter is gone and the
@@ -47,8 +47,8 @@ public class EmbeddedSkillCatalogTests
     Assert.StartsWith("This is the observation leg of the scientific loop", body, StringComparison.Ordinal);
     Assert.False(body.StartsWith("---", StringComparison.Ordinal), "frontmatter fence leaked into the body");
     Assert.DoesNotContain("description:", body, StringComparison.Ordinal);
-    Assert.DoesNotContain("name: grill", body, StringComparison.Ordinal);
-    Assert.Contains("Interview the user relentlessly", body, StringComparison.Ordinal);
+    Assert.DoesNotContain("name: plan", body, StringComparison.Ordinal);
+    Assert.Contains("Before starting work, present the user with what you will do. Then do it.", body, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -250,7 +250,7 @@ public class EmbeddedSkillCatalogTests
 
   private static readonly (string Skill, string LegHeader, string Anchor)[] PipelineLegHeaders =
   [
-      ("grill", "This is the observation leg of the scientific loop", "Interview the user relentlessly"),
+      ("plan", "This is the observation leg of the scientific loop", "Before starting work, present the user with what you will do"),
       ("writing-workflows", "This is the prediction leg of the scientific loop", "Write comprehensive implementation workflows"),
       ("experiment-driven-development", "This carries the experiment and external-verdict legs", "Execute a workflow by STARTING IT"),
       ("requesting-code-review", "This is the external-verdict leg", "A review is an INDEPENDENT SESSION"),
@@ -302,6 +302,25 @@ public class EmbeddedSkillCatalogTests
     Assert.True(continueIndex >= 0, "missing the Step 2 continuation line");
     Assert.True(gateIndex < continueIndex, "the ledger gate must precede 'Then continue to Step 2.'");
     Assert.True(openPredictionIndex < continueIndex, "the open-prediction rule must precede 'Then continue to Step 2.'");
+  }
+
+  /// <summary>A shipped skill's description is the only thing a model reads before deciding to
+  ///     load it, so a builtin that fails the authoring rules is a skill nothing activates. Linting
+  ///     every model-activated builtin here is what makes a bad description fail the build instead
+  ///     of shipping silently.
+  ///     <para>MANUAL SKILLS ARE EXEMPT: the host selects them by name, so no model ever reads their
+  ///     description to decide anything, and the trigger rules describe a decision that is not made.</para></summary>
+  [Fact]
+  public async Task EveryBuiltInSkill_HasADescriptionThatPassesTheAuthoringRules()
+  {
+    Result<IReadOnlyList<SkillDefinition>> r = await _catalog.ListAsync(TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess);
+    Assert.All(r.Value.Where(s => !s.Manual), s =>
+    {
+      IReadOnlyList<SkillDescriptionFinding> findings = SkillDescriptionLinter.Lint(s.Description);
+      Assert.True(findings.Count == 0,
+          $"{s.Name}: " + string.Join("; ", findings.Select(f => $"{f.Rule}: {f.Message}")));
+    });
   }
 
   [Fact]

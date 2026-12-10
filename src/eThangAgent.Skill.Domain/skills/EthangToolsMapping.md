@@ -1,6 +1,6 @@
 ---
 name: ethang-tools-mapping
-description: Resolve a skill action to the real eThang Agent tool it binds to. Use at the start of any conversation: the harness tool binding for every skill action name.
+description: Resolve a skill action to the real eThang Agent tool it binds to. Use when a skill names an action and you need the harness tool behind it, at the start of any conversation.
 ---
 
 # eThang Agent Tool Mapping

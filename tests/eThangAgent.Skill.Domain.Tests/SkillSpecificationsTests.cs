@@ -5,7 +5,7 @@ namespace eThangAgent.Skill.Domain.Tests;
 public class SkillSpecificationsTests
 {
   [Theory]
-  [InlineData("grill")]
+  [InlineData("plan")]
   [InlineData("a")]
   [InlineData("abc-123")]
   public void ValidNames_Pass(string name) =>
