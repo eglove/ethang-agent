@@ -72,7 +72,7 @@ public class LspNoCompilationTests
     using MemoryStream input = new();
     using MemoryStream output = new();
     LspJsonRpcTransport transport = new(input, output, TimeSpan.FromSeconds(2));
-    transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"kind\":\"full\",\"items\":[]}}");
+    transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"kind\":\"full\",\"items\":[]}}");
     LspDiagnosticsService service = new(
         transport,
         new LspDiagnosticStore(),

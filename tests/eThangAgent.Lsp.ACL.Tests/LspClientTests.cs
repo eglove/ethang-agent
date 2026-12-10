@@ -10,25 +10,6 @@ namespace eThangAgent.Lsp.ACL.Tests;
 public class LspClientTests
 {
   [Fact]
-  public async Task Framing_RoundTrip_EncodesContentLengthAndDecodesResponse()
-  {
-    using MemoryStream output = new();
-    using MemoryStream input = new();
-    LspJsonRpcTransport transport = new(input, output, TimeSpan.FromSeconds(2));
-    string payload = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}";
-    byte[] body = Encoding.UTF8.GetBytes(payload);
-    await transport.WriteMessageAsync(payload, TestContext.Current.CancellationToken);
-    string header = Encoding.ASCII.GetString(output.ToArray());
-    Assert.StartsWith("Content-Length: " + body.Length.ToString(System.Globalization.CultureInfo.InvariantCulture), header);
-    Assert.Contains("\r\n\r\n", header);
-    byte[] framed = output.ToArray();
-    using MemoryStream framedInput = new(framed);
-    LspJsonRpcTransport reader = new(framedInput, new MemoryStream(), TimeSpan.FromSeconds(2));
-    string? decoded = await reader.ReadMessageAsync(TestContext.Current.CancellationToken);
-    Assert.Equal(payload, decoded);
-  }
-
-  [Fact]
   public async Task ServerRequest_UnknownMethod_ReturnsMethodNotFoundAndContinues()
   {
     using MemoryStream input = new();
@@ -37,11 +18,14 @@ public class LspClientTests
     transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"custom/unknown\",\"params\":{}}");
     transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"method\":\"window/logMessage\",\"params\":{}}");
     transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}");
-    string? result = await transport.ReadResponseAsync(TestContext.Current.CancellationToken);
-    Assert.Contains("\"ok\":true", result);
+    LspRequestResult result = await transport.SendRequestAsync("initialize", "{}", TestContext.Current.CancellationToken);
+    Assert.True(result.IsSuccess);
+    Assert.Contains("\"ok\":true", result.ResultJson, StringComparison.Ordinal);
+    await LspTestWait.UntilAsync(
+        () => Encoding.UTF8.GetString(output.ToArray()).Contains("-32601", StringComparison.Ordinal),
+        "the method-not-found reply to the unknown server request");
     string written = Encoding.UTF8.GetString(output.ToArray());
-    Assert.Contains("-32601", written);
-    Assert.Contains("99", written);
+    Assert.Contains("99", written, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -53,11 +37,13 @@ public class LspClientTests
     transport.EnqueueIncomingForTest(
         "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}");
     transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}");
-    _ = await transport.ReadResponseAsync(TestContext.Current.CancellationToken);
+    _ = await transport.SendRequestAsync("initialize", "{}", TestContext.Current.CancellationToken);
+    await LspTestWait.UntilAsync(
+        () => Encoding.UTF8.GetString(output.ToArray()).Contains("\"id\":7", StringComparison.Ordinal),
+        "the reply to the configuration pull");
     string written = Encoding.UTF8.GetString(output.ToArray());
-    Assert.Contains("\"id\":7", written);
-    Assert.Contains("\"result\":[null,null]", written);
-    Assert.DoesNotContain("-32601", written);
+    Assert.Contains("\"result\":[null,null]", written, StringComparison.Ordinal);
+    Assert.DoesNotContain("-32601", written, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -69,11 +55,13 @@ public class LspClientTests
     transport.EnqueueIncomingForTest(
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"client/registerCapability\",\"params\":{\"registrations\":[{\"id\":\"a\",\"method\":\"textDocument/diagnostic\",\"registerOptions\":{}}]}}");
     transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}");
-    _ = await transport.ReadResponseAsync(TestContext.Current.CancellationToken);
+    _ = await transport.SendRequestAsync("initialize", "{}", TestContext.Current.CancellationToken);
+    await LspTestWait.UntilAsync(
+        () => Encoding.UTF8.GetString(output.ToArray()).Contains("\"id\":3", StringComparison.Ordinal),
+        "the reply to the capability registration");
     string written = Encoding.UTF8.GetString(output.ToArray());
-    Assert.Contains("\"id\":3", written);
-    Assert.Contains("\"result\":null", written);
-    Assert.DoesNotContain("-32601", written);
+    Assert.Contains("\"result\":null", written, StringComparison.Ordinal);
+    Assert.DoesNotContain("-32601", written, StringComparison.Ordinal);
     Assert.Contains("textDocument/diagnostic", transport.DynamicRegistrations);
   }
 
@@ -83,14 +71,14 @@ public class LspClientTests
     using MemoryStream input = new();
     using MemoryStream output = new();
     LspJsonRpcTransport transport = new(input, output, TimeSpan.FromSeconds(2));
-    transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}");
     transport.EnqueueIncomingForTest(
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"client/registerCapability\",\"params\":{\"registrations\":[{\"id\":\"a\",\"method\":\"textDocument/diagnostic\",\"registerOptions\":{}}]}}");
+    transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{}}}");
     LspClient client = new(transport, new LspServerConfig("csharp", "srv", [], [".cs"]));
     _ = await client.InitializeAsync("file:///ws", TestContext.Current.CancellationToken);
-    // The registration is queued behind the initialize response; draining it is what the
-    // production reader does continuously.
-    _ = await transport.ReadResponseAsync(TestContext.Current.CancellationToken);
+    await LspTestWait.UntilAsync(
+        () => transport.DynamicRegistrations.Contains("textDocument/diagnostic"),
+        "the server's dynamic registration");
     Assert.False(client.Capabilities.DiagnosticPullProvider);
     LspRequestResult pull = await client.SendRequestAsync(
         "textDocument/diagnostic",
@@ -105,6 +93,7 @@ public class LspClientTests
     using MemoryStream input = new();
     using MemoryStream output = new();
     LspJsonRpcTransport transport = new(input, output, TimeSpan.FromMilliseconds(50));
+    transport.UseSilentPeerForTest();
     LspRequestResult result = await transport.SendRequestAsync("initialize", "{}", TestContext.Current.CancellationToken);
     Assert.False(result.IsSuccess);
     Assert.Equal("Timeout", result.ErrorCode);

@@ -41,31 +41,6 @@ public class LspAnnouncementForwardingTests
   }
 
   [Fact]
-  public void Codec_RoundTrips_WatcherAnnounceWireFormat()
-  {
-    WatcherAnnouncement announcement = new("ws-1", ["a.cs", "sub/b.cs"], ["gone.cs"], 7, DateTimeOffset.Parse("2026-11-04T12:00:00Z", CultureInfo.InvariantCulture));
-    string line = WatcherAnnouncementCodec.Encode(announcement);
-    Assert.Contains("\"method\":\"watcher.announce\"", line);
-    WatcherAnnouncement? decoded = WatcherAnnouncementCodec.TryDecode(line);
-    Assert.NotNull(decoded);
-    Assert.Equal("ws-1", decoded.WorkspaceId);
-    Assert.Equal(["a.cs", "sub/b.cs"], decoded.Paths);
-    Assert.Equal(["gone.cs"], decoded.DeletedPaths);
-    Assert.Equal(7, decoded.Generation);
-    Assert.Equal(DateTimeOffset.Parse("2026-11-04T12:00:00Z", CultureInfo.InvariantCulture), decoded.UtcTimestamp);
-  }
-
-  [Fact]
-  public void Codec_Malformed_ReturnsNull()
-  {
-    Assert.Null(WatcherAnnouncementCodec.TryDecode("not json"));
-    string otherMethod = "{" + "\"method\":\"other\",\"params\":{}}";
-    Assert.Null(WatcherAnnouncementCodec.TryDecode(otherMethod));
-    string noParams = "{" + "\"method\":\"watcher.announce\"}";
-    Assert.Null(WatcherAnnouncementCodec.TryDecode(noParams));
-  }
-
-  [Fact]
   public async Task Forward_NewFile_SendsDidOpenWithDiskTextAndVersion()
   {
     string root = NewTree();

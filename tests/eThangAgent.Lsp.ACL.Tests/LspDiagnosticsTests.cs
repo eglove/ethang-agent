@@ -250,8 +250,8 @@ public class LspDiagnosticsTests
     transport.EnqueueIncomingForTest(notif);
     transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"ok\":true}}");
     LspDiagnosticStore store = new();
-    string? response = await transport.ReadResponseAsync(TestContext.Current.CancellationToken);
-    Assert.Contains("\"ok\":true", response);
+    LspRequestResult response = await transport.SendRequestAsync("initialize", "{}", TestContext.Current.CancellationToken);
+    Assert.Contains("\"ok\":true", response.ResultJson, StringComparison.Ordinal);
     Assert.Empty(store.Get(uri).Diagnostics);
   }
 }

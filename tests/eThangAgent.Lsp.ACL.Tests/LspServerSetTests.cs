@@ -42,6 +42,7 @@ public class LspServerSetTests
       MemoryStream input = new();
       MemoryStream output = new();
       LspJsonRpcTransport transport = new(input, output, TimeSpan.FromSeconds(2));
+      transport.UseSilentPeerForTest();
       LspClient client = new(transport, new LspServerConfig(
           launch.LanguageId, launch.ServerPath, [], LspServerCatalog.ForLanguage(launch.LanguageId)!.Extensions));
       return Task.FromResult(new LspServerConnection(transport, client, process: null, release: () => Disposed++));

@@ -85,6 +85,7 @@ public class LspWorkspaceModelTests
       using MemoryStream input = new();
       using MemoryStream output = new();
       LspJsonRpcTransport transport = new(input, output, TimeSpan.FromSeconds(2));
+      transport.UseSilentPeerForTest();
       RecordingSync sink = new();
       LspRoslynWorkspaceModel model = new(
           transport, new LspDocumentSync("ws-model", root, "csharp", [".cs"], sink), root);

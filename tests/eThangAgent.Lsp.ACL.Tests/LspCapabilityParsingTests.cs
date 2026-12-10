@@ -76,8 +76,11 @@ public class LspCapabilityParsingTests
     LspJsonRpcTransport transport = new(input, output, TimeSpan.FromSeconds(2));
     transport.EnqueueIncomingForTest(
         "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"client/registerCapability\",\"params\":{\"registrations\":[{\"id\":\"a\",\"method\":\"textDocument/diagnostic\",\"registerOptions\":{}}]}}");
-    transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":4,\"result\":{\"kind\":\"full\",\"items\":[]}}");
-    _ = await transport.ReadResponseAsync(Ct);
+    await transport.SendNotificationAsync("initialized", "{}", Ct);
+    await LspTestWait.UntilAsync(
+        () => transport.DynamicRegistrations.Contains("textDocument/diagnostic"),
+        "the server's dynamic registration");
+    transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"kind\":\"full\",\"items\":[]}}");
     LspDiagnosticsService service = new(transport, new LspDiagnosticStore(), LspCapabilities.None);
     _ = await service.PullAsync("file:///C:/ws/a.cs", Ct);
     Assert.Contains("textDocument/diagnostic", System.Text.Encoding.UTF8.GetString(output.ToArray()), StringComparison.Ordinal);

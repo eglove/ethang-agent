@@ -48,10 +48,14 @@ public class LspProductionWiringTests
     using MemoryStream input = new();
     using MemoryStream output = new();
     LspJsonRpcTransport transport = new(input, output, TimeSpan.FromSeconds(2));
+    transport.UseSilentPeerForTest();
     LspTransportDocumentSync sink = new(transport);
     await sink.DidOpenAsync("file:///C:/ws/a.cs", "csharp", 1, "class A {}");
     await sink.DidChangeAsync("file:///C:/ws/a.cs", 2, "class A { int x; }");
     await sink.DidCloseAsync("file:///C:/ws/a.cs");
+    await LspTestWait.UntilAsync(
+        () => Encoding.UTF8.GetString(output.ToArray()).Contains("textDocument/didClose", StringComparison.Ordinal),
+        "the close notification to reach the server");
     string written = Encoding.UTF8.GetString(output.ToArray());
     Assert.Contains("textDocument/didOpen", written);
     Assert.Contains("textDocument/didChange", written);
