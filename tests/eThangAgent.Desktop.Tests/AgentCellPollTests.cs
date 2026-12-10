@@ -144,6 +144,10 @@ public sealed class AgentCellPollTests : IDisposable
         => inner.ListAllAsync(ct);
   }
 
+  /// <summary>Seeds the transcript in ONE write. Appending the messages one at a time is
+  ///     one transaction and one disk flush each - 1,735 of them - which costs nothing on a
+  ///     warm local disk and minutes on a CI runner, where the fixture then outlives the
+  ///     test's ceiling before the poll under test has even started.</summary>
   private async Task<(CountingStore Store, AgentId Agent)> SeedAsync()
   {
     CountingStore store = new(new SqliteAgentStore(new AppDatabase(_dbPath)));
@@ -151,13 +155,15 @@ public sealed class AgentCellPollTests : IDisposable
     _ = await store.SaveAsync(AgentRecord.Started(id, "provider/model", null, "task",
         new DateTimeOffset(2026, 8, 21, 10, 0, 0, TimeSpan.Zero)),
         ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+    DateTimeOffset first = new(2026, 8, 21, 10, 0, 0, TimeSpan.Zero);
+    List<Message> transcript = [];
     for (int i = 0; i < TranscriptMessages; i++)
     {
-      _ = await store.AppendMessageAsync(id, new Message(Role.Assistant, $"{i}: {Body}",
-          new DateTimeOffset(2026, 8, 21, 10, 0, 0, TimeSpan.Zero).AddSeconds(i)),
-          TestContext.Current.CancellationToken).ConfigureAwait(true);
+      transcript.Add(new Message(Role.Assistant, $"{i}: {Body}", first.AddSeconds(i)));
     }
 
+    _ = await store.ReplaceTranscriptAsync(id, transcript, TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
     return (store, id);
   }
 }

@@ -20,6 +20,12 @@ public sealed class GhCliAccessIntegrationTests
   private static readonly string[] DegradationCodes =
       ["GhNotInstalled", "GhNotAuthenticated", "NotAGitHubRepository"];
 
+  /// <summary>The exit codes the CLI documents: success, failure, cancelled, and
+  ///     authentication required. EVERY one of them is an ANSWER, which is the claim this
+  ///     suite makes about the closed stdin - an unauthenticated runner refuses the command
+  ///     before it can prompt, and that refusal is the fail-fast the closed stdin exists for.</summary>
+  private static readonly int[] DocumentedExitCodes = [0, 1, 2, 4];
+
   /// <summary>The repository this test suite lives in - a real GitHub clone on CI and here.</summary>
   private static string RepoRoot()
   {
@@ -93,8 +99,8 @@ public sealed class GhCliAccessIntegrationTests
         TestContext.Current.CancellationToken);
 
     Assert.True(run.IsSuccess, run.IsSuccess ? "" : run.Error.Message);
-    // Either the dry run planned the PR (exit 0) or the CLI refused it (nonzero) - both are
-    // ANSWERS. A hang would never reach this line.
-    Assert.InRange(run.Value.ExitCode, 0, 1);
+    // Either the dry run planned the PR (exit 0) or the CLI refused it - both are ANSWERS. A
+    // hang would never reach this line.
+    Assert.Contains(run.Value.ExitCode, DocumentedExitCodes);
   }
 }

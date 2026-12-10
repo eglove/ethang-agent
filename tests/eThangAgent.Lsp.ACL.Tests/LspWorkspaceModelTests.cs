@@ -17,6 +17,21 @@ public class LspWorkspaceModelTests
   private static LspDocumentSync Forwarder(string root, string workspaceId) =>
       new(workspaceId, root, "csharp", [".cs"], new RecordingSync());
 
+  /// <summary>The bytes the transport has written, once they carry <paramref name="marker"/>.
+  ///     The caller awaits the send, but the connection hands the message to the wire on its
+  ///     own schedule, so the assertion waits for the fact rather than assuming it is already
+  ///     true - and a request that never reaches the wire still fails, one ceiling later.</summary>
+  private static async Task<string> WaitForWireAsync(MemoryStream output, string marker)
+  {
+    await WaitUntil.Async(
+        () => Wire(output).Contains(marker, StringComparison.Ordinal),
+        "the transport must write " + marker).ConfigureAwait(true);
+    return Wire(output);
+  }
+
+  private static string Wire(MemoryStream output) =>
+      System.Text.Encoding.UTF8.GetString(output.ToArray());
+
   private sealed class RecordingSync : ILspDocumentSync
   {
     public List<string> Calls { get; } = [];
@@ -95,7 +110,7 @@ public class LspWorkspaceModelTests
       await model.PrepareAsync(uri, Ct);
       Assert.False(model.IsLoaded);
 
-      string written = System.Text.Encoding.UTF8.GetString(output.ToArray());
+      string written = await WaitForWireAsync(output, "solution/open").ConfigureAwait(true);
       Assert.Contains("solution/open", written, StringComparison.Ordinal);
       // A document is not opened before the load completes: the server has no project to
       // attach it to, and the sync it receives then is discarded.
