@@ -84,7 +84,7 @@ public class ToolElapsedTranscriptTests
   }
 
   [Fact]
-  public void AddToolResult_With_Error_Appends_The_Error_Marker()
+  public void AddToolResult_With_Error_Flags_The_Entry_And_Keeps_The_Time_Plain()
   {
     double now = 0;
     TranscriptViewModel vm = new(() => now);
@@ -94,7 +94,9 @@ public class ToolElapsedTranscriptTests
     vm.AddToolResult("bash", "failed", "boom", true);
 
     ToolResultEntry result = Assert.IsType<ToolResultEntry>(vm.Entries[^1]);
-    Assert.Equal("1.5s \u2717", result.ElapsedDisplay);
+    // The failure is the card's icon, driven by this flag - the time stays a time.
+    Assert.True(result.IsError);
+    Assert.Equal("1.5s", result.ElapsedDisplay);
   }
 
   [Fact]

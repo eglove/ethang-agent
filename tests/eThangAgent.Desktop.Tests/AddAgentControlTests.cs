@@ -13,6 +13,7 @@ using eThangAgent.Desktop.Views;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
+using Lucide.Avalonia;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
@@ -235,17 +236,15 @@ public class AddAgentControlTests
     window.Close();
   }
 
-  /// <summary>The control's glyph is the character it means. AXAML is XML, not C#: a
-  ///     <c>\u002B</c> escape would render six literal characters, so the button would look
-  ///     functional while reading as garbage - the defect the rail's chevron already shipped
-  ///     once.</summary>
+  /// <summary>The control carries the plus icon, so the button reads as the action it
+  ///     performs rather than as whatever character a font happens to supply.</summary>
   [AvaloniaFact]
-  public void TheAddControl_Content_IsTheGlyphItself()
+  public void TheAddControl_Renders_The_Plus_Icon()
   {
     MainWindow window = new Shell().Show(width: 1200, height: 800);
 
-    string content = AddButton(window).Content as string ?? "";
-    Assert.Equal("+", content);
+    LucideIcon icon = Assert.IsType<LucideIcon>(AddButton(window).Content);
+    Assert.Equal(LucideIconKind.Plus, icon.Kind);
     window.Close();
   }
 

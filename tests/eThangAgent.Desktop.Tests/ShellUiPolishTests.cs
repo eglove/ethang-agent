@@ -7,6 +7,7 @@ using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
 using eThangAgent.SharedKernel;
+using Lucide.Avalonia;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
@@ -49,6 +50,10 @@ public class ShellUiPolishTests
           Inbox: new AgentDomain.BoundedAgentMailbox(),
           ChildRuntime: new TestFixtures.StubAgentRuntime());
 
+  /// <summary>The icon a rail button renders: the button's own content is the icon element.</summary>
+  /// <param name="button">The rail entry.</param>
+  private static LucideIcon Icon(Button button) => Assert.IsType<LucideIcon>(button.Content);
+
   [AvaloniaFact]
   public void Menu_Bar_Is_A_Thin_Icon_Rail_Without_A_Header()
   {
@@ -74,9 +79,9 @@ public class ShellUiPolishTests
             window.GetControl<Button>("SettingsMenuItem"),
         ];
     Assert.Collection(items,
-        b => Assert.Equal("\uD83D\uDCAC", b.Content),
-        b => Assert.Equal("\uD83C\uDF9B", b.Content),
-        b => Assert.Equal("\u2699", b.Content));
+        b => Assert.Equal(LucideIconKind.MessageSquare, Icon(b).Kind),
+        b => Assert.Equal(LucideIconKind.SlidersHorizontal, Icon(b).Kind),
+        b => Assert.Equal(LucideIconKind.Settings, Icon(b).Kind));
     foreach (Button item in items)
     {
       Assert.False(string.IsNullOrWhiteSpace(ToolTip.GetTip(item) as string),
@@ -103,14 +108,15 @@ public class ShellUiPolishTests
         continue; // per-tab entries (model settings) hide with no tab selected
       }
 
-      Assert.True(item.FontSize >= 16,
-          $"{name} icon must be scaled up to the button, FontSize={item.FontSize}");
+      LucideIcon rendered = Icon(item);
+      Assert.True(rendered.Size >= 16,
+          $"{name} icon must be scaled up to the button, Size={rendered.Size}");
 
-      // Real rendered geometry: the glyph's center must sit on the button's center.
+      // Real rendered geometry: the icon's center must sit on the button's center.
       // Both centers are taken in the shared transformed (root) space.
-      TransformedBounds? icon = item.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault()?.GetTransformedBounds();
+      TransformedBounds? icon = rendered.GetTransformedBounds();
       TransformedBounds? button = item.GetTransformedBounds();
-      Assert.True(icon.HasValue && button.HasValue, $"{name} must render its icon glyph");
+      Assert.True(icon.HasValue && button.HasValue, $"{name} must render its icon");
       // Bounds are local rects; Transform carries the accumulated position. Centers
       // are compared in shared root space.
       Point iconCenter = icon.Value.Bounds.Center.Transform(icon.Value.Transform);

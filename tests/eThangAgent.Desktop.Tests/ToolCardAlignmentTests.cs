@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
+using Lucide.Avalonia;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -85,11 +86,12 @@ public class ToolCardAlignmentTests
     Avalonia.Controls.Primitives.ToggleButton header = card.GetVisualDescendants()
         .OfType<Avalonia.Controls.Primitives.ToggleButton>().First();
     // The header's primary label (icon + name + preview; its text lives in Run
-    // inlines, so Text is null) is the header's LEFTMOST VISIBLE TextBlock - the
-    // elapsed display docks right and must not be mistaken for the label, and the
-    // exec card's hidden legacy variant (zero bounds) must not win the ordering.
-    TextBlock label = header.GetVisualDescendants().OfType<TextBlock>()
-        .Where(b => b.IsVisible).OrderBy(RootX).First();
+    // inlines, so Text is null) starts with its leading icon, so the leftmost
+    // visible text or icon is the label's left edge - the elapsed display docks
+    // right and must not be mistaken for it, and the exec card's hidden legacy
+    // variant (zero bounds) must not win the ordering.
+    Avalonia.Visual label = header.GetVisualDescendants()
+        .Where(v => v.IsEffectivelyVisible && v is TextBlock or LucideIcon).OrderBy(RootX).First();
     Border chevron = header.GetVisualDescendants().OfType<Border>()
         .First(b => b.Name == "ExpandCollapseChevronBorder");
     double labelInset = RootX(label) - RootX(card);

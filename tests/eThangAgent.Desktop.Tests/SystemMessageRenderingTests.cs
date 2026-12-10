@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
+using Lucide.Avalonia;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -43,17 +44,17 @@ public class SystemMessageRenderingTests
     Dispatcher.UIThread.RunJobs();
 
     AgentView view = (AgentView)window.Content;
-    // The system message renders through its own template: a ❖ glyph marker in a
+    // The system message renders through its own template: a sparkle icon in a
     // dedicated column, with the message text selectable beside it - visibly a
     // different kind than the plain dark-gray notice line.
-    TextBlock glyph = view.GetVisualDescendants().OfType<TextBlock>()
-        .First(b => b.Text is not null && b.Text.Contains('❖', StringComparison.Ordinal));
+    LucideIcon marker = view.GetVisualDescendants().OfType<LucideIcon>()
+        .First(icon => icon.Kind == LucideIconKind.Sparkles);
     SelectableTextBlock message = view.GetVisualDescendants().OfType<SelectableTextBlock>()
         .First(b => b.Text is not null && b.Text.Contains("[nudge] loop voice", StringComparison.Ordinal));
     SelectableTextBlock notice = view.GetVisualDescendants().OfType<SelectableTextBlock>()
         .First(b => b.Text is not null && b.Text.Contains("host notice", StringComparison.Ordinal));
 
-    Assert.NotNull(glyph);
+    Assert.NotNull(marker);
     Assert.NotNull(message);
     Assert.NotNull(notice);
   }

@@ -3,6 +3,7 @@ using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
+using Lucide.Avalonia;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -177,7 +178,7 @@ public sealed class LedgerViewViewModelTests : IDisposable
     LedgerLineViewModel refuted = Assert.Single(vm.Records, line => line.IsRefuted);
     Assert.Contains("refuted", refuted.Text, StringComparison.Ordinal);
     // Its own marker, so the distinction survives a reader who cannot separate the hues.
-    Assert.Equal("\u2713", refuted.Marker);
+    Assert.Equal(LucideIconKind.Check, refuted.Marker);
     // No other line claims to be refuted: a marker on everything is a marker on nothing.
     Assert.Equal(1, vm.Records.Count(line => line.IsRefuted));
   }

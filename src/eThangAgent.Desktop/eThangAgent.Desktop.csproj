@@ -41,6 +41,7 @@
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Lucide.Avalonia" Version="0.2.34" />
     <PackageReference Include="MarkView.Avalonia" Version="12.4.0" />
     <PackageReference Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.4.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />

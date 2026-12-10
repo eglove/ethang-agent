@@ -5,6 +5,7 @@ using eThangAgent.AgentDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
+using Lucide.Avalonia;
 
 namespace eThangAgent.Desktop.ViewModels;
 
@@ -16,14 +17,14 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     the KIND (for the marker) and whether the verdict was refuted (for D3) - never the
 ///     wording.</para></summary>
 /// <param name="Kind">The record kind the ledger's own parser read.</param>
-/// <param name="Marker">The kind's glyph, so a reader can scan by shape as well as by word.</param>
+/// <param name="Marker">The kind's icon, so a reader can scan by shape as well as by word.</param>
 /// <param name="Text">The stored line, verbatim.</param>
 /// <param name="IsRefuted">True for a refuted verdict (D3).</param>
-internal sealed record LedgerLineViewModel(ExperimentRecordKind Kind, string Marker, string Text,
+internal sealed record LedgerLineViewModel(ExperimentRecordKind Kind, LucideIconKind Marker, string Text,
     bool IsRefuted)
 {
   /// <summary>Renders one stored line. The marker distinguishes the kinds at a glance; an
-  ///     UNRECOGNIZED line gets its own glyph rather than a guess, because a prose ledger
+  ///     UNRECOGNIZED line gets its own marker rather than a guess, because a prose ledger
   ///     (the <c>sdd.*</c> keys) is a legitimate thing to find and rendering it as an
   ///     observation would be inventing a record the session never wrote.</summary>
   /// <param name="line">The parsed line.</param>
@@ -33,24 +34,20 @@ internal sealed record LedgerLineViewModel(ExperimentRecordKind Kind, string Mar
     return new LedgerLineViewModel(line.Kind, MarkerFor(line.Kind), line.Raw, line.IsRefuted);
   }
 
-  /// <summary>The marker set: hypothesis a question, prediction an arrow, verdict a check or a
-  ///     cross, observation an eye, conclusion a flag, skip a dash, and an unrecognized line a
-  ///     middle dot.
-  ///     <para>A REFUTED VERDICT GETS ITS OWN GLYPH rather than sharing the confirmed check: D3
-  ///     says a refutation is the highest-value record in the ledger, and a marker that drew it
-  ///     the same as a confirmation would bury exactly the line a reader is scanning for.</para>
-  ///     </summary>
+  /// <summary>The marker set: hypothesis a question, prediction an arrow, verdict a check,
+  ///     observation a dot in a ring, conclusion a flag, skip a dash, and an unrecognized line
+  ///     a plain dot.</summary>
   /// <param name="kind">The record kind.</param>
-  private static string MarkerFor(ExperimentRecordKind kind) => kind switch
+  private static LucideIconKind MarkerFor(ExperimentRecordKind kind) => kind switch
   {
-    ExperimentRecordKind.Hypothesis => "\u003F",
-    ExperimentRecordKind.Prediction => "\u2192",
-    ExperimentRecordKind.Verdict => "\u2713",
-    ExperimentRecordKind.Observation => "\u25C9",
-    ExperimentRecordKind.Conclusion => "\u2691",
-    ExperimentRecordKind.Skip => "\u2014",
-    ExperimentRecordKind.Unrecognized => "\u00B7",
-    _ => "\u00B7",
+    ExperimentRecordKind.Hypothesis => LucideIconKind.CircleQuestionMark,
+    ExperimentRecordKind.Prediction => LucideIconKind.ArrowRight,
+    ExperimentRecordKind.Verdict => LucideIconKind.Check,
+    ExperimentRecordKind.Observation => LucideIconKind.CircleDot,
+    ExperimentRecordKind.Conclusion => LucideIconKind.Flag,
+    ExperimentRecordKind.Skip => LucideIconKind.Minus,
+    ExperimentRecordKind.Unrecognized => LucideIconKind.Dot,
+    _ => LucideIconKind.Dot,
   };
 }
 

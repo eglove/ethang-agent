@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+        xmlns:lucide="using:Lucide.Avalonia"
         x:Class="eThangAgent.Desktop.Views.LauncherWindow"
         x:DataType="vm:LauncherViewModel"
         Title="eThang Agent" Width="720" Height="480" MinWidth="560" MinHeight="380"
@@ -30,11 +31,13 @@
                 <TextBlock FontWeight="SemiBold" Text="{Binding Name}"/>
                 <TextBlock FontSize="12" Opacity="0.6" Text="{Binding Detail}"/>
               </StackPanel>
-              <Button Grid.Column="1" Content="✕" Padding="6,0" Background="Transparent"
+              <Button Grid.Column="1" Padding="6,0" Background="Transparent"
                       BorderThickness="0" VerticalAlignment="Center"
                       ToolTip.Tip="Remove from this list"
                       Command="{Binding $parent[ListBox].((vm:LauncherViewModel)DataContext).ForgetCommand}"
-                      CommandParameter="{Binding}"/>
+                      CommandParameter="{Binding}">
+                <lucide:LucideIcon Kind="X" Size="12"/>
+              </Button>
             </Grid>
           </DataTemplate>
         </ListBox.ItemTemplate>

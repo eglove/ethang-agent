@@ -618,12 +618,12 @@ internal partial class AgentView : UserControl
 
   private void OnStopClick(object? sender, RoutedEventArgs e) => Vm?.RequestStop();
 
-  /// <summary>Copies the full session id to the clipboard; the button label flashes
-  ///     a checkmark and reverts shortly after (best effort - no clipboard, no crash).</summary>
+  /// <summary>Copies the full session id to the clipboard; the button's icon flashes a
+  ///     check and reverts shortly after (best effort - no clipboard, no crash).</summary>
   private async void OnCopySessionId(object? sender, RoutedEventArgs e)
   {
     AgentSessionViewModel? vm = Vm;
-    if (sender is not Button button || vm is null)
+    if (sender is not Button || vm is null)
     {
       return;
     }
@@ -636,8 +636,8 @@ internal partial class AgentView : UserControl
       }
 
       await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, vm.SessionId.ToString());
-      button.Content = SessionIdStatusLabel.Success;
-      Dispatcher.UIThread.Post(() => button.Content = SessionIdStatusLabel.Default, DispatcherPriority.Background);
+      SessionIdIcon.Kind = SessionIdStatusLabel.SuccessIcon;
+      Dispatcher.UIThread.Post(() => SessionIdIcon.Kind = SessionIdStatusLabel.CopyIcon, DispatcherPriority.Background);
     }
 #pragma warning disable CA1031 // Named decision: clipboard copy is best effort; a missing platform clipboard must not crash the shell.
     catch

@@ -3,10 +3,11 @@
              xmlns:md="using:eThangAgent.Desktop.Markdown"
              xmlns:vm="using:eThangAgent.Desktop.ViewModels"
              xmlns:views="using:eThangAgent.Desktop.Views"
+             xmlns:lucide="using:Lucide.Avalonia"
              x:Class="eThangAgent.Desktop.Views.AgentView"
              x:DataType="vm:AgentSessionViewModel">
   <UserControl.Styles>
-    <!-- Stop glyph must sit centered in its button regardless of template
+    <!-- Stop icon must sit centered in its button regardless of template
          defaults: target the presenter directly (same as the rail menu items). -->
     <Style Selector="Button#StopButton > ContentPresenter">
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -61,9 +62,16 @@
         <!-- The workbench reopen control moved to the TAB's status bar (issue #307 D6): the
              rail is workspace-scoped, so the control that brings it back cannot live inside
              one agent's cell. -->
-        <Button x:Name="SessionIdButton" DockPanel.Dock="Right" Content="Sess. Id ⧉" Padding="6,0"
+        <Button x:Name="SessionIdButton" DockPanel.Dock="Right" Padding="6,0"
                 Click="OnCopySessionId" VerticalAlignment="Center"
-                ToolTip.Tip="{Binding SessionIdFull}"/>
+                ToolTip.Tip="{Binding SessionIdFull}">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <TextBlock Text="{x:Static views:SessionIdStatusLabel.Label}" VerticalAlignment="Center"/>
+            <lucide:LucideIcon x:Name="SessionIdIcon"
+                               Kind="{x:Static views:SessionIdStatusLabel.CopyIcon}"
+                               Size="12" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
         <!-- A DockPanel, NOT a StackPanel: a horizontal StackPanel reports the SUM of its
              children as its desired width and never constrains them, so one long model id made
              the bar desire more width than the chat column had. Because the bar stretches to fill
@@ -178,8 +186,10 @@
               <Border Padding="8,4" CornerRadius="10" Background="#22000000">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                   <TextBlock Text="{Binding Label}" VerticalAlignment="Center"/>
-                  <Button Content="✕" Padding="2,0" Click="OnRemovePendingImage"
-                          Tag="{Binding}" ToolTip.Tip="Remove image"/>
+                  <Button Padding="2,0" Click="OnRemovePendingImage"
+                          Tag="{Binding}" ToolTip.Tip="Remove image">
+                    <lucide:LucideIcon Kind="X" Size="12"/>
+                  </Button>
                 </StackPanel>
               </Border>
             </DataTemplate>
@@ -195,7 +205,9 @@
                      IsVisible="{Binding ReferenceCountLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
           <Button x:Name="StopButton" Grid.Column="2" Margin="8,0,0,0" MinWidth="36" Padding="10,8"
                   IsVisible="{Binding IsBusy}" Click="OnStopClick" VerticalAlignment="Center"
-                  Content="■" FontSize="14" ToolTip.Tip="Stop"/>
+                  ToolTip.Tip="Stop">
+            <lucide:LucideIcon Kind="Square" Size="14" StrokeWidth="2.5"/>
+          </Button>
         </Grid>
       </StackPanel>
     </DockPanel>
@@ -253,14 +265,22 @@
                   </StackPanel>
                   <Panel>
                     <!-- Exec call: the card IS the program - title-only header. -->
-                    <TextBlock IsVisible="{Binding IsExecCall}" TextWrapping="Wrap">
-                      <Run Text="⚙ "/><Run Text="{Binding HeaderTitle, Mode=OneWay}" FontWeight="SemiBold"/>
-                    </TextBlock>
+                    <DockPanel IsVisible="{Binding IsExecCall}">
+                      <lucide:LucideIcon DockPanel.Dock="Left" Kind="Terminal" Size="12"
+                                         Margin="0,2,6,0" VerticalAlignment="Top"/>
+                      <TextBlock TextWrapping="Wrap">
+                        <Run Text="{Binding HeaderTitle, Mode=OneWay}" FontWeight="SemiBold"/>
+                      </TextBlock>
+                    </DockPanel>
                     <!-- Every other tool keeps the name + args preview header. -->
-                    <TextBlock IsVisible="{Binding !IsExecCall}" TextWrapping="Wrap">
-                      <Run Text="⚙ "/><Run Text="{Binding Name, Mode=OneWay}"/>
-                      <Run Foreground="Gray" Text="{Binding Preview, Mode=OneWay}"/>
-                    </TextBlock>
+                    <DockPanel IsVisible="{Binding !IsExecCall}">
+                      <lucide:LucideIcon DockPanel.Dock="Left" Kind="Wrench" Size="12"
+                                         Margin="0,2,6,0" VerticalAlignment="Top"/>
+                      <TextBlock TextWrapping="Wrap">
+                        <Run Text="{Binding Name, Mode=OneWay}"/>
+                        <Run Foreground="Gray" Text="{Binding Preview, Mode=OneWay}"/>
+                      </TextBlock>
+                    </DockPanel>
                   </Panel>
                 </DockPanel>
               </Expander.Header>
@@ -276,15 +296,23 @@
             <Expander Classes="tool-card" IsExpanded="True" Margin="8,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
               <Expander.Header>
                 <DockPanel HorizontalAlignment="Stretch">
-                  <TextBlock DockPanel.Dock="Right" Foreground="Gray" Margin="8,0,0,0"
-                             Text="{Binding ElapsedDisplay, Mode=OneWay}"/>
-                  <TextBlock TextWrapping="Wrap">
-                    <Run Text="↳ "/><Run Text="{Binding Name, Mode=OneWay}"/>
-                    <Run Text="{Binding HeaderTitle, Mode=OneWay}" FontWeight="SemiBold"/>
-                    <Run Text=" "/><Run Text=" "/>
-                    <Run Text="{Binding Summary, Mode=OneWay}"
-                         Foreground="{Binding SummaryBrush, Mode=OneWay}"/>
-                  </TextBlock>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="8,0,0,0">
+                    <lucide:LucideIcon Kind="CircleX" Size="12" Margin="0,0,4,0"
+                                       Foreground="IndianRed" VerticalAlignment="Center"
+                                       IsVisible="{Binding IsError}"/>
+                    <TextBlock Foreground="Gray" Text="{Binding ElapsedDisplay, Mode=OneWay}"/>
+                  </StackPanel>
+                  <DockPanel>
+                    <lucide:LucideIcon DockPanel.Dock="Left" Kind="CornerDownRight" Size="12"
+                                       Margin="0,2,6,0" VerticalAlignment="Top"/>
+                    <TextBlock TextWrapping="Wrap">
+                      <Run Text="{Binding Name, Mode=OneWay}"/>
+                      <Run Text="{Binding HeaderTitle, Mode=OneWay}" FontWeight="SemiBold"/>
+                      <Run Text=" "/><Run Text=" "/>
+                      <Run Text="{Binding Summary, Mode=OneWay}"
+                           Foreground="{Binding SummaryBrush, Mode=OneWay}"/>
+                    </TextBlock>
+                  </DockPanel>
                 </DockPanel>
               </Expander.Header>
             <StackPanel>
@@ -309,10 +337,14 @@
           <DataTemplate DataType="vm:CommandResultEntry">
             <Expander Classes="tool-card" IsExpanded="True" Margin="8,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
               <Expander.Header>
-                <TextBlock TextWrapping="Wrap">
-                  <Run Text="↳ "/><Run Text="{Binding Command}"/><Run Text="  "/>
-                  <Run Text="{Binding StatusLine, Mode=OneWay}" Foreground="{Binding StatusBrush, Mode=OneWay}"/>
-                </TextBlock>
+                <DockPanel>
+                  <lucide:LucideIcon DockPanel.Dock="Left" Kind="CornerDownRight" Size="12"
+                                     Margin="0,2,6,0" VerticalAlignment="Top"/>
+                  <TextBlock TextWrapping="Wrap">
+                    <Run Text="{Binding Command}"/><Run Text="  "/>
+                    <Run Text="{Binding StatusLine, Mode=OneWay}" Foreground="{Binding StatusBrush, Mode=OneWay}"/>
+                  </TextBlock>
+                </DockPanel>
               </Expander.Header>
               <SelectableTextBlock FontFamily="Consolas, Courier New" TextWrapping="Wrap" FontSize="12"
                                    Text="{Binding OutputDisplay}"/>
@@ -337,7 +369,8 @@
           </DataTemplate>
           <DataTemplate DataType="vm:SystemMessageEntry">
             <Grid ColumnDefinitions="Auto,*" Margin="8,2">
-              <TextBlock Grid.Column="0" Foreground="#9EB8D9" Text="❖ " VerticalAlignment="Top"/>
+              <lucide:LucideIcon Grid.Column="0" Kind="Sparkles" Size="13" Foreground="#9EB8D9"
+                                 Margin="0,2,6,0" VerticalAlignment="Top"/>
               <SelectableTextBlock Grid.Column="1" Text="{Binding Text}" Foreground="#B9C7E2" TextWrapping="Wrap"/>
             </Grid>
           </DataTemplate>

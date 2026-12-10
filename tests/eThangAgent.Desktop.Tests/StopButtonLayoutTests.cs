@@ -9,7 +9,7 @@ namespace eThangAgent.Desktop.Tests;
 
 /// <summary>Grand-plan input-row polish (line 116): the Stop button is vertically
 ///     CENTERED next to the input (no longer stretched to the input's height), and
-///     stays glyph-fitted - a small padded square, not a wide bar.</summary>
+///     stays icon-fitted - a small padded square, not a wide bar.</summary>
 [Trait("Category", "Process")]
 public class StopButtonLayoutTests
 {
@@ -33,7 +33,7 @@ public class StopButtonLayoutTests
     double inputCenter = input.Bounds.Center.Y;
     double stopCenter = stop.Bounds.Center.Y;
     Assert.Equal(inputCenter, stopCenter, 1.0);
-    // glyph-fitted: small padding around "\u25A0" - wide enough to click, never a wide bar
+    // icon-fitted: small padding around the stop icon - wide enough to click, never a wide bar
     Assert.InRange(stop.Bounds.Width, 28, 44);
   }
 

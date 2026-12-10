@@ -171,7 +171,7 @@ internal sealed class TranscriptViewModel(Func<double>? secondsClock = null,
     CloseOpen();
     double elapsed = _runningTool is { } running ? SecondsNow() - running.StartSeconds : 0;
     _runningTool = null;
-    _ = Append(new ToolResultEntry(name, summary, fullContent, isError, ToolElapsed.Format(elapsed, isError), title, images));
+    _ = Append(new ToolResultEntry(name, summary, fullContent, isError, ToolElapsed.Format(elapsed), title, images));
   }
 
   public void AddNotice(string text)

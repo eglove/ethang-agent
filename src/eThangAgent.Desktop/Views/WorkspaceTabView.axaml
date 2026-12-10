@@ -3,6 +3,7 @@
              xmlns:md="using:eThangAgent.Desktop.Markdown"
              xmlns:vm="using:eThangAgent.Desktop.ViewModels"
              xmlns:views="using:eThangAgent.Desktop.Views"
+             xmlns:lucide="using:Lucide.Avalonia"
              x:Class="eThangAgent.Desktop.Views.WorkspaceTabView"
              x:DataType="vm:AgentTabViewModel">
   <UserControl.Styles>
@@ -150,10 +151,12 @@
                           <TextBlock x:Name="PhaseChipText" Text="{Binding PhaseChip}" FontSize="10"
                                      Opacity="0.85"/>
                         </Border>
-                        <Button DockPanel.Dock="Right" Content="✕" Padding="4,0" FontSize="10"
+                        <Button DockPanel.Dock="Right" Padding="4,0"
                                 Background="Transparent" BorderThickness="0" Margin="6,0,0,0"
                                 Click="OnDismissCellClick" Tag="{Binding}"
-                                ToolTip.Tip="Close this agent"/>
+                                ToolTip.Tip="Close this agent">
+                          <lucide:LucideIcon Kind="X" Size="10"/>
+                        </Button>
                       </DockPanel>
                     </Border>
                     <!-- The agent's final report (parent D5, issue #331): what it concluded,
@@ -270,8 +273,9 @@
                             Background="Transparent"
                             Classes.ledger-refuted="{Binding IsRefuted}">
                       <Grid ColumnDefinitions="Auto,*">
-                        <TextBlock Grid.Column="0" Text="{Binding Marker}" Margin="0,0,6,0"
-                                   Foreground="{Binding Converter={x:Static views:WorkbenchConverters.LedgerLineBrush}}"/>
+                        <lucide:LucideIcon Grid.Column="0" Kind="{Binding Marker}" Size="12"
+                            Margin="0,0,6,0" VerticalAlignment="Center"
+                            Foreground="{Binding Converter={x:Static views:WorkbenchConverters.LedgerLineBrush}}"/>
                         <!-- THE STORED LINE, VERBATIM (D5). Never a re-rendering of the
                              parsed pieces. -->
                         <SelectableTextBlock Grid.Column="1" Text="{Binding Text}"

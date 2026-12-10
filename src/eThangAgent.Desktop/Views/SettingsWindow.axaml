@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+        xmlns:lucide="using:Lucide.Avalonia"
         x:Class="eThangAgent.Desktop.Views.SettingsWindow"
         x:DataType="vm:SettingsViewModel"
         Title="Settings" Width="760" Height="720"
@@ -127,9 +128,11 @@
                   <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
                              TextTrimming="CharacterEllipsis" MaxWidth="380"
                              ToolTip.Tip="{Binding Path}"/>
-                  <Button Content="✕"
+                  <Button
                           Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalFileCommand}"
-                          CommandParameter="{Binding}" Padding="2,0"/>
+                          CommandParameter="{Binding}" Padding="2,0">
+                    <lucide:LucideIcon Kind="X" Size="12"/>
+                  </Button>
                 </StackPanel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -151,9 +154,11 @@
                   <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
                              TextTrimming="CharacterEllipsis" MaxWidth="380"
                              ToolTip.Tip="{Binding Path}"/>
-                  <Button Content="✕"
+                  <Button
                           Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalSkillDirectoryCommand}"
-                          CommandParameter="{Binding}" Padding="2,0"/>
+                          CommandParameter="{Binding}" Padding="2,0">
+                    <lucide:LucideIcon Kind="X" Size="12"/>
+                  </Button>
                 </StackPanel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>
@@ -178,9 +183,11 @@
                   <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
                              TextTrimming="CharacterEllipsis" MaxWidth="380"
                              ToolTip.Tip="{Binding Path}"/>
-                  <Button Content="✕"
+                  <Button
                           Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalWorkflowDirectoryCommand}"
-                          CommandParameter="{Binding}" Padding="2,0"/>
+                          CommandParameter="{Binding}" Padding="2,0">
+                    <lucide:LucideIcon Kind="X" Size="12"/>
+                  </Button>
                 </StackPanel>
               </DataTemplate>
             </ItemsControl.ItemTemplate>

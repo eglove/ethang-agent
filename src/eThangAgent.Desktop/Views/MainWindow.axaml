@@ -2,12 +2,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="using:eThangAgent.Desktop.Views"
         xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+        xmlns:lucide="using:Lucide.Avalonia"
         x:Class="eThangAgent.Desktop.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="eThang Agent" Width="1000" Height="700"
         WindowState="Maximized" Closing="OnWindowClosing">
   <Window.Styles>
-    <!-- Icon glyphs must sit centered in their buttons regardless of template
+    <!-- Icons must sit centered in their buttons regardless of template
          defaults: target the presenter directly. -->
     <Style Selector="Button.menu-item > ContentPresenter">
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
@@ -21,40 +22,52 @@
          docked explicitly. -->
     <Border Grid.Column="0" x:Name="SideMenu" Background="#FF1B1B2F" Width="48">
       <DockPanel LastChildFill="False">
-        <Button x:Name="SessionsMenuItem" Classes="menu-item" DockPanel.Dock="Top" Content="💬"
-                Width="40" Height="34" Padding="0" FontSize="18"
+        <Button x:Name="SessionsMenuItem" Classes="menu-item" DockPanel.Dock="Top"
+                Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
                 Margin="0,2" Command="{Binding OpenSessionsCommand}"
-                ToolTip.Tip="Sessions — resume a previous session"/>
-        <Button x:Name="ModelSettingsMenuItem" Classes="menu-item" DockPanel.Dock="Top" Content="🎛"
-                Width="40" Height="34" Padding="0" FontSize="18"
+                ToolTip.Tip="Sessions — resume a previous session">
+          <lucide:LucideIcon Kind="MessageSquare" Size="18"/>
+        </Button>
+        <Button x:Name="ModelSettingsMenuItem" Classes="menu-item" DockPanel.Dock="Top"
+                Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
                 Margin="0,2" Command="{Binding ChooseModelSettingsCommand}"
                 IsVisible="{Binding HasSelectedTab}"
-                ToolTip.Tip="Model Settings — model, effort, sampling knobs, and provider routing"/>
-        <Button x:Name="McpServersMenuItem" Classes="menu-item" DockPanel.Dock="Top" Content="🔌"
-                Width="40" Height="34" Padding="0" FontSize="18"
+                ToolTip.Tip="Model Settings — model, effort, sampling knobs, and provider routing">
+          <lucide:LucideIcon Kind="SlidersHorizontal" Size="18"/>
+        </Button>
+        <Button x:Name="McpServersMenuItem" Classes="menu-item" DockPanel.Dock="Top"
+                Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
                 Margin="0,2" Command="{Binding OpenMcpServersCommand}"
                 IsVisible="{Binding HasSelectedTab}"
-                ToolTip.Tip="MCP Servers — configured servers and their live state"/>
-        <Button x:Name="SettingsMenuItem" Classes="menu-item" DockPanel.Dock="Bottom" Content="⚙"
-                Width="40" Height="34" Padding="0" FontSize="18"
+                ToolTip.Tip="MCP Servers — configured servers and their live state">
+          <lucide:LucideIcon Kind="Plug" Size="18"/>
+        </Button>
+        <Button x:Name="SettingsMenuItem" Classes="menu-item" DockPanel.Dock="Bottom"
+                Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
                 Margin="0,2,0,8" Command="{Binding OpenSettingsCommand}"
-                ToolTip.Tip="Settings"/>
-        <Button x:Name="CloseWorkspaceMenuItem" Classes="menu-item" DockPanel.Dock="Bottom" Content="✖"
-                Width="40" Height="34" Padding="0" FontSize="18"
+                ToolTip.Tip="Settings">
+          <lucide:LucideIcon Kind="Settings" Size="18"/>
+        </Button>
+        <Button x:Name="CloseWorkspaceMenuItem" Classes="menu-item" DockPanel.Dock="Bottom"
+                Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
                 Margin="0,2" Command="{Binding CloseWorkspaceCommand}"
                 IsVisible="{Binding HasWorkspace}"
-                ToolTip.Tip="Close workspace — stop every agent and return to the launcher"/>
-        <Button x:Name="WorkspaceSettingsMenuItem" Classes="menu-item" DockPanel.Dock="Bottom" Content="🗂"
-                Width="40" Height="34" Padding="0" FontSize="18"
+                ToolTip.Tip="Close workspace — stop every agent and return to the launcher">
+          <lucide:LucideIcon Kind="LogOut" Size="18"/>
+        </Button>
+        <Button x:Name="WorkspaceSettingsMenuItem" Classes="menu-item" DockPanel.Dock="Bottom"
+                Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
                 Margin="0,2" Command="{Binding OpenWorkspaceSettingsCommand}"
                 IsVisible="{Binding HasWorkspace}"
-                ToolTip.Tip="Workspace settings — session files, skill directories and trusted directories for this workspace"/>
+                ToolTip.Tip="Workspace settings — session files, skill directories and trusted directories for this workspace">
+          <lucide:LucideIcon Kind="FolderCog" Size="18"/>
+        </Button>
       </DockPanel>
     </Border>
 
@@ -131,11 +144,13 @@
            above the scrolling grid, so it stays put at any cell count and any scroll offset. -->
       <Border x:Name="AddAgentStrip" Grid.Row="1" Background="#15000000" Padding="6,3">
         <DockPanel>
-          <Button x:Name="AddAgentButton" DockPanel.Dock="Left" Content="+" Padding="8,1"
-                  FontSize="14" VerticalAlignment="Center"
+          <Button x:Name="AddAgentButton" DockPanel.Dock="Left" Padding="8,1"
+                  VerticalAlignment="Center"
                   IsVisible="{Binding HasWorkspace}"
                   Command="{Binding AddAgentCommand}"
-                  ToolTip.Tip="Start another agent in this workspace"/>
+                  ToolTip.Tip="Start another agent in this workspace">
+            <lucide:LucideIcon Kind="Plus" Size="14"/>
+          </Button>
           <SelectableTextBlock x:Name="AddAgentNoticeText" Text="{Binding AddAgentNotice}"
                                Margin="6,0,0,0" VerticalAlignment="Center"
                                FontSize="11" Foreground="#FF8A80" TextWrapping="Wrap"
@@ -173,7 +188,7 @@
             Text="{Binding EmptyStateText}"
             TextWrapping="Wrap" TextAlignment="Center" Opacity="0.65" FontSize="15"/>
         <TextBlock
-            Text="No API key configured yet — open ⚙ Settings to add one."
+            Text="No API key configured yet — open Settings to add one."
             TextWrapping="Wrap" TextAlignment="Center" Opacity="0.85" FontSize="14"
             IsVisible="{Binding !HasConfiguredProvider}"/>
       </StackPanel>

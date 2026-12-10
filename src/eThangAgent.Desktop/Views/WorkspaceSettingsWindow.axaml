@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+        xmlns:lucide="using:Lucide.Avalonia"
         x:Class="eThangAgent.Desktop.Views.WorkspaceSettingsWindow"
         x:DataType="vm:WorkspaceSettingsViewModel"
         Title="Workspace settings" Width="620" Height="700"
@@ -39,9 +40,11 @@
                 <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" MaxWidth="380"
                            ToolTip.Tip="{Binding Path}"/>
-                <Button Content="✕"
+                <Button
                         Command="{Binding $parent[ItemsControl].DataContext.RemoveSessionFileCommand}"
-                        CommandParameter="{Binding}" Padding="2,0"/>
+                        CommandParameter="{Binding}" Padding="2,0">
+                  <lucide:LucideIcon Kind="X" Size="12"/>
+                </Button>
               </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
@@ -64,9 +67,11 @@
                 <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" MaxWidth="380"
                            ToolTip.Tip="{Binding Path}"/>
-                <Button Content="✕"
+                <Button
                         Command="{Binding $parent[ItemsControl].DataContext.RemoveSkillDirectoryCommand}"
-                        CommandParameter="{Binding}" Padding="2,0"/>
+                        CommandParameter="{Binding}" Padding="2,0">
+                  <lucide:LucideIcon Kind="X" Size="12"/>
+                </Button>
               </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
@@ -89,9 +94,11 @@
                 <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" MaxWidth="380"
                            ToolTip.Tip="{Binding Path}"/>
-                <Button Content="✕"
+                <Button
                         Command="{Binding $parent[ItemsControl].DataContext.RemoveWorkflowDirectoryCommand}"
-                        CommandParameter="{Binding}" Padding="2,0"/>
+                        CommandParameter="{Binding}" Padding="2,0">
+                  <lucide:LucideIcon Kind="X" Size="12"/>
+                </Button>
               </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>
@@ -115,9 +122,11 @@
                 <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" MaxWidth="330"
                            ToolTip.Tip="{Binding Path}"/>
-                <Button Content="✕"
+                <Button
                         Command="{Binding $parent[ItemsControl].DataContext.RemoveTrustedDirectoryCommand}"
-                        CommandParameter="{Binding}" Padding="2,0"/>
+                        CommandParameter="{Binding}" Padding="2,0">
+                  <lucide:LucideIcon Kind="X" Size="12"/>
+                </Button>
               </StackPanel>
             </DataTemplate>
           </ItemsControl.ItemTemplate>

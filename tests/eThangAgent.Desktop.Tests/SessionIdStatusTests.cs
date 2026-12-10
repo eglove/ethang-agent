@@ -3,13 +3,15 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
+using Lucide.Avalonia;
 
 namespace eThangAgent.Desktop.Tests;
 
 /// <summary>Status-bar session id: ONE button shows the "Sess. Id" label with a copy
-///     glyph, the full id as tooltip, copies on click, and flashes a checkmark on
+///     icon, the full id as tooltip, copies on click, and flashes a check icon on
 ///     success before reverting.</summary>
 [Trait("Category", "Process")]
 public class SessionIdStatusTests
@@ -54,45 +56,45 @@ public class SessionIdStatusTests
   }
 
   [AvaloniaFact]
-  public void Session_Id_Button_Carries_Label_And_Copy_Glyph()
+  public void Session_Id_Button_Carries_Label_And_Copy_Icon()
   {
     AgentSessionViewModel vm = TestFixtures.CreateViewModel(marshalToUIThread: true);
     Window window = new() { Content = new AgentView { DataContext = vm } };
     window.Show();
     AgentView view = (AgentView)window.Content;
     Button copy = view.GetControl<Button>("SessionIdButton");
-    string label = (copy.Content as string) ?? string.Empty;
-    Assert.Contains("Sess. Id", label, StringComparison.Ordinal);
-    Assert.Contains(SessionIdStatusLabel.CopyGlyph.ToString(), label, StringComparison.Ordinal);
-    Assert.Equal(SessionIdStatusLabel.Default, label);
+    LucideIcon icon = view.GetControl<LucideIcon>("SessionIdIcon");
+    Assert.Contains(copy.GetVisualDescendants().OfType<TextBlock>(),
+        block => block.Text == SessionIdStatusLabel.Label);
+    Assert.Equal(SessionIdStatusLabel.CopyIcon, icon.Kind);
   }
 
   [AvaloniaFact]
-  public void Session_Id_Button_Flashes_Checkmark_After_Copy_Then_Reverts()
+  public void Session_Id_Button_Flashes_Check_After_Copy_Then_Reverts()
   {
     AgentSessionViewModel vm = TestFixtures.CreateViewModel(marshalToUIThread: true);
     Window window = new() { Content = new AgentView { DataContext = vm } };
     window.Show();
     AgentView view = (AgentView)window.Content;
     Button copy = view.GetControl<Button>("SessionIdButton");
+    LucideIcon icon = view.GetControl<LucideIcon>("SessionIdIcon");
     copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-    // Drain only down to Normal priority: the success content is set on the
+    // Drain only down to Normal priority: the success icon is set on the
     // clipboard continuation; the revert is posted at Background and must not run yet.
-    bool sawCheckmark = false;
-    for (int i = 0; i < 20 && !sawCheckmark; i++)
+    bool sawCheck = false;
+    for (int i = 0; i < 20 && !sawCheck; i++)
     {
       Dispatcher.UIThread.RunJobs(DispatcherPriority.Normal);
-      string now = (copy.Content as string) ?? string.Empty;
-      sawCheckmark = now.Contains(SessionIdStatusLabel.SuccessGlyph.ToString(), StringComparison.Ordinal);
-      if (!sawCheckmark)
+      sawCheck = icon.Kind == SessionIdStatusLabel.SuccessIcon;
+      if (!sawCheck)
       {
         Task.Delay(50).Wait();
       }
     }
 
-    Assert.True(sawCheckmark, $"expected a checkmark flash, content was '{copy.Content}'");
-    // Draining everything restores the default label.
+    Assert.True(sawCheck, $"expected a check flash, icon was {icon.Kind}");
+    // Draining everything restores the copy icon.
     Dispatcher.UIThread.RunJobs();
-    Assert.Equal(SessionIdStatusLabel.Default, copy.Content);
+    Assert.Equal(SessionIdStatusLabel.CopyIcon, icon.Kind);
   }
 }
