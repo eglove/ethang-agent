@@ -184,3 +184,15 @@ dotnet_diagnostic.S107.severity = none
 # deviation.
 [src/eThangAgent.Roslyn.ACL/ScriptGlobals.cs]
 dotnet_diagnostic.S107.severity = none
+
+# --- Generated: EF Core migrations -------------------------------------------
+# The Migrations folder is written by `dotnet ef migrations add`, not by hand. The
+# repo's style and naming rules do not apply to it: the naming fixer rewrites the
+# generated class name `_<timestamp>_Name` into `@<timestamp>Name`, which is not a
+# legal identifier, and the formatter churns files that are regenerated wholesale.
+# Analyzers are off for the folder so a generated file cannot fail the build or be
+# rewritten into something that does not compile, and .editorconfig-checker.json excludes it
+# because the generator writes CRLF on Windows while the repo stores LF.
+[src/eThangAgent.Storage.ACL/Ef/Migrations/*.cs]
+generated_code = true
+dotnet_analyzer_diagnostic.severity = none

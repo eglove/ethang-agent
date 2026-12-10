@@ -1,22 +1,33 @@
 using System.Globalization;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.ToolDomain;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace eThangAgent.Storage.ACL;
 
 /// <summary>Single app-owned SQLite database. One database serves many workspaces —
-///     rows are keyed by workspace id. Schema changes go through versioned migrations.
-///     This database is the beachhead for later app tables (kanban, agent statuses).</summary>
-public sealed class AppDatabase
+///     rows are keyed by workspace id.
+///     <para>SCHEMA CHANGES ARE EF CORE MIGRATIONS. The hand-written migration table below is
+///     frozen: it built every database that existed before the handover and stays only to
+///     upgrade a file that predates it. A database is brought to the baseline schema by that
+///     table, the baseline is recorded as applied, and every change after it is an EF Core
+///     migration applied by <c>Database.Migrate()</c>.</para></summary>
+public sealed class AppDatabase : IDbContextFactory<AppDbContext>
 {
   private readonly string _connectionString;
   private readonly string _readOnlyConnectionString;
+  private readonly DbContextOptions<AppDbContext> _contextOptions;
 
   /// <summary>Process-wide migration gate. Containers may be constructed concurrently
   ///     (one per session), and two Migrate() passes over the same file must not
   ///     interleave: user_version is read before the schema change, so a concurrent
   ///     pass can re-apply a migration the other just committed. SQLite serializes
-  ///     writers at the file level, but not the check-then-apply pair.</summary>
+  ///     writers at the file level, but not the check-then-apply pair. The EF Core half needs
+  ///     no help here: <c>Database.Migrate()</c> takes its own lock row, which serializes a
+  ///     migration across processes as well as within this one.</summary>
   private static readonly SemaphoreSlim MigrationGate = new(1, 1);
 
   /// <summary>The resolved database file path (the host scratch/launch contract).
@@ -24,7 +35,7 @@ public sealed class AppDatabase
   public string DatabasePath { get; }
 
   public AppDatabase(string? databasePath = null)
-      : this(ResolvePath(databasePath), migrate: true)
+      : this(ResolveDatabasePath(databasePath), migrate: true)
   {
   }
 
@@ -46,9 +57,13 @@ public sealed class AppDatabase
             $"the app database '{databasePath}' does not exist; the owner creates it, a guest never does.");
   }
 
-  /// <summary>The database file this instance talks to: the explicit path, else the
-  ///     environment override, else the app-owned default location.</summary>
-  private static string ResolvePath(string? databasePath)
+  /// <summary>The database file an instance talks to: the explicit path, else the
+  ///     environment override, else the app-owned default location. The design-time tooling
+  ///     resolves through this same rule, so a generated migration describes the file the app
+  ///     actually opens.</summary>
+  /// <param name="databasePath">An explicit path, or null to resolve the default.</param>
+  /// <returns>The absolute path of the app database file.</returns>
+  public static string ResolveDatabasePath(string? databasePath = null)
     => databasePath
         ?? Environment.GetEnvironmentVariable("ETHANG_AGENT_DB")
         ?? Path.Combine(
@@ -63,6 +78,9 @@ public sealed class AppDatabase
     _connectionString = builder.ToString();
     builder.Mode = SqliteOpenMode.ReadOnly;
     _readOnlyConnectionString = builder.ToString();
+    _contextOptions = new DbContextOptionsBuilder<AppDbContext>()
+        .UseSqlite(_connectionString)
+        .Options;
     if (migrate)
     {
       MigrationGate.Wait();
@@ -95,14 +113,26 @@ public sealed class AppDatabase
     return connection;
   }
 
-  /// <summary>The schema version this build migrates a database TO: the version of the last
-  ///     entry in the migration table. Declared once so no surface has to re-derive it (the
-  ///     self-inspection tools report it, and the migration tests assert against it instead
-  ///     of a literal that every new migration would have to hunt down). <see cref="Migrate"/>
-  ///     refuses to run when it disagrees with the table, so adding a migration without
-  ///     updating this constant is a startup failure rather than a silently half-migrated
-  ///     database.</summary>
+  /// <summary>A context over the app database. One per operation: a context is not
+  ///     thread-safe and holds change tracking, and the stores open one per call exactly as
+  ///     they opened a connection per call.</summary>
+  /// <returns>A context the caller disposes.</returns>
+  public AppDbContext CreateDbContext() => new(_contextOptions);
+
+  /// <summary>The version the legacy migration table ends at. FROZEN: the table below built
+  ///     every database that existed before EF Core took the schema over, and it stays only to
+  ///     upgrade a file that predates the handover. New schema changes are EF Core migrations
+  ///     and never extend this table. <see cref="Migrate"/> refuses to run when the constant and
+  ///     the table disagree, so the two cannot drift while the table is still reachable.</summary>
   public const int LatestSchemaVersion = 59;
+
+  /// <summary>The EF Core migration that stands for the schema the legacy table produces. It is
+  ///     recorded as applied without running, because the schema it describes is already there;
+  ///     every migration after it is a real change EF applies itself.</summary>
+  public const string BaselineMigrationId = "20261210174246_InitialCreate";
+
+  /// <summary>The EF Core release recorded beside the baseline row in the history table.</summary>
+  public const string EfProductVersion = "11.0.1";
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -180,11 +210,36 @@ public sealed class AppDatabase
           $"the migration table ends at V{MigrationSteps[^1].Version} but LatestSchemaVersion is {LatestSchemaVersion}; update both in the same change.");
     }
 
-    using SqliteConnection connection = Open();
-    foreach ((int version, Action<SqliteConnection> apply) in MigrationSteps)
+    using (SqliteConnection connection = Open())
     {
-      ApplyIfPending(connection, version, apply);
+      foreach ((int version, Action<SqliteConnection> apply) in MigrationSteps)
+      {
+        ApplyIfPending(connection, version, apply);
+      }
     }
+
+    AdoptEfMigrations();
+  }
+
+  /// <summary>Hands the schema over to EF Core: the history table is created if missing, the
+  ///     baseline is recorded as already applied, and EF applies whatever comes after it.
+  ///     <para>THE BASELINE IS STAMPED, NEVER RUN. A database reaching this point is at the
+  ///     schema the baseline describes, whether the legacy table just built it or found it
+  ///     built; running the baseline's DDL would fail on tables that already exist. A database
+  ///     that has never been created reaches here through the same path, so there is exactly
+  ///     one way a schema comes into being.</para></summary>
+  private void AdoptEfMigrations()
+  {
+    using AppDbContext context = CreateDbContext();
+    IHistoryRepository history = context.GetService<IHistoryRepository>();
+    _ = context.Database.ExecuteSqlRaw(history.GetCreateIfNotExistsScript());
+    if (!history.Exists())
+    {
+      _ = context.Database.ExecuteSqlRaw(
+          history.GetInsertScript(new HistoryRow(BaselineMigrationId, EfProductVersion)));
+    }
+
+    context.Database.Migrate();
   }
 
   private static void ApplyIfPending(SqliteConnection connection, int version, Action<SqliteConnection> apply)

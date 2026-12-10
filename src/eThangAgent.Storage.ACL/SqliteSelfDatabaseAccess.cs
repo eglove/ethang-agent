@@ -33,7 +33,7 @@ public sealed class SqliteSelfDatabaseAccess(AppDatabase database) : ISelfDataba
 #pragma warning disable CA2007
       await using SqliteConnection connection = await OpenReadOnlyAsync(ct);
 #pragma warning restore CA2007
-      int version = await ReadSchemaVersionAsync(connection, ct).ConfigureAwait(false);
+      string version = await ReadSchemaVersionAsync(connection, ct).ConfigureAwait(false);
 
       List<(string Name, bool IsView)> catalog = [];
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
@@ -120,14 +120,25 @@ public sealed class SqliteSelfDatabaseAccess(AppDatabase database) : ISelfDataba
     return connection;
   }
 
-  private static async Task<int> ReadSchemaVersionAsync(SqliteConnection connection, CancellationToken ct)
+  /// <summary>The newest applied EF Core migration is the schema's identity. The legacy
+  ///     <c>user_version</c> stopped moving when EF Core took the schema over, so reporting it
+  ///     would name a version that never changes again; a database with no history table is
+  ///     reported as <c>none</c> rather than as a number nobody maintains.</summary>
+  private static async Task<string> ReadSchemaVersionAsync(SqliteConnection connection, CancellationToken ct)
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
     await using SqliteCommand command = connection.CreateCommand();
 #pragma warning restore CA2007
-    command.CommandText = "PRAGMA user_version;";
-    return Convert.ToInt32(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture);
+    command.CommandText =
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsHistory';";
+    if (Convert.ToInt64(await command.ExecuteScalarAsync(ct).ConfigureAwait(false), CultureInfo.InvariantCulture) == 0)
+    {
+      return "none";
+    }
+
+    command.CommandText = "SELECT MigrationId FROM __EFMigrationsHistory ORDER BY MigrationId DESC LIMIT 1;";
+    return await command.ExecuteScalarAsync(ct).ConfigureAwait(false) as string ?? "none";
   }
 
   private static async Task<List<SchemaColumn>> DescribeColumnsAsync(
@@ -227,6 +238,7 @@ public sealed class SqliteSelfDatabaseAccess(AppDatabase database) : ISelfDataba
   ///     from the schema report. They remain fully queryable through db_query.</summary>
   private static bool IsHidden(string name) =>
       name.StartsWith("sqlite_", StringComparison.OrdinalIgnoreCase)
+      || name.StartsWith("__EF", StringComparison.OrdinalIgnoreCase)
       || FtsShadowSuffixes.Any(suffix =>
           name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
           && name[..^suffix.Length].EndsWith("_fts", StringComparison.OrdinalIgnoreCase));

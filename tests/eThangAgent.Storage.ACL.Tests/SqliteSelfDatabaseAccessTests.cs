@@ -63,8 +63,7 @@ public sealed class SqliteSelfDatabaseAccessTests : IDisposable
     Result<SelfDatabaseSchema> schema = await _access.DescribeAsync(false, ct: TestContext.Current.CancellationToken);
 
     Assert.True(schema.IsSuccess);
-    // Bump alongside the next AppDatabase migration.
-    Assert.Equal(AppDatabase.LatestSchemaVersion, schema.Value.SchemaVersion);
+    Assert.Equal(AppDatabase.BaselineMigrationId, schema.Value.SchemaVersion, StringComparer.Ordinal);
   }
 
   [Fact]

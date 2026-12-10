@@ -11,7 +11,7 @@ public sealed class DbSchemaTool(ISelfDatabaseAccess database) : ITool
   public ToolDefinition Definition { get; } = new(
       "db_schema",
       """
-      Inspect the structure of the agent's own app database — the SQLite store behind sessions, transcripts, state keys, skills, and preferences. timeoutSeconds is mandatory; includeCounts is optional (boolean, default false — row counts are opt-in because transcripts can be large). Output begins with an annotation line — metadata, not data: `[db_schema] schema version V, T table(s), I index(es), W view(s)`. Each object then renders as `table NAME` or `view NAME` (with ` (N rows)` appended when includeCounts is true), followed by indented column lines `  name TYPE[ PK][ NOT NULL][ DEFAULT expr]` and indented index lines `  index NAME (col, col)` or `  unique index NAME (col, col)` — the implicit autoindexes that back PRIMARY KEY and UNIQUE constraints are included. Internal sqlite_* tables and FTS5 shadow tables are hidden; query sqlite_master through db_query to see them. Errors begin with `Error [Code]:`.
+      Inspect the structure of the agent's own app database — the SQLite store behind sessions, transcripts, state keys, skills, and preferences. timeoutSeconds is mandatory; includeCounts is optional (boolean, default false — row counts are opt-in because transcripts can be large). Output begins with an annotation line — metadata, not data: `[db_schema] schema migration M, T table(s), I index(es), W view(s)`, where M is the newest applied EF Core migration id (`none` when the database carries no migration history). Each object then renders as `table NAME` or `view NAME` (with ` (N rows)` appended when includeCounts is true), followed by indented column lines `  name TYPE[ PK][ NOT NULL][ DEFAULT expr]` and indented index lines `  index NAME (col, col)` or `  unique index NAME (col, col)` — the implicit autoindexes that back PRIMARY KEY and UNIQUE constraints are included. Internal sqlite_* tables, FTS5 shadow tables and EF Core's own migration tables are hidden; query sqlite_master through db_query to see them. Errors begin with `Error [Code]:`.
       """,
       [
           new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
@@ -50,7 +50,7 @@ public sealed class DbSchemaTool(ISelfDatabaseAccess database) : ITool
     int indexes = schema.Objects.Sum(o => o.Indexes.Count);
     StringBuilder sb = new();
     _ = sb.AppendLine(CultureInfo.InvariantCulture,
-        $"[db_schema] schema version {schema.SchemaVersion}, {tables} table(s), {indexes} index(es), {views} view(s)");
+        $"[db_schema] schema migration {schema.SchemaVersion}, {tables} table(s), {indexes} index(es), {views} view(s)");
     foreach (SchemaObject obj in schema.Objects)
     {
       string kind = obj.IsView ? "view" : "table";

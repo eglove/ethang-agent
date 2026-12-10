@@ -1,11 +1,13 @@
 using System.Globalization;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.ToolDomain;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace eThangAgent.Storage.ACL;
 
-/// <summary>SQLite-backed recent-workspace list over the shared app database.
+/// <summary>The recent-workspace list over the shared app database.
 ///     <para>UNSCOPED BY DESIGN: the list exists to answer 'which directories has this app
 ///     opened', so binding it to one workspace at construction would defeat it. It is the same
 ///     shape <see cref="SqliteWorkspaceIdentityStore"/> takes, and for the same reason.</para>
@@ -28,21 +30,15 @@ public sealed class SqliteRecentWorkspaceStore(AppDatabase database) : IRecentWo
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText =
-          "SELECT root, opened_at FROM recent_workspaces ORDER BY opened_at DESC, root LIMIT $limit;";
-      _ = command.Parameters.AddWithValue("$limit", limit);
-      List<RecentWorkspace> rows = [];
-      using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
-      while (await reader.ReadAsync(ct).ConfigureAwait(false))
-      {
-        rows.Add(new RecentWorkspace(reader.GetString(0),
-            DateTimeOffset.Parse(reader.GetString(1), CultureInfo.InvariantCulture,
-                DateTimeStyles.RoundtripKind)));
-      }
-
+      List<RecentWorkspace> rows = await context.RecentWorkspaces
+          .AsNoTracking()
+          .OrderByDescending(row => row.OpenedAt)
+          .ThenBy(row => row.Root)
+          .Take(limit)
+          .Select(row => new RecentWorkspace(row.Root, row.OpenedAt))
+          .ToListAsync(ct).ConfigureAwait(false);
       return Result.Success<IReadOnlyList<RecentWorkspace>>(rows);
     }
     catch (SqliteException ex)
@@ -64,19 +60,19 @@ public sealed class SqliteRecentWorkspaceStore(AppDatabase database) : IRecentWo
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText =
-          """
+      // THE STAMP IS FORMATTED HERE, NOT BY EF. A parameter of a raw statement carries no
+      // property to convert, so EF would bind a DateTimeOffset in its own shape and put a
+      // second timestamp format in a column every ordering compares as text.
+      string opened = DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture);
+      FormattableString upsert =
+          $"""
           INSERT INTO recent_workspaces (root, opened_at)
-          VALUES ($root, $opened)
-          ON CONFLICT(root) DO UPDATE SET opened_at = $opened;
+          VALUES ({normalized}, {opened})
+          ON CONFLICT(root) DO UPDATE SET opened_at = {opened};
           """;
-      _ = command.Parameters.AddWithValue("$root", normalized);
-      _ = command.Parameters.AddWithValue("$opened",
-          DateTimeOffset.UtcNow.ToString("o", CultureInfo.InvariantCulture));
-      _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+      _ = await context.Database.ExecuteSqlAsync(upsert, ct).ConfigureAwait(false);
       return Result.Success(true);
     }
     catch (SqliteException ex)
@@ -98,12 +94,11 @@ public sealed class SqliteRecentWorkspaceStore(AppDatabase database) : IRecentWo
     {
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
-      await using SqliteConnection connection = _database.Open();
+      await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = "DELETE FROM recent_workspaces WHERE root = $root;";
-      _ = command.Parameters.AddWithValue("$root", normalized);
-      _ = await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false);
+      _ = await context.RecentWorkspaces
+          .Where(row => row.Root == normalized)
+          .ExecuteDeleteAsync(ct).ConfigureAwait(false);
       return Result.Success(true);
     }
     catch (SqliteException ex)

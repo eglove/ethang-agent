@@ -1,8 +1,8 @@
 namespace eThangAgent.ToolDomain;
 
 /// <summary>Structure of the agent's own app database as <c>db_schema</c> reports it:
-///     the migration version and every visible table and view.</summary>
-public sealed record SelfDatabaseSchema(int SchemaVersion, IReadOnlyList<SchemaObject> Objects);
+///     the newest applied migration and every visible table and view.</summary>
+public sealed record SelfDatabaseSchema(string SchemaVersion, IReadOnlyList<SchemaObject> Objects);
 
 /// <summary>One table or view. <see cref="RowCount"/> is null when counts were not
 ///     requested (or could not be taken).</summary>

@@ -13,7 +13,7 @@ public class DbSchemaToolTests
   }
 
   private static SelfDatabaseSchema SampleSchema(bool withCounts) => new(
-      SchemaVersion: 8,
+      SchemaVersion: "20260101000000_InitialCreate",
       Objects:
       [
           new SchemaObject(
@@ -81,7 +81,7 @@ public class DbSchemaToolTests
     Assert.False(result.IsError);
     Assert.Equal(
         string.Join(Environment.NewLine,
-            "[db_schema] schema version 8, 1 table(s), 2 index(es), 1 view(s)",
+            "[db_schema] schema migration 20260101000000_InitialCreate, 1 table(s), 2 index(es), 1 view(s)",
             "table state_keys",
             "  workspace_id TEXT PK NOT NULL",
             "  value TEXT NOT NULL DEFAULT 'x'",
