@@ -68,13 +68,11 @@ public class StdioContainmentTests
       McpConnectResult result = await factory.ConnectAsync(
           StdioConfig(), TestContext.Current.CancellationToken).ConfigureAwait(true);
       ContainedStdioSession session = AssertSuccess(result);
-      Process server = session.TestProcess();
+      Assert.False(session.HasExited);
       await session.DisposeAsync().ConfigureAwait(true);
-      Task exit = server.WaitForExitAsync(TestContext.Current.CancellationToken);
-      bool reaped = await Task.WhenAny(exit, Task.Delay(TestCeiling.Value,
-          TestContext.Current.CancellationToken)).ConfigureAwait(true) == exit;
-      Assert.True(reaped || server.HasExited, "the server process must be reaped on dispose");
-      server.Dispose();
+      // Dispose returns once the server is GONE, not once it has been asked to go, so the
+      // session's own answer is the assertion - and it survives the released process wrapper.
+      Assert.True(session.HasExited, "the server process must be reaped on dispose");
     }
     finally
     {
@@ -94,13 +92,9 @@ public class StdioContainmentTests
       McpConnectResult result = await factory.ConnectAsync(
           StdioConfig(), TestContext.Current.CancellationToken).ConfigureAwait(true);
       ContainedStdioSession session = AssertSuccess(result);
-      Process server = session.TestProcess();
       session.TestCloseJob();
-      Task exit = server.WaitForExitAsync(TestContext.Current.CancellationToken);
-      bool reaped = await Task.WhenAny(exit, Task.Delay(TestCeiling.Value,
-          TestContext.Current.CancellationToken)).ConfigureAwait(true) == exit;
-      Assert.True(reaped || server.HasExited, "closing the job must reap the server");
-      server.Dispose();
+      await WaitUntil.Async(() => session.HasExited, "closing the job must reap the server")
+          .ConfigureAwait(true);
     }
     finally
     {
@@ -203,7 +197,8 @@ public class StdioContainmentTests
         // exception; either is acceptable, the reconnect is the contract.
       }
 
-      await session.WaitForExitAsync(cts.Token).ConfigureAwait(true);
+      await WaitUntil.Async(() => session.HasExited, "the crash tool must exit the server")
+          .ConfigureAwait(true);
       Assert.True(session.HasExited);
       await session.DisposeAsync().ConfigureAwait(true);
 

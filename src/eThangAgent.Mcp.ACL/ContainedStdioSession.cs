@@ -20,12 +20,18 @@ namespace eThangAgent.Mcp.ACL;
 ///     the job handle and the OS reaps the server.</summary>
 public sealed class ContainedStdioSession : IMcpClientSession
 {
+  /// <summary>How long dispose waits for a killed server to actually exit before closing the
+  ///     job that guarantees the reap.</summary>
+  private const int ReapWaitMilliseconds = 10_000;
+
   private readonly McpClient _client;
   private readonly Process _process;
   private readonly nint _job;
   private readonly StderrTail _stderr;
   private readonly Lock _gate = new();
   private bool _reaped;
+  private bool _exited;
+  private bool _released;
 
   internal ContainedStdioSession(McpClient client, Process process, nint job, StderrTail stderr)
   {
@@ -37,11 +43,36 @@ public sealed class ContainedStdioSession : IMcpClientSession
 
   /// <summary>The spawned server's OS process id, or null once it has exited (the id
   ///     is meaningless after exit; tests use it to observe the reaping).</summary>
-  public int? ServerProcessId => _process.HasExited ? null : _process.Id;
+  public int? ServerProcessId
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return ExitedLocked() ? null : _process.Id;
+      }
+    }
+  }
 
   /// <summary>Whether the server process has exited (the pool's reconnect trigger;
-  ///     the IMcpClientSession default is false, this is the real probe).</summary>
-  public bool HasExited => _process.HasExited;
+  ///     the IMcpClientSession default is false, this is the real probe).
+  ///     <para>THE ANSWER OUTLIVES DISPOSAL. The exit dispose observes is recorded before the
+  ///     process wrapper is released, so a caller holding the session can still ask whether the
+  ///     server was reaped.</para></summary>
+  public bool HasExited
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return ExitedLocked();
+      }
+    }
+  }
+
+  /// <summary>Whether the server has exited, answered without touching a released process
+  ///     wrapper. Callers hold <see cref="_gate"/>.</summary>
+  private bool ExitedLocked() => _exited || (!_released && _process.HasExited);
 
   /// <summary>The bounded stderr tail (the last captured lines, oldest first).</summary>
   public string StderrTail => _stderr.Snapshot();
@@ -72,12 +103,8 @@ public sealed class ContainedStdioSession : IMcpClientSession
     return new McpToolCallResult(Render(result), result.IsError == true);
   }
 
-  /// <summary>Waits for the server process to exit (the crashed-session test's
-  ///     observation point; the pool never waits - it polls HasExited).</summary>
-  public Task WaitForExitAsync(CancellationToken ct = default) => _process.WaitForExitAsync(ct);
-
-  /// <summary>Test seam: the contained Process object (the reaping tests hold it,
-  ///     whose HasExited/WaitForExitAsync stay valid after the process dies).</summary>
+  /// <summary>Test seam: the contained Process object (the reaping tests hold it, whose
+  ///     HasExited stays valid after the process dies).</summary>
   internal Process TestProcess() => _process;
 
   /// <summary>Test seam (the Job Object's kernel path): closes ONLY the job handle -
@@ -106,31 +133,52 @@ public sealed class ContainedStdioSession : IMcpClientSession
       // Named decision: a crashed server already tore the transport down.
     }
 
+    bool reap;
     lock (_gate)
     {
-      if (!_reaped)
+      reap = !_reaped;
+      _reaped = true;
+    }
+
+    if (reap)
+    {
+      try
       {
-        _reaped = true;
-        try
+        if (!_process.HasExited)
         {
-          if (!_process.HasExited)
-          {
-            _process.Kill(entireProcessTree: true);
-          }
+          _process.Kill(entireProcessTree: true);
         }
-        catch (InvalidOperationException)
-        {
-          // already exited - best-effort kill per the contract
-        }
+      }
+      catch (InvalidOperationException)
+      {
+        // already exited - best-effort kill per the contract
+      }
 #pragma warning disable CA1031 // named decision: a reaped process cannot be killed twice; dispose is best-effort by contract
-        catch (Exception)
-        {
-          // already exited or already reaped
-        }
+      catch (Exception)
+      {
+        // already exited or already reaped
+      }
 #pragma warning restore CA1031
 
-        _ = JobObject.Close(_job);
+      // THE KILL IS ASYNCHRONOUS, SO DISPOSE WAITS FOR THE EXIT IT PROMISES. Returning once the
+      // kill has been REQUESTED would report a reap that has not happened yet. The wait is a
+      // kernel wait on the process handle, which registers no exit watch - releasing the
+      // wrapper below cannot race one - and the job closed after it reaps whatever a landed
+      // kill did not.
+#pragma warning disable CA1849 // named decision: the asynchronous wait installs an exit watch that releasing the wrapper then races
+      if (!_process.HasExited)
+      {
+        _ = _process.WaitForExit(ReapWaitMilliseconds);
       }
+#pragma warning restore CA1849
+
+      _ = JobObject.Close(_job);
+    }
+
+    lock (_gate)
+    {
+      _exited = !_released && _process.HasExited;
+      _released = true;
     }
 
     _process.Dispose();
