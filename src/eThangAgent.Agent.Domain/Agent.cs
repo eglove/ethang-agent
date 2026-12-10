@@ -1016,8 +1016,9 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
       // The fallback runs ONCE per turn (state.HandoffResolved): a second answer ends the turn,
       // which is what stops a model that keeps answering from pruning forever.
       return HandoffLedger.Current is { IsHandoffTurn: true, Launched: null } && !state.HandoffResolved
-          ? await PruneInsteadOfEndingAsync(content, state, callbacks, ct).ConfigureAwait(false)
-          : CompleteAnswer(content, inbox);
+          ? await PruneInsteadOfEndingAsync(content, response.ReasoningItemJson, state, callbacks, ct)
+              .ConfigureAwait(false)
+          : CompleteAnswer(content, inbox, response.ReasoningItemJson);
     }
 
     if (state.Continuations >= _maxAutoContinuations)
@@ -1027,7 +1028,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     }
 
     state.Continuations++;
-    Conversation.AddAssistantMessageUnlessHeld(content);
+    Conversation.AddAssistantMessageUnlessHeld(content, reasoningJson: response.ReasoningItemJson);
     // An empty truncated response gets the empty-specific nudge: 'continue exactly
     // where you stopped' is meaningless when nothing surfaced, and it invites a
     // full re-derivation — the multi-minute empty-stall shape.
@@ -1068,11 +1069,11 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
   ///     handoff turn, and the handoff is not requested again in it.
   ///     <para>THE FLAG IS SET BEFORE THE PRUNE, so a prune that cannot run cannot re-fire the
   ///     instruction on the next iteration.</para></summary>
-  private async Task<Result<string>?> PruneInsteadOfEndingAsync(string content, TurnState state,
-      TurnCallbacks? callbacks, CancellationToken ct)
+  private async Task<Result<string>?> PruneInsteadOfEndingAsync(string content, string? reasoningJson,
+      TurnState state, TurnCallbacks? callbacks, CancellationToken ct)
   {
     state.HandoffResolved = true;
-    Conversation.AddAssistantMessageUnlessHeld(content);
+    Conversation.AddAssistantMessageUnlessHeld(content, reasoningJson: reasoningJson);
     if (await ServingWindowAsync(state, ct).ConfigureAwait(false) is not { } window)
     {
       InjectSystemLine(HandoffPruneUnavailableText, callbacks);
@@ -1142,9 +1143,9 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
   /// <summary>Lands a COMPLETE answer: the assistant message first, then the mid-stream
   ///     safe point. Null continues the turn (a steer arrived); otherwise the answer is the
   ///     turn's terminal result.</summary>
-  private Result<string>? CompleteAnswer(string content, IAgentInbox? inbox)
+  private Result<string>? CompleteAnswer(string content, IAgentInbox? inbox, string? reasoningJson = null)
   {
-    Conversation.AddAssistantMessageUnlessHeld(content);
+    Conversation.AddAssistantMessageUnlessHeld(content, reasoningJson: reasoningJson);
     return SteerArrivedMidStream(inbox) ? null : Result.Success(content);
   }
 

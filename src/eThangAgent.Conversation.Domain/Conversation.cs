@@ -113,10 +113,10 @@ public class Conversation(IEnumerable<Message>? seed = null)
   }
 
   public void AddAssistantMessage(string text, IReadOnlyList<ToolCall>? toolCalls,
-      IReadOnlyList<MessagePart>? parts = null)
+      IReadOnlyList<MessagePart>? parts = null, string? reasoningJson = null)
   {
     Message message = new(Role.Assistant, text, DateTimeOffset.UtcNow, toolCalls,
-        Parts: NormalizeParts(Role.Assistant, parts));
+        Parts: NormalizeParts(Role.Assistant, parts), ReasoningJson: reasoningJson);
     _messages.Add(message);
     NotifyAdded(message);
   }
@@ -127,14 +127,16 @@ public class Conversation(IEnumerable<Message>? seed = null)
   ///     </summary>
   /// <param name="text">The assistant message's text.</param>
   /// <param name="parts">Content parts, or null for none.</param>
-  public void AddAssistantMessageUnlessHeld(string text, IReadOnlyList<MessagePart>? parts = null)
+  /// <param name="reasoningJson">The provider's reasoning item, or null for none.</param>
+  public void AddAssistantMessageUnlessHeld(string text, IReadOnlyList<MessagePart>? parts = null,
+      string? reasoningJson = null)
   {
     if (_messages is [.., { Role: Role.Assistant } last] && string.Equals(last.Content, text, StringComparison.Ordinal))
     {
       return;
     }
 
-    AddAssistantMessage(text, parts);
+    AddAssistantMessage(text, null, parts, reasoningJson);
   }
 
   public void AddToolResult(string toolCallId, string content)

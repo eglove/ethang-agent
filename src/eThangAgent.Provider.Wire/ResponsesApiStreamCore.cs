@@ -362,8 +362,32 @@ public static class ResponsesApiStreamCore
       // The tier that ACTUALLY served the stream — the smoke test for a tier pin, read by the
       // same shared reader as the non-streaming path so the two cannot disagree.
       state.ServedServiceTier = ResponsesApiRequestCore.ParseServiceTier(response);
+      state.ReasoningItemJson ??= TerminalReasoningItem(response);
       state.FinishReason = ParseTerminalFinishReason(response, state.ToolCalls.Count > 0);
     }
+  }
+
+  /// <summary>The verbatim JSON text of the terminal response's first reasoning output item, or
+  ///     null when it carried none. The stream's reasoning DELTAS are display text and cannot be
+  ///     replayed; only this item can, because it is the shape the wire itself produced.</summary>
+  /// <param name="response">The terminal event's response object.</param>
+  private static string? TerminalReasoningItem(JsonElement response)
+  {
+    if (!response.TryGetProperty("output", out JsonElement output)
+        || output.ValueKind != JsonValueKind.Array)
+    {
+      return null;
+    }
+
+    foreach (JsonElement item in output.EnumerateArray())
+    {
+      if (ResponsesApiRequestCore.ReasoningItemJson(item) is { } json)
+      {
+        return json;
+      }
+    }
+
+    return null;
   }
 
   private static FinishReason ParseTerminalFinishReason(JsonElement response, bool hasToolCalls)
@@ -528,6 +552,8 @@ public static class ResponsesApiStreamCore
     ///     ToolCalls regardless of what (or whether) the terminal event said — the
     ///     same contract the non-streaming parser applies, so a stream missing its
     ///     terminal frame still dispatches the tool loop.</summary>
+    internal string? ReasoningItemJson { get; set; }
+
     internal ModelResponse ToResponse() => new(
         Content.Length > 0 ? Content.ToString() : null,
         [.. ToolCalls.OrderBy(pair => pair.Key).Select(pair => pair.Value.ToRequest())],
@@ -539,6 +565,7 @@ public static class ResponsesApiStreamCore
       // different fact from an empty one (the rule TokenUsage's optional counts follow),
       // so a consumer can tell "no reasoning channel" from "reasoned nothing".
       Reasoning = ReasoningText.Length > 0 ? ReasoningText.ToString() : null,
+      ReasoningItemJson = ReasoningItemJson,
       // The unqualified name resolves to THIS state's property (an initializer's right side
       // is evaluated in the enclosing scope), which is the value the terminal event set.
       ServedModelId = ServedModelId,

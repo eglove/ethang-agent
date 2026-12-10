@@ -31,7 +31,8 @@ public partial class Agent
     if (response.ToolCalls.Count > 0)
     {
       Conversation.AddAssistantMessage(response.Content ?? "",
-          [.. response.ToolCalls.Select(call => new ToolCall(call.Id, call.Name, call.Arguments))]);
+          [.. response.ToolCalls.Select(call => new ToolCall(call.Id, call.Name, call.Arguments))],
+          reasoningJson: response.ReasoningItemJson);
     }
 
     state.LastResponse = response;

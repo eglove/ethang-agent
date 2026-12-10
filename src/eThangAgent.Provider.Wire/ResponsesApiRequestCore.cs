@@ -34,8 +34,10 @@ public static class ResponsesApiRequestCore
     StringBuilder reasoning = new();
     List<ToolCallRequest> toolCalls = [];
     List<ServerToolCall> serverToolCalls = [];
+    string? reasoningItem = null;
     foreach (JsonElement item in output.EnumerateArray())
     {
+      reasoningItem ??= ReasoningItemJson(item);
       AppendOutputItem(item, content, reasoning, toolCalls, serverToolCalls);
     }
 
@@ -49,11 +51,26 @@ public static class ResponsesApiRequestCore
       // Null when the response carried no reasoning item at all — an absent trace is a
       // different fact from an empty one, the rule TokenUsage's optional counts follow.
       Reasoning = reasoning.Length > 0 ? reasoning.ToString() : null,
+      ReasoningItemJson = reasoningItem,
       ServedModelId = ParseServedModelId(body),
       ServedProvider = ParseServedProvider(body),
       ServedServiceTier = ParseServiceTier(body),
     });
   }
+
+  /// <summary>The verbatim JSON text of one reasoning output item, or null when the item is not
+  ///     a reasoning item. Kept exactly as the wire delivered it: the API accepts a replayed
+  ///     reasoning item only unchanged, so re-serializing a parsed shape would be a different
+  ///     request. The FIRST reasoning item wins, because that is the one the calls that follow it
+  ///     were produced under.</summary>
+  /// <param name="item">One element of the response's output array.</param>
+  public static string? ReasoningItemJson(JsonElement item)
+      => item.ValueKind == JsonValueKind.Object
+          && item.TryGetProperty("type", out JsonElement type)
+          && type.ValueKind == JsonValueKind.String
+          && type.GetString() == "reasoning"
+              ? item.GetRawText()
+              : null;
 
   /// <summary>Classifies one output item into its sink: message text, the reasoning
   ///     trace (the non-streaming sibling of the stream's reasoning deltas, issue #263),
@@ -352,6 +369,7 @@ public static class ResponsesApiRequestCore
           items.Add(MessageItem("user", InputContent(m, plan, i)));
           break;
         case Role.Assistant when m.Content is { Length: > 0 }:
+          AddReasoningItem(items, m);
           items.Add(new Dictionary<string, object?>
           {
             ["type"] = "message",
@@ -360,6 +378,7 @@ public static class ResponsesApiRequestCore
           });
           break;
         case Role.Assistant:
+          AddReasoningItem(items, m);
           break; // textless assistant shell — its tool calls translate below
         case Role.Tool:
           items.Add(FunctionCallOutput(m, plan, i));
@@ -411,6 +430,26 @@ public static class ResponsesApiRequestCore
   ///     front of the model instead of dropping it with the message's text.</summary>
   private static bool IsImagePart(MessagePart part) =>
       part is MessagePart.ImagePart or MessagePart.ImageReferencePart;
+
+  /// <summary>Adds the provider's own reasoning item for this message, when it returned one,
+  ///     as the verbatim JSON text it arrived as. The item leads the message it belongs to and
+  ///     therefore the function_call items the message carries: the wire pairs a reasoning item
+  ///     with the calls that follow it, and a reordered item is a different request.
+  ///     <para>AN ABSENT ITEM EMITS NOTHING, which is a different fact from an empty one: a
+  ///     provider that returned no reasoning produced no item to echo, and inventing one would
+  ///     claim reasoning that never happened.</para></summary>
+  /// <param name="items">The input array being built.</param>
+  /// <param name="m">The assistant message.</param>
+  private static void AddReasoningItem(List<object> items, Message m)
+  {
+    if (m.ReasoningJson is not { Length: > 0 } json)
+    {
+      return;
+    }
+
+    items.Add(JsonSerializer.Deserialize<Dictionary<string, object?>>(json)
+        ?? throw new InvalidOperationException("A reasoning item must be a JSON object."));
+  }
 
   private static Dictionary<string, object?> MessageItem(string role, object[] content) => new()
   {
