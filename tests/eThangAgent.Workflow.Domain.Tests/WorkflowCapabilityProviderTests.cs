@@ -220,13 +220,35 @@ public sealed class WorkflowCapabilityProviderTests
     Assert.Equal(0, store.WorkflowCount);
   }
 
+  /// <summary>AN OMITTED LIMIT MEANS NO CEILING, and zero is how that is stated.
+  ///     <para>A CEILING OF ONE IS THE SILENT QUEUE. A definition that declares one runs every
+  ///     fan-out in its script one item at a time however wide the script asked for, so a caller
+  ///     who says nothing must not get one - the script's own <c>maxConcurrency</c> is the only
+  ///     number in force.</para></summary>
   [Fact]
-  public async Task Create_WithAConcurrencyBelowOne_IsRefused()
+  public async Task Create_WithNoConcurrencyLimit_StoresADefinitionThatDeclaresNoCeiling()
   {
     WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
 
     CapabilityInvocationResult result = await Call(provider, "create",
-        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"return 1;\", \"maxConcurrency\": 0 }")
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"return 1;\" }")
+        .ConfigureAwait(true);
+
+    Assert.False(result.IsError, result.Content);
+    Result<WorkflowDefinition> read = await store.GetAsync(1,
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Assert.True(read.IsSuccess, read.Error?.Message);
+    Assert.False(read.Value.HasConcurrencyLimit);
+    Assert.Equal(WorkflowDefinition.NoConcurrencyLimit, read.Value.MaxConcurrency);
+  }
+
+  [Fact]
+  public async Task Create_WithANegativeConcurrency_IsRefused()
+  {
+    WorkflowCapabilityProvider provider = New(out FakeWorkflowStore store, out _, out _);
+
+    CapabilityInvocationResult result = await Call(provider, "create",
+        /*lang=json,strict*/"{ \"name\": \"probe\", \"script\": \"return 1;\", \"maxConcurrency\": -1 }")
         .ConfigureAwait(true);
 
     Assert.True(result.IsError);
@@ -296,7 +318,7 @@ public sealed class WorkflowCapabilityProviderTests
         /*lang=json,strict*/"{ \"id\": 1 }").ConfigureAwait(true);
 
     Assert.False(result.IsError, result.Content);
-    Assert.Contains("[workflow #1 v1 | 1 session(s) at a time", result.Content, StringComparison.Ordinal);
+    Assert.Contains("[workflow #1 v1 | no concurrency limit", result.Content, StringComparison.Ordinal);
     Assert.Contains("0 run(s):", result.Content, StringComparison.Ordinal);
     Assert.Contains("script:\nreturn 1;", result.Content, StringComparison.Ordinal);
   }
@@ -333,7 +355,7 @@ public sealed class WorkflowCapabilityProviderTests
     CapabilityInvocationResult result = await Call(provider, "index", "{}").ConfigureAwait(true);
 
     Assert.False(result.IsError);
-    Assert.Contains("#1 [ none ] probe (v1, 1 at a time)", result.Content,
+    Assert.Contains("#1 [ none ] probe (v1, no concurrency limit)", result.Content,
         StringComparison.Ordinal);
   }
 

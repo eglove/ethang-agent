@@ -49,6 +49,25 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
     return result.Value;
   }
 
+  /// <summary>A definition that declares no ceiling round-trips as one: zero is stored and read
+  ///     back as zero, not as the default of one.
+  ///     <para>THE ROUND TRIP IS THE ASSERTION because the two values mean different things to a
+  ///     run: one serializes every fan-out, and no ceiling leaves the script's own number in force.
+  ///     A store that normalized zero to one would silently restore the queue.</para></summary>
+  [Fact]
+  public async Task Create_WithNoCeiling_RoundTripsAsNoCeiling()
+  {
+    WorkflowDefinition created = Must(await _store.CreateAsync(
+        Draft(concurrency: WorkflowDefinition.NoConcurrencyLimit),
+        TestContext.Current.CancellationToken));
+
+    WorkflowDefinition back = Must(await _store.GetAsync(created.Id,
+        TestContext.Current.CancellationToken));
+
+    Assert.False(back.HasConcurrencyLimit);
+    Assert.Equal(WorkflowDefinition.NoConcurrencyLimit, back.MaxConcurrency);
+  }
+
   [Fact]
   public async Task Create_AssignsAnId_AtTheFirstVersion()
   {
@@ -196,7 +215,9 @@ public sealed class SqliteWorkflowStoreTests : IDisposable
         TestContext.Current.CancellationToken));
     WorkflowDefinition broken = Must(await _store.CreateAsync(Draft("broken"),
         TestContext.Current.CancellationToken));
-    Execute("UPDATE workflows SET max_concurrency = 0 WHERE id = "
+    // A NEGATIVE LIMIT IS THE CORRUPT VALUE. Zero is a valid row - it means the definition
+    // declares no ceiling - so using it here would assert that a healthy row is corrupt.
+    Execute("UPDATE workflows SET max_concurrency = -1 WHERE id = "
         + broken.Id.ToString(System.Globalization.CultureInfo.InvariantCulture) + ";");
 
     WorkflowCatalog catalog = Must(await _store.ListAsync(null,

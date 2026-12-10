@@ -359,17 +359,20 @@ public class WorkflowRunnerTests
     Assert.Equal(["start 1"], graph.Calls);
   }
 
-  /// <summary>A WORKFLOW NODE'S SESSION IS A SIBLING, so a node launched while the author's turn is
-  ///     still running is not refused for busyness.
-  ///     <para>THE BUSY REFUSAL EXISTS FOR A LAUNCH THAT REPLACES A CELL: replacing one tears its
-  ///     running turn down mid-stream. A node replaces nothing, so the turn it arrives beside is
-  ///     not a reason to refuse it - and refusing it would stall a run whose author is, by
-  ///     definition, still inside the turn that started it.</para>
-  ///     <para>THE AUTHOR IS THE ASSERTION: its cell keeps its container and its live outline
-  ///     while the node's session arrives beside it.</para></summary>
+  /// <summary>A WORKFLOW NODE'S SESSION RUNS IN THE BACKGROUND: it is started, it is observable,
+  ///     and it opens NO CELL.
+  ///     <para>THE GRID IS NOT A RUN LOG. A run may launch dozens of nodes, and a card per node
+  ///     buries the agents the user is actually working with under work nobody asked to watch. The
+  ///     run's own record says what each node did.</para>
+  ///     <para>THE SESSION IS STILL REAL, and that is the other half: its turn must be resolvable
+  ///     or the run hangs waiting for a settlement that no root session ever publishes. So the
+  ///     assertion is both halves at once - no card, and the session reachable through the tab.
+  ///     </para>
+  ///     <para>NOTHING IS REFUSED FOR BUSYNESS EITHER. A node replaces no cell, so the author's
+  ///     running turn is not a reason to refuse it.</para></summary>
   [Fact]
   [Trait("Category", "Process")]
-  public async Task NodeLaunch_IsNotRefusedWhileTheAuthorsTurnRuns()
+  public async Task NodeLaunch_RunsInTheBackground_WithoutOpeningACell()
   {
     using TestAppDatabase db = TestAppDatabase.Create();
     AgentSettings settings = new(
@@ -393,18 +396,22 @@ public class WorkflowRunnerTests
     author.ViewModel.IsBusy = true;
 
     // The node's session never settles here - the subject is the LAUNCH, not the node's work -
-    // so the wait is cancelled once the cell has arrived.
+    // so the wait is cancelled once the session has been registered.
     using CancellationTokenSource stop = new();
     Task<Result<WorkflowSessionOutcome>> node = tab.WorkflowRunner!.RunAsync(
         WorkflowSessionRequest.New("do the node", "node", null, 1), stop.Token);
-    await WaitUntilAsync(() => tab.Snapshot().Length == 2, stop.Token).ConfigureAwait(true);
+    await WaitUntilAsync(() => tab.DetachedSessions().Length == 1, stop.Token).ConfigureAwait(true);
     await stop.CancelAsync().ConfigureAwait(true);
     _ = await node.ConfigureAwait(true);
 
-    Assert.Same(author, tab.Cells[0]);
+    // NO CELL: the author is still the grid's only card.
+    Assert.Same(author, Assert.Single(tab.Snapshot()));
     Assert.True(author.Container is not null, "the author keeps its container");
     Assert.False(author.IsFinished, "the author's card is not finished by a node's launch");
-    Assert.Equal("node", tab.Cells[1].Label);
+
+    // AND THE SESSION IS REGISTERED, which is what makes the run able to observe its turn.
+    AgentSessionViewModel detached = Assert.Single(tab.DetachedSessions());
+    Assert.Same(detached, tab.FindDetachedViewModel(new AgentId(detached.SessionId)));
   }
 
   /// <summary>Waits for a condition the test states, bounded by the ceiling so a condition that

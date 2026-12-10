@@ -864,10 +864,12 @@ public sealed class SqliteWorkflowStore(AppDatabase database, string workspaceId
       return false;
     }
 
-    if (concurrency < 1)
+    // ZERO IS A VALID ROW: it means the definition declares no ceiling, which is what a
+    // definition created from a file carries. Only a NEGATIVE number is a corrupt row.
+    if (concurrency < WorkflowDefinition.NoConcurrencyLimit)
     {
       row = null;
-      reason = $"max_concurrency is {concurrency}; it must be at least 1";
+      reason = $"max_concurrency is {concurrency}; it must be at least 0, where 0 means no ceiling";
       return false;
     }
 

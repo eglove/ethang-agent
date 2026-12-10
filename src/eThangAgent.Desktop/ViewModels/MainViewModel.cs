@@ -3121,25 +3121,113 @@ internal sealed partial class MainViewModel : ObservableObject
   }
 
   /// <summary>Starts one session for a workflow node: the shell's launch path, with the brief as
-  ///     the session's first turn.
+  ///     the session's first turn, and NO CELL.
   ///     <para>THE BRIEF IS THE PROMPT, NOT A SEED. A seeded prefix is a message the app hands the
   ///     host before the turn; the brief is what the session is being asked to do, so it fires as
   ///     the first turn exactly as a handoff's prompt does.</para>
-  ///     <para>A NODE'S SESSION SUPERSEDES NOTHING. Nodes run one at a time inside one run, and
-  ///     each opens its own cell beside the ones before it, so the grid keeps the record of what
-  ///     ran rather than morphing one cell through every node.</para></summary>
-  /// <param name="tab">The tab the node's session lands in.</param>
+  ///     <para>A NODE'S SESSION RUNS IN THE BACKGROUND. A run may launch dozens of nodes, and a
+  ///     card per node turns the grid into a log of work nobody asked to watch - the run's own
+  ///     record is where that belongs. The session is registered on the tab as detached, so its
+  ///     turn is still observable and its transcript still persists; it simply has no card.</para>
+  ///     <para>NOTHING IS REFUSED FOR BUSYNESS. A node continues no cell, so there is no turn to
+  ///     tear down - the refusal exists for a launch that replaces one.</para></summary>
+  /// <param name="tab">The tab the node's session belongs to.</param>
   /// <param name="brief">The rendered brief.</param>
-  /// <param name="label">The caption its cell shows.</param>
+  /// <param name="label">The caption its record carries.</param>
   private async Task<Result<AgentId>> LaunchWorkflowNodeAsync(AgentTabViewModel tab, string brief,
       string label)
   {
-    Result<StartedSession> started = await StartSessionAsync(tab, brief, seed: null,
-        new LaunchSlot(PredecessorId: null, AnchorRoot: null, Supersedes: false), label)
-        .ConfigureAwait(true);
-    return started.IsSuccess
-        ? Result.Success(started.Value.RootId)
-        : Result.Failure<AgentId>(started.Error);
+    ArgumentNullException.ThrowIfNull(tab);
+    if (!Tabs.Contains(tab))
+    {
+      return Result.Failure<AgentId>(new DomainError("TabClosed",
+          "that tab is no longer open; no session was started."));
+    }
+
+    // A START THAT OUTLIVED THE SHUTDOWN BUILDS NOTHING (issue #368): the shell has already
+    // walked its tabs, so a session started here would hold a host nothing would ever dispose.
+    if (_shuttingDown)
+    {
+      return Result.Failure<AgentId>(new DomainError("ShellClosing",
+          "the app is shutting down; the node's session was not started."));
+    }
+
+    string workspaceRoot = tab.WorkspaceRoot;
+    string providerName = tab.ProviderName;
+    BeginStart();
+    try
+    {
+      Task<Result<AgentSession>> scheduled;
+      using (ExecutionContext.SuppressFlow())
+      {
+        scheduled = Task.Run(() => _createSession(workspaceRoot, providerName));
+      }
+
+      Result<AgentSession> created;
+      try
+      {
+        created = await scheduled.ConfigureAwait(true);
+      }
+      // Named decision (CA1031): a failed launch is INFORMATION, not a crash - this path is
+      // reached from a background run driver, where an escaping exception has no handler.
+#pragma warning disable CA1031, S2486 // Do not catch general exception types
+      catch (Exception ex)
+#pragma warning restore CA1031, S2486
+      {
+        return Result.Failure<AgentId>(new DomainError("SessionLaunchFailed",
+            "the node's session could not be started: " + ex.Message));
+      }
+
+      if (!created.IsSuccess)
+      {
+        return Result.Failure<AgentId>(created.Error);
+      }
+
+      AgentSession session = created.Value;
+      if (_shuttingDown)
+      {
+        await DisposeOrphanedSessionAsync(session).ConfigureAwait(true);
+        return Result.Failure<AgentId>(new DomainError("ShellClosing",
+            "the app is shutting down; the node's session was not started."));
+      }
+
+      if (!Tabs.Contains(tab))
+      {
+        await DisposeOrphanedSessionAsync(session).ConfigureAwait(true);
+        return Result.Failure<AgentId>(new DomainError("TabClosed",
+            "that tab is no longer open; no session was started."));
+      }
+
+      AgentSessionViewModel? cellVmRef = null;
+      AgentSessionViewModel cellVm = BuildSessionViewModel(session, tab.Workbench,
+          () => cellVmRef ??
+              throw new InvalidOperationException("session view-model not initialized"),
+          id => cellVmRef!.Status.ModelId = id,
+          vendor => cellVmRef!.Status.ServingVendor = vendor,
+          () => tab);
+      cellVmRef = cellVm;
+      session.NoticeSink = message => _uiMarshal(() => cellVmRef?.AddSystemNotice(message));
+      session.DeliverPendingNotices();
+      await RestorePinnedModelAsync(session, cellVm).ConfigureAwait(true);
+      await RestoreSessionPreferencesAsync(session, cellVm).ConfigureAwait(true);
+      await cellVm.SeedUsageAsync().ConfigureAwait(true);
+      cellVm.Transcript.Restore(session.Conversation.Messages);
+
+      // REGISTERED BEFORE THE TURN FIRES, so a settlement watcher that resolves the session the
+      // moment its turn ends always finds it.
+      tab.AttachDetachedSession(session.RootId, cellVm);
+      _sessionOpened?.Invoke(session);
+      _ = cellVm.SubmitAsync(brief);
+
+      // THE LABEL RIDES THE RECORD, not a cell: the run's journal and the Sessions catalog are
+      // where a reader finds which node this session ran.
+      _ = label;
+      return Result.Success(session.RootId);
+    }
+    finally
+    {
+      EndStart();
+    }
   }
 
   /// <summary>Subscribes the tab's runner to workflow facts. A fact names the run that moved;
@@ -3757,6 +3845,24 @@ internal sealed partial class MainViewModel : ObservableObject
 
     // Snapshot BEFORE teardown: a cell swap during shutdown must not change what is closed.
     List<AgentCellViewModel> cells = [.. tab.Snapshot()];
+    // A DETACHED SESSION IS A HOST PROCESS TOO. A workflow node runs without a card, so the
+    // walk below never reaches it - and a tab closed over a live node would leave an agent
+    // working with no surface. Stopped first, before the cells, so a node whose turn is still
+    // running settles rather than being severed by the container disposal that follows.
+    foreach (AgentSessionViewModel detached in tab.DetachedSessions())
+    {
+      try
+      {
+        detached.RequestStop();
+        await detached.ShutdownAsync().ConfigureAwait(true);
+      }
+      // Named decision (CA1031): teardown is best effort - a failing persistence write must not
+      // keep a closed tab on screen.
+#pragma warning disable CA1031 // Do not catch general exception types
+      catch { /* teardown never throws */ }
+#pragma warning restore CA1031
+    }
+
     foreach (AgentCellViewModel cell in cells)
     {
       // An agent running in its own host owns nothing here (issue #329): there is no session

@@ -317,10 +317,70 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   /// <summary>The view-model rendering one session, or null when this tab shows none. The
   ///     settlement watcher resolves a node's session through it: a container session settles on
   ///     the turn its cell runs, so the cell is what a caller waiting on that work reads.
-  ///     </summary>
+  ///     <para>A DETACHED SESSION ANSWERS TOO. A workflow node's session runs without a cell, so
+  ///     its turn is not reachable through the grid - and a caller that could not resolve it would
+  ///     wait for a settle fact a root session never publishes, which is a run that hangs rather
+  ///     than one that fails.</para></summary>
   /// <param name="agentId">The session to resolve.</param>
   internal AgentSessionViewModel? FindCellViewModel(AgentId agentId) =>
-      FindCell(agentId)?.ViewModel;
+      FindCell(agentId)?.ViewModel ?? FindDetachedViewModel(agentId);
+
+  /// <summary>The sessions this tab is running WITHOUT a cell, keyed by their agent id.
+  ///     <para>A WORKFLOW NODE'S SESSION IS ONE OF THESE. A run may launch dozens of nodes, and a
+  ///     cell per node turns the grid into a log of work nobody asked to watch - the run's own
+  ///     record is where that belongs. The session still exists, still runs its turn and still
+  ///     persists its transcript; it simply has no card.</para>
+  ///     <para>IT IS KEYED BY SESSION, like every other per-session map on this tab, so two
+  ///     detached sessions cannot displace one another.</para></summary>
+  private readonly Dictionary<AgentId, AgentSessionViewModel> _detached = [];
+
+  /// <summary>Registers a session this tab runs without a cell. Calling again for the same agent
+  ///     replaces the entry, so a re-registered session cannot leave the prior view-model
+  ///     reachable.</summary>
+  /// <param name="agentId">The detached session's id.</param>
+  /// <param name="viewModel">The view-model rendering it.</param>
+  public void AttachDetachedSession(AgentId agentId, AgentSessionViewModel viewModel)
+  {
+    ArgumentNullException.ThrowIfNull(viewModel);
+    lock (_cellsGate)
+    {
+      _detached[agentId] = viewModel;
+    }
+  }
+
+  /// <summary>Forgets a detached session, so nothing resolves it again. Called when the work that
+  ///     launched it is done with it.</summary>
+  /// <param name="agentId">The detached session's id.</param>
+  public void DetachDetachedSession(AgentId agentId)
+  {
+    lock (_cellsGate)
+    {
+      _ = _detached.Remove(agentId);
+    }
+  }
+
+  /// <summary>The view-model of a session this tab runs without a cell, or null when it runs
+  ///     none.</summary>
+  /// <param name="agentId">The session to resolve.</param>
+  internal AgentSessionViewModel? FindDetachedViewModel(AgentId agentId)
+  {
+    lock (_cellsGate)
+    {
+      return _detached.GetValueOrDefault(agentId);
+    }
+  }
+
+  /// <summary>Every session this tab runs without a cell, so a teardown can stop them all.
+  ///     <para>A DETACHED SESSION IS STILL A HOST PROCESS. Closing the tab without stopping them
+  ///     would leave agents working with no surface to see them, which is the leak the cell
+  ///     teardown exists to prevent.</para></summary>
+  internal AgentSessionViewModel[] DetachedSessions()
+  {
+    lock (_cellsGate)
+    {
+      return [.. _detached.Values];
+    }
+  }
 
   /// <summary>Removes a cell the user closed (D7), whatever state its agent is in.
   ///     <para>A LIVE RUN IS STOPPED FIRST: detaching it without stopping would leave the agent

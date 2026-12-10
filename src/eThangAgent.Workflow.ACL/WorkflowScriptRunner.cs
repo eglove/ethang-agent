@@ -318,12 +318,17 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
   private void Drive(WorkflowRun run, string script, int maxConcurrency)
   {
     RunChannel channel = _channels.GetOrAdd(run.Id, _ => new RunChannel());
+    // A DEFINITION THAT DECLARES NO CEILING GETS NO GATE. A gate is a limit, and building one at
+    // the default of one would impose a limit the definition never stated - which is what turned
+    // every fan-out in a file-created workflow into a queue of one.
     // Named decision (CA2000, CA2025): the driven run OUTLIVES this call - the background task
     // below owns it and disposes it in its own finally, which is the only place that knows when
     // the run's scope and slots stop being used.
 #pragma warning disable CA2000, CA2025 // Dispose objects before losing scope
     DrivenRun driven = new(new WorkflowRunScope(),
-        new WorkflowConcurrencyGate(maxConcurrency));
+        maxConcurrency == WorkflowDefinition.NoConcurrencyLimit
+            ? null
+            : new WorkflowConcurrencyGate(maxConcurrency));
 #pragma warning restore CA2000, CA2025 // Dispose objects before losing scope
     if (!_driven.TryAdd(run.Id, driven))
     {
@@ -639,16 +644,17 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
 
   /// <summary>One run's scope and its session slots, held together because they are the run's own
   ///     state and are released together.</summary>
-  private sealed class DrivenRun(WorkflowRunScope scope, WorkflowConcurrencyGate slots) : IDisposable
+  private sealed class DrivenRun(WorkflowRunScope scope, WorkflowConcurrencyGate? slots) : IDisposable
   {
     public WorkflowRunScope Scope { get; } = scope;
 
-    public WorkflowConcurrencyGate Slots { get; } = slots;
+    /// <summary>The run's ceiling, or null when its definition declares none.</summary>
+    public WorkflowConcurrencyGate? Slots { get; } = slots;
 
     public void Dispose()
     {
       Scope.Dispose();
-      Slots.Dispose();
+      Slots?.Dispose();
     }
   }
 

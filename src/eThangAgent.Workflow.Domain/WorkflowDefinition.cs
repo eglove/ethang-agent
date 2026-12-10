@@ -39,6 +39,18 @@ public sealed record WorkflowDefinition(
   ///     </summary>
   public const int DefaultMaxConcurrency = 1;
 
+  /// <summary>The limit a definition carries when it declares NO ceiling at all.
+  ///     <para>IT IS A DIFFERENT FACT FROM ONE, and the difference is the whole point. A limit of
+  ///     one says 'run one session at a time'; no limit says 'this definition does not constrain
+  ///     the script', and a script's own fan-out width is then the only number in force. A
+  ///     definition created from a file carries no limit unless its header declares one, because
+  ///     the file's script is the author's statement of what it wants - and a harness default of
+  ///     one would silently serialize every fan-out that script writes.</para></summary>
+  public const int NoConcurrencyLimit = 0;
+
+  /// <summary>True when this definition constrains how many sessions may run at once.</summary>
+  public bool HasConcurrencyLimit => MaxConcurrency != NoConcurrencyLimit;
+
   /// <summary>The first version a saved definition carries.</summary>
   public const int FirstVersion = 1;
 
@@ -62,11 +74,32 @@ public sealed record WorkflowDefinition(
   /// <param name="evidenceJson">Optional evidence declaration.</param>
   /// <param name="now">The clock.</param>
   public static WorkflowDefinition New(string? name, string? script, string? description,
-      int? maxConcurrency, string? evidenceJson, DateTimeOffset now)
+      int? maxConcurrency, string? evidenceJson, DateTimeOffset now) =>
+      New(name, script, description, maxConcurrency, evidenceJson, now, DefaultMaxConcurrency);
+
+  /// <summary>Builds an unsaved definition at <see cref="FirstVersion"/> with the stated
+  ///     fallback for an omitted limit.
+  ///     <para>THE FALLBACK IS A PARAMETER BECAUSE THE TWO CREATION ROUTES DIFFER. A definition
+  ///     created from INLINE SOURCE has no author statement about concurrency beyond what the
+  ///     caller passed, so it takes the documented default. A definition created from a FILE is
+  ///     the record of that file's runs, and the file's script is the author's own statement - so
+  ///     it carries <see cref="NoConcurrencyLimit"/> unless the caller or the header names one,
+  ///     and the script's fan-out width is what applies.</para></summary>
+  /// <param name="name">The catalog name.</param>
+  /// <param name="script">The script.</param>
+  /// <param name="description">Optional prose.</param>
+  /// <param name="maxConcurrency">Optional concurrency limit; null takes
+  ///     <paramref name="omitted"/>.</param>
+  /// <param name="evidenceJson">Optional evidence declaration.</param>
+  /// <param name="now">The clock.</param>
+  /// <param name="omitted">The limit an omitted <paramref name="maxConcurrency"/> takes.
+  ///     </param>
+  public static WorkflowDefinition New(string? name, string? script, string? description,
+      int? maxConcurrency, string? evidenceJson, DateTimeOffset now, int omitted)
   {
     string checkedName = RequireName(name);
     string checkedScript = RequireScript(script);
-    int limit = maxConcurrency is { } supplied ? RequireConcurrency(supplied) : DefaultMaxConcurrency;
+    int limit = maxConcurrency is { } supplied ? RequireConcurrency(supplied) : omitted;
     return new WorkflowDefinition(0, checkedName, Trimmed(description), checkedScript, FirstVersion,
         Trimmed(evidenceJson), limit, now, now);
   }
@@ -103,8 +136,9 @@ public sealed record WorkflowDefinition(
   public WorkflowDefinition WithDescription(string? description, DateTimeOffset now) =>
       this with { Description = Trimmed(description), Version = NextVersion, UpdatedAt = now };
 
-  /// <summary>Replaces the concurrency limit, returning the next version.</summary>
-  /// <param name="maxConcurrency">The new limit; at least 1.</param>
+  /// <summary>Replaces the concurrency limit, returning the next version. A limit of
+  ///     <see cref="NoConcurrencyLimit"/> clears the ceiling.</summary>
+  /// <param name="maxConcurrency">The new limit; at least 1, or 0 for no ceiling.</param>
   /// <param name="now">The clock.</param>
   public WorkflowDefinition WithMaxConcurrency(int maxConcurrency, DateTimeOffset now) =>
       this with { MaxConcurrency = RequireConcurrency(maxConcurrency), Version = NextVersion, UpdatedAt = now };
@@ -132,9 +166,9 @@ public sealed record WorkflowDefinition(
           : script;
 
   private static int RequireConcurrency(int maxConcurrency) =>
-      maxConcurrency < 1
+      maxConcurrency < NoConcurrencyLimit
           ? throw new WorkflowInputException(
-              $"maxConcurrency is {maxConcurrency}; it must be at least 1, where 1 means one session at a time.")
+              $"maxConcurrency is {maxConcurrency}; it must be at least 1, where 1 means one session at a time, or 0 for no ceiling.")
           : maxConcurrency;
 
   private static string? Trimmed(string? value) =>

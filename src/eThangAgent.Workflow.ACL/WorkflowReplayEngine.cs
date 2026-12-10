@@ -46,7 +46,13 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
 
   /// <summary>How many session launches may be in flight at once, or null to bound nothing. A
   ///     workflow that declares a limit passes its gate here, so a script's fan-out is bounded by
-  ///     the definition's own number.</summary>
+  ///     the definition's own number.
+  ///     <para>IT BOUNDS THE RUN, NOT EACH FAN-OUT. A fan-out's own
+  ///     <c>maxConcurrency</c> is the number of sessions that fan-out may run at once, and it is
+  ///     enforced by the fan-out; this gate is the ceiling the whole run may not exceed. Applying
+  ///     this gate per item instead - which is what taking a slot around each launch does - makes
+  ///     a definition left at the default of one run every fan-out one item at a time, so a script
+  ///     that asked for three concurrent items silently got a queue.</para></summary>
   public WorkflowConcurrencyGate? Slots { get; init; }
 
 
@@ -116,17 +122,18 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   }
 
   /// <summary>Launches the session one call asks for and answers its report once its turn ends.
-  ///     <para>THE RUN'S DECLARED LIMIT BOUNDS ITS IN-FLIGHT SESSIONS. A script's fan-out is
-  ///     concurrent, so without this a workflow that declared two sessions at a time would launch
-  ///     all of them.</para>
   ///     <para>A SESSION THAT FAILED FAILS THE CALL, naming the session and quoting what it said.
   ///     A session that settled normally returns its report and nothing else judges it: what the
-  ///     work must satisfy is the script's own business, written as a step.</para></summary>
+  ///     work must satisfy is the script's own business, written as a step.</para>
+  ///     <para>THE RUN'S CEILING IS ACQUIRED HERE, so no launch can exceed it however many
+  ///     fan-outs are open at once. A run that declared no ceiling has no gate and acquires
+  ///     nothing.</para></summary>
   /// <param name="stepId">The call's id.</param>
   /// <param name="prompt">What the session is asked to do.</param>
   /// <param name="label">The cell label.</param>
   /// <param name="ct">Cancellation.</param>
-  private async Task<string> LaunchAsync(string stepId, string prompt, string label, CancellationToken ct)
+  private async Task<string> LaunchAsync(string stepId, string prompt, string label,
+      CancellationToken ct)
   {
     WorkflowSessionRequest request = WorkflowSessionRequest.New(prompt, label, null,
         Slots?.MaxConcurrency ?? WorkflowDefinition.DefaultMaxConcurrency);

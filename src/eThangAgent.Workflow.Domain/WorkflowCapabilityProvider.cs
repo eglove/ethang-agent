@@ -97,7 +97,7 @@ public sealed class WorkflowCapabilityProvider(
             new ActionParameter(NameParam, ActionParameterTypes.StringType, "Required. Non-empty catalog name."),
             new ActionParameter(ScriptParam, ActionParameterTypes.StringType, "Required. The whole C# script, non-empty."),
             new ActionParameter(DescriptionParam, ActionParameterTypes.StringType, "Optional. Prose for the catalog."),
-            new ActionParameter(MaxConcurrencyParam, ActionParameterTypes.IntegerType, "Optional. How many Workflow.Agent calls may be in flight at once; at least 1. Omit for 1."),
+            new ActionParameter(MaxConcurrencyParam, ActionParameterTypes.IntegerType, "Optional. The ceiling on how many sessions this workflow may run at once; at least 1. Omit to declare no ceiling, which leaves each fan-out's own maxConcurrency as the only limit in force."),
             new ActionParameter(EvidenceParam, ActionParameterTypes.StringType, "Optional. JSON declaring the evidence a session step must produce before it counts as done."),
           ],
           [NameParam, ScriptParam]),
@@ -286,7 +286,8 @@ public sealed class WorkflowCapabilityProvider(
             WorkflowActionArguments.RequireString(args, NameParam), inline,
             WorkflowActionArguments.OptionalString(args, DescriptionParam),
             WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam),
-            WorkflowActionArguments.OptionalString(args, EvidenceParam), _clock()));
+            WorkflowActionArguments.OptionalString(args, EvidenceParam), _clock(),
+            WorkflowDefinition.NoConcurrencyLimit));
     if (!draft.IsSuccess)
     {
       return Gutter(draft.Error);
@@ -333,11 +334,15 @@ public sealed class WorkflowCapabilityProvider(
 
     WorkflowScriptHeader header = WorkflowScriptHeader.Read(read.Value,
         Path.GetFileNameWithoutExtension(path));
+    // A FILE'S DEFINITION CARRIES NO CEILING UNLESS ONE IS STATED. The script is the author's
+    // own statement of what it wants, and a harness default of one would serialize every fan-out
+    // the file writes - which is exactly the silent queue this route used to produce.
     return Result.Success(WorkflowDefinition.New(
         WorkflowActionArguments.OptionalString(args, NameParam) ?? header.Name, read.Value,
         WorkflowActionArguments.OptionalString(args, DescriptionParam) ?? header.Description,
         WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam),
-        WorkflowActionArguments.OptionalString(args, EvidenceParam), _clock())
+        WorkflowActionArguments.OptionalString(args, EvidenceParam), _clock(),
+        WorkflowDefinition.NoConcurrencyLimit)
         .WithScriptPath(path, _clock()));
   }
 
@@ -542,7 +547,8 @@ public sealed class WorkflowCapabilityProvider(
     {
       Result<WorkflowDefinition> created = await _store.CreateAsync(
           WorkflowDefinition.New(name, script, header.Description,
-              WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam), null, _clock())
+              WorkflowActionArguments.OptionalInt(args, MaxConcurrencyParam), null, _clock(),
+              WorkflowDefinition.NoConcurrencyLimit)
               .WithScriptPath(path, _clock()), ct).ConfigureAwait(false);
       return created.IsSuccess ? created.Value : throw new WorkflowInputException(created.Error.Message);
     }
@@ -647,7 +653,7 @@ public sealed class WorkflowCapabilityProvider(
           ? runs.Value[0].Status.ToString()
           : "none";
       _ = sb.Append(CultureInfo.InvariantCulture,
-          $"\n#{workflow.Id} [ {newest} ] {workflow.Name} (v{workflow.Version}, {workflow.MaxConcurrency} at a time)");
+          $"\n#{workflow.Id} [ {newest} ] {workflow.Name} (v{workflow.Version}, {LimitText(workflow)})");
     }
 
     foreach (CorruptWorkflowRow row in listed.Value.Corrupt)
@@ -812,11 +818,22 @@ public sealed class WorkflowCapabilityProvider(
 
   // ---- rendering -----------------------------------------------------------
 
+  /// <summary>The concurrency limit as a reader reads it: the number of sessions at a time, or
+  ///     the fact that the definition states none.
+  ///     <para>NO CEILING IS STATED, NOT OMITTED. A definition that declares no limit is a
+  ///     different fact from one that declares a limit of one, and a reader comparing two
+  ///     workflows needs to see which they are looking at.</para></summary>
+  /// <param name="workflow">The definition.</param>
+  private static string LimitText(WorkflowDefinition workflow) =>
+      workflow.HasConcurrencyLimit
+          ? string.Create(CultureInfo.InvariantCulture, $"{workflow.MaxConcurrency} at a time")
+          : "no concurrency limit";
+
   private static string RenderWorkflow(WorkflowDefinition workflow, IReadOnlyList<WorkflowRun> runs)
   {
     StringBuilder sb = new();
     _ = sb.Append(CultureInfo.InvariantCulture,
-        $"[workflow #{workflow.Id} v{workflow.Version} | {workflow.MaxConcurrency} session(s) at a time | updated {workflow.UpdatedAt:u}] {workflow.Name}\n");
+        $"[workflow #{workflow.Id} v{workflow.Version} | {LimitText(workflow)} | updated {workflow.UpdatedAt:u}] {workflow.Name}\n");
     _ = sb.Append(workflow.Description ?? "no description").Append('\n');
     _ = sb.Append(CultureInfo.InvariantCulture, $"{runs.Count} run(s):\n");
     foreach (WorkflowRun run in runs)

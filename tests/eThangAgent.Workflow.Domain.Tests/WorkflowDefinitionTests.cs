@@ -42,10 +42,9 @@ public class WorkflowDefinitionTests
   }
 
   [Theory]
-  [InlineData(0)]
   [InlineData(-1)]
   [InlineData(-7)]
-  public void New_WithConcurrencyBelowOne_IsRefusedNamingTheValue(int maxConcurrency)
+  public void New_WithConcurrencyBelowZero_IsRefusedNamingTheValue(int maxConcurrency)
   {
     WorkflowInputException refusal = Assert.Throws<WorkflowInputException>(() => New(maxConcurrency: maxConcurrency));
     Assert.Contains(maxConcurrency.ToString(System.Globalization.CultureInfo.InvariantCulture),
@@ -64,6 +63,46 @@ public class WorkflowDefinitionTests
   {
     WorkflowDefinition definition = New(maxConcurrency: 1);
     Assert.Equal(1, definition.MaxConcurrency);
+    Assert.True(definition.HasConcurrencyLimit);
+  }
+
+  /// <summary>A DEFINITION MAY DECLARE NO CEILING, and that is a different fact from declaring a
+  ///     limit of one.
+  ///     <para>THE DIFFERENCE IS WHAT THE SCRIPT GETS. A limit of one runs every fan-out one item
+  ///     at a time; no limit leaves the script's own <c>maxConcurrency</c> as the only number in
+  ///     force, which is what a workflow created from a file carries - the file's script is the
+  ///     author's own statement of what it wants.</para></summary>
+  [Fact]
+  public void New_WithNoCeiling_IsNotTheSameAsALimitOfOne()
+  {
+    WorkflowDefinition unlimited = WorkflowDefinition.New("demo", Script, null, null, null, Now,
+        WorkflowDefinition.NoConcurrencyLimit);
+
+    Assert.Equal(WorkflowDefinition.NoConcurrencyLimit, unlimited.MaxConcurrency);
+    Assert.False(unlimited.HasConcurrencyLimit);
+    Assert.NotEqual(WorkflowDefinition.DefaultMaxConcurrency, unlimited.MaxConcurrency);
+  }
+
+  /// <summary>The documented default is unchanged for the inline route: a caller who says nothing
+  ///     still gets one session at a time.</summary>
+  [Fact]
+  public void New_WithAnOmittedLimit_TakesTheStatedFallback()
+  {
+    Assert.Equal(1, New().MaxConcurrency);
+    Assert.Equal(WorkflowDefinition.NoConcurrencyLimit,
+        WorkflowDefinition.New("demo", Script, null, null, null, Now,
+            WorkflowDefinition.NoConcurrencyLimit).MaxConcurrency);
+  }
+
+  [Fact]
+  public void WithMaxConcurrency_Zero_ClearsTheCeiling()
+  {
+    WorkflowDefinition limited = New(maxConcurrency: 2);
+
+    WorkflowDefinition cleared = limited.WithMaxConcurrency(0, Now.AddMinutes(1));
+
+    Assert.False(cleared.HasConcurrencyLimit);
+    Assert.Equal(limited.NextVersion, cleared.Version);
   }
 
   [Fact]
@@ -106,12 +145,12 @@ public class WorkflowDefinitionTests
   }
 
   [Fact]
-  public void WithMaxConcurrency_BelowOne_IsRefusedNamingTheValue()
+  public void WithMaxConcurrency_BelowZero_IsRefusedNamingTheValue()
   {
     WorkflowDefinition definition = New();
     WorkflowInputException refusal = Assert.Throws<WorkflowInputException>(
-        () => definition.WithMaxConcurrency(0, Now.AddMinutes(1)));
-    Assert.Contains("0", refusal.Message, StringComparison.Ordinal);
+        () => definition.WithMaxConcurrency(-1, Now.AddMinutes(1)));
+    Assert.Contains("-1", refusal.Message, StringComparison.Ordinal);
   }
 
   [Fact]

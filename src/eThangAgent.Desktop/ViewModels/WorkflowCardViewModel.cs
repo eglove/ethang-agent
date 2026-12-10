@@ -24,8 +24,13 @@ internal sealed record WorkflowCardViewModel(int WorkflowId, string Title, strin
   public static WorkflowCardViewModel For(WorkflowDefinition workflow)
   {
     ArgumentNullException.ThrowIfNull(workflow);
+    // A DEFINITION THAT STATES NO CEILING SAYS SO. Rendering it as '1 at a time' would describe
+    // a limit nobody declared, and a reader comparing two workflows could not tell them apart.
+    string limit = workflow.HasConcurrencyLimit
+        ? string.Create(CultureInfo.InvariantCulture, $"{workflow.MaxConcurrency} at a time")
+        : "no concurrency limit";
     string subtitle = string.Create(CultureInfo.InvariantCulture,
-        $"v{workflow.Version} \u00B7 {workflow.MaxConcurrency} at a time");
+        $"v{workflow.Version} \u00B7 {limit}");
     return new WorkflowCardViewModel(workflow.Id,
         string.Create(CultureInfo.InvariantCulture, $"#{workflow.Id} \u00B7 {workflow.Name}"),
         subtitle, CorruptReason: null);

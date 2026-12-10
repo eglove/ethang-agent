@@ -102,7 +102,7 @@ public sealed class AppDatabase
   ///     refuses to run when it disagrees with the table, so adding a migration without
   ///     updating this constant is a startup failure rather than a silently half-migrated
   ///     database.</summary>
-  public const int LatestSchemaVersion = 58;
+  public const int LatestSchemaVersion = 59;
 
   /// <summary>The ordered migration table: one entry per schema version, in application
   ///     order. The runner walks it top to bottom, re-reading user_version before each
@@ -167,6 +167,7 @@ public sealed class AppDatabase
     (56, ApplyV56),
     (57, ApplyV57),
     (58, ApplyV58),
+    (59, ApplyV59),
   ];
 
   private void Migrate()
@@ -2540,4 +2541,18 @@ public sealed class AppDatabase
     Execute(connection, "DROP INDEX IF EXISTS ix_endpoint_refusals_expiry; DROP TABLE IF EXISTS endpoint_refusals;");
     Execute(connection, "VACUUM;");
   }
+
+  /// <summary>V59 clears the concurrency limit every definition was given before 'no ceiling' was
+  ///     expressible.
+  ///     <para>THE STORED ONE IS A LIMIT NOBODY DECLARED. Every definition created before this
+  ///     version carries the harness default of one, because there was no way to say 'this
+  ///     definition does not constrain the script'. That default is what serialized every fan-out
+  ///     a script wrote: a workflow asking for three concurrent sessions ran them one at a time.
+  ///     </para>
+  ///     <para>ZERO IS THE MIGRATED VALUE, and it is the honest one for a row whose number was
+  ///     never chosen by its author. A limit a user or a script header actually stated is above
+  ///     one and is left alone.</para></summary>
+  /// <param name="connection">The connection the migration runs on.</param>
+  private static void ApplyV59(SqliteConnection connection) =>
+      Execute(connection, "UPDATE workflows SET max_concurrency = 0 WHERE max_concurrency = 1;");
 }
