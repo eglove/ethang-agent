@@ -313,3 +313,6 @@ TestResults/
 
 # ZCode session-local ignore
 .zcodeignore
+
+# Local publish helper (machine-specific; not a repo artifact)
+build.ps1
