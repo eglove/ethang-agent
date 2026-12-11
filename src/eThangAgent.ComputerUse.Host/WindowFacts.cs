@@ -3,27 +3,22 @@ using System.Text;
 
 namespace eThangAgent.ComputerUse.Host;
 
-/// <summary>The broker's window facts, read through Win32: the visible top-level windows
-///     with their owning pid, title, class name, and rect, plus the foreground pid. The
-///     observation surface and the file-dialog search read the same enumeration, so the two
-///     can never disagree about which windows an app shows.</summary>
+/// <summary>One visible top-level window as the Win32 enumeration reports it: its handle,
+///     owning pid, title, and window class name. A caller decides which of them count for
+///     its purpose; the enumeration itself hides nothing.</summary>
+internal sealed record TopLevelWindow(nint Handle, int Pid, string Title, string ClassName);
+
+/// <summary>The broker's window facts, read through Win32: the visible top-level windows with
+///     their owning pid, title, and class name, plus the foreground pid.</summary>
 internal static partial class WindowFacts
 {
-  /// <summary>The GW_OWNER relationship: the window that owns this one, or 0.</summary>
-  private const uint GwOwner = 4;
-
-  /// <summary>Every visible top-level window, in enumeration order, INCLUDING owned ones,
-  ///     each carrying the pid of its owner. A window that fails mid-read (dead, hung,
-  ///     protected) is skipped rather than aborting the walk.
-  ///     <para>Owned windows are enumerated rather than dropped because a browser's file
-  ///     picker is one: it is a #32770 window owned by a helper process of the same browser,
-  ///     so an enumeration that dropped owned windows made it invisible to the file-dialog
-  ///     search while it was plainly on screen. Whether a window counts as top-level for a
-  ///     given purpose is the caller's decision, and <see cref="WindowsOfPid"/> is the
-  ///     caller that still wants only the app's own.</para></summary>
-  internal static List<FileDialogCandidate> TopLevelWindows()
+  /// <summary>Every visible top-level window, in enumeration order, INCLUDING owned ones: an
+  ///     owned window is still on screen, and a popup a control opens is owned rather than
+  ///     unowned. A window that fails mid-read (dead, hung, protected) is skipped rather than
+  ///     aborting the walk.</summary>
+  internal static List<TopLevelWindow> TopLevelWindows()
   {
-    List<FileDialogCandidate> windows = [];
+    List<TopLevelWindow> windows = [];
     bool Handler(nint hwnd, nint parameter)
     {
       _ = parameter;
@@ -35,12 +30,7 @@ internal static partial class WindowFacts
         }
 
         _ = GetWindowThreadProcessId(hwnd, out int pid);
-        nint owner = GetWindow(hwnd, GwOwner);
-        windows.Add(new FileDialogCandidate(hwnd, pid, Title(hwnd), ClassName(hwnd))
-        {
-          OwnerPid = OwnerPidOf(owner),
-          OwnerHandle = owner,
-        });
+        windows.Add(new TopLevelWindow(hwnd, pid, Title(hwnd), ClassName(hwnd)));
       }
 #pragma warning disable CA1031 // Named decision: one dead window must not abort the enumeration.
       catch (Exception)
@@ -56,28 +46,17 @@ internal static partial class WindowFacts
     return windows;
   }
 
-  /// <summary>The visible unowned windows of one pid, as handles, in enumeration order: the
-  ///     app's own windows, which is what a 'the app now shows' question means.</summary>
-  internal static IReadOnlyList<nint> WindowsOfPid(int pid) =>
-    [.. TopLevelWindows().Where(w => w.Pid == pid && w.OwnerPid == 0).Select(static w => w.Handle)];
-
-  /// <summary>The pid of the given owner window, or 0 when there is no owner.</summary>
-  private static int OwnerPidOf(nint owner)
+  /// <summary>The window that holds focus, or null when none does.</summary>
+  internal static TopLevelWindow? ForegroundWindow()
   {
-    if (owner == 0)
+    nint window = GetForegroundWindow();
+    if (window == 0)
     {
-      return 0;
+      return null;
     }
 
-    _ = GetWindowThreadProcessId(owner, out int pid);
-    return pid;
-  }
-
-  /// <summary>A window's title, or null when it has none.</summary>
-  internal static string? TitleOf(nint window)
-  {
-    string title = Title(window);
-    return title.Length == 0 ? null : title;
+    _ = GetWindowThreadProcessId(window, out int pid);
+    return new TopLevelWindow(window, pid, Title(window), ClassName(window));
   }
 
   /// <summary>The pid that owns the foreground window, or -1 when none does.</summary>
@@ -87,9 +66,6 @@ internal static partial class WindowFacts
     _ = GetWindowThreadProcessId(window, out int pid);
     return pid;
   }
-
-  /// <summary>A window's class name, empty when it cannot be read.</summary>
-  internal static string ClassNameOf(nint window) => ClassName(window);
 
   private static string Title(nint hwnd)
   {
@@ -120,9 +96,6 @@ internal static partial class WindowFacts
   [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
   [return: MarshalAs(UnmanagedType.Bool)]
   private static partial bool IsWindowVisible(nint hwnd);
-
-  [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-  private static partial nint GetWindow(nint hwnd, uint relationship);
 
   [LibraryImport("user32.dll"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
   private static partial uint GetWindowThreadProcessId(nint hwnd, out int pid);

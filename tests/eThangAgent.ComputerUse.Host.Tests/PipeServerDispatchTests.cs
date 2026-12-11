@@ -58,7 +58,7 @@ public class PipeServerDispatchTests
   public void Hello_NotOnIdOne_IsInvalidRequest()
   {
     PipeServer server = FakeConnectionFactory.Authorized(1);
-    BrokerResponse reply = server.Dispatch(9, "hello", JsonElement.Parse("""{"protocolVersion":1,"platform":"windows"}"""), connectionId: 1);
+    BrokerResponse reply = server.Dispatch(9, "hello", JsonElement.Parse("""{"protocolVersion":2,"platform":"windows"}"""), connectionId: 1);
     _ = Assert.NotNull(reply.Error);
     Assert.Equal("invalid_request", reply.Error.Value.Code);
   }
@@ -67,7 +67,8 @@ public class PipeServerDispatchTests
   public void Hello_UnknownPlatform_IsVersionMismatch()
   {
     PipeServer server = FakeConnectionFactory.Authorized(1);
-    BrokerResponse reply = server.Dispatch(1, "hello", JsonElement.Parse("""{"protocolVersion":1,"platform":"linux"}"""), connectionId: 1);
+    BrokerResponse reply = server.Dispatch(1, "hello",
+        JsonElement.Parse($$"""{"protocolVersion":{{BrokerConfig.ProtocolVersion}},"platform":"linux"}"""), connectionId: 1);
     _ = Assert.NotNull(reply.Error);
     Assert.Equal("version_mismatch", reply.Error.Value.Code);
   }
@@ -76,7 +77,8 @@ public class PipeServerDispatchTests
   public void Hello_WrongProtocol_IsVersionMismatch()
   {
     PipeServer server = FakeConnectionFactory.Authorized(1);
-    BrokerResponse reply = server.Dispatch(1, "hello", JsonElement.Parse("""{"protocolVersion":2,"platform":"windows"}"""), connectionId: 1);
+    BrokerResponse reply = server.Dispatch(1, "hello",
+        JsonElement.Parse($$"""{"protocolVersion":{{BrokerConfig.ProtocolVersion + 1}},"platform":"windows"}"""), connectionId: 1);
     _ = Assert.NotNull(reply.Error);
     Assert.Equal("version_mismatch", reply.Error.Value.Code);
   }
@@ -85,7 +87,7 @@ public class PipeServerDispatchTests
   public void Hello_BeforeAuthenticate_IsNotAuthorized()
   {
     PipeServer newServer = FakeConnectionFactory.Token("t");
-    BrokerResponse reply = newServer.Dispatch(1, "hello", JsonElement.Parse("""{"protocolVersion":1,"platform":"windows"}"""), connectionId: 1);
+    BrokerResponse reply = newServer.Dispatch(1, "hello", JsonElement.Parse("""{"protocolVersion":2,"platform":"windows"}"""), connectionId: 1);
     _ = Assert.NotNull(reply.Error);
     Assert.Equal("not_authorized", reply.Error.Value.Code);
   }
@@ -208,7 +210,7 @@ public class PipeServerDispatchTests
   public void Hello_OkCarriesProtocolAndPlatform()
   {
     PipeServer server = FakeConnectionFactory.Authorized(1);
-    BrokerResponse hello = server.Dispatch(1, "hello", JsonElement.Parse("""{"protocolVersion":1,"platform":"windows"}"""), connectionId: 1);
+    BrokerResponse hello = server.Dispatch(1, "hello", JsonElement.Parse("""{"protocolVersion":2,"platform":"windows"}"""), connectionId: 1);
     _ = Assert.NotNull(hello.Result);
     Assert.True(hello.Result.Value.TryGetProperty("protocol", out _) && hello.Result.Value.TryGetProperty("platform", out _));
   }
@@ -358,6 +360,8 @@ internal sealed class FakeObserver : IBrokerObserver
   public JsonElement? ListApplications() => JsonSerializer.SerializeToElement(Array.Empty<object>());
 
   public JsonElement? ListWindows(JsonElement? parameters) => JsonSerializer.SerializeToElement(Array.Empty<object>());
+
+  public JsonElement? ListMonitors() => JsonSerializer.SerializeToElement(Array.Empty<object>());
 
   public JsonElement? CaptureApp(JsonElement? parameters) => null;
 

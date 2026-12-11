@@ -136,6 +136,167 @@ public sealed record BrokerWireError(string Code, string Message, string? Detail
 
 
 // ---- Typed result records (spec 7): capture_app results and action receipts ----
+// ---- Display captures: a monitor is a surface with no app and no window ----
+
+/// <summary>One display as the wire states it: the index a target names it by, the device
+///     name, whether it is primary, its bounds in physical pixels, and its DPI scale.</summary>
+#pragma warning disable CA1819 // Named decision: bounds is a wire row cell (int[4] x,y,w,h) copied verbatim into rendering; a copy per read allocates for nothing.
+public sealed record CaptureMonitor(int Index, string Name, bool Primary, int[] Bounds, double Scale)
+#pragma warning restore CA1819
+{
+  internal static CaptureMonitor? From(JsonElement el) =>
+    el.ValueKind == JsonValueKind.Object
+    && Wire.Int(el, "index") is { } index
+    && Wire.Str(el, "name") is { } name
+    && Wire.Bounds(el) is { Length: >= 4 } bounds
+      ? new CaptureMonitor(index, name, Wire.Bool(el, "primary"), bounds, Wire.Double(el, "scale") ?? 1.0)
+      : null;
+}
+
+/// <summary>The window that holds focus when a display was observed: what input aimed at the
+///     display will reach, since a display is not focused and nothing is brought forward for
+///     it.</summary>
+public sealed record CaptureAppFocus(int Pid, string? Title, string? Exe)
+{
+  internal static CaptureAppFocus? From(JsonElement el) =>
+    el.ValueKind == JsonValueKind.Object && Wire.Int(el, "pid") is { } pid
+      ? new CaptureAppFocus(pid, Wire.Str(el, "title"), Wire.Str(el, "exe"))
+      : null;
+}
+
+/// <summary>A display capture: the same element table and pointer block a window capture
+///     carries, over the display's own rect, plus the display and the window holding focus.
+///     There is no app and no window member because a display is neither.</summary>
+public sealed record CaptureMonitorResult(
+  string StateId,
+  string SnapshotMode,
+  string? BaseStateId,
+  CaptureMonitor Monitor,
+  CaptureAppFocus? Focus,
+  IReadOnlyList<CaptureAppElement> Elements,
+  CaptureAppScreenshot? Screenshot,
+  string? EffectEvidence)
+{
+  /// <summary>The first element index this capture carries.</summary>
+  public int ElementOffset { get; init; }
+
+  /// <summary>How many elements the walk collected in total, across every page.</summary>
+  public int ElementTotal { get; init; }
+
+  /// <summary>True when the depth cap cut the tree short, so <see cref="ElementTotal"/> is
+  ///     a floor rather than a count.</summary>
+  public bool ElementTruncated { get; init; }
+
+  /// <summary>The pointer block: where the cursor is and what pointer input landed since
+  ///     the previous observation. Null when the broker sent none.</summary>
+  public CaptureAppPointerBlock? PointerBlock { get; init; }
+
+  /// <summary>Parses the reply's result as a display capture; null when the result is
+  ///     absent, not an object, or missing required keys of the wrong kinds.</summary>
+  public static CaptureMonitorResult? From(BrokerReply reply)
+  {
+    ArgumentNullException.ThrowIfNull(reply);
+    return reply.Error is null && reply.Result is { } root && root.ValueKind == JsonValueKind.Object
+      && TryParseHeader(root, out string? stateId, out string? snapshotMode, out CaptureMonitor? monitor)
+      && TryParseElements(root, out List<CaptureAppElement>? elements)
+      && TryParseScreenshot(root, out CaptureAppScreenshot? screenshot)
+        ? new CaptureMonitorResult(stateId, snapshotMode, Wire.StrOr(root, "base_state_id"),
+            monitor, FocusOf(root), elements, screenshot, Wire.StrOr(root, "effect_evidence"))
+        {
+          ElementOffset = Wire.Int(root, "element_offset") ?? 0,
+          ElementTotal = Wire.Int(root, "element_total") ?? elements.Count,
+          ElementTruncated = Wire.Bool(root, "element_truncated"),
+          PointerBlock = CaptureAppPointerBlock.FromRoot(root),
+        }
+        : null;
+  }
+
+  /// <summary>Reads the mandatory header keys: state_id, a known snapshot_mode, and the
+  ///     monitor object. Any miss fails the parse.</summary>
+  private static bool TryParseHeader(JsonElement root,
+      [NotNullWhen(true)] out string? stateId, [NotNullWhen(true)] out string? snapshotMode,
+      [NotNullWhen(true)] out CaptureMonitor? monitor)
+  {
+    stateId = Wire.Str(root, "state_id");
+    snapshotMode = Wire.Str(root, "snapshot_mode");
+    monitor = root.TryGetProperty("monitor", out JsonElement monitorEl) ? CaptureMonitor.From(monitorEl) : null;
+    return stateId is not null && snapshotMode is "full" or "delta" or "no_change" && monitor is not null;
+  }
+
+  /// <summary>Reads the optional focus object: absent or malformed reads as no window
+  ///     holding focus, which the renderer states rather than hides.</summary>
+  private static CaptureAppFocus? FocusOf(JsonElement root) =>
+    root.TryGetProperty("focus", out JsonElement focusEl) ? CaptureAppFocus.From(focusEl) : null;
+
+  /// <summary>Reads the element table: an absent or non-array 'elements' key yields an
+  ///     empty table; a row that fails its typed parse fails the whole capture.</summary>
+  private static bool TryParseElements(JsonElement root, [NotNullWhen(true)] out List<CaptureAppElement>? elements)
+  {
+    elements = [];
+    if (!root.TryGetProperty("elements", out JsonElement elementsEl)
+        || elementsEl.ValueKind != JsonValueKind.Array)
+    {
+      return true;
+    }
+
+    foreach (JsonElement el in elementsEl.EnumerateArray())
+    {
+      if (CaptureAppElement.From(el) is not { } element)
+      {
+        return false;
+      }
+
+      elements.Add(element);
+    }
+
+    return true;
+  }
+
+  /// <summary>Reads the optional screenshot: absent or non-object yields none; a present
+  ///     object that fails its typed parse fails the whole capture.</summary>
+  private static bool TryParseScreenshot(JsonElement root, out CaptureAppScreenshot? screenshot)
+  {
+    screenshot = null;
+    if (!root.TryGetProperty("screenshot", out JsonElement shotEl) || shotEl.ValueKind != JsonValueKind.Object)
+    {
+      return true;
+    }
+
+    screenshot = CaptureAppScreenshot.From(shotEl);
+    return screenshot is not null;
+  }
+}
+
+/// <summary>The surface one capture observed: one window of one app, or one display. The two
+///     shapes are distinct records because a display has no app and no window, and a caller
+///     that had to check for nulls could not tell which of the two it was holding.</summary>
+#pragma warning disable CA1034 // Named decision: the surface cases ARE the contract; public nested cases keep the case names as declared.
+public abstract record ObservedSurface
+{
+  /// <summary>One window of one app.</summary>
+  public sealed record AppWindow(CaptureAppResult Capture) : ObservedSurface;
+
+  /// <summary>One display.</summary>
+  public sealed record Monitor(CaptureMonitorResult Capture) : ObservedSurface;
+#pragma warning restore CA1034
+
+  /// <summary>Parses a capture_app reply into the surface it observed; null when the reply
+  ///     carries an error or a shape neither case accepts.</summary>
+  public static ObservedSurface? From(BrokerReply reply)
+  {
+    ArgumentNullException.ThrowIfNull(reply);
+    return reply.Error is not null ? null : SurfaceOf(reply);
+  }
+
+  /// <summary>The surface a successful reply carries: a display when its result states one,
+  ///     otherwise the window capture the result must then be.</summary>
+  private static ObservedSurface? SurfaceOf(BrokerReply reply) =>
+    CaptureMonitorResult.From(reply) switch
+    {
+      { } monitor => new Monitor(monitor),
+      null => CaptureAppResult.From(reply) is { } window ? new AppWindow(window) : null,
+    };
+}
 
 /// <summary>capture_app result (spec 7): the observation ledger row the broker returns.
 ///     All field names mirror the wire keys exactly. From(BrokerReply) parses the reply's

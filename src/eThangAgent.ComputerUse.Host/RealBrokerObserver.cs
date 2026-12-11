@@ -82,30 +82,6 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     }
   }
 
-  /// <summary>The window root of the latest walk: index 0 of the same cache the element ops
-  ///     resolve against, so the fill_form closing scan reads the window the fields were
-  ///     resolved in.</summary>
-  private AutomationElement? WalkRoot()
-  {
-    lock (_gate)
-    {
-      return _elementCache.Count > 0 ? _elementCache[0] : null;
-    }
-  }
-
-  /// <summary>The fill_form driver for InputDispatch: the fields resolve through the same
-  ///     element cache the other element ops use, the closing scan walks its root, and the
-  ///     'type' action delivers through the same keyboard hook a standalone type_text uses.
-  ///     </summary>
-  /// <param name="type">Sends text to the focused control, returning null on success or the
-  ///     reason it failed.</param>
-  internal FormResolver CreateFormResolver(Func<string, string?> type) => new(ResolveElement, WalkRoot, type);
-
-  /// <summary>The file-dialog driver for InputDispatch: the dialog window is wrapped from the
-  ///     same UIA session the element walk uses, so one automation object serves both.</summary>
-  internal FileDialogResolver CreateFileDialogResolver() =>
-    new(_session.FromHandle, WindowFacts.ForegroundPid, WindowFacts.WindowsOfPid, WindowFacts.TitleOf);
-
   /// <summary>Records one dispatched pointer event for the next observation to report.</summary>
   /// <param name="pointerEvent">The event, with its resolved screen point.</param>
   public void RecordPointer(PointerEventRecord pointerEvent) => _pointer.Record(pointerEvent);
@@ -224,12 +200,127 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     int? requestedOffset = RequestInt(parameters, "offset");
     int? requestedLimit = RequestInt(parameters, "limit");
 
+    if (RequestMonitor(parameters) is { } monitorIndex)
+    {
+      return CaptureMonitor(monitorIndex, includeScreenshot, forceFull, requestedOffset, requestedLimit);
+    }
+
     ReadAppRef(parameters, out string? reqName, out string? reqAumid, out int? reqWindowId);
     CaptureRequest request = new(pid, includeScreenshot, forceFull, reqName, reqAumid, reqWindowId,
         requestedOffset ?? 0, requestedLimit ?? UiaWalkWindow.DefaultLimit,
         Paged: requestedOffset is not null || requestedLimit is not null);
     return CaptureResolved(request);
   }
+
+  /// <summary>The optional monitor selector in app_ref: the display index, or null when the
+  ///     ref names an app.</summary>
+  private static int? RequestMonitor(JsonElement? parameters) =>
+    parameters is { } p && p.TryGetProperty("app_ref", out JsonElement appRef)
+      && appRef.ValueKind == JsonValueKind.Object
+      && appRef.TryGetProperty("monitor", out JsonElement el)
+      && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int index)
+        ? index
+        : null;
+
+  /// <summary>Captures one display: its raster, and the element tree of every top-level
+  ///     window that intersects it, walked as ONE index space so a control on the display is
+  ///     addressed exactly as it is inside a single window. No window is brought forward and
+  ///     no app is named: the capture reports which window holds focus instead.</summary>
+  internal JsonElement? CaptureMonitor(int index, bool includeScreenshot, bool forceFull,
+      int? requestedOffset, int? requestedLimit)
+  {
+    if (!MonitorFacts.TryResolve(index, out MonitorRow monitor, out string failure))
+    {
+      return JsonSerializer.SerializeToElement(new { error = new { code = "invalid_app", message = failure } });
+    }
+
+    UiaWalk? walk = WalkMonitor(monitor.Bounds);
+    if (walk is null)
+    {
+      return JsonSerializer.SerializeToElement(new
+      {
+        error = new { code = "timeout", message = "the accessibility walk exceeded its deadline; nothing was observed - retry." },
+      });
+    }
+
+    lock (_gate)
+    {
+      _elementCache.Clear();
+      _elementCache.AddRange(walk.Cache);
+    }
+
+    string stateId = NewStateId();
+    JsonElement? screenshot = includeScreenshot ? CaptureScreenRaster(monitor.Bounds) : null;
+
+    // Paging disables diffing for the same reason the window path does: a delta sliced to a
+    // different page would name a base whose rows are not the ones this answer carries.
+    bool paging = requestedOffset is not null || requestedLimit is not null;
+    (string snapshotMode, string? baseStateId, List<object> rowsToSend) = DecideSnapshot(
+        SurfaceId.OfMonitor(index), stateId, forceFull || paging, walk, FingerprintsFor(walk));
+
+    UiaWalkWindow window = UiaWalkWindow.Select(walk.Rows.Count, requestedOffset ?? 0,
+        requestedLimit ?? UiaWalkWindow.DefaultLimit) with
+    {
+      Truncated = walk.Truncated,
+    };
+    List<object> paged = window.Shown == rowsToSend.Count
+      ? rowsToSend
+      : [.. rowsToSend.Skip(window.Offset).Take(window.Shown)];
+
+    var envelope = new
+    {
+      state_id = stateId,
+      snapshot_mode = snapshotMode,
+      base_state_id = baseStateId,
+      monitor = MonitorObject(monitor),
+      focus = FocusObject(),
+      elements = paged,
+      element_offset = window.Offset,
+      element_total = window.Total,
+      element_truncated = window.Truncated,
+      pointer = PointerObject(stateId),
+      screenshot,
+    };
+    return JsonSerializer.SerializeToElement(envelope);
+  }
+
+  /// <summary>Every display, in the enumeration order its index names.</summary>
+  public JsonElement? ListMonitors() =>
+    JsonSerializer.SerializeToElement(new
+    {
+      monitors = MonitorFacts.Enumerate().Select(static m => new
+      {
+        index = m.Index,
+        name = m.Name,
+        primary = m.Primary,
+        bounds = m.Bounds,
+        scale = m.Scale,
+      }).ToArray(),
+    });
+
+  /// <summary>The display as the wire states it: the index a target names, the device name,
+  ///     whether it is primary, its bounds in physical pixels, and its DPI scale.</summary>
+  private static JsonElement MonitorObject(MonitorRow monitor) =>
+    JsonSerializer.SerializeToElement(new
+    {
+      index = monitor.Index,
+      name = monitor.Name,
+      primary = monitor.Primary,
+      bounds = monitor.Bounds,
+      scale = monitor.Scale,
+    });
+
+  /// <summary>The window that holds focus, or null when none does: what a monitor target's
+  ///     input will reach, stated by the observation rather than left to be guessed.</summary>
+  private static JsonElement? FocusObject() =>
+    WindowFacts.ForegroundWindow() is { } focused
+      ? JsonSerializer.SerializeToElement(new
+      {
+        pid = focused.Pid,
+        title = focused.Title,
+        exe = AppIdentity.Resolve(focused.Pid, ProcessPath(focused.Pid), _ => null).ExeName,
+      })
+      : null;
 
   /// <summary>Reads one optional non-negative integer parameter; absent or malformed
   ///     reads as null so the caller's default applies.</summary>
@@ -324,11 +415,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     JsonElement? screenshot = request.IncludeScreenshot ? CaptureRaster(target, rect) : null;
 
     // F9: serialize this walk's table, then diff against the last ACCEPTED one.
-    List<string> fingerprints = [.. walk.Rows.Select(row =>
-    {
-      using JsonDocument doc = JsonDocument.Parse(JsonSerializer.Serialize(row));
-      return Fingerprint(doc.RootElement);
-    })];
+    List<string> fingerprints = FingerprintsFor(walk);
 
     // A page request always answers a FULL snapshot of that page. Diffing compares
     // against the last accepted table, which belongs to whichever page was shown before,
@@ -336,7 +423,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     // not the ones this answer carries. Paging therefore disables diffing.
     bool paging = request.Paged;
     (string snapshotMode, string? baseStateId, List<object> rowsToSend) =
-      DecideSnapshot(target, stateId, request.ForceFull || paging, walk, fingerprints);
+      DecideSnapshot(SurfaceId.OfWindow(target), stateId, request.ForceFull || paging, walk, fingerprints);
 
     // The window is applied AFTER the snapshot decision: the diff is computed over the
     // whole tree so a page boundary never reads as a structural change, and only the
@@ -402,7 +489,27 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
   // value = (state id, element fingerprints in walk order). The HOST owns diffing:
   // first walk or disable_diffing => full; identical table => no_change; changed
   // subset => delta; structural change => full.
-  private readonly Dictionary<nint, (string StateId, List<string> Fingerprints)> _lastAcceptedTables = [];
+  private readonly Dictionary<SurfaceId, (string StateId, List<string> Fingerprints)> _lastAcceptedTables = [];
+
+  /// <summary>The identity a diff baseline is kept under: one window handle, or one display.
+  ///     A display has no handle, so the two are distinct members rather than one number
+  ///     standing in for both.</summary>
+  internal readonly record struct SurfaceId(nint Window, int Monitor)
+  {
+    /// <summary>One window of one app, by its handle.</summary>
+    public static SurfaceId OfWindow(nint window) => new(window, -1);
+
+    /// <summary>One display, by the index a target names it by.</summary>
+    public static SurfaceId OfMonitor(int index) => new(0, index);
+  }
+
+  /// <summary>One fingerprint per row, in walk order: the table the diff compares.</summary>
+  private static List<string> FingerprintsFor(UiaWalk walk) =>
+    [.. walk.Rows.Select(row =>
+    {
+      using JsonDocument doc = JsonDocument.Parse(JsonSerializer.Serialize(row));
+      return Fingerprint(doc.RootElement);
+    })];
 
   /// <summary>The element fingerprint compared across walks: identity (index+role+title)
   ///     plus the value cell - the table the brief's diff contract compares.</summary>
@@ -430,16 +537,16 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
   ///     => delta naming the changed rows (baseline advances); structural change =>
   ///     full (baseline advances). Serialized rows parse into fingerprints once here.</summary>
   private (string SnapshotMode, string? BaseStateId, List<object> RowsToSend) DecideSnapshot(
-      nint window, string stateId, bool forceFull, UiaWalk walk, List<string> fingerprints)
+      SurfaceId surface, string stateId, bool forceFull, UiaWalk walk, List<string> fingerprints)
   {
     List<object> rows = [.. walk.Rows];
     lock (_gate)
     {
-      bool havePrevious = _lastAcceptedTables.TryGetValue(window, out (string StateId, List<string> Fingerprints) previous);
+      bool havePrevious = _lastAcceptedTables.TryGetValue(surface, out (string StateId, List<string> Fingerprints) previous);
       if (!havePrevious || forceFull)
       {
         // First walk or client disable_diffing: a full snapshot IS the new baseline.
-        _lastAcceptedTables[window] = (stateId, fingerprints);
+        _lastAcceptedTables[surface] = (stateId, fingerprints);
         return ("full", null, rows);
       }
 
@@ -465,12 +572,12 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
           }
         }
 
-        _lastAcceptedTables[window] = (stateId, fingerprints);
+        _lastAcceptedTables[surface] = (stateId, fingerprints);
         return ("delta", previous.StateId, changed);
       }
 
       // Structural change: a full snapshot IS the new baseline.
-      _lastAcceptedTables[window] = (stateId, fingerprints);
+      _lastAcceptedTables[surface] = (stateId, fingerprints);
       return ("full", null, rows);
     }
   }
@@ -519,6 +626,34 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     }
   }
 
+  /// <summary>Walks the top-level windows that intersect one display, as one index space.
+  ///     The desktop's own children are the top-level windows, so the display's tree is a
+  ///     filter over them rather than a walk of the whole desktop: a window that is entirely
+  ///     on another display is not part of this one. Null answers the retryable timeout, the
+  ///     same way a dead window does.</summary>
+  internal virtual UiaWalk? WalkMonitor(int[] bounds)
+  {
+    try
+    {
+      List<AutomationElement> roots = [.. _session.Automation.GetDesktop()
+        .FindAllChildren()
+        .Where(element => MonitorFacts.Intersects(BoundsOf(element), bounds))];
+      return UiaWalk.OfRoots(roots);
+    }
+    catch (FlaUI.Core.Exceptions.FlaUIException)
+    {
+      return null;
+    }
+  }
+
+  /// <summary>An element's screen rect as (x, y, width, height), or a zero rect when it
+  ///     cannot be read: an element with no box intersects no display.</summary>
+  private static int[] BoundsOf(AutomationElement element)
+  {
+    Rectangle box = element.BoundingRectangle;
+    return [box.X, box.Y, box.Width, box.Height];
+  }
+
   // ---- raster ----
 
   private static JsonElement? CaptureRaster(nint target, NativeRect rect)
@@ -561,6 +696,54 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       });
     }
     catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+    {
+      return null; // raster unavailable; the observation carries no screenshot key
+    }
+  }
+
+  /// <summary>Captures one display's pixels from the screen. A display has no window to
+  ///     render, so the raster is what is actually on screen - which is the point of observing
+  ///     a monitor rather than an app. A blank raster is reported as blank rather than
+  ///     delivered as an image with nothing in it.</summary>
+  private static JsonElement? CaptureScreenRaster(int[] bounds)
+  {
+    if (bounds.Length < 4 || bounds[2] <= 0 || bounds[3] <= 0)
+    {
+      return null;
+    }
+
+    try
+    {
+      using Bitmap bmp = new(bounds[2], bounds[3], PixelFormat.Format32bppArgb);
+      using (Graphics graphics = Graphics.FromImage(bmp))
+      {
+        graphics.CopyFromScreen(bounds[0], bounds[1], 0, 0,
+            new Size(bounds[2], bounds[3]), CopyPixelOperation.SourceCopy);
+      }
+
+      byte[] pixels = new byte[bounds[2] * bounds[3] * 4];
+      BitmapData data = bmp.LockBits(new Rectangle(0, 0, bounds[2], bounds[3]), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+      try
+      {
+        Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
+      }
+      finally
+      {
+        bmp.UnlockBits(data);
+      }
+
+      bool blank = WindowCapture.IsBlank(pixels, bounds[2] * 4, bounds[3]);
+      using MemoryStream ms = new();
+      bmp.Save(ms, ImageFormat.Png);
+      return JsonSerializer.SerializeToElement(new
+      {
+        data = blank ? string.Empty : Convert.ToBase64String(ms.ToArray()),
+        width = bounds[2],
+        height = bounds[3],
+        blank,
+      });
+    }
+    catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
     {
       return null; // raster unavailable; the observation carries no screenshot key
     }

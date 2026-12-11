@@ -269,8 +269,15 @@ public sealed class ObservationLedger
       SortedDictionary<int, LedgerElementRef>? ModelVisibleRefs);
 }
 
-/// <summary>App+window ledger key: pid plus the broker's window id.</summary>
-public sealed record LedgerKey(int Pid, int WindowId);
+/// <summary>Surface ledger key: pid plus the broker's window id for one window of one app,
+///     or <see cref="Display"/> for one display.</summary>
+public sealed record LedgerKey(int Pid, int WindowId)
+{
+  /// <summary>One display, keyed by its index. A display belongs to no process, so its key
+  ///     carries pid 0 - a pid no window ever has, which keeps a display's element table from
+  ///     ever being read as a window's.</summary>
+  public static LedgerKey Display(int monitorIndex) => new(0, monitorIndex);
+}
 
 /// <summary>Window fingerprint for staleness: title and global rect. Two
 ///     captures of the same window id with different fingerprints mean the

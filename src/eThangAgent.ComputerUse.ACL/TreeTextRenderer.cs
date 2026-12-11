@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using eThangAgent.ToolDomain;
 
 namespace eThangAgent.ComputerUse.ACL;
@@ -35,6 +36,51 @@ public static class TreeTextRenderer
   private const int MaxValueLength = 60;
   private const char Ellipsis = '\u2026';
 
+  /// <summary>The display list as one line per display. A result that does not carry the
+  ///     expected rows is returned VERBATIM rather than replaced with an empty list: an empty
+  ///     list reads as 'no displays', which is a different fact from 'the answer was not
+  ///     understood'.</summary>
+  internal static string MonitorLines(string result)
+  {
+    JsonElement root;
+    try
+    {
+      using JsonDocument doc = JsonDocument.Parse(result);
+      root = doc.RootElement.Clone();
+    }
+    catch (JsonException)
+    {
+      return result;
+    }
+
+    if (!root.TryGetProperty("monitors", out JsonElement rows) || rows.ValueKind != JsonValueKind.Array)
+    {
+      return result;
+    }
+
+    List<string> lines = [];
+    foreach (JsonElement row in rows.EnumerateArray())
+    {
+      if (CaptureMonitor.From(row) is not { } monitor)
+      {
+        return result;
+      }
+
+      lines.Add(MonitorLine(monitor));
+    }
+
+    return lines.Count == 0 ? "no displays: this session reports none." : string.Join("\n", lines);
+  }
+
+  /// <summary>One display as one readable line: its index, device name, size, position, DPI
+  ///     scale, and whether it is primary.</summary>
+  internal static string MonitorLine(CaptureMonitor monitor)
+  {
+    ArgumentNullException.ThrowIfNull(monitor);
+    return string.Create(CultureInfo.InvariantCulture,
+        $"monitor {monitor.Index} {Quote(monitor.Name)} {monitor.Bounds[2]}x{monitor.Bounds[3]} at ({monitor.Bounds[0]},{monitor.Bounds[1]}) scale={monitor.Scale:0.###}{(monitor.Primary ? " primary" : string.Empty)}");
+  }
+
   /// <summary>Renders one capture_app result. Delta results (base_state_id present)
   ///     render changed rows only behind the ax_snapshot line; no_change results
   ///     render the single summary sentence; full results render the tree trimmed
@@ -58,36 +104,65 @@ public static class TreeTextRenderer
   {
     ArgumentNullException.ThrowIfNull(capture);
     BoxSpace boxes = BoxSpaceFor(capture, delivery.Width, delivery.Height);
-    return capture.SnapshotMode switch
-    {
-      "delta" => RenderDelta(capture, delivery, boxes),
-      "no_change" => RenderNoChange(capture, delivery, boxes),
-      "full" => RenderFull(capture, maxElements, delivery, boxes),
-      _ => throw new InvalidOperationException(
-          $"unknown snapshot_mode '{capture.SnapshotMode}': BrokerProtocol.CaptureAppResult.From fails closed on modes outside {{full, delta, no_change}}, so this is a programmer error"),
-    };
+    return RenderBody(
+        new TreeBody(capture.StateId, capture.SnapshotMode, capture.BaseStateId, capture.Elements,
+            capture.ElementOffset, capture.ElementTotal, capture.ElementTruncated),
+        sb => AppendHeader(sb, capture, delivery, boxes), maxElements, boxes);
   }
 
-  private static string RenderFull(CaptureAppResult capture, int maxElements, Delivery delivery, BoxSpace boxes)
+  /// <summary>Renders one display capture through the SAME body the window path uses: the
+  ///     element table, the paging note, and the rows are identical, and only the header
+  ///     differs because only the header names the surface.</summary>
+  internal static string Render(CaptureMonitorResult capture, Delivery delivery, int maxElements = DefaultTrimCap)
+  {
+    ArgumentNullException.ThrowIfNull(capture);
+    BoxSpace boxes = BoxSpaceFor(capture, delivery.Width, delivery.Height);
+    return RenderBody(
+        new TreeBody(capture.StateId, capture.SnapshotMode, capture.BaseStateId, capture.Elements,
+            capture.ElementOffset, capture.ElementTotal, capture.ElementTruncated),
+        sb => AppendMonitorHeader(sb, capture, delivery, boxes), maxElements, boxes);
+  }
+
+  /// <summary>The facts the tree body states, whichever surface was observed: the element
+  ///     table and the paging window. The header is written by the surface, so one body
+  ///     renders a window's tree and a display's identically.</summary>
+  private sealed record TreeBody(
+      string StateId, string SnapshotMode, string? BaseStateId,
+      IReadOnlyList<CaptureAppElement> Elements, int ElementOffset, int ElementTotal,
+      bool ElementTruncated);
+
+  private static string RenderBody(TreeBody body, Action<StringBuilder> appendHeader,
+      int maxElements, BoxSpace boxes) =>
+    body.SnapshotMode switch
+    {
+      "delta" => RenderDelta(body, appendHeader, boxes),
+      "no_change" => RenderNoChange(body, appendHeader),
+      "full" => RenderFull(body, appendHeader, maxElements, boxes),
+      _ => throw new InvalidOperationException(
+          $"unknown snapshot_mode '{body.SnapshotMode}': the capture parse fails closed on modes outside {{full, delta, no_change}}, so this is a programmer error"),
+    };
+
+  private static string RenderFull(TreeBody body, Action<StringBuilder> appendHeader,
+      int maxElements, BoxSpace boxes)
   {
     int shown;
     IReadOnlyList<int> order;
-    (shown, order) = Trim(capture.Elements, maxElements);
+    (shown, order) = Trim(body.Elements, maxElements);
     StringBuilder sb = new();
-    AppendHeader(sb, capture, delivery, boxes);
+    appendHeader(sb);
     _ = sb.Append(CultureInfo.InvariantCulture, $"elements ({shown}):\n");
     foreach (int index in order)
     {
-      AppendRow(sb, capture.Elements[index], indent: Depth(capture.Elements, index), boxes: boxes);
+      AppendRow(sb, body.Elements[index], indent: Depth(body.Elements, index), boxes: boxes);
     }
 
-    if (shown < capture.Elements.Count)
+    if (shown < body.Elements.Count)
     {
       _ = sb.Append(CultureInfo.InvariantCulture,
-          $"note: {shown} of {capture.Elements.Count} elements shown (selected by priority, ancestors kept) - indices are sparse; {capture.Elements.Count - shown} hidden.\n");
+          $"note: {shown} of {body.Elements.Count} elements shown (selected by priority, ancestors kept) - indices are sparse; {body.Elements.Count - shown} hidden.\n");
     }
 
-    AppendWindowNote(sb, capture);
+    AppendPagingNote(sb, body);
     return sb.ToString().TrimEnd('\n');
   }
 
@@ -95,18 +170,18 @@ public static class TreeTextRenderer
   ///     and the offset that reaches the rest. A model that cannot see the whole tree must
   ///     be told the tree continues and how to ask for it - silence here reads as a
   ///     complete picture and produces confident action on a partial one.</summary>
-  private static void AppendWindowNote(StringBuilder sb, CaptureAppResult capture)
+  private static void AppendPagingNote(StringBuilder sb, TreeBody body)
   {
-    int total = capture.ElementTotal;
-    int offset = capture.ElementOffset;
-    int shown = capture.Elements.Count;
+    int total = body.ElementTotal;
+    int offset = body.ElementOffset;
+    int shown = body.Elements.Count;
     bool more = offset + shown < total;
-    if (!capture.ElementTruncated && !more && offset == 0)
+    if (!body.ElementTruncated && !more && offset == 0)
     {
       return;
     }
 
-    string totalText = capture.ElementTruncated
+    string totalText = body.ElementTruncated
       ? string.Create(CultureInfo.InvariantCulture, $"at least {total}")
       : total.ToString(CultureInfo.InvariantCulture);
     string range = shown == 0
@@ -125,7 +200,7 @@ public static class TreeTextRenderer
           $" Earlier pages: observe with offset=0.");
     }
 
-    if (capture.ElementTruncated)
+    if (body.ElementTruncated)
     {
       _ = sb.Append(" The tree is deeper than the walk's depth cap, so the total is a floor and elements below that depth are not reachable by paging.");
     }
@@ -133,29 +208,29 @@ public static class TreeTextRenderer
     _ = sb.Append('\n');
   }
 
-  private static string RenderDelta(CaptureAppResult capture, Delivery delivery, BoxSpace boxes)
+  private static string RenderDelta(TreeBody body, Action<StringBuilder> appendHeader, BoxSpace boxes)
   {
     StringBuilder sb = new();
-    AppendHeader(sb, capture, delivery, boxes);
+    appendHeader(sb);
     _ = sb.Append(CultureInfo.InvariantCulture,
-        $"ax_snapshot: mode=delta base_state_id={capture.BaseStateId} elements={capture.Elements.Count}\n");
-    _ = sb.Append(CultureInfo.InvariantCulture, $"elements ({capture.Elements.Count}):\n");
-    foreach (CaptureAppElement element in capture.Elements)
+        $"ax_snapshot: mode=delta base_state_id={body.BaseStateId} elements={body.Elements.Count}\n");
+    _ = sb.Append(CultureInfo.InvariantCulture, $"elements ({body.Elements.Count}):\n");
+    foreach (CaptureAppElement element in body.Elements)
     {
-      AppendRow(sb, element, indent: Depth(capture.Elements, element.Index), boxes: boxes, changed: true);
+      AppendRow(sb, element, indent: Depth(body.Elements, element.Index), boxes: boxes, changed: true);
     }
 
     _ = sb.Append(CultureInfo.InvariantCulture,
-        $"Unchanged rows are omitted: no element was added or removed, so element order and every index are identical to {capture.BaseStateId} and remain valid under state_id {capture.StateId}.");
+        $"Unchanged rows are omitted: no element was added or removed, so element order and every index are identical to {body.BaseStateId} and remain valid under state_id {body.StateId}.");
     return sb.ToString();
   }
 
-  private static string RenderNoChange(CaptureAppResult capture, Delivery delivery, BoxSpace boxes)
+  private static string RenderNoChange(TreeBody body, Action<StringBuilder> appendHeader)
   {
     StringBuilder sb = new();
-    AppendHeader(sb, capture, delivery, boxes);
+    appendHeader(sb);
     _ = sb.Append("No material accessibility change since ")
-        .Append(capture.BaseStateId)
+        .Append(body.BaseStateId)
         .Append(": the accessibility element list, its order, and every index are identical. ")
         .Append("A page that visibly changed while its accessibility tree did not (a canvas, a cross-origin frame, a dialog that closed without a tree event) looks exactly like this - ")
         .Append("re-observe with force=true to re-scan and get the full tree, or take the next action if the tree is what you needed.");
@@ -173,9 +248,9 @@ public static class TreeTextRenderer
     CaptureAppWindow w = capture.Window;
     _ = sb.Append("window: ").Append(Quote(w.Title)).Append(" id=")
         .Append(CultureInfo.InvariantCulture, $"{w.WindowId} bounds=[{w.Bounds[0]},{w.Bounds[1]},{w.Bounds[2]},{w.Bounds[3]}]\n");
-    AppendScreenshotScale(sb, capture, w, delivery);
+    AppendScreenshotScale(sb, capture.Screenshot, w.Bounds, "window", delivery);
     _ = sb.Append(BoxSpaceSentence(boxes)).Append('\n');
-    AppendScrollSummary(sb, capture);
+    AppendScrollSummary(sb, capture.Elements);
     if (PointerLines(capture.PointerBlock, boxes) is { Length: > 0 } pointer)
     {
       _ = sb.Append(pointer).Append('\n');
@@ -184,6 +259,29 @@ public static class TreeTextRenderer
     if (w.SurfaceKind != "window" || w.SurfaceLifecycle != "stable")
     {
       _ = sb.Append("surface: kind=").Append(w.SurfaceKind).Append(" lifecycle=").Append(w.SurfaceLifecycle).Append('\n');
+    }
+  }
+
+  /// <summary>The display header: which display this is, and which window holds focus -
+  ///     the two facts a monitor target's input depends on, since nothing is brought forward
+  ///     for a display and the caller has to know where its keystrokes will land.</summary>
+  private static void AppendMonitorHeader(StringBuilder sb, CaptureMonitorResult capture, Delivery delivery, BoxSpace boxes)
+  {
+    _ = sb.Append("state_id ").Append(capture.StateId).Append('\n');
+    CaptureMonitor m = capture.Monitor;
+    _ = sb.Append("monitor: ").Append(CultureInfo.InvariantCulture, $"{m.Index} {Quote(m.Name)} bounds=[{m.Bounds[0]},{m.Bounds[1]},{m.Bounds[2]},{m.Bounds[3]}]")
+        .Append(CultureInfo.InvariantCulture, $" scale={m.Scale:0.###}")
+        .Append(m.Primary ? " primary\n" : "\n");
+    _ = sb.Append("focus: ").Append(capture.Focus is { } focus
+        ? string.Create(CultureInfo.InvariantCulture, $"pid={focus.Pid} {Quote(focus.Exe ?? "-")} {Quote(focus.Title)}")
+        : "none - no window holds focus, so typed input reaches nothing");
+    _ = sb.Append('\n');
+    AppendScreenshotScale(sb, capture.Screenshot, m.Bounds, "monitor", delivery);
+    _ = sb.Append(BoxSpaceSentence(boxes)).Append('\n');
+    AppendScrollSummary(sb, capture.Elements);
+    if (PointerLines(capture.PointerBlock, boxes) is { Length: > 0 } pointer)
+    {
+      _ = sb.Append(pointer).Append('\n');
     }
   }
 
@@ -203,10 +301,10 @@ public static class TreeTextRenderer
   ///     region they were cropped from; and the size-changed sentence, which states the
   ///     previous observation's delivered size when it differs, so a coordinate remembered
   ///     from an earlier image is not carried into this one.</para></summary>
-  private static void AppendScreenshotScale(StringBuilder sb, CaptureAppResult capture,
-      CaptureAppWindow window, Delivery delivery)
+  private static void AppendScreenshotScale(StringBuilder sb, CaptureAppScreenshot? screenshot,
+      int[] bounds, string noun, Delivery delivery)
   {
-    if (capture.Screenshot is not { } shot || window.Bounds.Length < 4 || window.Bounds[2] <= 0)
+    if (screenshot is not { } shot || bounds.Length < 4 || bounds[2] <= 0)
     {
       return;
     }
@@ -218,12 +316,12 @@ public static class TreeTextRenderer
       return;
     }
 
-    double factor = window.Bounds[2] / (double)width;
+    double factor = bounds[2] / (double)width;
     VisionRect? delivered = delivery.Region is { } requested
       ? ScreenshotEncoder.DeliveredRegion(requested, shot.Width, shot.Height)
       : null;
     _ = sb.Append(CultureInfo.InvariantCulture,
-        $"screenshot: {width}x{height} pixels for a {window.Bounds[2]}x{window.Bounds[3]} window (the window is {factor:0.###}x this raster){CropNote(delivered)}.\n");
+        $"screenshot: {width}x{height} pixels for a {bounds[2]}x{bounds[3]} {noun} (the {noun} is {factor:0.###}x this raster){CropNote(delivered)}.\n");
     _ = sb.Append(CultureInfo.InvariantCulture,
         $"coordinates: x and y are DELIVERED-RASTER pixels, 0..{width - 1} across and 0..{height - 1} down - exactly what you read off the image. Do NOT multiply by {factor:0.###}; a coordinate target takes the raster pixel as-is.\n");
     AppendSpaceSentences(sb, delivered, width, height, delivery);
@@ -314,6 +412,23 @@ public static class TreeTextRenderer
     return capture.Screenshot is { } shot
       ? BoxSpaceFor(capture.Window.Bounds, deliveredWidth ?? shot.Width, deliveredHeight ?? shot.Height)
       : BoxSpaceFor(capture.Window.Bounds, null, null);
+  }
+
+  /// <summary>The same space over a display's rect: a display's boxes are stated in the same
+  ///     delivered-raster pixels a window's are, so a coordinate read off the display's image
+  ///     is used as-is.</summary>
+  /// <param name="capture">The display capture being rendered.</param>
+  /// <param name="deliveredWidth">The delivered raster's width, or null to take the
+  ///     broker's own, matching the screenshot line.</param>
+  /// <param name="deliveredHeight">The delivered raster's height, or null to take the
+  ///     broker's own, matching the screenshot line.</param>
+  internal static BoxSpace BoxSpaceFor(CaptureMonitorResult capture, int? deliveredWidth,
+      int? deliveredHeight)
+  {
+    ArgumentNullException.ThrowIfNull(capture);
+    return capture.Screenshot is { } shot
+      ? BoxSpaceFor(capture.Monitor.Bounds, deliveredWidth ?? shot.Width, deliveredHeight ?? shot.Height)
+      : BoxSpaceFor(capture.Monitor.Bounds, null, null);
   }
 
   /// <summary>The same space, built from a window rect and a raster size rather than a
@@ -501,10 +616,10 @@ public static class TreeTextRenderer
   ///     <para>Nothing is appended when no element scrolls, so an observation of a surface
   ///     with no scrollable region renders exactly as it did before.</para></summary>
   /// <param name="sb">The header being built.</param>
-  /// <param name="capture">The capture being rendered.</param>
-  private static void AppendScrollSummary(StringBuilder sb, CaptureAppResult capture)
+  /// <param name="elements">The capture's element table.</param>
+  private static void AppendScrollSummary(StringBuilder sb, IReadOnlyList<CaptureAppElement> elements)
   {
-    foreach (CaptureAppElement element in capture.Elements)
+    foreach (CaptureAppElement element in elements)
     {
       if (ScrollSummary(element.Index, element.Title, element.Scroll) is { } line)
       {

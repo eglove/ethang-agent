@@ -17,6 +17,9 @@ public abstract record ComputerCommand
   /// <summary>Lists an application's windows.</summary>
   public sealed record ListWindows(ComputerAppRef App) : ComputerCommand;
 
+  /// <summary>Lists the displays, in the index order a target names them by.</summary>
+  public sealed record ListMonitors() : ComputerCommand;
+
   /// <summary>Observes one window: one page of the element tree, optional screenshot.
   ///     <para><see cref="Offset"/> is the first element index the page carries and
   ///     <see cref="Limit"/> how many it carries; a limit of 0 means the default page
@@ -60,21 +63,6 @@ public abstract record ComputerCommand
   public sealed record SelectOption(ComputerTarget Target, string Value, ComputerAppRef? App,
       string ReturnState = "none") : ComputerCommand;
 
-  /// <summary>Drives a native file dialog in one call: writes the absolute path into its
-  ///     file-name field, verifies the read-back, invokes its Open or Save button through the
-  ///     accessibility pattern, and waits for the dialog to close. The button is never clicked
-  ///     by coordinate, because a coordinate on it lands on the type-ahead popup above it.
-  ///     </summary>
-  public sealed record FileDialog(string Path, string DialogButton, ComputerAppRef? App,
-      string ReturnState = "none") : ComputerCommand;
-
-  /// <summary>Fills a form in one call: every field in the order given, then one scan of
-  ///     the window for the editable controls still empty. A failing field is recorded and the
-  ///     remaining fields still run; the form is never submitted and no button the caller did
-  ///     not name is pressed.</summary>
-  public sealed record FillForm(IReadOnlyList<ComputerFormField> Fields, ComputerAppRef? App,
-      string ReturnState = "none") : ComputerCommand;
-
   /// <summary>Selects text inside an editable element.</summary>
   public sealed record SelectText(ComputerTarget Target, string Text, string? Prefix, string? Suffix,
       string SelectionType, ComputerAppRef? App, string ReturnState = "none") : ComputerCommand;
@@ -109,31 +97,42 @@ public abstract record ComputerCommand
 #pragma warning restore CA1716
 }
 
-/// <summary>Application reference: exactly one of Name, Pid, or Aumid selects the
-///     app; WindowId optionally narrows to one window. Construction enforces
-///     exactly-one (ArgumentException otherwise); callers go through the
-///     By-name/pid/aumid factories.</summary>
+/// <summary>Surface reference: exactly one of Name, Pid, Aumid, or Monitor selects what is
+///     observed and acted on - one app's window, or one display; WindowId optionally narrows
+///     an app to one window. Construction enforces exactly-one (ArgumentException
+///     otherwise); callers go through the By-name/pid/aumid/monitor factories.</summary>
 public sealed record ComputerAppRef
 {
-  public ComputerAppRef(string? name, int? pid, string? aumid, int? windowId)
+  public ComputerAppRef(string? name, int? pid, string? aumid, int? windowId, int? monitor = null)
   {
-    ValidateSelectorCount(name, pid, aumid);
+    ValidateSelectorCount(name, pid, aumid, monitor);
     ValidateName(name);
     ValidateAumid(aumid);
     ValidatePid(pid);
     ValidateWindowId(windowId);
+    ValidateMonitor(monitor);
     Name = name;
     Pid = pid;
     Aumid = aumid;
     WindowId = windowId;
+    Monitor = monitor;
   }
 
-  private static void ValidateSelectorCount(string? name, int? pid, string? aumid)
+  private static void ValidateSelectorCount(string? name, int? pid, string? aumid, int? monitor)
   {
-    int given = (name is not null ? 1 : 0) + (pid is not null ? 1 : 0) + (aumid is not null ? 1 : 0);
+    int given = (name is not null ? 1 : 0) + (pid is not null ? 1 : 0) + (aumid is not null ? 1 : 0)
+        + (monitor is not null ? 1 : 0);
     if (given != 1)
     {
-      throw new ArgumentException($"Exactly one of name, pid, or aumid must be given; got {given}.", nameof(name));
+      throw new ArgumentException($"Exactly one of name, pid, aumid, or monitor must be given; got {given}.", nameof(name));
+    }
+  }
+
+  private static void ValidateMonitor(int? monitor)
+  {
+    if (monitor is not (null or >= 0))
+    {
+      throw new ArgumentException("Monitor index must be non-negative when given.", nameof(monitor));
     }
   }
 
@@ -178,10 +177,16 @@ public sealed record ComputerAppRef
   /// <summary>Reference by AUMID.</summary>
   public static ComputerAppRef ByAumid(string aumid, int? WindowId = null) => new(null, null, aumid, WindowId);
 
+  /// <summary>Reference by display index, as list_monitors reports it.</summary>
+  public static ComputerAppRef ByMonitor(int monitor) => new(null, null, null, null, monitor);
+
   public string? Name { get; }
   public int? Pid { get; }
   public string? Aumid { get; }
   public int? WindowId { get; }
+
+  /// <summary>The display index, or null when the reference names an app.</summary>
+  public int? Monitor { get; }
 }
 
 /// <summary>Interaction target: an element index from the latest observation of the
@@ -264,60 +269,6 @@ public sealed record ComputerTarget
   public string? Handle { get; }
 }
 
-/// <summary>One field of a fill_form call: the control it addresses, the action to take on
-///     it, and the value that action carries. The action is one of type, set_value,
-///     select_option, check, uncheck; a construction gate rejects anything else, because the
-///     parser is the only place a caller's spelling becomes an action.</summary>
-public sealed record ComputerFormField
-{
-  /// <summary>The actions a field may carry, in the order the contract lists them.</summary>
-  public static readonly string[] Actions = ["type", "set_value", "select_option", "check", "uncheck"];
-
-  public ComputerFormField(ComputerTarget target, string action, string? value)
-  {
-    ArgumentNullException.ThrowIfNull(target);
-    ArgumentException.ThrowIfNullOrEmpty(action);
-    if (Array.IndexOf(Actions, action) < 0)
-    {
-      throw new ArgumentException($"A fill_form field action is one of {string.Join(", ", Actions)}; got '{action}'.", nameof(action));
-    }
-
-    Target = target;
-    Action = action;
-    Value = value;
-  }
-
-  /// <summary>The control this field addresses.</summary>
-  public ComputerTarget Target { get; }
-
-  /// <summary>The action to take on it.</summary>
-  public string Action { get; }
-
-  /// <summary>The value the action carries; null when the field carried none.</summary>
-  public string? Value { get; }
-
-  /// <summary>The control this field addresses, rendered the way a caller can read it back:
-  ///     the element index plus whichever selector named it. A record dump of the target's
-  ///     members is not a label - it repeats every unset field and buries the one fact the
-  ///     line exists to carry.</summary>
-  public string Label => Describe(Target);
-
-  /// <summary>The target as one readable phrase, by the form it names: 'element 7',
-  ///     'element by handle 2a.d0a74', 'element by role 'Edit' and name 'First Name'', or
-  ///     'coordinate (120, 40)'.</summary>
-  private static string Describe(ComputerTarget target) => target switch
-  {
-    { ElementIndex: int index } => $"element {index}",
-    { Handle: { Length: > 0 } handle } => $"element by handle {handle}",
-    { Role: not null } or { Name: not null } => $"element by role '{target.Role ?? "any"}' and name '{target.Name ?? "any"}'",
-    { X: int x, Y: int y } => $"coordinate ({x}, {y})",
-    _ => "(no target)",
-  };
-
-  /// <summary>True when this field's action reaches the keyboard: 'type' is the one field
-  ///     action that injects input, so it is the one that needs the window in front.</summary>
-  public bool ReachesKeyboard => Action == "type";
-}
 
 /// <summary>An element's scroll state: how far down it is scrolled and how much of its
 ///     content is visible, as percentages, plus whether the horizontal axis scrolls and how

@@ -15,6 +15,8 @@ public class DispatchFaultContainmentTests
 
     public JsonElement? ListWindows(JsonElement? parameters) => null;
 
+    public JsonElement? ListMonitors() => null;
+
     public JsonElement? CaptureApp(JsonElement? parameters) =>
         throw new InvalidOperationException("observer exploded");
 

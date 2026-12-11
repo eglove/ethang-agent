@@ -17,7 +17,7 @@ public delegate Process SpawnHost(string exePath, string pipeName, string token)
 ///     best-effort kill.</summary>
 public sealed class BrokerSupervisor(string hostPath, string pipeName, string workspaceId, SpawnHost? spawn = null, NotReadyPolicy? notReady = null, Func<string, string>? hostPathForSpawn = null, bool targetedInput = false) : IAsyncDisposable
 {
-  private const int ProtocolVersion = 1;
+  private const int ProtocolVersion = 2;
   private const string Platform = "windows";
   private static readonly TimeSpan RestartBackoff = TimeSpan.FromMilliseconds(250);
 

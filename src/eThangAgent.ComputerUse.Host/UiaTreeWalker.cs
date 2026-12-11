@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
@@ -77,6 +78,32 @@ public sealed record UiaWalk(IReadOnlyList<object> Rows, IReadOnlyList<Automatio
     List<object> rows = [];
     List<AutomationElement?> cache = [];
     bool truncated = Walk(root, rows, cache, 0);
+    return new UiaWalk(rows, cache) { Truncated = truncated };
+  }
+
+  /// <summary>Walks several top-level roots as ONE tree: each root is a depth-0 row and its
+  ///     subtree follows, so a set of windows shares one index space and a control is
+  ///     addressed the same way it is inside a single window.</summary>
+  public static UiaWalk OfRoots(IReadOnlyList<AutomationElement> roots)
+  {
+    ArgumentNullException.ThrowIfNull(roots);
+    List<object> rows = [];
+    List<AutomationElement?> cache = [];
+    bool truncated = false;
+    foreach (AutomationElement root in roots)
+    {
+      try
+      {
+        truncated |= Walk(root, rows, cache, 0);
+      }
+      catch (Exception ex) when (ex is ElementNotAvailableException or FlaUIException or COMException)
+      {
+        // One window that refuses to be walked is skipped: the display's OTHER windows are
+        // still what the caller asked to see, and a row already collected stays valid because
+        // an index is the cache position it was written at.
+      }
+    }
+
     return new UiaWalk(rows, cache) { Truncated = truncated };
   }
 

@@ -120,7 +120,6 @@ public sealed partial class DoctrineTests
         "src/eThangAgent.ComputerUse.Host/ClipboardPaster.cs", // native broker process: bounded clipboard-sequence consumption poll
         "src/eThangAgent.ComputerUse.Host/InputDispatch.cs", // native broker process: hold_key's one-shot key-up schedule, not a poll
         "src/eThangAgent.ComputerUse.Host/UiaElementOps.cs", // native broker process: the bounded set_value read-back settle window - UIA publishes no event for a Value write landing, so the read-back is the only evidence and the poll is how it is observed
-        "src/eThangAgent.ComputerUse.Host/UiaFormSurface.cs", // native broker process: a fill_form field's write goes through the SAME bounded set_value read-back settle window, so this file carries the identical poll and no second one
         "src/eThangAgent.Composition/SkillDirectoryWatcher.cs", // spec #26: the sweep is the NAMED polling fallback for hot reload (FSW misses buffer overflows and atomic-save renames); the debounce is an event-burst coalesce, not a poll
         "src/eThangAgent.Composition/WorkflowDirectoryWatcher.cs", // the same named fallback over the workflow directories: the sweep catches what the FSW misses, and the debounce coalesces an event burst into one catalog scan
         "src/eThangAgent.Desktop/ViewModels/GitBranchWatcher.cs", // the debounce is an event-burst coalesce over FSW .git writes (one query per git gesture), not a poll — the SkillDirectoryWatcher precedent

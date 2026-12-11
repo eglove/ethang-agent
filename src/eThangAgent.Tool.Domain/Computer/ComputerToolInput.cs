@@ -5,7 +5,7 @@ using eThangAgent.SharedKernel;
 namespace eThangAgent.ToolDomain;
 
 /// <summary>Strictly parsed arguments for the 'computer' tool (task-10 contract):
-///     a required action switch (exactly one of thirteen names, case-sensitive -
+///     a required action switch (exactly one of the admitted names, case-sensitive -
 ///     absent or unknown fails InvalidAction), per-action required and optional
 ///     keys, the app_ref / target sub-objects, and every range checked with NO
 ///     clamping - an out-of-range value is a typed error, never a silent snap.
@@ -42,10 +42,7 @@ public sealed record ComputerToolInput(
     string? Reason,
     string? TemplatePath = null,
     double? MinScore = null,
-    VisionRect? Region = null,
-    string? Path = null,
-    string? DialogButton = null,
-    IReadOnlyList<ComputerFormField>? Fields = null)
+    VisionRect? Region = null)
 {
 
   /// <summary>Parses raw JSON arguments into validated input on the strict
@@ -72,7 +69,7 @@ public sealed record ComputerToolInput(
   }
 
   /// <summary>Reads and validates the required 'action' switch: present, a JSON
-  ///     string, and one of the thirteen admitted names (case-sensitive).</summary>
+  ///     string, and one of the admitted names (case-sensitive).</summary>
   private static Result<ComputerAction> ParseAction(JsonElement json)
     => json.TryGetProperty("action", out JsonElement actionEl) ? TypedAction(actionEl) : MissingAction();
 
@@ -97,6 +94,7 @@ public sealed record ComputerToolInput(
   private static readonly FrozenDictionary<string, ComputerAction> ActionMap = new Dictionary<string, ComputerAction>(StringComparer.Ordinal)
   {
     ["list_apps"] = ComputerAction.ListApps,
+    ["list_monitors"] = ComputerAction.ListMonitors,
     ["list_windows"] = ComputerAction.ListWindows,
     ["observe"] = ComputerAction.Observe,
     ["click"] = ComputerAction.Click,
@@ -112,8 +110,6 @@ public sealed record ComputerToolInput(
     ["stop"] = ComputerAction.Stop,
     ["locate_image"] = ComputerAction.LocateImage,
     ["read_text"] = ComputerAction.ReadText,
-    ["file_dialog"] = ComputerAction.FileDialog,
-    ["fill_form"] = ComputerAction.FillForm,
   }.ToFrozenDictionary();
 
   /// <summary>The allowed argument keys per action (timeoutSeconds belongs to
@@ -124,6 +120,7 @@ public sealed record ComputerToolInput(
   private static readonly FrozenDictionary<ComputerAction, string[]> AllowedMap = new Dictionary<ComputerAction, string[]>
   {
     [ComputerAction.ListApps] = ["action", ToolTimeout.ParameterName],
+    [ComputerAction.ListMonitors] = ["action", ToolTimeout.ParameterName],
     [ComputerAction.ListWindows] = ["action", ToolTimeout.ParameterName, "app_ref"],
     [ComputerAction.Observe] = ["action", ToolTimeout.ParameterName, "app_ref", "include_screenshot", "disable_diffing", "force", "offset", "limit", "region"],
     [ComputerAction.Click] = ["action", ToolTimeout.ParameterName, "target", "app_ref", "mouse_button", "click_count", "modifiers", "strategy", "return_state"],
@@ -139,8 +136,6 @@ public sealed record ComputerToolInput(
     [ComputerAction.Stop] = ["action", ToolTimeout.ParameterName, "reason"],
     [ComputerAction.LocateImage] = ["action", ToolTimeout.ParameterName, "app_ref", "template_path", "min_score"],
     [ComputerAction.ReadText] = ["action", ToolTimeout.ParameterName, "app_ref", "region"],
-    [ComputerAction.FileDialog] = ["action", ToolTimeout.ParameterName, "app_ref", "path", "dialog_button", "return_state"],
-    [ComputerAction.FillForm] = ["action", ToolTimeout.ParameterName, "app_ref", "fields", "return_state"],
   }.ToFrozenDictionary();
 
   /// <summary>Builds the seam command, applying the documented defaults for
@@ -151,6 +146,7 @@ public sealed record ComputerToolInput(
       = new Dictionary<ComputerAction, Func<ComputerToolInput, ComputerCommand>>
       {
         [ComputerAction.ListApps] = _ => new ComputerCommand.ListApps(),
+        [ComputerAction.ListMonitors] = _ => new ComputerCommand.ListMonitors(),
         [ComputerAction.ListWindows] = v => new ComputerCommand.ListWindows(v.AppRef!),
         [ComputerAction.Observe] = v => new ComputerCommand.Observe(v.AppRef!, v.IncludeScreenshot ?? false, (v.DisableDiffing ?? false) || (v.Force ?? false), v.Offset ?? 0, v.Limit ?? 0, v.Region),
         [ComputerAction.Click] = v => new ComputerCommand.Click(v.Target!, v.AppRef, v.MouseButton ?? "left", v.ClickCount ?? 1, v.Modifiers ?? "", v.Strategy ?? "auto", v.ReturnState ?? "none"),
@@ -166,8 +162,6 @@ public sealed record ComputerToolInput(
         [ComputerAction.Stop] = v => new ComputerCommand.Stop(v.Reason),
         [ComputerAction.LocateImage] = v => new ComputerCommand.LocateImage(v.AppRef!, v.TemplatePath!, v.MinScore ?? 0.8),
         [ComputerAction.ReadText] = v => new ComputerCommand.ReadText(v.AppRef!, v.Region),
-        [ComputerAction.FileDialog] = v => new ComputerCommand.FileDialog(v.Path!, v.DialogButton ?? "open", v.AppRef, v.ReturnState ?? "none"),
-        [ComputerAction.FillForm] = v => new ComputerCommand.FillForm(v.Fields!, v.AppRef, v.ReturnState ?? "none"),
       }.ToFrozenDictionary();
 
   /// <summary>Parses the per-action fields against the already-validated action.
@@ -189,7 +183,7 @@ public sealed record ComputerToolInput(
         f._prefix, f._suffix, f._selectionType, f._repeat, f._holdSeconds,
         f._format, f._actionName, f._mouseButton, f._clickCount, f._modifiers,
         f._strategy, f._returnState, f._reason,
-        f._templatePath, f._minScore, f._region, f._path, f._dialogButton, f._fields);
+        f._templatePath, f._minScore, f._region);
 
     return Validate(action, input);
   }
@@ -224,9 +218,6 @@ public sealed record ComputerToolInput(
     public string? _templatePath { get; set; }
     public double? _minScore { get; set; }
     public VisionRect? _region { get; set; }
-    public string? _path { get; set; }
-    public string? _dialogButton { get; set; }
-    public IReadOnlyList<ComputerFormField>? _fields { get; set; }
 
     public int? _offset { get; set; }
 
@@ -263,13 +254,6 @@ public sealed record ComputerToolInput(
       return to.Error;
     }
     f._to = to.Value;
-
-    Result<IReadOnlyList<ComputerFormField>?> fields = ParseFieldsField(json);
-    if (!fields.IsSuccess)
-    {
-      return fields.Error;
-    }
-    f._fields = fields.Value;
 
     return null;
   }
@@ -476,20 +460,6 @@ public sealed record ComputerToolInput(
     }
     f._reason = reason.Value;
 
-    Result<string?> path = ToolArguments.OptionalString(json, "path");
-    if (!path.IsSuccess)
-    {
-      return path.Error;
-    }
-    f._path = path.Value;
-
-    Result<string?> dialogButton = OptionalName(json, "dialog_button");
-    if (!dialogButton.IsSuccess)
-    {
-      return dialogButton.Error;
-    }
-    f._dialogButton = dialogButton.Value;
-
     Result<string?> templatePath = ToolArguments.OptionalString(json, "template_path");
     if (!templatePath.IsSuccess)
     {
@@ -577,99 +547,6 @@ public sealed record ComputerToolInput(
       : Result.Failure<ComputerAppRef?>(parsed.Error);
   }
 
-  /// <summary>The fill_form fields array: absent reads as null, and every entry is a
-  ///     {target, action, value} object whose target is the same shape a top-level target
-  ///     takes. The entry's position names it in every error, so a caller filling fifty
-  ///     fields is told which one is wrong rather than that one of them is.</summary>
-  private static Result<IReadOnlyList<ComputerFormField>?> ParseFieldsField(JsonElement json)
-  {
-    if (!Has(json, "fields"))
-    {
-      return Result.Success<IReadOnlyList<ComputerFormField>?>(null);
-    }
-
-    JsonElement array = json.GetProperty("fields");
-    if (array.ValueKind != JsonValueKind.Array)
-    {
-      return Result.Failure<IReadOnlyList<ComputerFormField>?>(new DomainError(ToolErrorCodes.InvalidParameterType,
-          $"'fields' must be an array of {{target, action, value}}, but got {array.ValueKind}."));
-    }
-
-    List<ComputerFormField> fields = [];
-    int position = 0;
-    foreach (JsonElement entry in array.EnumerateArray())
-    {
-      position++;
-      Result<ComputerFormField> parsed = ParseFormField(entry, position);
-      if (!parsed.IsSuccess)
-      {
-        return Result.Failure<IReadOnlyList<ComputerFormField>?>(parsed.Error);
-      }
-
-      fields.Add(parsed.Value);
-    }
-
-    return Result.Success<IReadOnlyList<ComputerFormField>?>(fields);
-  }
-
-  /// <summary>One field: its target, its action, and the value that action carries. The
-  ///     action is membership-checked here, because the field record's construction gate
-  ///     throws on an unknown name and a caller's spelling must never reach a throw.
-  ///     </summary>
-  private static Result<ComputerFormField> ParseFormField(JsonElement entry, int position)
-  {
-    string where = $"'fields[{position - 1}]'";
-    if (entry.ValueKind != JsonValueKind.Object)
-    {
-      return Result.Failure<ComputerFormField>(new DomainError(ToolErrorCodes.InvalidParameterType,
-          $"{where} must be an object {{target, action, value}}, but got {entry.ValueKind}."));
-    }
-
-    DomainError? unknown = ToolArguments.RejectUnknownParameters(entry, "target", "action", "value");
-    if (unknown is not null)
-    {
-      return Result.Failure<ComputerFormField>(unknown);
-    }
-
-    if (!Has(entry, "target"))
-    {
-      return Result.Failure<ComputerFormField>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"{where} requires target: {{type: element, index: <int >= 0>}}, {{type: element, handle: <string>}}, or {{type: element, role: <string>, name: <string>}}."));
-    }
-
-    Result<ComputerTarget> target = ParseTarget(entry, "target", where + ".target");
-    if (!target.IsSuccess)
-    {
-      return Result.Failure<ComputerFormField>(target.Error);
-    }
-
-    Result<string> action = ToolArguments.RequireString(entry, "action", $"{where} requires action: one of {string.Join(", ", ComputerFormField.Actions)}.");
-    if (!action.IsSuccess)
-    {
-      return Result.Failure<ComputerFormField>(action.Error);
-    }
-
-    if (Array.IndexOf(ComputerFormField.Actions, action.Value) < 0)
-    {
-      return Result.Failure<ComputerFormField>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"{where}.action must be exactly one of {string.Join(", ", ComputerFormField.Actions)} (case-sensitive), but got '{action.Value}'."));
-    }
-
-    Result<string?> value = ToolArguments.OptionalString(entry, "value");
-    return !value.IsSuccess
-      ? Result.Failure<ComputerFormField>(value.Error)
-      : FormFieldWith(target.Value, action.Value, value.Value, where);
-  }
-
-  /// <summary>The value each action requires, checked before the field is built: an action
-  ///     that carries a value and was given none is a typed error naming the field, never a
-  ///     field that silently writes an empty string.</summary>
-  private static Result<ComputerFormField> FormFieldWith(ComputerTarget target, string action, string? value, string where) =>
-    action is "check" or "uncheck" || value is { Length: > 0 }
-      ? Result.Success(new ComputerFormField(target, action, value))
-      : Result.Failure<ComputerFormField>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"{where} requires value: the '{action}' action writes it, so it must be a non-empty string."));
-
   /// <summary>Optional target-shaped sub-object: null when absent; the
   ///     sub-object's typed error when present but malformed.</summary>
   private static Result<ComputerTarget?> ParseTargetField(JsonElement json, string key)
@@ -697,6 +574,7 @@ public sealed record ComputerToolInput(
       = new Dictionary<ComputerAction, Func<ComputerToolInput, Result<ComputerToolInput>>>
       {
         [ComputerAction.ListApps] = _ => Result.Success(_),
+        [ComputerAction.ListMonitors] = _ => Result.Success(_),
         [ComputerAction.Stop] = _ => Result.Success(_),
         [ComputerAction.ListWindows] = ValidateListWindows,
         [ComputerAction.Observe] = ValidateObserve,
@@ -712,8 +590,6 @@ public sealed record ComputerToolInput(
         [ComputerAction.PerformAction] = ValidatePerformAction,
         [ComputerAction.LocateImage] = ValidateLocateImage,
         [ComputerAction.ReadText] = ValidateReadText,
-        [ComputerAction.FileDialog] = ValidateFileDialog,
-        [ComputerAction.FillForm] = ValidateFillForm,
       }.ToFrozenDictionary();
 
   private static Result<ComputerToolInput> ValidateLocateImage(ComputerToolInput input) => Required(input, input.AppRef is not null, "app_ref",
@@ -768,37 +644,6 @@ public sealed record ComputerToolInput(
       .Bind(_ => Check(input, input.Value == null || input.Value.Length > 0,
           ToolErrorCodes.InvalidParameterValue, "'value' must be non-empty."))
       .Bind(_ => DispatchChecks(input));
-
-  /// <summary>file_dialog's required keys and membership: the path is required and must be
-  ///     absolute, dialog_button is open or save, and return_state keeps its own membership.
-  ///     A relative path is refused here rather than at the dialog, because the dialog
-  ///     resolves it against its own current folder, which is not the caller's.</summary>
-  private static Result<ComputerToolInput> ValidateFileDialog(ComputerToolInput input) => Required(input, input.Path is not null, "path",
-      "The 'file_dialog' action requires path: the absolute path to enter in the dialog, for example C:\\work\\report.pdf.")
-      .Bind(_ => Check(input, input.Path is null || input.Path.Length > 0,
-          ToolErrorCodes.InvalidParameterValue, "'path' must be non-empty."))
-      .Bind(_ => Check(input, input.Path is null || System.IO.Path.IsPathFullyQualified(input.Path),
-          ToolErrorCodes.InvalidParameterValue, $"'path' must be absolute (got '{input.Path}'): the dialog resolves a relative path against its own current folder, which is not yours."))
-      .Bind(_ => Check(input, input.DialogButton is null or "open" or "save",
-          ToolErrorCodes.InvalidParameterValue, $"'dialog_button' must be exactly one of open, save (case-sensitive), but got '{input.DialogButton}'."))
-      .Bind(_ => ReturnStateCheck(input));
-
-  /// <summary>fill_form's required keys and bounds: the fields array is required and holds
-  ///     between 1 and 50 entries, and return_state keeps its own membership. The bounds are
-  ///     checked here rather than in the broker so an out-of-range count never dispatches.
-  ///     </summary>
-  private static Result<ComputerToolInput> ValidateFillForm(ComputerToolInput input) => Required(input, input.Fields is not null, "fields",
-      "The 'fill_form' action requires fields: an array of {target, action, value} objects, between 1 and 50 entries.")
-      .Bind(_ => Check(input, input.Fields is null || (input.Fields.Count >= FillFormMinFields && input.Fields.Count <= FillFormMaxFields),
-          ToolErrorCodes.InvalidParameterValue,
-          $"'fields' must hold between {FillFormMinFields} and {FillFormMaxFields} entries (got {input.Fields?.Count}); values are never clamped."))
-      .Bind(_ => ReturnStateCheck(input));
-
-  /// <summary>The fewest fields a fill_form call may carry.</summary>
-  private const int FillFormMinFields = 1;
-
-  /// <summary>The most fields a fill_form call may carry.</summary>
-  private const int FillFormMaxFields = 50;
 
   private static Result<ComputerToolInput> ValidateSelectText(ComputerToolInput input) => Required(input, input.Target is not null, "target",
       "The 'select_text' action requires target: {type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
@@ -938,8 +783,8 @@ public sealed record ComputerToolInput(
     return whole;
   }
 
-  /// <summary>App_ref: object with EXACTLY one of name / pid / aumid, optionally
-  ///     plus window_id. The bare-string shorthand is deliberately not offered;
+  /// <summary>App_ref: object with EXACTLY one of name / pid / aumid / monitor, optionally
+  ///     plus window_id for an app. The bare-string shorthand is deliberately not offered;
   ///     a non-object app_ref fails InvalidParameterType, a wrong-shape object
   ///     fails InvalidParameterValue.</summary>
   private static Result<ComputerAppRef> ParseAppRef(JsonElement json)
@@ -948,10 +793,10 @@ public sealed record ComputerToolInput(
     if (appRef.ValueKind != JsonValueKind.Object)
     {
       return Result.Failure<ComputerAppRef>(new DomainError(ToolErrorCodes.InvalidParameterType,
-          $"'app_ref' must be an object with exactly one of name, pid, or aumid, but got {appRef.ValueKind}. The bare-string shorthand is not offered."));
+          $"'app_ref' must be an object with exactly one of name, pid, aumid, or monitor, but got {appRef.ValueKind}. The bare-string shorthand is not offered."));
     }
 
-    DomainError? unknownAppRefKey = ToolArguments.RejectUnknownParameters(appRef, "name", "pid", "aumid", "window_id");
+    DomainError? unknownAppRefKey = ToolArguments.RejectUnknownParameters(appRef, "name", "pid", "aumid", "window_id", "monitor");
     if (unknownAppRefKey is not null)
     {
       return Result.Failure<ComputerAppRef>(unknownAppRefKey);
@@ -960,11 +805,17 @@ public sealed record ComputerToolInput(
     bool hasName = Has(appRef, "name");
     bool hasPid = Has(appRef, "pid");
     bool hasAumid = Has(appRef, "aumid");
-    int selectors = (hasName ? 1 : 0) + (hasPid ? 1 : 0) + (hasAumid ? 1 : 0);
+    bool hasMonitor = Has(appRef, "monitor");
+    int selectors = (hasName ? 1 : 0) + (hasPid ? 1 : 0) + (hasAumid ? 1 : 0) + (hasMonitor ? 1 : 0);
     if (selectors != 1)
     {
       return Result.Failure<ComputerAppRef>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"'app_ref' must carry exactly one of name, pid, or aumid; got {selectors}."));
+          $"'app_ref' must carry exactly one of name, pid, aumid, or monitor; got {selectors}."));
+    }
+
+    if (hasMonitor)
+    {
+      return ParseMonitorRef(appRef);
     }
 
     Result<int?> windowId = ParseWindowId(appRef);
@@ -972,6 +823,31 @@ public sealed record ComputerToolInput(
         ? Result.Failure<ComputerAppRef>(windowId.Error)
         : SelectSelector(appRef, hasPid, hasName, windowId.Value);
   }
+
+  /// <summary>The display selector: a non-negative integer index, as list_monitors reports
+  ///     it. window_id is refused alongside it, because a display is not narrowed to a
+  ///     window - it contains them.</summary>
+  private static Result<ComputerAppRef> ParseMonitorRef(JsonElement appRef)
+  {
+    if (Has(appRef, "window_id"))
+    {
+      return Result.Failure<ComputerAppRef>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+          "'app_ref' with monitor takes no window_id: a display contains windows rather than being narrowed to one."));
+    }
+
+    JsonElement el = appRef.GetProperty("monitor");
+    return el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int index)
+      ? MonitorIndexOf(index)
+      : Result.Failure<ComputerAppRef>(new DomainError(ToolErrorCodes.InvalidParameterType,
+          $"'monitor' must be an integer display index, but got {el.ValueKind}."));
+  }
+
+  /// <summary>The display ref for one index: a negative index is a typed error rather than a
+  ///     clamped one, because there is no display below zero to mean.</summary>
+  private static Result<ComputerAppRef> MonitorIndexOf(int index) => index >= 0
+    ? Result.Success(ComputerAppRef.ByMonitor(index))
+    : Result.Failure<ComputerAppRef>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+        $"'monitor' must be a non-negative display index (got {index}); list_monitors names the displays that exist."));
 
   private static bool hasWindow(JsonElement appRef) => Has(appRef, "window_id");
 
@@ -1059,25 +935,19 @@ public sealed record ComputerToolInput(
   /// <summary>Target: object with type=element + integer index >= 0, or
   ///     type=coordinate + integer x,y >= 0. Wrong shape fails
   ///     InvalidParameterValue; wrong JSON kinds fail InvalidParameterType.</summary>
-  private static Result<ComputerTarget> ParseTarget(JsonElement json, string key) => ParseTarget(json, key, key);
-
-  /// <summary>The same parse under a display key: the property is read under
-  ///     <paramref name="key"/> and every message names <paramref name="shown"/>, so a target
-  ///     nested inside a fields entry is named by its position rather than by the bare word
-  ///     'target'.</summary>
-  private static Result<ComputerTarget> ParseTarget(JsonElement json, string key, string shown)
+  private static Result<ComputerTarget> ParseTarget(JsonElement json, string key)
   {
     JsonElement target = json.GetProperty(key);
     if (target.ValueKind != JsonValueKind.Object)
     {
       return Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterType,
-          $"'{shown}' must be an object with type element or coordinate, but got {target.ValueKind}."));
+          $"'{key}' must be an object with type element or coordinate, but got {target.ValueKind}."));
     }
 
     if (!Has(target, "type"))
     {
       return Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"'{shown}' must carry type: exactly 'element' or 'coordinate' (case-sensitive)."));
+          $"'{key}' must carry type: exactly 'element' or 'coordinate' (case-sensitive)."));
     }
 
     JsonElement typeEl = target.GetProperty("type");
@@ -1090,10 +960,10 @@ public sealed record ComputerToolInput(
     string type = typeEl.GetString()!;
     return type switch
     {
-      "element" => ElementTarget(target, shown),
-      "coordinate" => CoordinateTarget(target, shown),
+      "element" => ElementTarget(target, key),
+      "coordinate" => CoordinateTarget(target, key),
       _ => Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
-          $"'{shown}.type' must be exactly 'element' or 'coordinate' (case-sensitive), but got '{type}'.")),
+          $"'{key}.type' must be exactly 'element' or 'coordinate' (case-sensitive), but got '{type}'.")),
     };
   }
 
@@ -1255,6 +1125,7 @@ public sealed record ComputerToolInput(
 public enum ComputerAction
 {
   ListApps,
+  ListMonitors,
   ListWindows,
   Observe,
   Click,
@@ -1270,7 +1141,5 @@ public enum ComputerAction
   Stop,
   LocateImage,
   ReadText,
-  FileDialog,
-  FillForm,
 }
 

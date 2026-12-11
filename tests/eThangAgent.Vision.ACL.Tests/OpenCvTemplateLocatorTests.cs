@@ -16,9 +16,9 @@ public class OpenCvTemplateLocatorTests
   {
     using Mat raster = new(300, 400, MatType.CV_8UC3, Scalar.All(0));
     using Mat patch = TexturedPatch(40, 30);
-    using Mat destination = new(raster, new OpenCvSharp.Rect(120, 90, 40, 30));
+    using Mat destination = new(raster, new Rect(120, 90, 40, 30));
     patch.CopyTo(destination);
-    using Mat needle = new(raster, new OpenCvSharp.Rect(120, 90, 40, 30));
+    using Mat needle = new(raster, new Rect(120, 90, 40, 30));
     _ = Cv2.ImEncode(".png", raster, out byte[] rasterBytes);
     _ = Cv2.ImEncode(".png", needle, out byte[] needleBytes);
     return (rasterBytes, needleBytes);
@@ -108,7 +108,7 @@ public class OpenCvTemplateLocatorTests
     // A zero-variance template makes normalised correlation undefined; OpenCV reports
     // 1.0 at every position, so an unguarded search "finds" a blank patch everywhere.
     using Mat raster = new(200, 200, MatType.CV_8UC3, Scalar.All(0));
-    Cv2.Rectangle(raster, new OpenCvSharp.Rect(10, 10, 20, 20), Scalar.All(255), -1);
+    Cv2.Rectangle(raster, new Rect(10, 10, 20, 20), Scalar.All(255), -1);
     using Mat needle = new(20, 20, MatType.CV_8UC3, Scalar.All(128));
     _ = Cv2.ImEncode(".png", raster, out byte[] rasterBytes);
     _ = Cv2.ImEncode(".png", needle, out byte[] needleBytes);

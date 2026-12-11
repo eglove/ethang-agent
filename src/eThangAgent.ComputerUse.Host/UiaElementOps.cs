@@ -787,7 +787,7 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver, Func<i
       try
       {
         int pid = target.Properties.ProcessId.ValueOrDefault;
-        foreach (FileDialogCandidate window in WindowFacts.TopLevelWindows())
+        foreach (TopLevelWindow window in WindowFacts.TopLevelWindows())
         {
           if (!string.Equals(window.ClassName, ComboListClassName, StringComparison.Ordinal)
               || window.Pid != pid)

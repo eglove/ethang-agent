@@ -51,8 +51,13 @@ static async Task<bool> AuthenticateAsync(NamedPipeServerStream server)
 
 static async Task HandshakeAsync(NamedPipeServerStream server)
 {
-    int helloId = Wire.GetId(await ReadLineAsync(server));
-    await WriteAsync(server, Wire.Reply(helloId, new { protocol = 1, platform = "windows" }));
+    // The stub speaks whatever version the client asked for: it models the controller lease,
+    // not the protocol, so a version bump must never need a matching edit here.
+    string hello = await ReadLineAsync(server);
+    int helloId = Wire.GetId(hello);
+    using JsonDocument frame = JsonDocument.Parse(hello);
+    int version = frame.RootElement.GetProperty("params").GetProperty("protocolVersion").GetInt32();
+    await WriteAsync(server, Wire.Reply(helloId, new { protocol = version, platform = "windows" }));
 }
 
 static async Task HandleAsync(NamedPipeServerStream server, LeaseState lease, string line)

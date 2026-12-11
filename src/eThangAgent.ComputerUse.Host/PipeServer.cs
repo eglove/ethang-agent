@@ -11,7 +11,7 @@ public sealed record BrokerConfig(string PipeName, string Token)
   public const int MaxFrameBytes = 64 * 1024 * 1024;
 
   /// <summary>The protocol version this broker speaks and checks at hello.</summary>
-  public const int ProtocolVersion = 1;
+  public const int ProtocolVersion = 2;
 
   /// <summary>The platform string this broker reports and checks at hello.</summary>
   public const string Platform = "windows";
@@ -47,6 +47,8 @@ public interface IBrokerObserver
   JsonElement? ListApplications();
 
   JsonElement? ListWindows(JsonElement? parameters);
+
+  JsonElement? ListMonitors();
 
   JsonElement? CaptureApp(JsonElement? parameters);
 
@@ -87,7 +89,7 @@ public sealed class PipeServer
   private static readonly HashSet<string> InputMethods = [with(comparer: StringComparer.Ordinal),
     "click", "scroll", "drag", "type_text", "press_key", "hold_key", "paste",
     "element_focus", "element_set_value", "element_perform_action", "element_select_text", "element_press",
-    "element_select_option", "file_dialog", "fill_form",
+    "element_select_option",
   ];
 
   private readonly BrokerConfig _config;
@@ -123,11 +125,6 @@ public sealed class PipeServer
         BringForward: bringForward ?? InputDispatch.BringWindowForward,
         PointerTrail: pointerTrail));
     Observer = observer ?? new SkeletonObserver();
-    if (observer is RealBrokerObserver dialogs)
-    {
-      InputDispatch.SetFileDialogResolver(dialogs.CreateFileDialogResolver());
-      InputDispatch.SetFormSurface(dialogs.CreateFormResolver(InputDispatch.TypeForForm).Run);
-    }
 
     Lease.OwnerLost += Observer.OnOwnerLost;
     Lease.OwnerLost += _ => InputDispatch.CancelActiveInput();
@@ -238,6 +235,7 @@ public sealed class PipeServer
     {
       "list_applications" => BrokerResponse.Ok(Observer.ListApplications() ?? JsonSerializer.SerializeToElement(Array.Empty<object>())),
       "list_windows" => BrokerResponse.Ok(Observer.ListWindows(parameters)),
+      "list_monitors" => BrokerResponse.Ok(Observer.ListMonitors() ?? JsonSerializer.SerializeToElement(Array.Empty<object>())),
       "capture_app" => CaptureApp(parameters),
       _ => null,
     };
@@ -655,6 +653,8 @@ internal sealed class SkeletonObserver : IBrokerObserver
   public JsonElement? ListApplications() => null;
 
   public JsonElement? ListWindows(JsonElement? parameters) => null;
+
+  public JsonElement? ListMonitors() => null;
 
   public JsonElement? CaptureApp(JsonElement? parameters) => null;
 

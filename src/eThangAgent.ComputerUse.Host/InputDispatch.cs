@@ -191,9 +191,11 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     _syntheticModifiers = KeyModifiers.None;
   }
 
-  /// <summary>The strategy=event gate: real foreground read against the target pid.</summary>
+  /// <summary>The strategy=event gate: real foreground read against the target pid. A target
+  ///     pid of 0 is a display, which is no process: there is no window whose foreground could
+  ///     be verified, and the point the caller named is on whatever is there.</summary>
   public bool GateAllows(string? strategy, int targetPid) =>
-    strategy != "event" || _foregroundPid() == targetPid;
+    strategy != "event" || targetPid == 0 || _foregroundPid() == targetPid;
 
   /// <summary>The foreground precondition every input-dispatching action passes before it
   ///     sends anything. Keyboard and pointer injection reaches whatever window holds
@@ -360,12 +362,6 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       effect_evidence = $"key-down dispatched; key-up due in {holdSeconds}s",
     }));
   }
-
-  /// <summary>The text hook the fill_form 'type' action delivers through: the same send path
-  ///     a standalone type_text uses, so a form field filled by typing is indistinguishable
-  ///     from one filled by hand. Null on success, or the reason the send failed.</summary>
-  internal Func<string, string?> TypeForForm => text =>
-    TextTarget(text) ? null : "SendInput reported failure for the text sequence.";
 
   /// <summary>The element-focus surface (F7/F8): focuses the element through the wired
   ///     element sink so a subsequent keyboard action lands in it. A focus failure IS
@@ -671,8 +667,6 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     {
       "element_focus" or "element_set_value" or "element_perform_action"
         or "element_select_text" or "element_press" or "element_select_option" => ElementPath(method, parameters),
-      "file_dialog" => FileDialog(parameters),
-      "fill_form" => FillForm(parameters),
       _ => BrokerResponse.Fail("method_not_found", $"unknown input method: {method}."),
     };
   }
@@ -685,25 +679,9 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     {
       "press_key" or "hold_key" or "drag" or "type_text" => true,
       "click" or "scroll" => TargetsPointNotElement(parameters),
-      "fill_form" => FieldsReachKeyboard(parameters),
       _ => false,
     };
   }
-
-  /// <summary>True when any fill_form field carries the 'type' action, which is the one
-  ///     field action that injects input: set_value, select_option, check, and uncheck are
-  ///     window-targeted UIA operations and need no foreground.</summary>
-  internal static bool FillFormReachesKeyboard(JsonElement parameters) =>
-    FieldsReachKeyboard(parameters);
-
-  private static bool FieldsReachKeyboard(JsonElement? parameters) =>
-    parameters is { } p && p.TryGetProperty("fields", out JsonElement fields)
-      && fields.ValueKind == JsonValueKind.Array
-      && fields.EnumerateArray().Any(static field =>
-        field.ValueKind == JsonValueKind.Object
-        && field.TryGetProperty("action", out JsonElement action)
-        && action.ValueKind == JsonValueKind.String
-        && FormFiller.ReachesKeyboard(action.GetString()!));
 
   /// <summary>True when the parameters carry a coordinate point and no element index -
   ///     the shape that routes to a positioned delivery hook.</summary>
@@ -714,43 +692,11 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     return !element && point;
   }
 
-  /// <summary>file_dialog: the driver finds the dialog, writes the path, verifies the
-  ///     read-back, invokes the button through UIA, and waits for the close. A broker with no
-  ///     driver wired answers the typed refusal rather than a fabricated receipt.</summary>
-  private BrokerResponse FileDialog(JsonElement? parameters) =>
-    _fileDialogs is { } dialogs
-      ? dialogs.Run(parameters, File.Exists, Thread.Sleep)
-      : BrokerResponse.Fail("action_unavailable",
-        "file_dialog is not wired in this broker; nothing was dispatched. Observe the dialog and set_value its file-name edit instead.",
-        "action_sent=false");
-
-  /// <summary>fill_form: the fields are resolved and the closing scan runs over the
-  ///     broker's latest walk. A broker with no form surface wired answers the typed refusal
-  ///     rather than a fabricated receipt.</summary>
-  private Func<JsonElement?, BrokerResponse>? _fillForm;
-
-  internal void SetFormSurface(Func<JsonElement?, BrokerResponse> fillForm) => _fillForm = fillForm;
-
-  /// <summary>fill_form: every field in the order given, then ONE closing scan of the window
-  ///     for the editable controls still empty.</summary>
-  private BrokerResponse FillForm(JsonElement? parameters) =>
-    _fillForm is { } fill
-      ? fill(parameters)
-      : BrokerResponse.Fail("action_unavailable",
-        "fill_form is not wired in this broker; nothing was dispatched. Observe the window and set_value each control by its element index instead.",
-        "action_sent=false");
-
   /// <summary>The element resolver + real UIA ops (R1): set at broker composition from
   ///     the observer's last-walk cache; null keeps the legacy pulse (tests).</summary>
   private IElementBoundsResolver? _elementOps;
 
   public void SetElementOps(IElementBoundsResolver ops) => _elementOps = ops;
-
-  /// <summary>The file-dialog driver (R1): set at broker composition from the observer's own
-  ///     UIA session; null keeps the typed refusal (tests).</summary>
-  private FileDialogResolver? _fileDialogs;
-
-  internal void SetFileDialogResolver(FileDialogResolver resolver) => _fileDialogs = resolver;
 
   /// <summary>C3: drag dispatch. Coordinate targets dispatch the real pointer sequence
   ///     (button down, interpolated absolute moves, button up); element targets resolve the
@@ -969,12 +915,24 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       _ => BrokerResponse.Fail("unimplemented", $"{method} has no element operation."),
     };
   }
+  /// <summary>The target app's pid: the ref's own pid, 0 for a display (which belongs to no
+  ///     process, so there is no window to bring forward and no foreground to verify), or -1
+  ///     when the ref names no app at all.</summary>
   private static int Pid(JsonElement? parameters) =>
-    parameters is { } p && p.TryGetProperty("app_ref", out JsonElement appRef) && appRef.ValueKind == JsonValueKind.Object
-      && appRef.TryGetProperty("pid", out JsonElement pidEl) && pidEl.ValueKind == JsonValueKind.Number
-      && pidEl.TryGetInt32(out int pid)
-        ? pid
+    parameters is { } p && p.TryGetProperty("app_ref", out JsonElement appRef)
+      && appRef.ValueKind == JsonValueKind.Object
+        ? PidOf(appRef)
         : -1;
+
+  /// <summary>The pid an app_ref names: 0 when it names a display, the ref's own pid when it
+  ///     names an app, and -1 when it names neither.</summary>
+  private static int PidOf(JsonElement appRef) => appRef switch
+  {
+    _ when appRef.TryGetProperty("monitor", out JsonElement monitor) && monitor.ValueKind == JsonValueKind.Number => 0,
+    _ when appRef.TryGetProperty("pid", out JsonElement pidEl) && pidEl.ValueKind == JsonValueKind.Number
+      && pidEl.TryGetInt32(out int pid) => pid,
+    _ => -1,
+  };
 
 
   private static string KeyText(JsonElement? parameters) =>

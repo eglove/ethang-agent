@@ -15,12 +15,12 @@ public class ConcurrentControllerWireTests
     await using HostHarness harness = HostHarness.StartConcurrent(pipeName);
 
     // A: connect + explicit controller_takeover.
-    NdjsonPipeClient clientA = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, 1, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+    NdjsonPipeClient clientA = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, BrokerConfig.ProtocolVersion, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
     BrokerReply takeoverA = await clientA.RequestAsync("controller_takeover", null, TestContext.Current.CancellationToken).ConfigureAwait(true);
     Assert.Null(takeoverA.Error);
 
     // B: a SECOND client on the same pipe; its takeover must be refused with the owner id.
-    NdjsonPipeClient clientB = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, 1, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+    NdjsonPipeClient clientB = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, BrokerConfig.ProtocolVersion, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
     BrokerReply takeoverB = await clientB.RequestAsync("controller_takeover", null, TestContext.Current.CancellationToken).ConfigureAwait(true);
     Assert.NotNull(takeoverB.Error);
     Assert.Equal("controller_busy", takeoverB.Error.Code);
@@ -45,14 +45,14 @@ public class ConcurrentControllerWireTests
     string pipeName = "ethang-cu-host-test-" + Guid.NewGuid().ToString("N");
     await using HostHarness harness = HostHarness.StartConcurrent(pipeName);
 
-    NdjsonPipeClient first = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, 1, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+    NdjsonPipeClient first = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, BrokerConfig.ProtocolVersion, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
     _ = await first.RequestAsync("list_applications", null, TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-    NdjsonPipeClient second = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, 1, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+    NdjsonPipeClient second = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, BrokerConfig.ProtocolVersion, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
     _ = await second.RequestAsync("list_applications", null, TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     // The third connection proves the accept loop is still live after two served clients.
-    NdjsonPipeClient third = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, 1, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+    NdjsonPipeClient third = await NdjsonPipeClient.ConnectAsync(pipeName, harness.Token, BrokerConfig.ProtocolVersion, "windows", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
     BrokerReply reply = await third.RequestAsync("list_applications", null, TestContext.Current.CancellationToken).ConfigureAwait(true);
     Assert.Null(reply.Error);
     _ = Assert.NotNull(reply.Result);
