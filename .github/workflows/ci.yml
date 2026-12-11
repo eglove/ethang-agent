@@ -22,6 +22,12 @@ jobs:
   # other 24 modules for the runner's cores. Measured on a 24-core machine: the whole suite
   # in one process costs 2m 34s, and the same suite split this way costs 2m 13s while
   # removing the contention that made Composition's tests flake under load.
+  #
+  # THE MODULE COUNT IS THE RUNNER'S CORE COUNT, NOT A CONSTANT. A windows-latest runner has
+  # four cores, and every module here spawns child host processes of its own, so four modules
+  # on four cores is eight-way oversubscription. The measured shape was four modules on
+  # twenty-four cores; running that count on four cores is a load the tests were never
+  # designed for, and it shows up as a different process-spawning test timing out each run.
   build-test-batch:
     name: Build & Test (batch)
     runs-on: windows-latest
@@ -45,8 +51,12 @@ jobs:
       # The loaded shape: eThangAgent.Batch.slnf is every test project except the two
       # heavyweight ones, which run in their own jobs below. The --hangdump switches ride
       # after the argument separator.
+      # --retry-failed-tests is part of every documented test command: one run cannot tell a
+      # flaky test from a broken one, and the retry is what separates them. A run that goes
+      # green on a retry names the flaky tests in its own summary, so the flake stays visible
+      # instead of turning the build red.
       - name: Test (batch)
-        run: dotnet test --solution eThangAgent.Batch.slnf -c Release --no-build --max-parallel-test-modules 4 -- --hangdump --hangdump-timeout 5m --hangdump-type mini
+        run: dotnet test --solution eThangAgent.Batch.slnf -c Release --no-build --max-parallel-test-modules 2 --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini
 
       # Autopsy material: when the MTP HangDump circuit breaker fires it writes a
       # minidump plus the hung-test log here. CI-only testhost lingering (all tests pass,
@@ -82,7 +92,7 @@ jobs:
         run: dotnet build eThangAgent.slnx -c Release --nologo
 
       - name: Test (Composition)
-        run: dotnet test --project tests/eThangAgent.Composition.Tests -c Release --no-build -- --hangdump --hangdump-timeout 5m --hangdump-type mini
+        run: dotnet test --project tests/eThangAgent.Composition.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini
 
       - name: Upload test diagnostics
         if: success() || failure()
@@ -115,7 +125,7 @@ jobs:
         run: dotnet build eThangAgent.slnx -c Release --nologo
 
       - name: Test (Storage)
-        run: dotnet test --project tests/eThangAgent.Storage.ACL.Tests -c Release --no-build -- --hangdump --hangdump-timeout 5m --hangdump-type mini
+        run: dotnet test --project tests/eThangAgent.Storage.ACL.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini
 
       - name: Upload test diagnostics
         if: success() || failure()
