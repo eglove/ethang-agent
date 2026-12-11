@@ -398,7 +398,7 @@ public class WorkflowRunnerTests
     // The node's session never settles here - the subject is the LAUNCH, not the node's work -
     // so the wait is cancelled once the session has been registered.
     using CancellationTokenSource stop = new();
-    Task<Result<WorkflowSessionOutcome>> node = tab.WorkflowRunner!.RunAsync(
+    Task<Result<WorkflowSessionOutcome>> node = tab.LiveWorkflowRunner!.RunAsync(
         WorkflowSessionRequest.New("do the node", "node", null, 1), stop.Token);
     await WaitUntilAsync(() => tab.DetachedSessions().Length == 1, stop.Token).ConfigureAwait(true);
     await stop.CancelAsync().ConfigureAwait(true);
@@ -559,6 +559,107 @@ public class WorkflowRunnerTests
     Assert.False(outcome.IsSuccess);
     Assert.Equal("TurnBusy", outcome.Error.Code);
   }
+
+  /// <summary>A START IN A TAB WHOSE FIRST SESSION WAS RETIRED IS PERFORMED BY A LIVE RUNNER.
+  ///     <para>EVERY ROUTE THAT STARTS A SESSION RETIRES THE ONE IT SUPERSEDES and disposes its
+  ///     container. A runner built from that container and kept afterwards executes every later
+  ///     script on services that are gone: the engine resolves its capability registry and its
+  ///     workspace per execution, so the run fails before its first step with 'Cannot access a
+  ///     disposed object. Object name: IServiceProvider'.</para>
+  ///     <para>THE RUN IS THE ASSERTION. A runner that was replaced performs the start and the run
+  ///     reaches its end; one that was kept records a failure instead.</para></summary>
+  [Fact]
+  [Trait("Category", "Process")]
+  public async Task AStart_AfterTheTabsFirstSessionWasRetired_IsPerformedByALiveRunner()
+  {
+    using TestAppDatabase db = TestAppDatabase.Create();
+    AgentSettings settings = new(
+        new OpenRouterSettings("sk-or-test", new Uri("https://openrouter.test")),
+        new AgentRunOptions(null, 2));
+    CancellationToken ct = TestContext.Current.CancellationToken;
+
+    // THE TAB'S FIRST SESSION, and the runner the shell built over its container.
+    using ServiceProvider first = ContainerOver(settings, db);
+    AgentSession retired = SessionOver(first);
+    MainViewModel shell = await MainViewModel.ForPrebuiltSessionAsync(retired).ConfigureAwait(true);
+    AgentTabViewModel tab = Assert.Single(shell.Tabs);
+    WorkflowRunner stale = Assert.IsType<WorkflowRunner>(tab.LiveWorkflowRunner);
+    Assert.Same(first.GetRequiredService<WorkflowChangePublisher>(),
+        first.GetRequiredService<WorkflowOwnerCarrier>().Owner?.Runner);
+
+    // THE SUPERSEDE: the card is retired and the container disposed, exactly as a launch that
+    // replaces this session does.
+    Assert.Single(tab.Cells).RetireContainer();
+    _ = await retired.TryDisposeContainerAsync().ConfigureAwait(true);
+    _ = Assert.Throws<ObjectDisposedException>(first.GetRequiredService<IWorkflowStore>);
+    Assert.Null(tab.LiveWorkflowRunner);
+
+    // THE LIVE SESSION THE TAB NOW HOLDS, with its card, in the order the shell attaches them.
+    using ServiceProvider second = ContainerOver(settings, db);
+    AgentSession live = SessionOver(second);
+    _ = tab.AddCell(live, new AgentSessionViewModel(
+        static (_, _, _, _) => Task.FromResult(Result.Success("ack")),
+        new RootSessionLifecycle(new TestFixtures.StubStore()),
+        live.RootId,
+        new Conversation(),
+        provider: Providers.OpenRouter,
+        modelId: "test/model",
+        new AgentSessionViewModelOptions { WorkspaceRoot = live.WorkspaceRoot }));
+    shell.AttachWorkflowRunner(live, tab);
+
+    Assert.True(tab.LiveWorkflowRunner is not null,
+        "the tab must replace the runner it built over the retired session's container: a kept "
+        + "runner performs every later start on services that are gone.");
+    WorkflowRunner runner = tab.LiveWorkflowRunner;
+    Assert.NotSame(stale, runner);
+
+    Assert.Same(second.GetRequiredService<WorkflowChangePublisher>(),
+        second.GetRequiredService<WorkflowOwnerCarrier>().Owner?.Runner);
+
+    // A RUN THE LIVE SESSION STARTS, performed by the tab that owns its cell.
+    WorkflowCapabilityProvider provider = second.GetRequiredService<WorkflowCapabilityProvider>();
+    IWorkflowStore store = second.GetRequiredService<IWorkflowStore>();
+    CapabilityDomain.CapabilityInvocationResult created = await provider.InvokeAsync("create",
+        System.Text.Json.JsonSerializer.Serialize(new { name = "probe", script = "return 1;" }), ct)
+        .ConfigureAwait(true);
+    Assert.False(created.IsError, created.Content);
+    int workflowId = int.Parse(created.Content.Split('#')[1], CultureInfo.InvariantCulture);
+    CapabilityDomain.CapabilityInvocationResult started = await provider.InvokeAsync("start",
+        System.Text.Json.JsonSerializer.Serialize(new { id = workflowId }), ct).ConfigureAwait(true);
+    Assert.False(started.IsError, started.Content);
+    int runId = int.Parse(started.Content.Split('#')[1].Split(' ')[0], CultureInfo.InvariantCulture);
+
+    _ = await runner.AdvanceAsync(runId, "started", ct).ConfigureAwait(true);
+    await second.GetRequiredService<WorkflowChangePublisher>().WhenRecordedAsync(runId, ct)
+        .ConfigureAwait(true);
+
+    Result<WorkflowRun> settled = await store.GetRunAsync(runId, ct).ConfigureAwait(true);
+    Assert.True(settled.IsSuccess, settled.Error?.Message);
+    Assert.Equal(WorkflowRunStatus.Completed, settled.Value.Status);
+  }
+
+  /// <summary>A container over the test database, wired exactly as a workspace open wires one.
+  ///     </summary>
+  /// <param name="settings">The agent settings the container is built from.</param>
+  /// <param name="db">The database the session's rows land in.</param>
+  private static ServiceProvider ContainerOver(AgentSettings settings, TestAppDatabase db) =>
+      new ServiceCollection()
+          .AddEThangAgentCore(settings, Providers.OpenRouter,
+              ModelConfig.Create("test/model", 512, 0.5f, 8192).Value!,
+              new AgentHostOptions(FixedWorkspaceContext.ForPath("app"), new UnrootedPathResolver()),
+              db.Database)
+          .BuildServiceProvider();
+
+  /// <summary>A session over <paramref name="services"/>, the shape the shell opens.
+  ///     </summary>
+  /// <param name="services">The container the session resolves its seams from.</param>
+  private static AgentSession SessionOver(ServiceProvider services) =>
+      new(services, AgentId.NewId(),
+          services.GetRequiredService<Conversation>(),
+          services.GetRequiredService<SendMessageCommandHandler>(),
+          services.GetRequiredService<RootSessionLifecycle>(),
+          services.GetRequiredService<ModelConfig>(), "C:\\app", Providers.OpenRouter,
+          services.GetRequiredService<IAgentInbox>(), services.GetRequiredService<IAgentRuntime>());
 
   [Fact]
   public async Task Run_AnswersAFailedOutcome_WhenTheSessionFails()

@@ -491,15 +491,69 @@ internal sealed partial class AgentTabViewModel : ObservableObject
     _agentCellLeases.Clear();
   }
 
-  /// <summary>The tab's workflow runner (see <see cref="WorkflowRunner"/>), built by the shell the
-  ///     first time a session in this tab carries the workflow seams. One per tab, so two sessions
-  ///     cannot advance one run at once.</summary>
-  internal WorkflowRunner? WorkflowRunner { get; set; }
+  /// <summary>The tab's workflow runner, built for the session that carries the workflow seams.
+  ///     <para>ONE RUNNER PER TAB, so two live sessions cannot advance one run at once.</para>
+  ///     <para>IT IS BUILT FROM A SESSION'S CONTAINER AND CANNOT OUTLIVE IT. Every route that
+  ///     starts a session retires the one it supersedes and disposes its container, so a runner
+  ///     kept past that point performs every later start on services that are gone.</para>
+  ///     </summary>
+  private WorkflowRunner? _workflowRunner;
+  private AgentSession? _workflowRunnerSession;
+
+  /// <summary>The runner this tab advances its runs with, built over <paramref name="session"/>'s
+  ///     container when the tab holds no runner whose session is still live.</summary>
+  /// <param name="session">The session attaching its workflow seams.</param>
+  /// <param name="build">Builds a runner over that session's container.</param>
+  internal WorkflowRunner WorkflowRunnerFor(AgentSession session,
+      Func<AgentSession, WorkflowRunner> build)
+  {
+    ArgumentNullException.ThrowIfNull(session);
+    ArgumentNullException.ThrowIfNull(build);
+    if (_workflowRunner is { } existing && Holds(_workflowRunnerSession))
+    {
+      return existing;
+    }
+
+    _workflowRunner = build(session);
+    _workflowRunnerSession = session;
+    return _workflowRunner;
+  }
+
+  /// <summary>The runner this tab currently advances with, or null when it holds none whose
+  ///     session is still live.</summary>
+  internal WorkflowRunner? LiveWorkflowRunner =>
+      Holds(_workflowRunnerSession) ? _workflowRunner : null;
 
   /// <summary>The tab's settlement observer (see <see cref="AgentSettlementWatcher"/>): one per
   ///     tab, over the tab's own stream, so a launched node's session is observed where it
-  ///     settles.</summary>
-  internal AgentSettlementWatcher? SettlementWatcher { get; set; }
+  ///     settles. Replaced on the same rule as the runner, for the same reason.</summary>
+  private AgentSettlementWatcher? _settlementWatcher;
+  private AgentSession? _settlementWatcherSession;
+
+  /// <summary>The observer this tab waits on, built over <paramref name="session"/>'s stream when
+  ///     the tab holds no observer whose session is still live.</summary>
+  /// <param name="session">The session attaching its workflow seams.</param>
+  /// <param name="build">Builds an observer over that session's stream.</param>
+  internal AgentSettlementWatcher SettlementWatcherFor(AgentSession session,
+      Func<AgentSession, AgentSettlementWatcher> build)
+  {
+    ArgumentNullException.ThrowIfNull(session);
+    ArgumentNullException.ThrowIfNull(build);
+    if (_settlementWatcher is { } existing && Holds(_settlementWatcherSession))
+    {
+      return existing;
+    }
+
+    _settlementWatcher = build(session);
+    _settlementWatcherSession = session;
+    return _settlementWatcher;
+  }
+
+  /// <summary>Whether this tab still holds <paramref name="session"/>'s container. The cells are
+  ///     the tab's record of which sessions are alive: a retired cell names none.</summary>
+  /// <param name="session">The session to look for.</param>
+  private bool Holds(AgentSession? session) =>
+      session is not null && Snapshot().Any(cell => ReferenceEquals(cell.Container, session));
 
   /// <summary>Per-session leases for the workflow-advance feed. Keyed by session for the same
   ///     reason the agent-cell leases are: a tab holds several sessions and each has its own

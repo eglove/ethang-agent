@@ -3076,7 +3076,7 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     <para>ONE RUNNER PER TAB, held on the tab: two sessions in one tab share one store, and a
   ///     runner per session would let two of them advance the same run at once. The runner's own
   ///     per-run gate is the second half of that protection.</para></summary>
-  private void AttachWorkflowRunner(AgentSession session, AgentTabViewModel tab)
+  internal void AttachWorkflowRunner(AgentSession session, AgentTabViewModel tab)
   {
     // THE OWNER IS THE RUNNER THAT PERFORMS THE WORK, never the delegating one. A container's
     // IWorkflowGraphRunner resolves the installed owner's runner, so installing that same
@@ -3089,13 +3089,14 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
-    AgentSettlementWatcher settled = tab.SettlementWatcher ?? new AgentSettlementWatcher(events,
-        session.Services.GetRequiredService<IAgentStore>(), tab.FindCellViewModel);
-    tab.SettlementWatcher = settled;
-    WorkflowRunner runner = tab.WorkflowRunner ?? new WorkflowRunner(graph,
-        session.Services.GetRequiredService<IWorkflowStore>(), carrier,
-        (brief, label) => LaunchWorkflowNodeAsync(tab, brief, label), settled);
-    tab.WorkflowRunner = runner;
+    // BOTH ARE BUILT FROM THIS SESSION'S CONTAINER, so both are replaced once that container is
+    // retired: a runner kept past its session performs every later start on disposed services.
+    AgentSettlementWatcher settled = tab.SettlementWatcherFor(session, owner =>
+        new AgentSettlementWatcher(events, owner.Services.GetRequiredService<IAgentStore>(),
+            tab.FindCellViewModel));
+    WorkflowRunner runner = tab.WorkflowRunnerFor(session, owner => new WorkflowRunner(graph,
+        owner.Services.GetRequiredService<IWorkflowStore>(), carrier,
+        (brief, label) => LaunchWorkflowNodeAsync(tab, brief, label), settled));
     tab.AttachWorkflowFacts(session.RootId, events.Subscribe(new WorkflowAdvanceSubscriber(
         (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change))));
   }
