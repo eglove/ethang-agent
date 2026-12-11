@@ -19,17 +19,23 @@ internal static class StubServerBuilder
         return _serverExe;
       }
 
+      // -nodeReuse:false keeps this build off the MSBuild nodes the concurrently-running test
+      // modules are using: a shared node that another module tears down fails this build, and the
+      // failure lands on whichever MCP test happened to ask first.
       string project = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "StubServer", "stub.csproj");
       string resolved = Path.GetFullPath(project);
-      ProcessStartInfo psi = new("dotnet", "build " + resolved + " -v q --nologo")
+      ProcessStartInfo psi = new("dotnet", "build " + resolved + " -v q --nologo -nodeReuse:false")
       {
         RedirectStandardOutput = true,
+        RedirectStandardError = true,
         UseShellExecute = false,
       };
       using Process build = Process.Start(psi)!;
-      _ = build.StandardOutput.ReadToEndAsync();
+      Task<string> stdout = build.StandardOutput.ReadToEndAsync();
+      Task<string> stderr = build.StandardError.ReadToEndAsync();
       build.WaitForExit();
-      Assert.True(build.ExitCode == 0, "stub MCP server build failed");
+      Assert.True(build.ExitCode == 0,
+          "stub MCP server build failed: " + stdout.GetAwaiter().GetResult() + stderr.GetAwaiter().GetResult());
       _serverExe = Path.Combine(Path.GetDirectoryName(resolved)!, "bin", "Debug", "net11.0", "ethang-mcp-stubserver.exe");
       return _serverExe;
     }
