@@ -15,6 +15,7 @@
     <PackageReference Remove="xunit.v3" />
     <PackageReference Remove="Microsoft.Testing.Extensions.CodeCoverage" />
     <PackageReference Remove="Microsoft.Testing.Extensions.HangDump" />
+    <PackageReference Remove="Microsoft.Testing.Extensions.Retry" />
     <PackageReference Remove="xunit.analyzers" />
     <PackageReference Include="xunit.v3.extensibility.core" Version="3.2.*" />
     <PackageReference Include="xunit.v3.assert" Version="3.2.*" />
