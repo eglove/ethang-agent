@@ -181,26 +181,57 @@ public class HungRemoteChildE2ETests
       }
     }, CancellationToken.None);
 
-    // Bounded startup handshake: the host prints host-starting once its pipe exists.
-    for (int i = 0; i < 100 && !host.HasExited; i++)
+    // Bounded startup handshake: the host prints host-starting once its pipe exists. The bound
+    // is the test ceiling, never a fixed duration - a loaded runner starts a process slowly, and
+    // a fixed cap truncates the wait silently and leaves the connect to burn the rest of the
+    // budget on a pipe that was about to appear.
+    DateTimeOffset deadline = DateTimeOffset.UtcNow + TestCeiling.Value;
+    while (!host.HasExited
+        && !log.Any(l => l.StartsWith("host-starting", StringComparison.Ordinal))
+        && DateTimeOffset.UtcNow < deadline)
     {
-      if (log.Any(l => l.StartsWith("host-starting", StringComparison.Ordinal)))
-      {
-        break;
-      }
-
-      await Task.Delay(TimeSpan.FromMilliseconds(100), TestContext.Current.CancellationToken).ConfigureAwait(true);
+      await Task.Delay(TimeSpan.FromMilliseconds(25), TestContext.Current.CancellationToken).ConfigureAwait(true);
     }
 
     Assert.False(host.HasExited, "host exited during startup: " + string.Join(" | ", log));
     return (host, log);
   }
 
+  /// <summary>The host's watchdog clock. EVERY KNOB HERE IS ONE THE HOST ACTUALLY READS:
+  ///     <c>WatchdogSettings</c> carries tick, idle and wrap-up attempts, so a settle bound
+  ///     written into this JSON would be silently ignored and the host would run the product
+  ///     default. Tick and idle are DURATIONS on the happy path and are small, so the sequence
+  ///     costs a couple of seconds on any machine.</summary>
   private static string SettingsJson(string mockBaseUrl)
       => "{ \"OpenRouter\": { \"ApiKey\": \"sk-test\", \"BaseUrl\": \"" + mockBaseUrl + "\" },"
          + " \"Zai\": { \"ApiKey\": null, \"BaseUrl\": \"http://zai.test\" },"
          + " \"SubAgents\": { \"MaxConcurrentAgents\": 2 },"
-         + " \"Watchdog\": { \"TickInterval\": \"00:00:01\", \"IdleThreshold\": \"00:00:02\", \"SettleWait\": \"00:00:05\" } }";
+         + " \"Watchdog\": { \"TickInterval\": \"00:00:00.2000000\", \"IdleThreshold\": \"00:00:01\" } }";
+
+  /// <summary>Awaits one step of the run, and on expiry fails with the STEP that hung and the
+  ///     host's own log instead of an opaque ceiling timeout that names nothing. The ceiling is
+  ///     the bound: a step that settles slowly is allowed to, and a step that never settles is
+  ///     reported.</summary>
+  private static async Task<T> BoundedAsync<T>(Task<T> work, string step, ConcurrentQueue<string> log)
+  {
+    try
+    {
+      return await work.WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken)
+          .ConfigureAwait(true);
+    }
+    catch (TimeoutException)
+    {
+      Assert.Fail(step + " did not settle within " + TestCeiling.Value + "; host log:"
+          + Environment.NewLine + string.Join(Environment.NewLine, log));
+      throw;
+    }
+  }
+
+  /// <summary>The receive loop's own failure, rendered for a settle failure's message: a loop that
+  ///     faulted is why no settle envelope can arrive.</summary>
+  private static string ReceiveFault(Task receive) => receive.Exception is { } fault
+      ? ": " + fault.GetBaseException().Message
+      : string.Empty;
 
   [Fact]
   public async Task HungRemoteChild_IsInterruptedAndRetriedByTheHost_ThenFailsHung()
@@ -224,11 +255,14 @@ public class HungRemoteChildE2ETests
     try
     {
       // The APP side: a real RemoteAgentRuntime over the wire (the ReAttach pattern).
-      NamedPipeChildTransport appTransport = await NamedPipeChildTransport.ConnectToHostAsync(pipeName,
-          TestContext.Current.CancellationToken).WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      NamedPipeChildTransport appTransport = await BoundedAsync(
+          NamedPipeChildTransport.ConnectToHostAsync(pipeName, TestContext.Current.CancellationToken),
+          "connecting to the host pipe", hostLog).ConfigureAwait(true);
       RemoteAgentRuntime runtime = new(appTransport);
       using CancellationTokenSource loop = new();
-      _ = runtime.RunReceiveLoopAsync(loop.Token);
+      // OBSERVED, NOT DISCARDED: this loop is what completes the settle wait below, so a fault
+      // in it is the difference between 'the run never settled' and an opaque ceiling timeout.
+      Task receive = runtime.RunReceiveLoopAsync(loop.Token);
 
       // Persist the child record the host will run, then start it over the wire.
       SqliteAgentStore bootstrap = new(new AppDatabase(databasePath));
@@ -240,15 +274,18 @@ public class HungRemoteChildE2ETests
           "you will hang", DateTimeOffset.UtcNow, provider: "openrouter"), TestContext.Current.CancellationToken).ConfigureAwait(true);
       Result<AgentRecord> loadedChild = await bootstrap.GetAsync(child, TestContext.Current.CancellationToken).ConfigureAwait(true);
       Assert.True(loadedChild.IsSuccess, loadedChild.Error?.Message);
-      Result<AgentId> start = await runtime.Start(loadedChild.Value, TestContext.Current.CancellationToken)
-          .WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      Result<AgentId> start = await BoundedAsync(
+          runtime.Start(loadedChild.Value, TestContext.Current.CancellationToken),
+          "starting the child run", hostLog).ConfigureAwait(true);
       Assert.True(start.IsSuccess, start.Error?.Message);
       // The run's first provider call is answered; the second HANGS. The host watchdog
-      // must act: idle past the 2-second threshold -> interrupt -> wrap-up retry, which
+      // must act: idle past the configured threshold -> interrupt -> wrap-up retry, which
       // hangs again -> terminal Failed(Hung). The WhenSettledAsync await resolves only
       // when the app's pump receives the FINAL settle envelope (never a poll).
-      Result<AgentRunOutcome> outcome = await runtime.WhenSettledAsync(child, TestContext.Current.CancellationToken)
-          .WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      Result<AgentRunOutcome> outcome = await BoundedAsync(
+          runtime.WhenSettledAsync(child, TestContext.Current.CancellationToken),
+          "the final settle envelope (receive loop " + receive.Status + ReceiveFault(receive) + ")",
+          hostLog).ConfigureAwait(true);
       Assert.True(outcome.IsSuccess, "the final settle envelope never reached the app runtime");
       Assert.Equal(AgentStatus.Failed, outcome.Value.Status);
       // The envelope carries the run's HONEST classification: the host watchdog's
@@ -263,7 +300,8 @@ public class HungRemoteChildE2ETests
       // (breach 2), TerminalReport.
       SqliteWatchdogEventStore audit = new(new AppDatabase(databasePath));
       List<WatchdogEvent> rows = [];
-      for (int i = 0; i < 100; i++)
+      DateTimeOffset auditDeadline = DateTimeOffset.UtcNow + TestCeiling.Value;
+      while (DateTimeOffset.UtcNow < auditDeadline)
       {
         Result<IReadOnlyList<WatchdogEvent>> recent = await audit.ListRecentAsync(100, TestContext.Current.CancellationToken).ConfigureAwait(true);
         if (recent.IsSuccess)
@@ -277,7 +315,7 @@ public class HungRemoteChildE2ETests
           }
         }
 
-        await Task.Delay(TimeSpan.FromMilliseconds(200), TestContext.Current.CancellationToken).ConfigureAwait(true);
+        await Task.Delay(TimeSpan.FromMilliseconds(50), TestContext.Current.CancellationToken).ConfigureAwait(true);
       }
 
       // HungDetected fires once per idle EPISODE (breach1, breach2) plus once more on the
