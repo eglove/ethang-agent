@@ -32,7 +32,8 @@
       "tests/eThangAgent.Web.ACL.Tests/eThangAgent.Web.ACL.Tests.csproj",
       "tests/eThangAgent.Markdown.ACL.Tests/eThangAgent.Markdown.ACL.Tests.csproj",
       "tests/eThangAgent.Workflow.Domain.Tests/eThangAgent.Workflow.Domain.Tests.csproj",
-      "tests/eThangAgent.Workflow.ACL.Tests/eThangAgent.Workflow.ACL.Tests.csproj"
+      "tests/eThangAgent.Workflow.ACL.Tests/eThangAgent.Workflow.ACL.Tests.csproj",
+      "tests/eThangAgent.Vision.ACL.Tests/eThangAgent.Vision.ACL.Tests.csproj"
     ]
   }
 }
