@@ -172,7 +172,7 @@ public sealed class StartupShutdownModeTests
     Dispatcher.UIThread.RunJobs();
 
     Assert.Equal(root, session.WorkspaceRoot);
-    Assert.Equal("eThang Agent — alpha", session.Window.Title);
+    Assert.Equal("alpha — eThang Agent", session.Window.Title);
     MainViewModel vm = Assert.IsType<MainViewModel>(session.Window.DataContext);
     Assert.Equal(root, vm.WorkspaceRoot);
     Assert.Empty(vm.Tabs);

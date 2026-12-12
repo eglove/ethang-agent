@@ -271,8 +271,8 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     entry, and what the empty state and the window title name.</summary>
   public bool HasWorkspace => WorkspaceRoot is not null;
 
-  /// <summary>The window title: the app name alone for an unbound shell, and the app name
-  ///     followed by the workspace's folder name for a bound one.</summary>
+  /// <summary>The window title: the app name alone for an unbound shell, and the workspace's
+  ///     folder name followed by the app name for a bound one.</summary>
   public string WindowTitle
   {
     get
@@ -284,7 +284,7 @@ internal sealed partial class MainViewModel : ObservableObject
 
       string name = Path.GetFileName(
           WorkspaceRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-      return "eThang Agent — " + (name.Length > 0 ? name : WorkspaceRoot);
+      return (name.Length > 0 ? name : WorkspaceRoot) + " — eThang Agent";
     }
   }
 

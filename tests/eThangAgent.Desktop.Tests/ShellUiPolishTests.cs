@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using eThangAgent.Composition;
@@ -161,8 +162,25 @@ public class ShellUiPolishTests
   [AvaloniaFact]
   public void WindowTitle_NamesTheBoundWorkspace_AndIsBareWhenUnbound()
   {
-    Assert.Equal("eThang Agent \u2014 alpha", CreateBoundShellWindow(@"C:\work\alpha").Title);
+    Assert.Equal("alpha \u2014 eThang Agent", CreateBoundShellWindow(@"C:\work\alpha").Title);
     Assert.Equal("eThang Agent", CreateBoundShellWindow(null).Title);
+  }
+
+  /// <summary>Every top-level window carries the harness mark, and the mark is embedded in
+  ///     the assembly the windows read it from: the title bar, the taskbar, and the alt-tab
+  ///     entry all render it.</summary>
+  [AvaloniaFact]
+  public void WindowIcon_IsTheHarnessMark_OnEveryTopLevelWindow()
+  {
+    Assert.NotNull(CreateBoundShellWindow(@"C:\work\alpha").Icon);
+
+    LauncherWindow launcher = new(new LauncherViewModel(new FakeRecentWorkspaceStore(), hasConfiguredProvider: false));
+    Assert.NotNull(launcher.Icon);
+
+    using Stream stream = AssetLoader.Open(new Uri("avares://eThangAgent.Desktop/Assets/eThangAgent.png"));
+    byte[] signature = new byte[8];
+    Assert.Equal(8, stream.Read(signature, 0, 8));
+    Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, signature);
   }
 
   /// <summary>The window's '+' is the only start control, and it renders only where there is

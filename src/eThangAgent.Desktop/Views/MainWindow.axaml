@@ -5,7 +5,7 @@
         xmlns:lucide="using:Lucide.Avalonia"
         x:Class="eThangAgent.Desktop.Views.MainWindow"
         x:DataType="vm:MainViewModel"
-        Title="eThang Agent" Width="1000" Height="700"
+        Title="eThang Agent" Icon="/Assets/eThangAgent.png" Width="1000" Height="700"
         WindowState="Maximized" Closing="OnWindowClosing">
   <Window.Styles>
     <!-- Icons must sit centered in their buttons regardless of template

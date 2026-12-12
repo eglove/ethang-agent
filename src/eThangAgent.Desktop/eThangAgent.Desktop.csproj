@@ -11,6 +11,16 @@
          library projects keep it enforced. -->
     <NoWarn>$(NoWarn);CA2007</NoWarn>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- The Win32 icon resource the exe carries: what Explorer, the taskbar, and a window
+         that sets no icon of its own show. -->
+    <ApplicationIcon>Assets\eThangAgent.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The same artwork as an avares resource, so a window sets its own Icon from the
+         assembly it ships in. -->
+    <AvaloniaResource Include="Assets\**" />
+  </ItemGroup>
   <ItemGroup>
     <!-- The desktop view-model/streaming surface is exercised headlessly by the test
          assembly; CA1515 (types can be made internal) does not apply to a friend

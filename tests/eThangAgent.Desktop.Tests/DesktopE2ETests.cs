@@ -243,7 +243,7 @@ public class WorkspaceLauncherE2ETests
         ?? throw new InvalidOperationException("the handoff must produce a session");
     Assert.Equal(root, session.WorkspaceRoot);
     Assert.True(session.Window.IsVisible);
-    Assert.Equal("eThang Agent — " + workspace.Name, session.Window.Title);
+    Assert.Equal(workspace.Name + " — eThang Agent", session.Window.Title);
     Assert.False(launcher.IsVisible, "the launcher closes on the handoff");
     Assert.Same(session.Window, lifetime.MainWindow);
 

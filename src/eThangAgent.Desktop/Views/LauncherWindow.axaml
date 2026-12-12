@@ -4,7 +4,7 @@
         xmlns:lucide="using:Lucide.Avalonia"
         x:Class="eThangAgent.Desktop.Views.LauncherWindow"
         x:DataType="vm:LauncherViewModel"
-        Title="eThang Agent" Width="720" Height="480" MinWidth="560" MinHeight="380"
+        Title="eThang Agent" Icon="/Assets/eThangAgent.png" Width="720" Height="480" MinWidth="560" MinHeight="380"
         CanResize="True" WindowStartupLocation="CenterScreen">
   <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="20">
 
