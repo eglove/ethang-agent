@@ -2,6 +2,7 @@ using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
+using eThangAgent.Windows.ACL;
 
 namespace eThangAgent.Desktop.Tests;
 

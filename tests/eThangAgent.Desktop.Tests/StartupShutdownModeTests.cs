@@ -17,6 +17,7 @@ using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
+using eThangAgent.Windows.ACL;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;

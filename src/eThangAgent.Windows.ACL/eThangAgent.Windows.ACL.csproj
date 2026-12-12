@@ -5,4 +5,8 @@
          meaningful and never reach native code. -->
     <NoWarn>$(NoWarn);SYSLIB1054;S4200</NoWarn>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- DPAPI: the key protector seals provider credentials to the current Windows user. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
+  </ItemGroup>
 </Project>

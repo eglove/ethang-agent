@@ -6,6 +6,7 @@ using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
+using eThangAgent.Windows.ACL;
 using TextBlock = Avalonia.Controls.TextBlock;
 
 namespace eThangAgent.Desktop.Tests;

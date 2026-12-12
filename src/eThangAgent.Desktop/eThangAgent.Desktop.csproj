@@ -19,6 +19,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../eThangAgent.Composition/eThangAgent.Composition.csproj" />
+    <ProjectReference Include="../eThangAgent.Windows.ACL/eThangAgent.Windows.ACL.csproj" />
     <!-- The computer-use broker is a separate executable the supervisor launches
          from AppContext.BaseDirectory; referencing it puts its exe next to the
          Desktop's on every build and publish, so the deployed broker is never stale. -->

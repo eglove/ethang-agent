@@ -1,3 +1,5 @@
+using eThangAgent.Windows.ACL;
+
 namespace eThangAgent.Desktop.Tests;
 
 /// <summary>The DPAPI protector: plaintext keys must never survive into storage, and
