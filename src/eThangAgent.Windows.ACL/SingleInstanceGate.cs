@@ -51,12 +51,16 @@ public sealed class SingleInstanceGate : IDisposable
     _pipeName = pipeName;
     // THE PIPE IS LISTENING BEFORE OWNERSHIP IS HANDED OUT. A signaller may arrive the
     // instant the gate exists, and TrySignal's short window assumes an owner that is
-    // running is listening. Creating the instance on a worker thread left a window where
-    // the owner held the name and had no pipe, so the signal was lost and the launch it
-    // came from started a second window on the same workspace - the one thing this gate
-    // exists to prevent. Constructing it HERE puts the kernel object in place before
-    // TryAcquire returns, whatever the thread pool is doing.
-    _server = Task.Run(() => ServeAsync(Listen(), _cts.Token), _cts.Token);
+    // running is listening. Creating the instance on a worker thread leaves a window where
+    // the owner holds the name and has no pipe, so the signal is lost and the launch it
+    // came from starts a second window on the same workspace - the one thing this gate
+    // exists to prevent. Creating it HERE puts the kernel object in place before TryAcquire
+    // returns, whatever the thread pool is doing.
+    // OWNERSHIP TRANSFERS TO THE SERVER LOOP, which disposes it in its own `await using`.
+#pragma warning disable CA2000 // Ownership is transferred to ServeAsync, which disposes it.
+    NamedPipeServerStream? ready = Listen();
+#pragma warning restore CA2000
+    _server = Task.Run(() => ServeAsync(ready, _cts.Token), _cts.Token);
   }
 
   /// <summary>The first listening instance, or null when the pipe cannot be created - the
