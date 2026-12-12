@@ -15,6 +15,7 @@ using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
+using eThangAgent.Windows.ACL;
 using Microsoft.Extensions.DependencyInjection;
 using CommitStyle = eThangAgent.ToolDomain.CommitStyle;
 using CommitStylePreference = eThangAgent.ToolDomain.CommitStylePreference;
@@ -176,49 +177,19 @@ internal static class DesktopHost
   }
 
   /// <summary>Recovers one stored key: absent stays null; undecryptable (corrupted or
-  ///     foreign blob) reads as absent with a stderr note, never a crash.</summary>
-  private static async Task<string?> LoadKeyAsync(
+  ///     foreign blob) reads as absent with a stderr note, never a crash. The rule lives in
+  ///     <see cref="ProviderCredentialReader"/> so every frontend reads a credential the same
+  ///     way.</summary>
+  private static Task<string?> LoadKeyAsync(
       SqliteAppPreferenceStore preferences, IApiKeyProtector protector, string preferenceKey)
-  {
-    string? stored = await preferences.GetAsync(preferenceKey);
-    if (stored is null)
-    {
-      return null;
-    }
-
-    string? key = protector.Unprotect(stored);
-    if (key is null)
-    {
-      await Console.Error.WriteLineAsync($"stored '{preferenceKey}' could not be decrypted; treating as unconfigured");
-    }
-    return key;
-  }
+      => ProviderCredentialReader.ReadAsync(preferences, protector, preferenceKey, Console.Error.WriteLine);
 
   /// <summary>Recovers a stored protected secret, distinguishing 'nothing stored' from
-  ///     'stored but unreadable'. Nothing stored answers null, which leaves whatever the
-  ///     loader already carried. Stored but unreadable answers a BLANK string, which states
-  ///     that no credential is configured: a blob this process cannot decrypt must never be
-  ///     presented as a credential, and blank is a value rather than an absence so it is not
-  ///     silently replaced by the loader's read of the same key.</summary>
-  private static async Task<string?> LoadProtectedKeyAsync(
+  ///     'stored but unreadable'.</summary>
+  private static Task<string?> LoadProtectedKeyAsync(
       SqliteAppPreferenceStore preferences, IApiKeyProtector protector, string preferenceKey)
-  {
-    string? stored = await preferences.GetAsync(preferenceKey).ConfigureAwait(false);
-    if (stored is null)
-    {
-      return null;
-    }
-
-    string? key = protector.Unprotect(stored);
-    if (key is null)
-    {
-      await Console.Error.WriteLineAsync(
-          $"stored '{preferenceKey}' could not be decrypted; treating as unconfigured")
-          .ConfigureAwait(false);
-    }
-
-    return key ?? string.Empty;
-  }
+      => ProviderCredentialReader.ReadProtectedAsync(preferences, protector, preferenceKey,
+          Console.Error.WriteLine);
 
   /// <summary>Recovers the stored commit style: absent stays at the Conventional
   ///     default; an unrecognized stored value logs to stderr and falls back to the
