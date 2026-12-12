@@ -9,7 +9,11 @@
     <!-- Kestrel, routing, JSON and server-sent events come from the shared framework: the
          API is a local HTTP surface, and hand-rolling one would be plumbing this repo would
          own forever. -->
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- PrivateAssets keeps the framework from flowing to a project that references this one:
+         a referencing project would otherwise resolve every Microsoft.Extensions assembly from
+         the ASP.NET Core shared framework instead of the app-local copies its own dependencies
+         were built against. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
     <!-- The document is generated from the mapped endpoints, so a route and its

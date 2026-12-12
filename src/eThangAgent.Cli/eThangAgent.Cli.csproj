@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Windows-only: the launcher starts the Windows desktop app and resolves a Windows
+         user profile, and AGENTS.md declares the harness Windows-only by design. -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <!-- A console executable: the instructions switch prints to the terminal the launcher
+         was run from, which a WinExe cannot do because it is given no console. -->
+    <OutputType>Exe</OutputType>
+    <!-- The command a user types. -->
+    <AssemblyName>ethang-agent</AssemblyName>
+    <RootNamespace>eThangAgent.Cli</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The launcher resolves a path and starts a process; it shares nothing with the app it
+         starts except the domain's Result and DomainError. The desktop references THIS project
+         rather than the other way round, so the launcher ships inside the app's own folder,
+         where every dependency it starts the app with is already present. -->
+    <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The command line, the path resolution and the printed instructions are exercised
+         in-process by the test assembly. -->
+    <InternalsVisibleTo Include="eThangAgent.Cli.Tests" />
+  </ItemGroup>
+</Project>

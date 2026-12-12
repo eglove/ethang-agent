@@ -32,10 +32,14 @@ internal static class Program
 
     return decision.IsHandedOff
         ? decision.ExitCode
-        : BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+        : BuildAvaloniaApp(decision.WorkspaceRoot).StartWithClassicDesktopLifetime(args);
   }
 
-  public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
+  public static AppBuilder BuildAvaloniaApp() => BuildAvaloniaApp(null);
+
+  /// <summary>The app for a launch that named <paramref name="workspace"/>.</summary>
+  private static AppBuilder BuildAvaloniaApp(string? workspace) => AppBuilder
+      .Configure(() => new App(workspace))
       .UsePlatformDetect()
       .WithInterFont()
       .LogToTrace();

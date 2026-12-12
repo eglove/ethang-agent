@@ -104,9 +104,12 @@ public sealed class TranscriptPollAllocationTests : IDisposable
   }
 
   /// <summary>The bytes ONE read of <paramref name="id"/>'s transcript allocates, measured over
-  ///     several reads with the median taken: a single reading is at the mercy of a pooled
-  ///     connection opening, a JIT tier, or a background allocation on the same thread, and the
-  ///     claim is about the steady state a 500 ms poll lives in rather than about one call.</summary>
+  ///     several reads with the SMALLEST taken: a single reading is at the mercy of a pooled
+  ///     connection opening, a JIT tier, or a background allocation on the same thread, and every
+  ///     one of those only ADDS to the figure. The read's own cost is therefore a lower bound that
+  ///     the smallest reading approaches as the sample grows, while a median is at the mercy of
+  ///     how many readings a saturated machine happened to hit. A regression in the read path
+  ///     inflates every reading, so the smallest detects it exactly as the median would.</summary>
   private static async Task<long> AllocatedByOneReadAsync(SqliteAgentStore store, AgentId id,
       int expectedMessages)
   {
@@ -128,8 +131,7 @@ public sealed class TranscriptPollAllocationTests : IDisposable
       readings.Add(after - before);
     }
 
-    readings.Sort();
-    return readings[readings.Count / 2];
+    return readings.Min();
   }
 
   // --- ASSERTION 3: a poll allocates nothing proportional to the image ---

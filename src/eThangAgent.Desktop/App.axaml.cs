@@ -26,6 +26,19 @@ internal class App : Application
   // bootstrap, so a second instance would open the app database twice.
   private WorkspaceHost? _host;
 
+  // The workspace the launch named, or null when it named none.
+  private readonly string? _launchWorkspace;
+
+  /// <summary>The application a launch that named no workspace builds: it starts on the
+  ///     launcher.</summary>
+  public App() : this(null)
+  {
+  }
+
+  /// <param name="launchWorkspace">The workspace the launch named, or null to start on the
+  ///     launcher.</param>
+  internal App(string? launchWorkspace) => _launchWorkspace = launchWorkspace;
+
   public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
   public override void OnFrameworkInitializationCompleted()
@@ -50,22 +63,32 @@ internal class App : Application
       desktop.ShutdownRequested += (_, _) => _host?.Dispose();
 
       // Startup is two phases: config load + key recovery + session-factory construction on a
-      // background thread (no Avalonia controls), then the launcher on the UI thread. No
-      // workspace is chosen at startup: the app always stops at the launcher, and no API key is
-      // required until an agent runs. Infrastructure failures surface as an error dialog and a
-      // non-zero exit, and the launcher is never shown after a failed bootstrap.
+      // background thread (no Avalonia controls), then the windows on the UI thread. No API key
+      // is required until an agent runs. Infrastructure failures surface as an error dialog and
+      // a non-zero exit, and no window is shown after a failed bootstrap.
       _ = Task.Run(async () =>
       {
         try
         {
           DesktopBootstrap boot = await DesktopHost.PrepareAsync();
-          await Dispatcher.UIThread.InvokeAsync(() =>
-                {
-                  WorkspaceHost host = new(desktop, boot);
-                  host.SettingsRequested += async (_, _) => await ShowSettingsAsync(host).ConfigureAwait(true);
-                  _host = host;
-                  host.ShowLauncher();
-                });
+
+          // The window sequence: the workspace the launch named, or the launcher when it named
+          // none or the workspace could not be opened.
+          async Task ShowAsync()
+          {
+            WorkspaceHost host = new(desktop, boot);
+            host.SettingsRequested += async (_, _) => await ShowSettingsAsync(host).ConfigureAwait(true);
+            _host = host;
+            if (_launchWorkspace is { } root
+                && await host.OpenWorkspaceAsync(new WorkspaceHandoff(root)).ConfigureAwait(true))
+            {
+              return;
+            }
+
+            host.ShowLauncher();
+          }
+
+          await Dispatcher.UIThread.InvokeAsync(ShowAsync);
         }
         // Named decision (CA1031): startup is a fault boundary — ANY failure must
         // surface in the error dialog, never kill the process silently.

@@ -42,6 +42,9 @@
     <ProjectReference Include="../eThangAgent.ChildHost/eThangAgent.ChildHost.csproj" />
     <!-- The LSP daemon is a separate executable the supervisor launches from AppContext.BaseDirectory; referencing it puts its exe next to the Desktop's on every build and publish. -->
     <ProjectReference Include="../eThangAgent.Lsp.Host/eThangAgent.Lsp.Host.csproj" />
+    <!-- The launcher is the command a user types: referencing it puts its executable next to the
+         Desktop's on every build and publish, so the deployment is one folder. -->
+    <ProjectReference Include="../eThangAgent.Cli/eThangAgent.Cli.csproj" />
     <ProjectReference Include="../eThangAgent.Agent.Application/eThangAgent.Agent.Application.csproj" />
     <ProjectReference Include="../eThangAgent.Conversation.Domain/eThangAgent.Conversation.Domain.csproj" />
     <ProjectReference Include="..\eThangAgent.OpenRouter.ACL\eThangAgent.OpenRouter.ACL.csproj" />

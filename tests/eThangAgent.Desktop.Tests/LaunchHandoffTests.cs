@@ -55,6 +55,7 @@ public sealed class LaunchHandoffTests
     Assert.False(result.IsHandedOff);
     Assert.Equal(0, result.ExitCode);
     Assert.Null(result.Message);
+    Assert.Equal(root, result.WorkspaceRoot);
   }
 
   /// <summary>A launch with no workspace argument is the ordinary start: the launcher, and no
