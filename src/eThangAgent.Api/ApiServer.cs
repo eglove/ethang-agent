@@ -62,6 +62,11 @@ internal sealed class ApiServer : IAsyncDisposable
     _ = builder.WebHost.UseUrls(LoopbackUrl(options.Port).ToString());
 
     _ = builder.Services
+        .AddOpenApi(options => options.AddDocumentTransformer((document, _, _) =>
+        {
+          ApiDocument.Describe(document);
+          return Task.CompletedTask;
+        }))
         .AddSingleton(composition)
         .AddSingleton(options)
         .AddCors(cors => cors.AddDefaultPolicy(policy => policy

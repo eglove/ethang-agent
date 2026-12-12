@@ -12,6 +12,11 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The document is generated from the mapped endpoints, so a route and its
+         description cannot drift apart. -->
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.*" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The API is a peer frontend: it composes sessions through the same core the desktop
          does, so agent behaviour cannot drift between them. -->
     <ProjectReference Include="../eThangAgent.Composition/eThangAgent.Composition.csproj" />

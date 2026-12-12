@@ -16,6 +16,10 @@ namespace eThangAgent.Api;
 ///     domain types behind them are free to change.</summary>
 internal static class ApiEndpoints
 {
+  /// <summary>The path the generated document is served on, and the one a client is told
+  ///     about by <c>GET /v1/health</c>.</summary>
+  internal const string OpenApiDocumentPath = "/openapi/v1.json";
+
   /// <summary>Maps the whole surface: the credential gate first, then the endpoints.</summary>
   /// <param name="app">The application to map onto.</param>
   internal static void Map(WebApplication app)
@@ -25,19 +29,66 @@ internal static class ApiEndpoints
     _ = app.UseExceptionHandler(errorApp => errorApp.Run(WriteFaultAsync));
     _ = app.Use(RequireBearerTokenAsync);
 
-    _ = app.MapGet("/v1/health", (ApiComposition composition) => Results.Ok(new HealthResponse(
-        "ok", composition.Database.DatabasePath, Providers.OpenRouter,
-        composition.Settings.HasOpenRouter ? "configured" : "unconfigured")));
+    // The document is mapped after the gate, so it is behind the same token as the surface it
+    // describes.
+    _ = app.MapOpenApi();
 
-    _ = app.MapGet("/v1/models", ListModelsAsync);
-    _ = app.MapPost("/v1/sessions", CreateSessionAsync);
-    _ = app.MapGet("/v1/sessions", ListSessions);
-    _ = app.MapGet("/v1/sessions/{id:guid}", GetSession);
-    _ = app.MapPost("/v1/sessions/{id:guid}/model", SelectModelAsync);
-    _ = app.MapPost("/v1/sessions/{id:guid}/messages", SendMessageAsync);
-    _ = app.MapPost("/v1/sessions/{id:guid}/interrupt", InterruptSession);
-    _ = app.MapGet("/v1/sessions/{id:guid}/messages", GetHistoryAsync);
-    _ = app.MapDelete("/v1/sessions/{id:guid}", DeleteSessionAsync);
+    _ = app.MapGet("/v1/health", (ApiComposition composition) => Results.Ok(new HealthResponse(
+            "ok", composition.Database.DatabasePath, Providers.OpenRouter,
+            composition.Settings.HasOpenRouter ? "configured" : "unconfigured",
+            OpenApiDocumentPath)))
+        .Produces<HealthResponse>(StatusCodes.Status200OK)
+        .WithSummary("Reports the database this server serves and whether a provider credential is configured.");
+
+    _ = app.MapGet("/v1/models", ListModelsAsync)
+        .Produces<ModelListResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .WithSummary("Lists the models a session can be opened on, one row per model id.");
+
+    _ = app.MapPost("/v1/sessions", CreateSessionAsync)
+        .Produces<SessionResponse>(StatusCodes.Status201Created)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
+        .WithSummary("Opens a session in a workspace on a chosen model.");
+
+    _ = app.MapGet("/v1/sessions", ListSessions)
+        .Produces<SessionListResponse>(StatusCodes.Status200OK)
+        .WithSummary("Lists the sessions this server has open.");
+
+    _ = app.MapGet("/v1/sessions/{id:guid}", GetSession)
+        .Produces<SessionResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+        .WithSummary("Reads one open session.");
+
+    _ = app.MapPost("/v1/sessions/{id:guid}/model", SelectModelAsync)
+        .Produces<SessionResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+        .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
+        .WithSummary("Changes the model the session's next turn runs on.");
+
+    _ = app.MapPost("/v1/sessions/{id:guid}/messages", SendMessageAsync)
+        .Produces<SseFrame>(StatusCodes.Status200OK, "text/event-stream")
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+        .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
+        .WithSummary("Runs one turn and streams its events as server-sent events.");
+
+    _ = app.MapPost("/v1/sessions/{id:guid}/interrupt", InterruptSession)
+        .Produces<InterruptResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+        .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
+        .WithSummary("Stops the turn the session is running.");
+
+    _ = app.MapGet("/v1/sessions/{id:guid}/messages", GetHistoryAsync)
+        .Produces<TranscriptResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+        .WithSummary("Reads the session's persisted transcript, oldest first.");
+
+    _ = app.MapDelete("/v1/sessions/{id:guid}", DeleteSessionAsync)
+        .Produces(StatusCodes.Status204NoContent)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+        .WithSummary("Closes the session and releases its workspace claim.");
   }
 
   /// <summary>Every model the provider serves, one row per model id.</summary>
@@ -413,8 +464,9 @@ internal static class ApiEndpoints
 /// <param name="Database">The absolute path of the app database the server reads.</param>
 /// <param name="Provider">The provider a session opens on when a caller names none.</param>
 /// <param name="Credential">Whether a provider credential is configured.</param>
+/// <param name="OpenApi">The path of the generated document describing this surface.</param>
 internal sealed record HealthResponse(string Status, string Database, string Provider,
-    string Credential);
+    string Credential, string OpenApi);
 
 /// <summary>One failure, in the shape every endpoint returns it.</summary>
 /// <param name="Code">The stable machine-readable code a client branches on.</param>

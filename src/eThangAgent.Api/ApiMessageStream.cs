@@ -182,7 +182,7 @@ internal static class ApiMessageStream
   ///     the event.</summary>
   private static async Task EmitAsync(HttpContext http, SseFrame frame, CancellationToken ct)
   {
-    string line = JsonSerializer.Serialize(frame);
+    string line = JsonSerializer.Serialize(frame, JsonOptions);
     await http.Response.WriteAsync("data: " + line + "\n\n", ct).ConfigureAwait(false);
     await http.Response.Body.FlushAsync(ct).ConfigureAwait(false);
   }

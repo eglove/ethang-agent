@@ -77,6 +77,9 @@ public class ApiMessageTests
 
         Assert.NotEmpty(frames);
         Assert.Contains(frames, frame => frame.Kind is "settled" or "error");
+
+        // The document describes a frame as {kind, payload}, so the wire spells it that way.
+        Assert.Contains("\"kind\":", body, StringComparison.Ordinal);
       });
 
   /// <summary>Every frame in a stream body, decoded from its one-line JSON payload.</summary>
