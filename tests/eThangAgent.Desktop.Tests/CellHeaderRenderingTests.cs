@@ -13,62 +13,36 @@ using eThangAgent.TestSupport;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>Issue #331, the RENDER half: a cell's header shows its label, its phase chip beside
-///     it, and its final report once it settles.
+/// <summary>Issue #331, the RENDER half: a cell's header shows its label, and the card shows the
+///     agent's final report once it settles.
 ///     <para>THE VISUAL TREE IS THE ASSERTION, not the view-model. The defect this issue closes
-///     is a missing SURFACE: a chip property that nothing binds would leave every unit test
-///     here green while the header rendered exactly as before. Each test therefore hosts the
-///     real <see cref="WorkspaceTabView" /> in a headless window and reads the rendered
-///     blocks.</para>
+///     is a missing SURFACE: a property that nothing binds would leave every unit test here
+///     green while the card rendered exactly as before. Each test therefore hosts the real
+///     <see cref="WorkspaceTabView" /> in a headless window and reads the rendered blocks.</para>
 ///     <para>THE REPORT IS DRIVEN THROUGH THE STORE, never by assigning the cell's state: the
 ///     card's own settle path is what fills it, so these tests prove the read AND the binding
 ///     rather than only the template.</para></summary>
 [Trait("Category", "Process")]
 public class CellHeaderRenderingTests
 {
-  /// <summary>The header renders the cell's label AND a chip reading Starting on a fresh cell:
-  ///     the two facts the parent's decision 9 requires side by side.</summary>
+  /// <summary>The header renders the cell's label: the one line a cell header states.</summary>
   [AvaloniaFact]
-  public void TheHeader_ShowsTheLabel_AndAStartingChip()
+  public void TheHeader_ShowsTheLabel()
   {
     AgentTabViewModel tab = TestFixtures.CreateTab();
     AgentCellViewModel cell = tab.Cells[0];
     Window window = Show(tab);
 
     Assert.Contains(Blocks(window, cell), block => block.Text == cell.Title);
-    Assert.Equal(CellPhaseChip.Starting, Chip(window, cell).Text);
     window.Close();
   }
 
-  /// <summary>The chip in the header follows the cell's phase, so a running agent's header
-  ///     really moves through the vocabulary.
-  ///     <para>THIS IS THE BINDING, ASSERTED: the property can be right while the template
-  ///     points at nothing.</para></summary>
-  [AvaloniaFact]
-  public void TheHeaderChip_FollowsTheCellsPhase()
-  {
-    AgentTabViewModel tab = TestFixtures.CreateTab();
-    AgentCellViewModel cell = tab.Cells[0];
-    Window window = Show(tab);
-
-    cell.ApplyPhaseBeat("tool:exec");
-    Dispatcher.UIThread.RunJobs();
-
-    Assert.Equal("Running exec", Chip(window, cell).Text);
-
-    cell.ApplyPhaseBeat("iteration");
-    Dispatcher.UIThread.RunJobs();
-
-    Assert.Equal(CellPhaseChip.Thinking, Chip(window, cell).Text);
-    window.Close();
-  }
-
-  /// <summary>A settled cell's header reads Finished and the card renders the agent's report
-  ///     (parent D5): what the agent concluded, not only that it ended.
+  /// <summary>A settled card renders the agent's report (parent D5): what the agent concluded,
+  ///     not only that it ended.
   ///     <para>THE PANEL IS ABSENT UNTIL THERE IS A REPORT: an always-present empty panel would
   ///     read as 'this agent concluded nothing' on every running card.</para></summary>
   [AvaloniaFact]
-  public void ASettledCard_ShowsFinished_AndRendersTheReport()
+  public void ASettledCard_RendersTheReport()
   {
     AgentTabViewModel tab = TestFixtures.CreateTab();
     ReportStore store = new() { Report = "the diff is correct; nothing to change." };
@@ -77,9 +51,8 @@ public class CellHeaderRenderingTests
     Assert.False(ShowsReport(window, cell), "a running card renders no report panel");
 
     cell.MarkFinished();
-    PumpUntil(() => cell.PhaseChip == CellPhaseChip.Finished);
+    PumpUntil(() => cell.HasReport);
 
-    Assert.Equal(CellPhaseChip.Finished, Chip(window, cell).Text);
     SelectableTextBlock report = ReportBlock(window, cell);
     Assert.Equal("the diff is correct; nothing to change.", report.Text);
     Assert.True(report.IsEffectivelyVisible, "a card with a report must render it");
@@ -97,9 +70,8 @@ public class CellHeaderRenderingTests
     Window window = Show(tab);
 
     cell.MarkFinished();
-    PumpUntil(() => cell.PhaseChip == CellPhaseChip.Finished);
+    PumpUntil(() => cell.ReportNotice is not null);
 
-    Assert.Equal(CellPhaseChip.Finished, Chip(window, cell).Text);
     Assert.False(ShowsReport(window, cell), "a failed read must not render an empty panel");
     Assert.Contains(Blocks(window, cell),
         block => block.Text == AgentCellViewModel.ReportUnavailableNotice && block.IsEffectivelyVisible);
@@ -210,19 +182,12 @@ public class CellHeaderRenderingTests
 
   /// <summary>Every block inside ONE cell's frame.
   ///     <para>SCOPED TO THE CELL, NEVER TO THE WINDOW: a tab can hold several cells, so a
-  ///     window-wide search for the chip by name finds the FIRST cell's and would report the
-  ///     wrong card's phase.</para></summary>
+  ///     window-wide search for a block by name finds the FIRST cell's and would report the
+  ///     wrong card's content.</para></summary>
   /// <param name="window">The hosting window.</param>
   /// <param name="cell">The cell whose frame to search.</param>
   private static IEnumerable<TextBlock> Blocks(Window window, AgentCellViewModel cell)
       => Frame(window, cell).GetVisualDescendants().OfType<TextBlock>();
-
-  /// <summary>The cell's phase chip, found by its own name so a transcript block cannot be
-  ///     mistaken for it.</summary>
-  /// <param name="window">The hosting window.</param>
-  /// <param name="cell">The cell whose chip to read.</param>
-  private static TextBlock Chip(Window window, AgentCellViewModel cell)
-      => Blocks(window, cell).First(block => block.Name == "PhaseChipText");
 
   /// <summary>The cell's report block. It exists in the visual tree even while hidden, so
   ///     <see cref="ShowsReport"/> is what asks whether the card is really rendering it.</summary>

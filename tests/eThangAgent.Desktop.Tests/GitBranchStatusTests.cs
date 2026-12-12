@@ -72,7 +72,7 @@ public sealed class GitBranchStatusTests : IDisposable
   [Fact]
   public void StatusViewModel_Branch_StartsEmpty()
   {
-    StatusViewModel status = new("OpenRouter", "test/model", "Model default");
+    StatusViewModel status = new("test/model", "Model default");
 
     Assert.Equal("", status.Branch);
   }
@@ -81,7 +81,7 @@ public sealed class GitBranchStatusTests : IDisposable
   public void StatusViewModel_SetBranch_UpdatesDisplay()
   {
 #pragma warning disable IDE0017 // The test mutates after construction on purpose: the setter's change notification is the behavior under test.
-    StatusViewModel status = new("OpenRouter", "test/model", "Model default");
+    StatusViewModel status = new("test/model", "Model default");
     status.Branch = "feature/demo";
 #pragma warning restore IDE0017 // The test mutates after construction on purpose: the setter's change notification is the behavior under test.
 
@@ -92,7 +92,7 @@ public sealed class GitBranchStatusTests : IDisposable
   public async Task Watcher_ReportsInitialBranch()
   {
     RunGit("checkout", "-b", "feature/demo");
-    StatusViewModel status = new("OpenRouter", "test/model", "Model default");
+    StatusViewModel status = new("test/model", "Model default");
     DirectGitAccess git = new();
 
     using GitBranchWatcher watcher = new(_repoDir, git, status);
@@ -104,7 +104,7 @@ public sealed class GitBranchStatusTests : IDisposable
   [AvaloniaFact]
   public async Task Watcher_UpdatesOnBranchChange()
   {
-    StatusViewModel status = new("OpenRouter", "test/model", "Model default");
+    StatusViewModel status = new("test/model", "Model default");
     DirectGitAccess git = new();
 
     using GitBranchWatcher watcher = new(_repoDir, git, status);
@@ -123,7 +123,7 @@ public sealed class GitBranchStatusTests : IDisposable
     _ = Directory.CreateDirectory(plain);
     try
     {
-      StatusViewModel status = new("OpenRouter", "test/model", "Model default");
+      StatusViewModel status = new("test/model", "Model default");
       DirectGitAccess git = new();
 
       using GitBranchWatcher watcher = new(plain, git, status);

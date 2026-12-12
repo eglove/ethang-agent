@@ -2022,7 +2022,6 @@ internal sealed partial class MainViewModel : ObservableObject
         () => freshVmRef ??
             throw new InvalidOperationException("session view-model not initialized"),
         id => freshVmRef!.Status.ModelId = id,
-        vendor => freshVmRef!.Status.ServingVendor = vendor,
         () => tab);
     freshVmRef = freshVm;
     session.NoticeSink = message => Avalonia.Threading.Dispatcher.UIThread.Post(
@@ -2199,7 +2198,6 @@ internal sealed partial class MainViewModel : ObservableObject
           () => cellVmRef ??
               throw new InvalidOperationException("session view-model not initialized"),
           id => cellVmRef!.Status.ModelId = id,
-          vendor => cellVmRef!.Status.ServingVendor = vendor,
           () => tab);
       cellVmRef = cellVm;
       session.NoticeSink = message => Avalonia.Threading.Dispatcher.UIThread.Post(
@@ -2715,7 +2713,6 @@ internal sealed partial class MainViewModel : ObservableObject
         () => sessionVmRef ??
             throw new InvalidOperationException("session view-model not initialized"),
         id => sessionVmRef!.Status.ModelId = id,
-        vendor => sessionVmRef!.Status.ServingVendor = vendor,
         () => attachedTab);
     sessionVmRef = sessionVm;
     // Notices from construction (issue #317 D5/D6): a workspace that moved or was copied is
@@ -2822,7 +2819,7 @@ internal sealed partial class MainViewModel : ObservableObject
 
   private AgentSessionViewModel BuildSessionViewModel(AgentSession session,
       WorkbenchViewModel workbench, Func<AgentSessionViewModel> currentViewModel,
-      Action<string> updateStatusModel, Action<string> updateServingVendor,
+      Action<string> updateStatusModel,
       Func<AgentTabViewModel?> currentTab)
   {
     // The popup's workspace file cache: one enumeration per session, ranked on demand.
@@ -2852,7 +2849,6 @@ internal sealed partial class MainViewModel : ObservableObject
           Inbox = session.Inbox,
           ChildRuntime = session.ChildRuntime,
           StatusModelUpdater = updateStatusModel,
-          ServingVendorUpdater = updateServingVendor,
           ModelPreferences = session.Preferences,
           // The session's model vision fact: an image surface answers from it before any turn
           // has built an agent in this container.
@@ -3013,9 +3009,6 @@ internal sealed partial class MainViewModel : ObservableObject
           : restoredChoice.Variant;
       preferences.Retention = restoredChoice.Retention;
       sessionVm.Status.ModelId = restoredChoice.Head;
-      // The bar's vendor follows the restored head: the entry that will serve the next turn is
-      // what attributes the model, not the session's recorded binding.
-      sessionVm.RefreshServingVendor(restoredChoice.Head);
       sessionVm.Status.ServingVariant = restoredChoice.Variant == ModelVariant.Standard
           ? string.Empty
           : ModelVariants.Describe(restoredChoice.Variant);
@@ -3204,7 +3197,6 @@ internal sealed partial class MainViewModel : ObservableObject
           () => cellVmRef ??
               throw new InvalidOperationException("session view-model not initialized"),
           id => cellVmRef!.Status.ModelId = id,
-          vendor => cellVmRef!.Status.ServingVendor = vendor,
           () => tab);
       cellVmRef = cellVm;
       session.NoticeSink = message => _uiMarshal(() => cellVmRef?.AddSystemNotice(message));

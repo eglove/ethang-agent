@@ -8,7 +8,7 @@ public class ContextStatusTests
   [Fact]
   public void SetContext_WithWindow_FormatsCtxLine()
   {
-    StatusViewModel s = new("OpenRouter", "m", "Model default");
+    StatusViewModel s = new("m", "Model default");
     s.SetContext(new ContextSnapshot(
         new ContextStatus(148_200, 148_200, 9_000, 1_000_000, 14.82),
         new ContextBreakdown(12_000, 120_100, 16_000)));
@@ -22,7 +22,7 @@ public class ContextStatusTests
   [Fact]
   public void SetContext_UnknownWindow_ShowsTotalsOnly()
   {
-    StatusViewModel s = new("OpenRouter", "m", "Model default");
+    StatusViewModel s = new("m", "Model default");
     s.SetContext(new ContextSnapshot(new ContextStatus(148_200, 148_200, 0, null, null), null));
 
     Assert.Equal("CTX 148.2K total", s.ContextDisplay);
@@ -32,7 +32,7 @@ public class ContextStatusTests
   [Fact]
   public void SetContext_NullClearsDisplay()
   {
-    StatusViewModel s = new("OpenRouter", "m", "Model default");
+    StatusViewModel s = new("m", "Model default");
     s.SetContext(new ContextSnapshot(new ContextStatus(500, 500, 0, 1000, 50), null));
     Assert.NotEqual("", s.ContextDisplay);
 
@@ -47,7 +47,7 @@ public class ContextStatusTests
   {
     // The cache segment follows the utilization, and covers the whole session: 120K of
     // the session's 148.2K prompt tokens were served from cache.
-    StatusViewModel s = new("OpenRouter", "m", "Model default");
+    StatusViewModel s = new("m", "Model default");
     s.SetContext(new ContextSnapshot(
         new ContextStatus(148_200, 148_200, 9_000, 1_000_000, 14.82,
             TotalCachedInputTokens: 120_000),
@@ -61,7 +61,7 @@ public class ContextStatusTests
   {
     // The plain rendering is byte-identical when the provider reports no cache count:
     // no dangling separator, no empty label.
-    StatusViewModel s = new("OpenRouter", "m", "Model default");
+    StatusViewModel s = new("m", "Model default");
     s.SetContext(new ContextSnapshot(
         new ContextStatus(148_200, 148_200, 9_000, 1_000_000, 14.82), null));
 
@@ -72,7 +72,7 @@ public class ContextStatusTests
   public void SetContext_ReportedZeroCache_RendersZeroPercent()
   {
     // A reported cold cache is a measurement, not silence: 0% renders.
-    StatusViewModel s = new("OpenRouter", "m", "Model default");
+    StatusViewModel s = new("m", "Model default");
     s.SetContext(new ContextSnapshot(
         new ContextStatus(1000, 1000, 10, 10_000, 10.0, TotalCachedInputTokens: 0),
         null));
@@ -83,7 +83,7 @@ public class ContextStatusTests
   [Fact]
   public void SetContext_UnknownWindow_StillCarriesTheCacheSegment()
   {
-    StatusViewModel s = new("OpenRouter", "m", "Model default");
+    StatusViewModel s = new("m", "Model default");
     s.SetContext(new ContextSnapshot(
         new ContextStatus(4_000, 4_000, 10, null, null, TotalCachedInputTokens: 3_000),
         null));
@@ -94,7 +94,7 @@ public class ContextStatusTests
   [Fact]
   public void BeforeFirstUpdate_DisplaysEmpty()
   {
-    StatusViewModel s = new("OpenRouter", "m", "Model default");
+    StatusViewModel s = new("m", "Model default");
 
     Assert.Equal("", s.ContextDisplay);
     Assert.Equal("", s.ContextBreakdownText);

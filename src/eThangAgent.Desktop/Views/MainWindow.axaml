@@ -138,11 +138,11 @@
         </StackPanel>
       </Border>
 
-      <!-- THE '+' CONTROL: the only way to start an agent, and it lives on the WINDOW
-           rather than inside the grid - a window holding no agent still has to offer it,
-           and there is no grid to hold it until the first agent exists. It sits in a strip
-           above the scrolling grid, so it stays put at any cell count and any scroll offset. -->
-      <Border x:Name="AddAgentStrip" Grid.Row="1" Background="#15000000" Padding="6,3">
+      <!-- THE WINDOW STRIP: the '+' that starts an agent and the workspace's view tabs, on
+           ONE line. The '+' lives on the WINDOW rather than inside the grid - a window holding
+           no agent still has to offer it - and the views are workspace-scoped, so both belong
+           to the chrome above the content rather than to anything inside it. -->
+      <Border x:Name="WorkspaceStrip" Grid.Row="1" Background="#15000000" Padding="6,3">
         <DockPanel>
           <Button x:Name="AddAgentButton" DockPanel.Dock="Left" Padding="8,1"
                   VerticalAlignment="Center"
@@ -151,6 +151,26 @@
                   ToolTip.Tip="Start another agent in this workspace">
             <lucide:LucideIcon Kind="Plus" Size="14"/>
           </Button>
+          <!-- One tab per workspace view. A tab that is not selected is dimmed rather than
+               hidden, so the strip states what the workspace offers without opening anything. -->
+          <ItemsControl x:Name="WorkspaceTabStrip" DockPanel.Dock="Left" Margin="8,0,0,0"
+                        VerticalAlignment="Center"
+                        IsVisible="{Binding HasSelectedTab}"
+                        ItemsSource="{Binding SelectedTab.Workbench.Tabs, Mode=OneWay}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Orientation="Horizontal"/>
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:WorkspaceTabStripItem">
+                <Button Content="{Binding Title}" ToolTip.Tip="{Binding Tooltip}"
+                        Padding="10,3" Margin="0,0,2,0" FontSize="11.5"
+                        Background="{Binding IsSelected, Converter={x:Static views:WorkbenchConverters.ActiveIconBackground}}"
+                        Click="OnWorkspaceTabClick" Tag="{Binding View}"/>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
           <SelectableTextBlock x:Name="AddAgentNoticeText" Text="{Binding AddAgentNotice}"
                                Margin="6,0,0,0" VerticalAlignment="Center"
                                FontSize="11" Foreground="#FF8A80" TextWrapping="Wrap"

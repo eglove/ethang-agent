@@ -292,8 +292,8 @@ public class ModelChoicePersistenceTests
     Assert.Equal([new ModelSelectionEntry("alpha/model"),
         new ModelSelectionEntry("c/d", ModelVendors.Cloudflare)], stored.Entries);
 
-    // A reopened workspace restores them into the live preference, and the bar names the
-    // head's vendor - the entry that will serve the next turn.
+    // A reopened workspace restores them into the live preference, and the reopened tab
+    // names the head - the entry that will serve the next turn.
     SessionModelPreferences reopened = new();
     MainViewModel reader = CreateShell(store, reopened);
     AgentTabViewModel tab = await OpenAsync(reader).ConfigureAwait(true);
@@ -301,25 +301,8 @@ public class ModelChoicePersistenceTests
     Assert.Equal([new ModelSelectionEntry("alpha/model"),
         new ModelSelectionEntry("c/d", ModelVendors.Cloudflare)], reopened.Entries);
     Assert.Equal("alpha/model", tab.ViewModel.Status.ModelId);
-    // The head names no vendor, so the bar states none rather than inventing the session's.
-    Assert.Equal(string.Empty, tab.ViewModel.Status.ServingVendor);
   }
 
-  [Fact]
-  public async Task AReopenedSelectionWhoseHeadNamesAVendor_NamesItInTheStatusBar()
-  {
-    FakePreferenceStore store = new();
-    store.Stored[ModelChoiceKey] = ModelSelection.Create(
-        [new ModelSelectionEntry("c/d", ModelVendors.Cloudflare)]).Value!.Serialize();
-    SessionModelPreferences live = new();
-    MainViewModel shell = CreateShell(store, live);
-
-    AgentTabViewModel tab = await OpenAsync(shell).ConfigureAwait(true);
-
-    Assert.Equal([new ModelSelectionEntry("c/d", ModelVendors.Cloudflare)], live.Entries);
-    Assert.Equal(ModelVendors.DisplayName(ModelVendors.Cloudflare),
-        tab.ViewModel.Status.ServingVendor);
-  }
 
   // ── helpers ───────────────────────────────────────────────────────────────
 

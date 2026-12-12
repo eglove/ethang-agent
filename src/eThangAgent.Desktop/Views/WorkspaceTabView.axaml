@@ -78,33 +78,12 @@
        (D4) because there is no orchestrator and therefore no privileged conversation (D9).
        The rail is the TAB's, not a cell's: its views are workspace-scoped (plans, git, PRs,
        database), so they must not move when a cell arrives or departs.</para> -->
-  <Grid x:Name="TabRoot" RowDefinitions="Auto,*">
-    <!-- THE WORKSPACE TAB STRIP: one tab per workspace view, across the top. It replaced the
-         rail's icon strip, which sat in a permanent column beside the agent grid.
-         A tab that is not selected is dimmed rather than hidden, so the strip states what the
-         workspace offers without the reader having to open anything. -->
-    <Border Grid.Row="0" Grid.Column="0" Background="#15000000" Padding="6,3">
-      <ItemsControl x:Name="WorkspaceTabStrip" ItemsSource="{Binding Workbench.Tabs, Mode=OneWay}">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <StackPanel Orientation="Horizontal"/>
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="vm:WorkspaceTabStripItem">
-            <Button Content="{Binding Title}" ToolTip.Tip="{Binding Tooltip}"
-                    Padding="10,3" Margin="0,0,2,0" FontSize="11.5"
-                    Background="{Binding IsSelected, Converter={x:Static views:WorkbenchConverters.ActiveIconBackground}}"
-                    Click="OnWorkspaceTabClick" Tag="{Binding View}"/>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
-    </Border>
+  <Grid x:Name="TabRoot">
     <!-- THE GRID (D1/D8): one cell looks exactly like the old tab, two split, three tile.
          AgentGridLayout computes the geometry - a pure function - and the code-behind applies
          it on every layout pass, so the view never re-derives it inline. Past what fits at
          the 480 x 360 minimum the grid scrolls; there is no cell maximum (D8). -->
-    <Panel Grid.Row="1" Grid.Column="0" IsVisible="{Binding Workbench.IsAgentsSelected, Mode=OneWay}">
+    <Panel IsVisible="{Binding Workbench.IsAgentsSelected, Mode=OneWay}">
       <DockPanel>
         <!-- THE EMPTY TAB (issue #339): a tab whose last card was closed is an ordinary
              state, so it says so and names the '+' rather than rendering a blank pane that
@@ -142,15 +121,6 @@
                         <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
                           <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="SemiBold"/>
                         </StackPanel>
-                        <!-- The live phase chip (issue #331): a CLOSED five-value vocabulary, so
-                             the same agent state always reads the same way. It renders on every
-                             cell - a settled one reads Finished - because 'no chip' and 'not
-                             running' must not look alike. -->
-                        <Border DockPanel.Dock="Right" Background="#22FFFFFF" CornerRadius="3"
-                                Padding="5,1" Margin="6,0,0,0" VerticalAlignment="Center">
-                          <TextBlock x:Name="PhaseChipText" Text="{Binding PhaseChip}" FontSize="10"
-                                     Opacity="0.85"/>
-                        </Border>
                         <Button DockPanel.Dock="Right" Padding="4,0"
                                 Background="Transparent" BorderThickness="0" Margin="6,0,0,0"
                                 Click="OnDismissCellClick" Tag="{Binding}"
@@ -191,8 +161,8 @@
     </Panel>
     <!-- THE WORKSPACE VIEWS: one at a time, in the tab's own content area. They were the
          workbench rail's panes - a permanent column beside the agent grid - and are now the
-         strip's tabs, so the grid keeps the full width and a view is one click away. -->
-    <Panel Grid.Row="1" Grid.Column="0" IsVisible="{Binding !Workbench.IsAgentsSelected, Mode=OneWay}">
+         window strip's tabs, so the grid keeps the full width and a view is one click away. -->
+    <Panel IsVisible="{Binding !Workbench.IsAgentsSelected, Mode=OneWay}">
       <!-- A VIEW THIS SLICE HAS NOT BUILT SAYS SO. An empty pane reads as a failure, so the
            tab that does nothing names itself rather than rendering blank. -->
       <SelectableTextBlock Text="{Binding Workbench.UnbuiltMessage, Mode=OneWay}"

@@ -96,9 +96,6 @@ internal sealed class AgentCellSubscriber(
         case AgentSettledEvent settled:
           Route(settled.Id, settled);
           break;
-        case AgentProgressEvent progress:
-          Route(progress.Id, progress);
-          break;
         case AgentIdleAlertEvent idle:
           Route(idle.Id, idle);
           break;
@@ -273,9 +270,6 @@ internal sealed class AgentCellSubscriber(
     {
       case AgentSettledEvent:
         cell.MarkFinished();
-        break;
-      case AgentProgressEvent progress:
-        cell.ApplyPhaseBeat(progress.Label);
         break;
       case AgentIdleAlertEvent idle:
         cell.ApplyAlert(IdleNotice(idle));

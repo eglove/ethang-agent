@@ -99,15 +99,6 @@ internal sealed partial class AgentCellViewModel : ObservableObject
   [ObservableProperty]
   public partial bool IsFinished { get; private set; }
 
-  /// <summary>The live phase chip beside the label (issue #331), from the closed vocabulary in
-  ///     <see cref="CellPhaseChip"/>. A cell that exists and has heard no beat yet reads
-  ///     <c>Starting</c>.
-  ///     <para>RE-RAISED ON EVERY BEAT: a progress fact that lands on a cell already reading
-  ///     <c>Thinking</c> must still notify, because a binding that only woke on a CHANGE would
-  ///     leave the chip looking stuck for the whole of a long tool run.</para></summary>
-  [ObservableProperty]
-  public partial string PhaseChip { get; private set; } = CellPhaseChip.Starting;
-
   /// <summary>The agent's final report (parent #325 D5), read from the shared store once it
   ///     settles. Null while the agent runs, and null when the record carries no report.
   ///     <para>READ FROM THE STORE, NEVER FROM THE FACT: <see cref="AgentSettledEvent"/> carries
@@ -216,7 +207,6 @@ internal sealed partial class AgentCellViewModel : ObservableObject
       // card's last content lands even though the loop is done.
       // The terminal row and the report land AFTER the settled event, so the final read is
       // what puts them in the card.
-      PhaseChip = CellPhaseChip.Settling;
       StopFollowing();
       _ = FinishFollowingAsync();
     }
@@ -224,7 +214,6 @@ internal sealed partial class AgentCellViewModel : ObservableObject
     {
       // A container cell's report belongs to the session that owns it, not to the shared store,
       // so there is nothing to read: the run is over the moment the session closes.
-      PhaseChip = CellPhaseChip.Finished;
     }
 
     // The view-model is what the submit path asks (issue #330): a settled agent is RESUMED, a
@@ -298,13 +287,11 @@ internal sealed partial class AgentCellViewModel : ObservableObject
 
     // A cell that is following again is by definition not finished (issue #330): the only way
     // back here after a settle is a RESUME, and a resumed agent is running.
-    // THE CHIP AND THE REPORT RESET WITH IT (issue #331): a resumed agent has no phase beat and
-    // no report yet, so leaving the previous run's chip and conclusion on the card would
-    // describe a run that is over.
+    // THE REPORT RESETS WITH IT (issue #331): a resumed agent has no report yet, so leaving the
+    // previous run's conclusion on the card would describe a run that is over.
     if (IsFinished)
     {
       IsFinished = false;
-      PhaseChip = CellPhaseChip.Starting;
       Report = null;
       ReportNotice = null;
       ViewModel.MarkSettled(false);
@@ -402,9 +389,8 @@ internal sealed partial class AgentCellViewModel : ObservableObject
   /// <summary>The one final read after settle (D4), then the agent's report (issue #331): the
   ///     report is read from the same store the transcript came from, so it needs no second
   ///     seam.
-  ///     <para>THE CHIP REACHES <see cref="CellPhaseChip.Finished"/> ON BOTH OUTCOMES. A report
-  ///     that could not be read is a fact the card states; it is never a reason to leave the
-  ///     chip claiming the cell is still settling.</para></summary>
+  ///     <para>THE REPORT AND ITS NOTICE LAND IN ONE MARSHAL, so a card can never render a
+  ///     filled panel beside a stale notice.</para></summary>
   private async Task FinishFollowingAsync()
   {
     await ReadOnceAsync().ConfigureAwait(false);
@@ -421,13 +407,12 @@ internal sealed partial class AgentCellViewModel : ObservableObject
     (string? report, string? notice) = await LoadReportAsync().ConfigureAwait(false);
 
     // THE MUTATION IS MARSHALLED because the read ran off the UI thread and these are bound by
-    // the view. The chip reaches Finished in the SAME marshal as the report, so a card can never
-    // render 'Finished' beside a report panel that has not been filled yet.
+    // the view. Both land in ONE marshal, so a card can never render a report panel beside a
+    // notice that describes a different read.
     ViewModel.MarshalToUi(() =>
     {
       Report = report;
       ReportNotice = notice;
-      PhaseChip = CellPhaseChip.Finished;
     });
   }
 
@@ -543,37 +528,6 @@ internal sealed partial class AgentCellViewModel : ObservableObject
   /// <summary>The tail of the read chain: the last read started, whether or not it finished.
   ///     A new read is chained behind it, so two reads never overlap.</summary>
   private Task _pendingRead = Task.CompletedTask;
-
-  /// <summary>Applies one progress beat to the chip (issue #331). The chip is re-raised on
-  ///     EVERY beat, including one that renders the same text, so a binding never looks stuck
-  ///     for the whole of a long tool run.
-  ///     <para>THE VOCABULARY IS CLOSED: the beat's wire label is translated by
-  ///     <see cref="CellPhaseChip.FromLabel"/> and never echoed, so an unrecognised phase reads
-  ///     <c>Thinking</c> rather than leaking wire text into the header.</para>
-  ///     <para>A BEAT ON A SETTLED CARD IS IGNORED. Beats arrive on stream threads and a settle
-  ///     can overtake a beat already in flight; honouring it would drag a finished card back to
-  ///     a running phase.</para></summary>
-  /// <param name="label">The beat's short phase label.</param>
-  public void ApplyPhaseBeat(string? label)
-  {
-    if (IsFinished)
-    {
-      return;
-    }
-
-    string chip = CellPhaseChip.FromLabel(label);
-    bool changed = !string.Equals(PhaseChip, chip, StringComparison.Ordinal);
-    PhaseChip = chip;
-
-    // AN UNCHANGED CHIP IS RE-RAISED HERE, because the generated setter suppresses an unchanged
-    // value. The vocabulary is closed, so consecutive beats routinely render the same text - and
-    // a header that stopped notifying through a long tool run would look frozen while the agent
-    // is busy. Exactly one notification per beat either way.
-    if (!changed)
-    {
-      OnPropertyChanged(nameof(PhaseChip));
-    }
-  }
 
   /// <summary>Marks this cell alerting and states why in its own transcript (parent #325 D12):
   ///     the outline is the at-a-glance half and the transcript line is the readable half.

@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using eThangAgent.Agent.Application.Sessions;
 using eThangAgent.AgentDomain;
@@ -58,6 +59,17 @@ internal partial class MainWindow : Window
   ///     process stays alive. The window does not close itself - the host decides what to show
   ///     next - so this is an announcement, not a close.</summary>
   public event EventHandler? CloseWorkspaceRequested;
+
+  /// <summary>Selects the workspace view one strip tab names. The view-model starts that view's
+  ///     realtime source and stops the one that was showing, so a pane nobody is looking at
+  ///     costs nothing.</summary>
+  private void OnWorkspaceTabClick(object? sender, RoutedEventArgs e)
+  {
+    if (sender is Button { Tag: WorkspaceView view } && _vm is { } vm)
+    {
+      (vm.SelectedTab ?? vm.Grid)?.Workbench.Select(view);
+    }
+  }
 
   /// <summary>Shows the Sessions dialog (persisted root sessions, already-open ones
   ///     greyed) and resumes the pick. A cancelled dialog is a no-op. Failures surface

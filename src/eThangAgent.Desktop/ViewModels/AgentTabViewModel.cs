@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
@@ -167,9 +166,8 @@ internal sealed partial class AgentTabViewModel : ObservableObject
 
   public string Subtitle => WorkspaceRoot;
 
-  /// <summary>What the tab's header states on hover: the workspace it belongs to, the vendor
-  ///     its sessions are recorded under, and the session it holds. A tab holding no live
-  ///     session states its workspace alone.</summary>
+  /// <summary>What the tab's header states on hover: the workspace it belongs to and the
+  ///     session it holds. A tab holding no live session states its workspace alone.</summary>
   public string Tooltip
   {
     get
@@ -177,8 +175,7 @@ internal sealed partial class AgentTabViewModel : ObservableObject
       AgentSession? live = LiveContainer;
       return live is null
           ? WorkspaceRoot
-          : string.Create(CultureInfo.InvariantCulture,
-              $"{WorkspaceRoot} \u00B7 {live.ProviderName} \u00B7 session {live.RootId}");
+          : $"{WorkspaceRoot} \u00B7 session {live.RootId}";
     }
   }
 

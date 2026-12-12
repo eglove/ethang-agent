@@ -14,14 +14,14 @@ internal enum TurnPhase
 }
 
 /// <summary>
-///     Status bar state: the session's provider, the model id, the reasoning effort,
+///     Status bar state: the model id, the reasoning effort,
 ///     and an animated spinner whose frame advances via <see cref="Tick"/> while a turn
 ///     is in flight. Tool elapsed timing lives in the transcript's tool cards
 ///     (<see cref="TranscriptViewModel"/>), not here. Phase may be set from any thread
 ///     (agent callbacks run off-UI); property-changed notifications marshal onto the UI
 ///     thread so bindings stay safe.
 /// </summary>
-internal sealed class StatusViewModel(string provider, string modelId, string effort) : INotifyPropertyChanged
+internal sealed class StatusViewModel(string modelId, string effort) : INotifyPropertyChanged
 {
   // Identical glyph set to the terminal spinner (Program.SpinnerFrames).
   private static readonly string[] Frames =
@@ -42,9 +42,6 @@ internal sealed class StatusViewModel(string provider, string modelId, string ef
   ///     reader.</summary>
   private const string MainLoopCallClass = "main_loop";
 
-  /// <summary>The AI provider this session is wired for; fixed for the session's lifetime.</summary>
-  public string Provider { get; } = provider;
-
   public string ModelId
   {
     get;
@@ -59,27 +56,6 @@ internal sealed class StatusViewModel(string provider, string modelId, string ef
       Raise(nameof(ModelId));
     }
   } = modelId;
-
-  /// <summary>The vendor serving the model this bar names, or empty when the model's vendor is
-  ///     not known. Two vendors can serve the same model id at different prices and quotas, so
-  ///     the bar names which one is in play rather than leaving the id to stand for both.
-  ///     <para>EMPTY IS A REAL ANSWER. A session whose selection names no vendor, or whose model
-  ///     the list does not carry, states nothing here - the bar never invents a vendor for a
-  ///     model nobody attributed.</para></summary>
-  public string ServingVendor
-  {
-    get;
-    set
-    {
-      if (field == value)
-      {
-        return;
-      }
-
-      field = value;
-      Raise(nameof(ServingVendor));
-    }
-  } = "";
 
   /// <summary>The routing variant committed for the session's model, or empty when none was
   ///     committed and the provider's own routing decides.
@@ -299,14 +275,8 @@ internal sealed class StatusViewModel(string provider, string modelId, string ef
         && string.Equals(row.CallClass, MainLoopCallClass, StringComparison.Ordinal))
     {
       ModelId = served;
-      ServingVendorUpdater?.Invoke(served);
     }
   }
-
-  /// <summary>The callback that re-attributes <see cref="ServingVendor"/> when the bar's model
-  ///     moves, or null when this host shows no vendor. The shell supplies it, so the vendor is
-  ///     resolved from the session's own selection rather than guessed here.</summary>
-  public Action<string>? ServingVendorUpdater { get; init; }
 
   /// <summary>Re-renders both cost strings from the accumulator.</summary>
   private void RenderUsage()

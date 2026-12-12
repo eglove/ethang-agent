@@ -30,13 +30,13 @@ public sealed class ResourceIndicatorChromeTests
     Dispatcher.UIThread.RunJobs();
 
     Border bar = Control<Border>(window, "ResourceBar");
-    Border addStrip = Control<Border>(window, "AddAgentStrip");
+    Border strip = Control<Border>(window, "WorkspaceStrip");
     ItemsControl grid = Control<ItemsControl>(window, "KeepAliveHost");
 
     // The bar is in the row ABOVE the agent surface: the budget is app-wide, so it is not
     // one agent's and must not sit inside one.
     Assert.Equal(0, Grid.GetRow(bar));
-    Assert.Equal(1, Grid.GetRow(addStrip));
+    Assert.Equal(1, Grid.GetRow(strip));
     Assert.Equal(2, Grid.GetRow(grid));
   }
 

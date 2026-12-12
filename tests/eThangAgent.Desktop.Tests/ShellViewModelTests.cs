@@ -315,13 +315,13 @@ public class ShellViewModelTests
   }
 
   [Fact]
-  public async Task OpenAgent_BindsTabToItsProvider_ForTheStatusAndViewModel()
+  public async Task OpenAgent_RecordsTheProviderOnTheTab()
   {
     MainViewModel vm = CreateShell((root, provider) => FakeSession(root, provider));
 
     _ = await vm.OpenAgentAsync(@"C:\work\alpha", "openrouter");
 
-    Assert.Equal("OpenRouter", vm.Tabs[0].ViewModel.Status.Provider);
+    Assert.Equal("openrouter", vm.Tabs[0].ProviderName);
   }
 
   [Fact]
@@ -411,17 +411,16 @@ public class ShellViewModelTests
     Assert.Equal("demo", tab.Title);
   }
 
-  /// <summary>The tab's name is an ordinal, so the tooltip is where it says which workspace,
-  ///     which provider and which session it actually is.</summary>
+  /// <summary>The tab's name is an ordinal, so the tooltip is where it says which workspace and
+  ///     which session it actually is.</summary>
   [Fact]
-  public async Task ATabsTooltip_NamesItsWorkspace_Provider_AndSession()
+  public async Task ATabsTooltip_NamesItsWorkspace_AndSession()
   {
     MainViewModel vm = CreateBoundShell(@"C:\work\alpha", (root, provider) => FakeSession(root, provider));
 
     AgentTabViewModel tab = (await vm.OpenAgentInWorkspaceAsync()).Value!;
 
     Assert.Contains(@"C:\work\alpha", tab.Tooltip, StringComparison.Ordinal);
-    Assert.Contains("openrouter", tab.Tooltip, StringComparison.Ordinal);
     Assert.Contains(tab.Container.RootId.ToString(), tab.Tooltip, StringComparison.Ordinal);
   }
 

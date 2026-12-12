@@ -20,7 +20,7 @@ public class SessionCostStatusTests
   [Fact]
   public void EmptySession_ShowsNoCostSegment()
   {
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
 
     Assert.Equal("", status.CostDisplay);
     Assert.Equal("", status.CostBreakdownText);
@@ -29,7 +29,7 @@ public class SessionCostStatusTests
   [Fact]
   public void PricedSpend_ShowsCumulativeCost()
   {
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
 
     status.AddUsage(Row(1000, 100, 900, 0.000002m, 0.0000002m, 0.000004m));
 
@@ -42,7 +42,7 @@ public class SessionCostStatusTests
   [Fact]
   public void UnpricedSpend_ShowsTokenTotalsInsteadOfAFabricatedCost()
   {
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
 
     status.AddUsage(Row(12_300, 100, null, null, null, null));
 
@@ -56,7 +56,7 @@ public class SessionCostStatusTests
   {
     // A partial cost is never presented as the whole bill: the breakdown names the calls
     // the number does not include.
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
 
     status.AddUsage(Row(1000, 100, 900, 0.000002m, 0.0000002m, 0.000004m));
     status.AddUsage(Row(4000, 400, null, null, null, null));
@@ -70,7 +70,7 @@ public class SessionCostStatusTests
   public void SeedUsage_StartsFromThePersistedRollup()
   {
     // A resumed session starts from its real history, not from zero.
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
 
     status.SeedUsage(new UsageTotal(1_000_000, 50_000, 900_000, 0, 0.5m, 40, 0));
 
@@ -83,7 +83,7 @@ public class SessionCostStatusTests
   [Fact]
   public void SeedUsage_ThenLiveIncrement_AddsBoth()
   {
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
     status.SeedUsage(new UsageTotal(1000, 100, 900, 0, 0.0005m, 2, 0));
 
     status.AddUsage(Row(1000, 100, 900, 0.000002m, 0.0000002m, 0.000004m));
@@ -95,7 +95,7 @@ public class SessionCostStatusTests
   [Fact]
   public void ReportedCharge_IsNotAnEstimate()
   {
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
     status.AddUsage(Row(100, 10, null, 0.1m, null, 0.1m) with { ReportedCost = 0.125m, ExpectsReportedCost = true });
     Assert.Equal("$0.1250", status.CostDisplay);
     Assert.DoesNotContain("estimated", status.CostBreakdownText, StringComparison.Ordinal);
@@ -104,7 +104,7 @@ public class SessionCostStatusTests
   [Fact]
   public void MissingReportedCharge_DoesNotUseCatalogEstimate()
   {
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
     status.AddUsage(Row(100, 10, null, 0.1m, null, 0.1m) with { ExpectsReportedCost = true });
     Assert.Equal("110 tok", status.CostDisplay);
   }
@@ -112,7 +112,7 @@ public class SessionCostStatusTests
   [Fact]
   public void LargeCost_UsesTwoDecimals()
   {
-    StatusViewModel status = new("OpenRouter", "m", "Model default");
+    StatusViewModel status = new("m", "Model default");
 
     status.SeedUsage(new UsageTotal(1_000_000, 50_000, 0, 0, 12.3456m, 10, 0));
 

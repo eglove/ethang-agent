@@ -183,72 +183,6 @@ public sealed class ModelDropThroughHostTests
     }
   }
 
-  /// <summary>THE STATUS LINE NAMES THE VENDOR THAT SERVED. A model id alone cannot say which
-  ///     vendor answered, and the same id can be served by two vendors at different prices, so
-  ///     the bar states the vendor the serving entry named.</summary>
-  [Fact]
-  public async Task TheStatusLine_NamesTheVendorOfTheModelThatServed()
-  {
-    CancellationToken ct = TestContext.Current.CancellationToken;
-    string root = TestTempRoot.CreateDirectory("ethang-serving-vendor-host").FullName;
-    MockOpenRouterServer provider = new();
-    try
-    {
-      string workspace = Directory.CreateDirectory(Path.Combine(root, "ws")).FullName;
-      provider.Start();
-      _ = provider.ReturnsCatalog(CatalogJson());
-      // The answer names the model it came from, which is what the usage row reports and what
-      // the status bar then names.
-      _ = provider.ReturnsForModel(Head, CompletionJsonFor(Head));
-
-      string database = Path.Combine(root, "app.db");
-      AgentSettings settings = new AgentSettings(
-          new OpenRouterSettings("sk-or-test", provider.BaseUrl),
-          new AgentRunOptions(null, 2)).WithWorkspaceRoot(workspace);
-      string identity = Guid.NewGuid().ToString();
-      RemoteHostSupervisor supervisor = new(identity,
-          Path.Combine(root, RemoteHostSupervisor.ScratchFolderForConversation(identity)),
-          settings, database, _ => { });
-      RemoteAgentRuntime runtime = new();
-      RemoteRootTurnChannel channel = new(runtime, () => supervisor);
-      AgentId rootId = AgentId.NewId();
-      ServiceProvider services = new ServiceCollection()
-          .AddSingleton<IAgentStore>(new NoStore())
-          .AddSingleton<SessionNoticeSink>()
-          .BuildServiceProvider();
-      try
-      {
-        _ = await supervisor.AttachAsync(runtime, ct).ConfigureAwait(true);
-
-        AgentSessionViewModel vm = NewViewModel(services, rootId, workspace, channel,
-            [new ModelSelectionEntry(Head, ModelVendors.OpenRouter)]);
-
-        await vm.SubmitAsync("what is true?").WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
-        await vm.WaitForTurnAsync().WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
-
-        Assert.Equal(ModelVendors.DisplayName(ModelVendors.OpenRouter), vm.Status.ServingVendor);
-        // The model cell still names the model, and nothing about it changed.
-        Assert.Equal(Head, vm.Status.ModelId, StringComparer.Ordinal);
-      }
-      finally
-      {
-        await supervisor.DisposeAsync().ConfigureAwait(true);
-        await services.DisposeAsync().ConfigureAwait(true);
-      }
-    }
-    finally
-    {
-      provider.Dispose();
-      try
-      {
-        Directory.Delete(root, recursive: true);
-      }
-      catch (IOException)
-      {
-        // A host still releasing its SQLite handle is the expected transient.
-      }
-    }
-  }
 
   /// <summary>A session view-model over the given channel: the loop under test is the
   ///     production one, and only the streaming sink is replaced so events apply inline.</summary>
@@ -283,14 +217,6 @@ public sealed class ModelDropThroughHostTests
 
   private static string CatalogJson() => /*lang=json,strict*/
       "{ \"data\": [ { \"id\": \"mock/model-a\", \"pricing\": { \"prompt\": \"0.000001\", \"completion\": \"0.000002\" }, \"context_length\": 32768, \"top_provider\": { \"max_completion_tokens\": 8192 }, \"architecture\": { \"modality\": \"text->text\" } }, { \"id\": \"mock/model-b\", \"pricing\": { \"prompt\": \"0.000001\", \"completion\": \"0.000002\" }, \"context_length\": 32768, \"top_provider\": { \"max_completion_tokens\": 8192 }, \"architecture\": { \"modality\": \"text->text\" } } ] }";
-
-  /// <summary>The completion a model answers with, naming ITSELF as the model that served: the
-  ///     usage row reports that name, which is what the status bar then displays.</summary>
-  private static string CompletionJsonFor(string model) =>
-      "{ \"id\": \"resp_1\", \"model\": \"" + model
-      + "\", \"output\": [ { \"type\": \"message\", \"role\": \"assistant\", \"content\": "
-      + "[ { \"type\": \"output_text\", \"text\": \"served by the backup\" } ] } ], "
-      + "\"usage\": { \"input_tokens\": 5, \"output_tokens\": 1, \"total_tokens\": 6 } }";
 
   private static string CompletionJson() => /*lang=json,strict*/
       "{ \"id\": \"resp_1\", \"model\": \"mock/model-b\", \"output\": [ { \"type\": \"message\", \"role\": \"assistant\", \"content\": [ { \"type\": \"output_text\", \"text\": \"served by the backup\" } ] } ], \"usage\": { \"input_tokens\": 5, \"output_tokens\": 1, \"total_tokens\": 6 } }";

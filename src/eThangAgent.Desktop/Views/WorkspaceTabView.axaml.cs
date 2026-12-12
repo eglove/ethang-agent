@@ -4,11 +4,9 @@ using eThangAgent.Desktop.ViewModels;
 
 namespace eThangAgent.Desktop.Views;
 
-/// <summary>A workspace tab: a strip of workspace views across the top, and the selected one
-///     filling the tab beneath it.
-///     <para>THE STRIP REPLACED THE RAIL. The rail was a permanent column beside the agent grid
-///     with its own icon strip and a collapse control; the strip gives the grid the full width
-///     back and puts every workspace view one click away.</para>
+/// <summary>A workspace tab: the selected workspace view filling it.
+///     <para>THE VIEW STRIP IS THE WINDOW'S, not the tab's: it sits on the window's top strip
+///     beside the '+' that starts an agent, so the tab itself is the view and nothing else.</para>
 ///     <para>The agent grid's geometry comes from <see cref="AgentGridLayout"/> - a pure
 ///     function - and is applied on every layout pass, so the view never re-derives it and the
 ///     arithmetic is testable without a window.</para>
@@ -19,17 +17,6 @@ internal partial class WorkspaceTabView : UserControl
   private AgentTabViewModel? Vm => DataContext as AgentTabViewModel;
 
   public WorkspaceTabView() => InitializeComponent();
-
-  /// <summary>Selects the workspace view one tab names. The view-model starts that view's
-  ///     realtime source and stops the one that was showing, so a pane nobody is looking at
-  ///     costs nothing.</summary>
-  private void OnWorkspaceTabClick(object? sender, RoutedEventArgs e)
-  {
-    if (sender is Button { Tag: WorkspaceView view } && Vm is { } vm)
-    {
-      vm.Workbench.Select(view);
-    }
-  }
 
   /// <summary>Git view change-row click (issue #9): renders that path's diff. The row's Tag
   ///     carries the path a diff can be asked for (a rename's NEW path), so the view never has

@@ -11,143 +11,20 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>Issue #331: a cell's header shows its label, a LIVE phase chip, and - once the agent
-///     settles - its final report.
-///     <para>EVERY TEST DRIVES THE REAL SHELL. The chip's vocabulary is trivial to get right in
-///     isolation; what the issue is about is that a progress fact REACHES a cell at all, which
-///     is the step <c>AgentCellSubscriber</c> used to drop. A test that called the cell's own
-///     apply method would pass with the routing still missing, so nothing here does.</para>
+/// <summary>Issue #331: a cell is finished by a settled fact, shows the agent's final report, and
+///     states an alerting run on its own card.
+///     <para>EVERY TEST DRIVES THE REAL SHELL. What the issue is about is that a fact REACHES a
+///     cell at all, which is the step <c>AgentCellSubscriber</c> used to drop. A test that
+///     called the cell's own apply method would pass with the routing still missing, so nothing
+///     here does.</para>
 ///     <para>THE REPORT IS READ FROM THE STORE, not from the settled fact:
 ///     <see cref="AgentSettledEvent"/> carries a byte count as a size hint, so a card that
 ///     showed a report proves the read happened.</para></summary>
-public class CellPhaseChipTests
+public class CellFactTests
 {
-  /// <summary>A cell that has heard no beat reads <c>Starting</c>: the cell exists, and the
-  ///     agent has said nothing about what it is doing yet.</summary>
-  [Fact]
-  public async Task AFreshCell_ReadsStarting()
-  {
-    Shell shell = new();
-    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-
-    AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
-
-    Assert.Equal(CellPhaseChip.Starting, cell.PhaseChip);
-  }
-
-  /// <summary>The chip moves through the fixed vocabulary as beats arrive, IN ORDER and with
-  ///     none dropped: Starting, then Thinking for the model-call labels, then Running NAME for
-  ///     a tool dispatch.
-  ///     <para>THE OBSERVED SEQUENCE IS THE ASSERTION, not the final value. A chip that jumped
-  ///     straight to its last state would still read correctly at the end while having dropped
-  ///     every beat in between, which is exactly the defect the issue names.</para></summary>
-  [Fact]
-  public async Task ProgressBeats_MoveTheChipThroughTheVocabulary_InOrder()
-  {
-    Shell shell = new();
-    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-    AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
-    List<string> observed = [];
-    cell.PropertyChanged += (_, e) =>
-    {
-      if (e.PropertyName == nameof(AgentCellViewModel.PhaseChip))
-      {
-        observed.Add(cell.PhaseChip);
-      }
-    };
-
-    shell.Progress(cell.RootId, "turn-start");
-    shell.Progress(cell.RootId, "iteration");
-    shell.Progress(cell.RootId, "tool:exec");
-
-    Assert.Equal(
-        [CellPhaseChip.Thinking, CellPhaseChip.Thinking, CellPhaseChip.Running("exec")],
-        observed);
-    Assert.Equal("Running exec", cell.PhaseChip);
-  }
-
-  /// <summary>An unrecognised label falls back to <c>Thinking</c> rather than rendering the wire
-  ///     vocabulary: a chip that sometimes shows <c>turn-start</c> is worse than one that is
-  ///     occasionally vague.</summary>
-  [Fact]
-  public async Task AnUnrecognisedLabel_FallsBackToThinking()
-  {
-    Shell shell = new();
-    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-    AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
-
-    shell.Progress(cell.RootId, "overflow-recovery");
-
-    Assert.Equal(CellPhaseChip.Thinking, cell.PhaseChip);
-  }
-
-  /// <summary>A beat that repeats the current chip still notifies: a long tool run would
-  ///     otherwise leave the header looking frozen for its whole duration.</summary>
-  [Fact]
-  public async Task ARepeatedBeat_StillNotifies()
-  {
-    Shell shell = new();
-    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-    AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
-    shell.Progress(cell.RootId, "iteration");
-    int raises = 0;
-    cell.PropertyChanged += (_, e) =>
-    {
-      if (e.PropertyName == nameof(AgentCellViewModel.PhaseChip))
-      {
-        raises++;
-      }
-    };
-
-    shell.Progress(cell.RootId, "iteration");
-
-    Assert.Equal(1, raises);
-  }
-
-  /// <summary>A beat naming an agent no tab shows is dropped, exactly as a settle is: a cell
-  ///     can only exist inside an open tab, and inventing one would open a workspace nobody
-  ///     asked for.</summary>
-  [Fact]
-  public async Task ABeatForAnUnknownAgent_ChangesNothing()
-  {
-    Shell shell = new();
-    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-    AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
-
-    shell.Progress(AgentId.NewId(), "tool:exec");
-
-    Assert.Equal(CellPhaseChip.Starting, cell.PhaseChip);
-  }
-
-  /// <summary>A beat that arrives BEFORE its agent's cell exists is held and applied when the
-  ///     cell lands, in order (issue #331 review F2).
-  ///     <para>THE STORE ANSWERS SLOWLY ON PURPOSE. Cell creation awaits a record read and a
-  ///     chain read; a beat costs one marshal. The spawner publishes the started fact and the
-  ///     loop's first beats back to back, so with a synchronous store the cell always exists
-  ///     first and the race this test exists for never happens - which is why the earlier
-  ///     ordering test could not catch the drop.</para>
-  ///     <para>THE FINAL CHIP IS THE ASSERTION, and it names the LAST beat: a subscriber that
-  ///     dropped the beats leaves <c>Starting</c>, and one that applied only the first leaves
-  ///     <c>Thinking</c>.</para></summary>
-  [Fact]
-  public async Task ABeatBeforeItsCellExists_IsHeldAndAppliedWhenTheCellLands()
-  {
-    Shell shell = new();
-    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-    AgentId agent = shell.RegisterAgent(tab, "reviewer");
-    shell.Store.RecordReadDelay = TimeSpan.FromMilliseconds(60);
-
-    shell.Events.Publish(new AgentStartedEvent(agent, DateTimeOffset.UtcNow, "test/model", 1));
-    shell.Progress(agent, "turn-start");
-    shell.Progress(agent, "tool:exec");
-
-    AgentCellViewModel cell = await Shell.WaitForCellAsync(tab, agent);
-
-    Assert.Equal(CellPhaseChip.Running("exec"), cell.PhaseChip);
-  }
-
-  /// <summary>A SETTLE that arrives before its cell exists is held the same way, so a short-lived
-  ///     agent does not leave a card that runs forever (issue #331 review F2).
+  /// <summary>A SETTLE that arrives before its cell exists is held and applied when the cell
+  ///     lands, so a short-lived agent does not leave a card that runs forever (issue #331
+  ///     review F2).
   ///     <para>This is the same gap seen from the other end: the settle is a fact like any other,
   ///     and it arrives while the cell is still being created whenever the agent finishes faster
   ///     than a store read.</para></summary>
@@ -166,14 +43,14 @@ public class CellPhaseChipTests
     AgentCellViewModel cell = await Shell.WaitForCellAsync(tab, agent);
 
     Assert.True(cell.IsFinished, "a settle that preceded the cell must still finish it");
-    await WaitUntilAsync(() => cell.PhaseChip == CellPhaseChip.Finished);
+    await WaitUntilAsync(() => cell.HasReport);
     Assert.Equal("too short a run to see.", cell.Report);
   }
 
-  /// <summary>A settled cell reads <c>Finished</c> and renders the agent's report, which is
-  ///     read from the shared store (parent D5).</summary>
+  /// <summary>A settled card renders the agent's report, which is read from the shared store
+  ///     (parent D5).</summary>
   [Fact]
-  public async Task ASettledCell_ReadsFinished_AndRendersTheReport()
+  public async Task ASettledCard_RendersTheReport()
   {
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
@@ -182,17 +59,16 @@ public class CellPhaseChipTests
 
     shell.Settle(cell.RootId);
 
-    await WaitUntilAsync(() => cell.PhaseChip == CellPhaseChip.Finished);
-    Assert.True(cell.HasReport);
+    await WaitUntilAsync(() => cell.HasReport);
     Assert.Equal("the diff is correct; nothing to change.", cell.Report);
     Assert.Null(cell.ReportNotice);
   }
 
-  /// <summary>A report that cannot be read leaves the chip at <c>Finished</c> and STATES the
-  ///     failure: an empty panel would read as 'this agent concluded nothing', which is a
-  ///     different fact from 'the report could not be read'.</summary>
+  /// <summary>A report that cannot be read STATES the failure: an empty panel would read as
+  ///     'this agent concluded nothing', which is a different fact from 'the report could not be
+  ///     read'.</summary>
   [Fact]
-  public async Task AReportReadFailure_StaysFinished_AndStatesWhy()
+  public async Task AReportReadFailure_StatesWhy()
   {
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
@@ -201,7 +77,7 @@ public class CellPhaseChipTests
 
     shell.Settle(cell.RootId);
 
-    await WaitUntilAsync(() => cell.PhaseChip == CellPhaseChip.Finished);
+    await WaitUntilAsync(() => cell.ReportNotice is not null);
     Assert.False(cell.HasReport);
     Assert.Equal(AgentCellViewModel.ReportUnavailableNotice, cell.ReportNotice);
   }
@@ -245,7 +121,7 @@ public class CellPhaseChipTests
   }
 
   /// <summary>An alert for an agent no tab shows sets no outline and appends nothing: the same
-  ///     rule a beat and a settle follow.</summary>
+  ///     rule a settle follows.</summary>
   [Fact]
   public async Task AnAlertForAnUnknownAgent_ChangesNothing()
   {
@@ -261,24 +137,22 @@ public class CellPhaseChipTests
     Assert.Equal(before, cell.ViewModel.Transcript.Notices.Count);
   }
 
-  /// <summary>A RESUMED agent's card forgets the previous run's phase and report (issue #330's
-  ///     resume path): leaving them would describe a run that is over.</summary>
+  /// <summary>A RESUMED agent's card forgets the previous run's report (issue #330's resume
+  ///     path): leaving it would describe a run that is over.</summary>
   [Fact]
-  public async Task AResumedAgent_ResetsTheChipAndTheReport()
+  public async Task AResumedAgent_ResetsTheReport()
   {
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
     AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
     shell.Store.SetReport(cell.RootId, "first run concluded X.");
     shell.Settle(cell.RootId);
-    await WaitUntilAsync(() => cell.PhaseChip == CellPhaseChip.Finished);
-    Assert.True(cell.HasReport);
+    await WaitUntilAsync(() => cell.HasReport);
 
     // The started fact for an agent this tab already shows is a RESTART of the same agent.
     shell.Events.Publish(new AgentStartedEvent(cell.RootId, DateTimeOffset.UtcNow, "test/model", 2));
 
     await WaitUntilAsync(() => !cell.IsFinished);
-    Assert.Equal(CellPhaseChip.Starting, cell.PhaseChip);
     Assert.False(cell.HasReport);
   }
 
@@ -287,8 +161,8 @@ public class CellPhaseChipTests
   ///     resumed run can settle while that fact's record read is still outstanding.
   ///     <para>THE STORE READ IS ASYNCHRONOUS ON PURPOSE: the retried start's decision about the
   ///     existing cell lands after the settle has already been routed, which is the interleaving
-  ///     that left the card reading <c>Starting</c> forever with no report.</para>
-  ///     <para>THE NEW REPORT IS THE ASSERTION, not merely <c>Finished</c>: the resume reset
+  ///     that left the card reading as still running with no report.</para>
+  ///     <para>THE NEW REPORT IS THE ASSERTION, not merely the finished flag: the resume reset
   ///     clears the previous run's conclusion, so a card that kept it would be showing a report
   ///     for a run that is over.</para></summary>
   [Fact]
@@ -299,7 +173,7 @@ public class CellPhaseChipTests
     AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
     shell.Store.SetReport(cell.RootId, "the first run concluded X.");
     shell.Settle(cell.RootId);
-    await WaitUntilAsync(() => cell.PhaseChip == CellPhaseChip.Finished);
+    await WaitUntilAsync(() => cell.HasReport);
     Assert.Equal("the first run concluded X.", cell.Report);
 
     // The resume: the retried started fact and the settle the resumed run produces arrive back
@@ -309,13 +183,11 @@ public class CellPhaseChipTests
     shell.Events.Publish(new AgentStartedEvent(cell.RootId, DateTimeOffset.UtcNow, "test/model", 2));
     shell.Settle(cell.RootId);
 
-    // ONE CONDITION FOR THE WHOLE END STATE: the card is finished, its chip has stopped settling,
-    // and it carries the RESUMED run's report. Asserting 'finished' alone would pass on the
-    // previous run's card before the resume reset landed, which is not the outcome being pinned.
+    // ONE CONDITION FOR THE WHOLE END STATE: the card is finished and it carries the RESUMED
+    // run's report. Asserting 'finished' alone would pass on the previous run's card before the
+    // resume reset landed, which is not the outcome being pinned.
     await WaitUntilAsync(() => cell.IsFinished
-        && cell.PhaseChip == CellPhaseChip.Finished
         && cell.Report == "the resumed run concluded Y.");
-    Assert.Equal("the resumed run concluded Y.", cell.Report);
     Assert.Null(cell.ReportNotice);
   }
 
@@ -337,8 +209,7 @@ public class CellPhaseChipTests
   /// <summary>The composed shell plus the stream and the store it resolves, so every test goes
   ///     through the real attach path in <c>MainViewModel.AttachAgentCells</c>.
   ///     <para>THE MARSHAL IS SYNCHRONOUS: a posted cell mutation would never run without a
-  ///     dispatcher loop, and the beats then apply inline in publication order - which is what
-  ///     makes the ordering assertion meaningful rather than a race.</para></summary>
+  ///     dispatcher loop, so the facts apply inline in publication order.</para></summary>
   private sealed class Shell
   {
     public InProcessAgentEvents Events { get; } = new();
@@ -405,13 +276,6 @@ public class CellPhaseChipTests
 
       return tab.FindCell(agent) ?? throw new InvalidOperationException("no cell appeared.");
     }
-
-    /// <summary>Publishes one progress beat for an agent.</summary>
-    /// <param name="agentId">The agent the beat names.</param>
-    /// <param name="label">The beat's short phase label.</param>
-    public void Progress(AgentId agentId, string label)
-        => Events.Publish(new AgentProgressEvent(agentId, DateTimeOffset.UtcNow,
-            AgentPhase.ModelCall, label));
 
     /// <summary>Publishes the settled fact the shell turns into a finished card.</summary>
     /// <param name="agentId">The agent that settled.</param>
