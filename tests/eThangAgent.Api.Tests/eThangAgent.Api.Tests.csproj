@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- The API is a Windows-targeted executable, so its tests share that target. -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/eThangAgent.Api/eThangAgent.Api.csproj" />
+    <!-- The ceiling and the opt-in skip have one source of truth (issue #366). -->
+    <ProjectReference Include="../eThangAgent.TestSupport/eThangAgent.TestSupport.csproj" />
+  </ItemGroup>
+</Project>

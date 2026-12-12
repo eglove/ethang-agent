@@ -1,0 +1,55 @@
+namespace eThangAgent.Api.Tests;
+
+/// <summary>The launch's argument contract: a token the server does not understand is a named
+///     failure, never a silently ignored flag. A caller that typed the wrong switch must learn
+///     that the server did not honour it.</summary>
+public class ApiLaunchOptionsTests
+{
+  [Fact]
+  public void Parse_WithNoArguments_NamesNothing()
+  {
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse([]);
+
+    Assert.True(parsed.IsSuccess);
+    Assert.Null(parsed.Value.Port);
+    Assert.Null(parsed.Value.DatabasePath);
+  }
+
+  [Fact]
+  public void Parse_ReadsThePortAndTheDatabase()
+  {
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(
+        ["--port", "9001", "--database", @"C:\tmp\app.db"]);
+
+    Assert.True(parsed.IsSuccess);
+    Assert.Equal(9001, parsed.Value.Port);
+    Assert.Equal(@"C:\tmp\app.db", parsed.Value.DatabasePath);
+  }
+
+  [Fact]
+  public void Parse_RefusesAnUnknownArgument()
+  {
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--workspace", "x"]);
+
+    Assert.False(parsed.IsSuccess);
+    Assert.Equal("UnknownArgument", parsed.Error.Code);
+  }
+
+  [Fact]
+  public void Parse_RefusesAPortThatIsNotANumber()
+  {
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--port", "http"]);
+
+    Assert.False(parsed.IsSuccess);
+    Assert.Equal("InvalidPortValue", parsed.Error.Code);
+  }
+
+  [Fact]
+  public void Parse_RefusesASwitchWithNoValue()
+  {
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--port"]);
+
+    Assert.False(parsed.IsSuccess);
+    Assert.Equal("MissingPortValue", parsed.Error.Code);
+  }
+}

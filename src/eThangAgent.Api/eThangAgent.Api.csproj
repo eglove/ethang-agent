@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Windows-only: the composition wires Windows ACLs (DPAPI credential protection,
+         job-object containment) and AGENTS.md declares the harness Windows-only by design. -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Kestrel, routing, JSON and server-sent events come from the shared framework: the
+         API is a local HTTP surface, and hand-rolling one would be plumbing this repo would
+         own forever. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The API is a peer frontend: it composes sessions through the same core the desktop
+         does, so agent behaviour cannot drift between them. -->
+    <ProjectReference Include="../eThangAgent.Composition/eThangAgent.Composition.csproj" />
+    <ProjectReference Include="../eThangAgent.Windows.ACL/eThangAgent.Windows.ACL.csproj" />
+    <ProjectReference Include="../eThangAgent.Storage.ACL/eThangAgent.Storage.ACL.csproj" />
+    <ProjectReference Include="../eThangAgent.Agent.Application/eThangAgent.Agent.Application.csproj" />
+    <ProjectReference Include="../eThangAgent.Agent.Domain/eThangAgent.Agent.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Conversation.Domain/eThangAgent.Conversation.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Model.Domain/eThangAgent.Model.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Transport.ACL/eThangAgent.Transport.ACL.csproj" />
+    <ProjectReference Include="../eThangAgent.Tool.Domain/eThangAgent.Tool.Domain.csproj" />
+    <!-- The satellites a session launches are separate executables resolved from
+         AppContext.BaseDirectory, so referencing them puts them beside the API's own exe on
+         every build and publish - the same deployment shape the desktop ships. -->
+    <ProjectReference Include="../eThangAgent.ChildHost/eThangAgent.ChildHost.csproj" />
+    <ProjectReference Include="../eThangAgent.ComputerUse.Host/eThangAgent.ComputerUse.Host.csproj" />
+    <ProjectReference Include="../eThangAgent.Lsp.Host/eThangAgent.Lsp.Host.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The endpoint surface is exercised in-process by the test assembly. -->
+    <InternalsVisibleTo Include="eThangAgent.Api.Tests" />
+  </ItemGroup>
+</Project>

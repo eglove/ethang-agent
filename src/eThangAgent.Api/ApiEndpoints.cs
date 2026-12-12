@@ -1,0 +1,486 @@
+using System.Security.Cryptography;
+using System.Text;
+using eThangAgent.AgentDomain;
+using eThangAgent.Composition;
+using eThangAgent.ConversationDomain;
+using eThangAgent.ModelDomain;
+using eThangAgent.SharedKernel;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace eThangAgent.Api;
+
+/// <summary>The wire contract of the local API: one stable JSON shape per operation, so a
+///     client written in any language reads the same fields. Records are the contract; the
+///     domain types behind them are free to change.</summary>
+internal static class ApiEndpoints
+{
+  /// <summary>Maps the whole surface: the credential gate first, then the endpoints.</summary>
+  /// <param name="app">The application to map onto.</param>
+  internal static void Map(WebApplication app)
+  {
+    ArgumentNullException.ThrowIfNull(app);
+
+    _ = app.UseExceptionHandler(errorApp => errorApp.Run(WriteFaultAsync));
+    _ = app.Use(RequireBearerTokenAsync);
+
+    _ = app.MapGet("/v1/health", (ApiComposition composition) => Results.Ok(new HealthResponse(
+        "ok", composition.Database.DatabasePath, Providers.OpenRouter,
+        composition.Settings.HasOpenRouter ? "configured" : "unconfigured")));
+
+    _ = app.MapGet("/v1/models", ListModelsAsync);
+    _ = app.MapPost("/v1/sessions", CreateSessionAsync);
+    _ = app.MapGet("/v1/sessions", ListSessions);
+    _ = app.MapGet("/v1/sessions/{id:guid}", GetSession);
+    _ = app.MapPost("/v1/sessions/{id:guid}/model", SelectModelAsync);
+    _ = app.MapPost("/v1/sessions/{id:guid}/messages", SendMessageAsync);
+    _ = app.MapPost("/v1/sessions/{id:guid}/interrupt", InterruptSession);
+    _ = app.MapGet("/v1/sessions/{id:guid}/messages", GetHistoryAsync);
+    _ = app.MapDelete("/v1/sessions/{id:guid}", DeleteSessionAsync);
+  }
+
+  /// <summary>Every model the provider serves, one row per model id.</summary>
+  /// <param name="composition">The composition holding the catalog.</param>
+  /// <param name="refresh">True to revalidate against the provider instead of serving the
+  ///     cached catalog.</param>
+  /// <param name="ct">Cancellation.</param>
+  private static async Task<IResult> ListModelsAsync(ApiComposition composition, bool? refresh,
+      CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(composition);
+
+    Result<IReadOnlyList<ModelProviderEntry>> entries;
+    // Named decision (CA1031): the catalog's contract is a Result, but a transport fault
+    // escapes it as an exception. An endpoint that let that through would answer a caller with
+    // a bare 500 and a stack trace, so the boundary names it instead.
+#pragma warning disable CA1031 // the endpoint is the fault boundary
+    try
+    {
+      entries = refresh is true
+          ? await composition.Catalog.RefreshAsync(ct).ConfigureAwait(false)
+          : await composition.Catalog.GetAsync(ct).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+      return Results.Json(new ErrorResponse("ProviderUnavailable",
+          "the provider catalog could not be read: " + ex.Message),
+          statusCode: StatusCodes.Status400BadRequest);
+    }
+#pragma warning restore CA1031
+
+    return entries.IsSuccess
+        ? Results.Ok(new ModelListResponse(DescribeModels(entries.Value)))
+        : Fail(entries.Error);
+  }
+
+  /// <summary>Collapses the catalog's model+provider pairs into one row per model id.
+  ///     <para>THE PROVIDER CATALOG IS PER ENDPOINT, and a client choosing a model does not want
+  ///     the same id five times. The row kept is the endpoint with the largest context window,
+  ///     and the count says how many endpoints serve the model - so a caller that wants the
+  ///     detail knows there is detail, and one that wants an id gets exactly one.</para>
+  ///     </summary>
+  /// <param name="entries">The catalog's model+provider pairs.</param>
+  internal static IReadOnlyList<ModelResponse> DescribeModels(
+      IReadOnlyList<ModelProviderEntry> entries)
+  {
+    ArgumentNullException.ThrowIfNull(entries);
+
+    return
+    [
+        .. entries
+            .Where(entry => entry.SupportsTextOutput)
+            .GroupBy(entry => entry.ModelId, StringComparer.Ordinal)
+            .Select(ToModel)
+            .OrderBy(model => model.Id, StringComparer.Ordinal),
+    ];
+  }
+
+  /// <summary>One model row from the endpoints that serve it: the widest-context endpoint
+  ///     describes the model, and the count says how many endpoints there were.</summary>
+  /// <param name="endpoints">The catalog entries sharing one model id.</param>
+  private static ModelResponse ToModel(IGrouping<string, ModelProviderEntry> endpoints)
+  {
+    ArgumentNullException.ThrowIfNull(endpoints);
+
+    ModelProviderEntry best = endpoints
+        .OrderByDescending(entry => entry.ContextLength)
+        .ThenBy(entry => entry.PromptPricePerToken ?? decimal.MaxValue)
+        .First();
+
+    return new ModelResponse(best.ModelId, best.ProviderName, best.ContextLength,
+        best.MaxCompletionTokens, best.SupportsToolUse, best.SupportsVision,
+        best.PromptPricePerToken, best.CompletionPricePerToken, best.Description,
+        endpoints.Count());
+  }
+
+  /// <summary>Opens one session in a workspace on a chosen model.</summary>
+  private static async Task<IResult> CreateSessionAsync(CreateSessionRequest request,
+      ApiComposition composition, CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(request);
+    ArgumentNullException.ThrowIfNull(composition);
+
+    if (request.Workspace is null)
+    {
+      return Results.Json(new ErrorResponse("MissingWorkspace",
+          "'workspace' is required: the absolute directory the session works in."),
+          statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    Result<ApiSession> opened = await composition.Sessions
+        .OpenAsync(request.Workspace, request.Model ?? string.Empty, request.Vendor,
+            request.Provider, ct)
+        .ConfigureAwait(false);
+
+    return opened.IsSuccess
+        ? Results.Json(Describe(opened.Value), statusCode: StatusCodes.Status201Created)
+        : Fail(opened.Error);
+  }
+
+  /// <summary>Every session this server currently has open.</summary>
+  private static IResult ListSessions(ApiComposition composition)
+  {
+    ArgumentNullException.ThrowIfNull(composition);
+    return Results.Ok(new SessionListResponse(
+        [.. composition.Sessions.Open.Select(Describe)]));
+  }
+
+  /// <summary>One open session, or a named 404.</summary>
+  private static IResult GetSession(Guid id, ApiComposition composition)
+  {
+    ArgumentNullException.ThrowIfNull(composition);
+    ApiSession? session = composition.Sessions.Find(id);
+    return session is null ? NotFound(id) : Results.Ok(Describe(session));
+  }
+
+  /// <summary>Changes the model a session's next turn runs on. The turn resolver reads this
+  ///     list at the start of every turn, so the change takes effect on the next message.
+  ///     </summary>
+  private static IResult SelectModelAsync(Guid id, SelectModelRequest request,
+      ApiComposition composition)
+  {
+    ArgumentNullException.ThrowIfNull(request);
+    ArgumentNullException.ThrowIfNull(composition);
+
+    ApiSession? session = composition.Sessions.Find(id);
+    if (session is null)
+    {
+      return NotFound(id);
+    }
+
+    if (string.IsNullOrWhiteSpace(request.ModelId))
+    {
+      return Results.Json(new ErrorResponse("MissingModel",
+          "'modelId' is required."), statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    if (session.Session.Preferences is not { } preferences)
+    {
+      return Results.Json(new ErrorResponse("NoModelPreferences",
+          "this session's container carries no model preferences, so its model cannot be changed."),
+          statusCode: StatusCodes.Status409Conflict);
+    }
+
+    preferences.Entries = [new ModelSelectionEntry(request.ModelId, request.Vendor)];
+    return Results.Ok(Describe(session));
+  }
+
+  /// <summary>Closes one session: its row is completed and its host process is stopped.
+  ///     </summary>
+  private static async Task<IResult> DeleteSessionAsync(Guid id, ApiComposition composition)
+  {
+    ArgumentNullException.ThrowIfNull(composition);
+    return await composition.Sessions.CloseAsync(id).ConfigureAwait(false)
+        ? Results.NoContent()
+        : NotFound(id);
+  }
+
+  /// <summary>The wire shape of one open session.</summary>
+  private static SessionResponse Describe(ApiSession session)
+  {
+    ArgumentNullException.ThrowIfNull(session);
+    string model = session.Session.Preferences?.Entries is { Count: > 0 } entries
+        ? entries[0].ModelId
+        : session.Session.ModelId;
+
+    return new SessionResponse(session.Id.ToString(), session.WorkspaceRoot,
+        session.Session.ProviderName, model);
+  }
+
+  private static IResult NotFound(Guid id) => Results.Json(new ErrorResponse("SessionNotFound",
+      $"no session '{id}' is open on this server."),
+      statusCode: StatusCodes.Status404NotFound);
+
+  /// <summary>Maps a domain failure onto the one error shape, with the status its code earns.
+  ///     </summary>
+  private static IResult Fail(DomainError error)
+  {
+    ArgumentNullException.ThrowIfNull(error);
+    int status = error.Code switch
+    {
+      "WorkspaceLocked" => StatusCodes.Status409Conflict,
+      "SessionNotFound" => StatusCodes.Status404NotFound,
+      _ => StatusCodes.Status400BadRequest,
+    };
+
+    return Results.Json(new ErrorResponse(error.Code, error.Message), statusCode: status);
+  }
+
+  /// <summary>Sends one message to a session and streams the turn's events back.</summary>
+  /// <param name="id">The session to run the turn on.</param>
+  /// <param name="request">The user's message.</param>
+  /// <param name="composition">The composition holding the sessions.</param>
+  /// <param name="http">The response the stream is written to.</param>
+  /// <param name="ct">The caller's stop.</param>
+  private static async Task SendMessageAsync(Guid id, SendMessageRequest request,
+      ApiComposition composition, HttpContext http, CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(request);
+    ArgumentNullException.ThrowIfNull(composition);
+    ArgumentNullException.ThrowIfNull(http);
+
+    ApiSession? session = composition.Sessions.Find(id);
+    if (session is null)
+    {
+      await WriteErrorAsync(http, StatusCodes.Status404NotFound, new ErrorResponse(
+          "SessionNotFound", $"no session '{id}' is open on this server."), ct).ConfigureAwait(false);
+      return;
+    }
+
+    if (string.IsNullOrWhiteSpace(request.Text))
+    {
+      await WriteErrorAsync(http, StatusCodes.Status400BadRequest, new ErrorResponse("MissingText",
+          "'text' is required."), ct).ConfigureAwait(false);
+      return;
+    }
+
+    // ONE TURN AT A TIME. A conversation appends to one message list and walks one model, so a
+    // second concurrent turn would interleave two transcripts; refusing is the honest answer.
+    if (!await session.TurnGate.WaitAsync(0, ct).ConfigureAwait(false))
+    {
+      await WriteErrorAsync(http, StatusCodes.Status409Conflict, new ErrorResponse("TurnInFlight",
+          "this session is already running a turn; wait for it to settle or interrupt it."), ct)
+          .ConfigureAwait(false);
+      return;
+    }
+
+    try
+    {
+      await ApiMessageStream.StreamAsync(http, session, request.Text, composition.Sessions, ct)
+          .ConfigureAwait(false);
+    }
+    finally
+    {
+      _ = session.TurnGate.Release();
+    }
+  }
+
+  /// <summary>Writes one error response directly, for the paths that run before a stream
+  ///     starts and therefore cannot return an <see cref="IResult"/>.</summary>
+  private static async Task WriteErrorAsync(HttpContext http, int status, ErrorResponse error,
+      CancellationToken ct)
+  {
+    http.Response.StatusCode = status;
+    await http.Response.WriteAsJsonAsync(error, ct).ConfigureAwait(false);
+  }
+  /// <summary>Stops the turn a session is running, in the host that is running it.</summary>
+  /// <param name="id">The session whose turn is stopped.</param>
+  /// <param name="composition">The composition holding the sessions.</param>
+  private static IResult InterruptSession(Guid id, ApiComposition composition)
+  {
+    ArgumentNullException.ThrowIfNull(composition);
+
+    ApiSession? session = composition.Sessions.Find(id);
+    if (session is null)
+    {
+      return NotFound(id);
+    }
+
+    if (session.LiveTurnId is not { } turnId)
+    {
+      return Results.Json(new ErrorResponse("NoTurnInFlight",
+          "this session is not running a turn."), statusCode: StatusCodes.Status409Conflict);
+    }
+
+    // THE INTERRUPT GOES TO THE HOST, not to the caller's stream: abandoning the stream leaves
+    // the host executing the turn and persisting it.
+    IRootTurnChannel channel = session.Session.Services.GetRequiredService<IRootTurnChannel>();
+    channel.InterruptRootTurn(turnId);
+    return Results.Ok(new InterruptResponse(turnId));
+  }
+
+  /// <summary>The session's persisted transcript, oldest first.</summary>
+  /// <param name="id">The session to read.</param>
+  /// <param name="composition">The composition holding the sessions.</param>
+  /// <param name="ct">Cancellation.</param>
+  private static async Task<IResult> GetHistoryAsync(Guid id, ApiComposition composition,
+      CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(composition);
+
+    ApiSession? session = composition.Sessions.Find(id);
+    if (session is null)
+    {
+      return NotFound(id);
+    }
+
+    IAgentStore store = session.Session.Services.GetRequiredService<IAgentStore>();
+    Result<IReadOnlyList<Message>> transcript = await store
+        .GetTranscriptAsync(session.Session.RootId, ct).ConfigureAwait(false);
+
+    return transcript.IsSuccess
+        ? Results.Ok(new TranscriptResponse([.. transcript.Value.Select(DescribeMessage)]))
+        : Fail(transcript.Error);
+  }
+
+  /// <summary>One persisted message, in the wire shape.</summary>
+  private static TranscriptMessage DescribeMessage(Message message)
+  {
+    ArgumentNullException.ThrowIfNull(message);
+    return new TranscriptMessage(message.Role.ToString(), message.Content, message.Timestamp,
+        message.IsSummary);
+  }
+  /// <summary>The last fault boundary: an endpoint that throws answers with the one error
+  ///     shape rather than Kestrel's empty 500, so a client always has a code to branch on.
+  ///     </summary>
+  /// <param name="context">The request that faulted.</param>
+  private static async Task WriteFaultAsync(HttpContext context)
+  {
+    ArgumentNullException.ThrowIfNull(context);
+
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    await context.Response.WriteAsJsonAsync(new ErrorResponse("InternalFault",
+        "the server faulted while serving this request; its log carries the detail."),
+        context.RequestAborted).ConfigureAwait(false);
+  }
+
+  /// <summary>Refuses a request that does not carry the configured bearer token. With no
+  ///     token stored the server accepts every local caller, which is the documented default
+  ///     for a loopback-only surface.</summary>
+  /// <param name="context">The request being served.</param>
+  /// <param name="next">The rest of the pipeline.</param>
+  private static async Task RequireBearerTokenAsync(HttpContext context, RequestDelegate next)
+  {
+    ArgumentNullException.ThrowIfNull(context);
+    ArgumentNullException.ThrowIfNull(next);
+
+    ApiOptions options = context.RequestServices.GetRequiredService<ApiOptions>();
+    if (options.BearerToken is { } expected)
+    {
+      string? presented = PresentedToken(context.Request.Headers.Authorization.ToString());
+      if (!TokenEquals(presented, expected))
+      {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        await context.Response.WriteAsJsonAsync(new ErrorResponse("Unauthorized",
+            "this server requires a bearer token; send 'Authorization: Bearer <token>'."),
+            context.RequestAborted).ConfigureAwait(false);
+        return;
+      }
+    }
+
+    await next(context).ConfigureAwait(false);
+  }
+
+  /// <summary>The token behind an Authorization header, or null when the header names none.
+  ///     </summary>
+  private static string? PresentedToken(string header)
+  {
+    const string Scheme = "Bearer ";
+    return header.StartsWith(Scheme, StringComparison.OrdinalIgnoreCase)
+        ? header[Scheme.Length..].Trim()
+        : null;
+  }
+
+  /// <summary>Compares a presented token to the expected one in fixed time, so a caller
+  ///     cannot learn the token one byte at a time from response timing.</summary>
+  private static bool TokenEquals(string? presented, string expected)
+  {
+    if (presented is null)
+    {
+      return false;
+    }
+
+    byte[] left = Encoding.UTF8.GetBytes(presented);
+    byte[] right = Encoding.UTF8.GetBytes(expected);
+    return left.Length == right.Length && CryptographicOperations.FixedTimeEquals(left, right);
+  }
+}
+
+/// <summary>One health answer: whether the server is serving, which database it is a guest
+///     in, and whether a provider credential is configured.</summary>
+/// <param name="Status">Always <c>ok</c> for a request that was answered.</param>
+/// <param name="Database">The absolute path of the app database the server reads.</param>
+/// <param name="Provider">The provider a session opens on when a caller names none.</param>
+/// <param name="Credential">Whether a provider credential is configured.</param>
+internal sealed record HealthResponse(string Status, string Database, string Provider,
+    string Credential);
+
+/// <summary>One failure, in the shape every endpoint returns it.</summary>
+/// <param name="Code">The stable machine-readable code a client branches on.</param>
+/// <param name="Message">The human-readable explanation.</param>
+internal sealed record ErrorResponse(string Code, string Message);
+
+/// <summary>A request to open one session.</summary>
+/// <param name="Workspace">The absolute workspace directory the session works in.</param>
+/// <param name="Model">The base catalog model id to serve the session.</param>
+/// <param name="Vendor">The vendor that serves the model, or null to use the session's.</param>
+/// <param name="Provider">The provider to compose the session on, or null for the default.
+///     </param>
+internal sealed record CreateSessionRequest(string? Workspace, string? Model, string? Vendor,
+    string? Provider);
+
+/// <summary>The turn an interrupt stopped.</summary>
+/// <param name="TurnId">The id of the turn that was stopped.</param>
+internal sealed record InterruptResponse(string TurnId);
+
+/// <summary>One persisted message.</summary>
+/// <param name="Role">The message's role: user, assistant, tool, or system.</param>
+/// <param name="Content">The message's text.</param>
+/// <param name="Timestamp">When it was appended.</param>
+/// <param name="IsSummary">Whether this message is a chain step's brief.</param>
+internal sealed record TranscriptMessage(string Role, string Content, DateTimeOffset Timestamp,
+    bool IsSummary);
+
+/// <summary>A session's persisted transcript.</summary>
+/// <param name="Messages">The messages, oldest first.</param>
+internal sealed record TranscriptResponse(IReadOnlyList<TranscriptMessage> Messages);
+/// <summary>One message to send to a session.</summary>
+/// <param name="Text">The user's message.</param>
+internal sealed record SendMessageRequest(string? Text);
+/// <summary>A request to change one session's model.</summary>
+/// <param name="ModelId">The base catalog model id to serve the next turn.</param>
+/// <param name="Vendor">The vendor that serves the model, or null to use the session's.</param>
+internal sealed record SelectModelRequest(string? ModelId, string? Vendor);
+
+/// <summary>One open session, as every endpoint reports it.</summary>
+/// <param name="Id">The session id every later call addresses.</param>
+/// <param name="Workspace">The normalized workspace root.</param>
+/// <param name="Provider">The provider the session is wired to.</param>
+/// <param name="Model">The model its next turn will run on.</param>
+internal sealed record SessionResponse(string Id, string Workspace, string Provider, string Model);
+
+/// <summary>One model a client may choose, as the API reports it.</summary>
+/// <param name="Id">The base catalog model id to send back as a session's model.</param>
+/// <param name="Provider">The endpoint's own name, or null when it published none.</param>
+/// <param name="ContextLength">The largest context window an endpoint serving this model offers.</param>
+/// <param name="MaxCompletionTokens">The largest completion budget an endpoint offers.</param>
+/// <param name="SupportsTools">Whether the model accepts tool calls.</param>
+/// <param name="SupportsVision">Whether the model accepts image input.</param>
+/// <param name="PromptPricePerToken">The prompt price per token, or null when none was advertised.</param>
+/// <param name="CompletionPricePerToken">The completion price per token, or null when none was
+///     advertised.</param>
+/// <param name="Description">The provider's description, or null.</param>
+/// <param name="Endpoints">How many endpoints serve this model.</param>
+internal sealed record ModelResponse(string Id, string? Provider, int ContextLength,
+    int MaxCompletionTokens, bool SupportsTools, bool SupportsVision,
+    decimal? PromptPricePerToken, decimal? CompletionPricePerToken, string? Description,
+    int Endpoints);
+
+/// <summary>Every model the provider serves.</summary>
+/// <param name="Models">The models, one row per id.</param>
+internal sealed record ModelListResponse(IReadOnlyList<ModelResponse> Models);
+
+/// <summary>Every session currently open.</summary>
+/// <param name="Sessions">The open sessions.</param>
+internal sealed record SessionListResponse(IReadOnlyList<SessionResponse> Sessions);

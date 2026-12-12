@@ -377,6 +377,10 @@ public sealed partial class DoctrineTests
         "Avalonia.Headless",
         "using eThangAgent.ChildHost;",
         "AttachAsync",
+        // The local HTTP surface: starting it opens a Kestrel listener, and its composition
+        // builds the same composed container a session needs.
+        "ApiServer.StartAsync",
+        "ApiComposition.CreateAsync",
     ];
 
     // A test attribute, whatever the runner that supplies it: xUnit's Fact/Theory and the
