@@ -13,6 +13,7 @@ public class ApiLaunchOptionsTests
     Assert.True(parsed.IsSuccess);
     Assert.Null(parsed.Value.Port);
     Assert.Null(parsed.Value.DatabasePath);
+    Assert.Null(parsed.Value.Token);
   }
 
   [Fact]
@@ -24,6 +25,16 @@ public class ApiLaunchOptionsTests
     Assert.True(parsed.IsSuccess);
     Assert.Equal(9001, parsed.Value.Port);
     Assert.Equal(@"C:\tmp\app.db", parsed.Value.DatabasePath);
+    Assert.Null(parsed.Value.Token);
+  }
+
+  [Fact]
+  public void Parse_ReadsTheToken()
+  {
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--token", "s3cret"]);
+
+    Assert.True(parsed.IsSuccess);
+    Assert.Equal("s3cret", parsed.Value.Token);
   }
 
   [Fact]

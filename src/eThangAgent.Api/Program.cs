@@ -4,7 +4,7 @@ using eThangAgent.SharedKernel;
 
 // eThangAgent.Api: the harness as a local HTTP service.
 //
-//   eThangAgent.Api [--port <n>] [--database <path>]
+//   eThangAgent.Api [--port <n>] [--database <path>] [--token <value>]
 //
 // The server binds 127.0.0.1 only and serves the same agent the desktop serves: the same
 // system prompt, the same tools, the same workspace, the same database. It is a peer

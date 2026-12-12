@@ -9,7 +9,8 @@ namespace eThangAgent.Api;
 /// <summary>What a launch named on its command line, before any preference is read.</summary>
 /// <param name="Port">The port the launch asked for, or null to use the stored one.</param>
 /// <param name="DatabasePath">The app database the launch named, or null for the default.</param>
-internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath)
+/// <param name="Token">The bearer token this run demands, or null to use the stored one.</param>
+internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string? Token)
 {
   /// <summary>Parses the launch's arguments. An unrecognized argument or a value that is not
   ///     a port is a named failure rather than a silently ignored token: a caller that typed
@@ -21,6 +22,7 @@ internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath)
 
     int? port = null;
     string? databasePath = null;
+    string? token = null;
     int index = 0;
 
     while (index < args.Length)
@@ -56,13 +58,24 @@ internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath)
           databasePath = args[index++];
           break;
 
+        case "--token":
+          if (index >= args.Length)
+          {
+            return Result.Failure<ApiLaunchOptions>(new DomainError("MissingTokenValue",
+                "--token needs a value."));
+          }
+
+          token = args[index++];
+          break;
+
         default:
           return Result.Failure<ApiLaunchOptions>(new DomainError("UnknownArgument",
-              $"unknown argument '{argument}'; the API accepts --port <n> and --database <path>."));
+              $"unknown argument '{argument}'; the API accepts --port <n>, --database <path> and "
+              + "--token <value>."));
       }
     }
 
-    return Result.Success(new ApiLaunchOptions(port, databasePath));
+    return Result.Success(new ApiLaunchOptions(port, databasePath, token));
   }
 }
 
@@ -105,8 +118,11 @@ internal sealed record ApiOptions(int Port, string? BearerToken, string? Databas
       return Result.Failure<ApiOptions>(port.Error);
     }
 
-    string? token = await ProviderCredentialReader.ReadProtectedAsync(preferences, protector,
-        BearerTokenPreferenceKey, report, ct).ConfigureAwait(false);
+    // A launch that names a token demands it for THIS run and stores nothing: a secret on a
+    // command line is already exposed to the process listing, so persisting it would widen the
+    // exposure rather than save the caller anything.
+    string? token = launch.Token ?? await ProviderCredentialReader.ReadProtectedAsync(preferences,
+        protector, BearerTokenPreferenceKey, report, ct).ConfigureAwait(false);
 
     // A blank token states 'no credential configured', which for this setting means no
     // authentication is demanded rather than an empty one that no caller could ever present.
