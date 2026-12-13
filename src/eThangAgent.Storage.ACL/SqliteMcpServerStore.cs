@@ -15,9 +15,10 @@ namespace eThangAgent.Storage.ACL;
 ///     and surfaced as McpDuplicateName. Deleting a server removes its token rows in the same
 ///     transaction, so no orphan tokens survive (B3). Expected failures flow as DomainErrors
 ///     through Result; storage faults surface as StorageUnavailable, never exceptions.</summary>
-public sealed class SqliteMcpServerStore(AppDatabase database) : IMcpServerStore
+public sealed class SqliteMcpServerStore(AppDatabase database, IApiKeyProtector protector) : IMcpServerStore
 {
   private readonly AppDatabase _database = database ?? throw new ArgumentNullException(nameof(database));
+  private readonly IApiKeyProtector _protector = protector ?? throw new ArgumentNullException(nameof(protector));
 
   public async Task<Result<IReadOnlyList<McpServerConfig>>> ListAsync(string workspaceId, CancellationToken ct = default)
   {
@@ -214,11 +215,13 @@ public sealed class SqliteMcpServerStore(AppDatabase database) : IMcpServerStore
       _ = await context.McpOauthTokens
           .Where(row => row.ServerId == serverId)
           .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+      // Both tokens are sealed before they touch the row: a token in this database is
+      // never readable without the Windows user who stored it.
       _ = context.McpOauthTokens.Add(new McpOauthTokenRow
       {
         ServerId = serverId,
-        AccessToken = tokens.AccessToken,
-        RefreshToken = tokens.RefreshToken,
+        AccessToken = _protector.Protect(tokens.AccessToken),
+        RefreshToken = tokens.RefreshToken is null ? null : _protector.Protect(tokens.RefreshToken),
         ExpiresAt = tokens.ExpiresAt,
       });
       _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
@@ -243,12 +246,25 @@ public sealed class SqliteMcpServerStore(AppDatabase database) : IMcpServerStore
 #pragma warning disable CA2007
       await using AppDbContext context = _database.CreateDbContext();
 #pragma warning restore CA2007
-      McpOAuthTokens? tokens = await context.McpOauthTokens
+      McpOauthTokenRow? row = await context.McpOauthTokens
           .AsNoTracking()
-          .Where(row => row.ServerId == serverId)
-          .Select(row => new McpOAuthTokens(row.AccessToken, row.RefreshToken, row.ExpiresAt))
+          .Where(candidate => candidate.ServerId == serverId)
           .SingleOrDefaultAsync(ct).ConfigureAwait(false);
-      return Result.Success(tokens);
+      if (row is null)
+      {
+        return Result.Success<McpOAuthTokens?>(null);
+      }
+
+      // A secret that cannot be opened is treated as unconfigured, so the server
+      // re-authenticates rather than the read failing.
+      string? accessToken = _protector.Unprotect(row.AccessToken);
+      if (accessToken is null)
+      {
+        return Result.Success<McpOAuthTokens?>(null);
+      }
+
+      string? refreshToken = row.RefreshToken is null ? null : _protector.Unprotect(row.RefreshToken);
+      return Result.Success<McpOAuthTokens?>(new McpOAuthTokens(accessToken, refreshToken, row.ExpiresAt));
     }
     catch (SqliteException ex)
     {

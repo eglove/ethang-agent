@@ -18,7 +18,7 @@ public sealed class McpTrustFlowStoreTests : IDisposable
   public McpTrustFlowStoreTests()
   {
     _db = new AppDatabase(_dbPath);
-    _store = new SqliteMcpServerStore(_db);
+    _store = new SqliteMcpServerStore(_db, new ReversibleProtector());
   }
 
   public void Dispose()
@@ -131,7 +131,7 @@ public sealed class McpTrustFlowStoreTests : IDisposable
         _ = await stamp.ExecuteNonQueryAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
       }
 
-      SqliteMcpServerStore healed = new(new AppDatabase(path));
+      SqliteMcpServerStore healed = new(new AppDatabase(path), new ReversibleProtector());
       Result<McpServerConfig> first = await healed.AddAsync(Approved(), TestContext.Current.CancellationToken).ConfigureAwait(true);
       Assert.True(first.IsSuccess, first.Error?.Message);
       Result<McpServerConfig> second = await healed.AddAsync(Approved(), TestContext.Current.CancellationToken).ConfigureAwait(true);

@@ -55,7 +55,7 @@ public class McpCompositionTests
     AppDatabase database = new(Path.Combine(TestTempRoot.Root, $"ethang-mcpcomp-{Guid.NewGuid():N}.db"));
     try
     {
-      SqliteMcpServerStore store = new(database);
+      SqliteMcpServerStore store = new(database, new ReversibleProtector());
       for (int i = 0; i < 10; i++)
       {
         _ = await store.AddAsync(new ToolDomain.Mcp.McpServerConfig(0, $"server{i}",

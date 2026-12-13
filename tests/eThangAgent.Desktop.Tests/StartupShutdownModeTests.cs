@@ -17,7 +17,6 @@ using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
-using eThangAgent.Windows.ACL;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
@@ -365,7 +364,7 @@ public sealed class StartupShutdownModeTests
 
   private sealed class IdentityProtector : IApiKeyProtector
   {
-    public string Protect(string apiKey) => apiKey;
+    public string Protect(string secret) => secret;
 
     public string? Unprotect(string storedValue) => storedValue;
   }

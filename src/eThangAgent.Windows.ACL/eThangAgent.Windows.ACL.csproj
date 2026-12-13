@@ -9,4 +9,9 @@
     <!-- DPAPI: the key protector seals provider credentials to the current Windows user. -->
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The protector implements the seam the shared kernel owns, so storage can seal
+         and open secrets without depending on this project. -->
+    <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
+  </ItemGroup>
 </Project>

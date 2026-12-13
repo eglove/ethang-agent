@@ -26,14 +26,11 @@ Nothing is written into the workspaces you open.
 
 ## Credentials
 
-Provider credentials you enter — an OpenRouter API key, an OpenRouter management key, and a
-Cloudflare account ID and API token — are encrypted with Windows DPAPI at current-user scope
-before they are stored in the application database. Only the Windows user who entered a key
-can decrypt it, and the ciphertext never leaves that user's profile.
-
-OAuth access and refresh tokens for MCP servers you add are stored in the application database
-without that additional encryption. They are readable by any process running as your Windows
-user.
+Every secret the application stores — the OpenRouter API key, the OpenRouter management key, the
+Cloudflare account ID and API token, and the OAuth access and refresh tokens for MCP servers you
+add — is encrypted with Windows DPAPI at current-user scope before it is written to the
+application database. Only the Windows user who entered a secret can decrypt it, and the
+ciphertext never leaves that user's profile.
 
 ## What leaves your machine
 

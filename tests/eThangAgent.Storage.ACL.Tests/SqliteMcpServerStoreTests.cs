@@ -1,8 +1,10 @@
 #pragma warning disable JSON002 // deliberate JSON fixtures in test data
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain.Mcp;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace eThangAgent.Storage.ACL.Tests;
 
@@ -20,7 +22,7 @@ public sealed class SqliteMcpServerStoreTests : IDisposable
   public SqliteMcpServerStoreTests()
   {
     _db = new AppDatabase(_dbPath);
-    _store = new SqliteMcpServerStore(_db);
+    _store = new SqliteMcpServerStore(_db, new ReversibleProtector());
   }
 
   public void Dispose()
@@ -58,6 +60,30 @@ public sealed class SqliteMcpServerStoreTests : IDisposable
     Result<IReadOnlyList<McpServerConfig>> listed = await _store.ListAsync(ws, TestContext.Current.CancellationToken).ConfigureAwait(true);
     Assert.True(listed.IsSuccess, listed.Error?.Message);
     return listed.Value;
+  }
+
+  /// <summary>A token is sealed before it reaches the row: the stored column holds the
+  ///     protector's form, and the store hands the plaintext back.</summary>
+  [Fact]
+  public async Task SaveTokens_SealsTheTokensAtRest()
+  {
+    McpServerConfig stored = await AddAsync(Global("github")).ConfigureAwait(true);
+    _ = await _store.SaveTokensAsync(stored.Id,
+        new McpOAuthTokens("access-plain", "refresh-plain", null),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    using AppDbContext context = _db.CreateDbContext();
+    McpOauthTokenRow row = await context.McpOauthTokens.AsNoTracking()
+        .SingleAsync(candidate => candidate.ServerId == stored.Id, TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+    Assert.NotEqual("access-plain", row.AccessToken);
+    Assert.NotEqual("refresh-plain", row.RefreshToken);
+
+    Result<McpOAuthTokens?> roundTripped = await _store.GetTokensAsync(stored.Id,
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Assert.True(roundTripped.IsSuccess, roundTripped.Error?.Message);
+    Assert.Equal("access-plain", roundTripped.Value?.AccessToken);
+    Assert.Equal("refresh-plain", roundTripped.Value?.RefreshToken);
   }
 
   [Fact]

@@ -4,9 +4,9 @@ using Avalonia.Threading;
 using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
+using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
-using eThangAgent.Windows.ACL;
 using TextBlock = Avalonia.Controls.TextBlock;
 
 namespace eThangAgent.Desktop.Tests;
@@ -371,7 +371,7 @@ public class SettingsCloudflareCredentialTests
 
   private sealed class FakeKeyProtector : IApiKeyProtector
   {
-    public string Protect(string apiKey) => $"protected:{apiKey}";
+    public string Protect(string secret) => $"protected:{secret}";
 
     public string? Unprotect(string storedValue)
         => storedValue.StartsWith("protected:", StringComparison.Ordinal)

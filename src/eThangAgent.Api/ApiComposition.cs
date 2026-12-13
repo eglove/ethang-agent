@@ -1,6 +1,7 @@
 using eThangAgent.Composition;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
+using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.Windows.ACL;
 

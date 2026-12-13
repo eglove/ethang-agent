@@ -1,8 +1,8 @@
 using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
+using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
-using eThangAgent.Windows.ACL;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -33,7 +33,7 @@ public class PathToolsSettingsTests
 
   private sealed class FakeKeyProtector : IApiKeyProtector
   {
-    public string Protect(string apiKey) => "protected:" + apiKey;
+    public string Protect(string secret) => "protected:" + secret;
 
     public string? Unprotect(string storedValue) =>
         storedValue.StartsWith("protected:", StringComparison.Ordinal) ? storedValue[10..] : null;

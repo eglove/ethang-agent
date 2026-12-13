@@ -29,6 +29,7 @@ using eThangAgent.ToolDomain.Verification;
 using eThangAgent.Transport.ACL;
 using eThangAgent.Vision.ACL;
 using eThangAgent.Web.ACL;
+using eThangAgent.Windows.ACL;
 using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -465,8 +466,14 @@ public static class AgentComposition
         // MCP dispatch (issue #104): the config store over the app database, the SDK
         // pool, and the per-workspace access provider. The 'mcp' capability action is
         // the model's single door to them; the definition budget stays flat (B1).
+        // Secrets at rest: provider keys and MCP OAuth tokens are sealed to the current
+        // Windows user, so a copied database carries no readable credential.
+        .AddSingleton<IApiKeyProtector>(_ => OperatingSystem.IsWindows()
+            ? new DpapiKeyProtector()
+            : throw new PlatformNotSupportedException("stored secrets require Windows DPAPI"))
         .AddSingleton<IMcpServerStore>(sp => new SqliteMcpServerStore(
-            sp.GetRequiredService<AppDatabase>()))
+            sp.GetRequiredService<AppDatabase>(),
+            sp.GetRequiredService<IApiKeyProtector>()))
         .AddSingleton<IMcpClientSessionPool, SdkMcpClientSessionFactory>()
         .AddSingleton<IMcpServerAccessProvider, McpServerAccessProvider>()
         // Issue #106: ONE access per container - the mcp tool's dispatches and the

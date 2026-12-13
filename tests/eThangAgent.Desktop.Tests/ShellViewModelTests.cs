@@ -5,7 +5,6 @@ using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain;
 using eThangAgent.Transport.ACL;
-using eThangAgent.Windows.ACL;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
@@ -136,7 +135,7 @@ public class ShellViewModelTests
   ///     exactly what would land in the store (and that it is NOT plaintext).</summary>
   private sealed class FakeKeyProtector : IApiKeyProtector
   {
-    public string Protect(string apiKey) => $"protected:{apiKey}";
+    public string Protect(string secret) => $"protected:{secret}";
 
     public string? Unprotect(string storedValue)
         => storedValue.StartsWith("protected:", StringComparison.Ordinal)

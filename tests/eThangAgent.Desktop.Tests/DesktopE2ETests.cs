@@ -13,7 +13,6 @@ using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
-using eThangAgent.Windows.ACL;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -414,7 +413,7 @@ public class WorkspaceLauncherE2ETests
   ///     real protector would tie it to the machine's DPAPI state.</summary>
   private sealed class IdentityProtector : IApiKeyProtector
   {
-    public string Protect(string apiKey) => apiKey;
+    public string Protect(string secret) => secret;
 
     public string? Unprotect(string storedValue) => storedValue;
   }

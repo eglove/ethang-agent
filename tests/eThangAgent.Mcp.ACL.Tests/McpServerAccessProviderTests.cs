@@ -14,7 +14,7 @@ public class McpServerAccessProviderTests
     AppDatabase database = new(Path.Combine(TestTempRoot.Root, $"ethang-mcpprov-{Guid.NewGuid():N}.db"));
     try
     {
-      SqliteMcpServerStore store = new(database);
+      SqliteMcpServerStore store = new(database, new ReversibleProtector());
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
       await using SdkMcpClientSessionFactory factory = new();
@@ -45,7 +45,7 @@ public class McpServerAccessProviderTests
     AppDatabase database = new(Path.Combine(TestTempRoot.Root, $"ethang-mcpprov-{Guid.NewGuid():N}.db"));
     try
     {
-      SqliteMcpServerStore store = new(database);
+      SqliteMcpServerStore store = new(database, new ReversibleProtector());
       _ = await store.AddAsync(new McpServerConfig(0, "demo", McpTransport.Stdio, "npx", "[]", "{}", "{}",
           null, McpApprovalState.Approved, null, DateTimeOffset.UtcNow), TestContext.Current.CancellationToken).ConfigureAwait(true);
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.

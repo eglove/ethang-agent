@@ -1,23 +1,9 @@
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
+using eThangAgent.SharedKernel;
 
 namespace eThangAgent.Windows.ACL;
-
-/// <summary>Protects provider API keys at rest: plaintext keys never touch durable
-///     storage. Every frontend that reads a stored credential resolves this seam, so the
-///     storage form is one rule rather than one per surface; tests substitute fakes.</summary>
-public interface IApiKeyProtector
-{
-  /// <summary>Returns the storage form of <paramref name="apiKey"/> (opaque, not
-  ///     human-readable). The result is what <see cref="Unprotect"/> expects.</summary>
-  string Protect(string apiKey);
-
-  /// <summary>Recovers the plaintext key behind <paramref name="storedValue"/>, or
-  ///     null when it cannot be decrypted (corrupted or foreign blob). A null result
-  ///     means "treat the key as unconfigured", never a crash.</summary>
-  string? Unprotect(string storedValue);
-}
 
 /// <summary><see cref="IApiKeyProtector"/> over Windows DPAPI with current-user scope:
 ///     only the Windows user who stored a key can decrypt it, and the ciphertext only
@@ -30,11 +16,11 @@ public sealed class DpapiKeyProtector : IApiKeyProtector
   // same Windows account are rejected here, and vice versa.
   private static readonly byte[] Entropy = "eThangAgent.ApiKeys.v1"u8.ToArray();
 
-  public string Protect(string apiKey)
+  public string Protect(string secret)
   {
-    ArgumentNullException.ThrowIfNull(apiKey);
+    ArgumentNullException.ThrowIfNull(secret);
     byte[] encrypted = ProtectedData.Protect(
-        Encoding.UTF8.GetBytes(apiKey), Entropy, DataProtectionScope.CurrentUser);
+        Encoding.UTF8.GetBytes(secret), Entropy, DataProtectionScope.CurrentUser);
     return Convert.ToBase64String(encrypted);
   }
 
