@@ -208,6 +208,7 @@ internal static class Program
     Line(builder, "PackageUrl: https://github.com/" + Repository);
     Line(builder, "License: MIT");
     Line(builder, "LicenseUrl: https://github.com/" + Repository + "/blob/HEAD/LICENSE");
+    Line(builder, "PrivacyUrl: https://github.com/" + Repository + "/blob/HEAD/PRIVACY.md");
     Line(builder, "ShortDescription: An AI agent harness that makes model quality stop mattering.");
     Line(builder, "Tags:");
     Line(builder, "- ai");
