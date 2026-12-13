@@ -4,6 +4,13 @@
     <TargetFramework>net11.0-windows</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <!-- THE TEST HOSTS THE SERVICE IN-PROCESS, so it runs on the shared framework the
+         service runs on. It used to arrive transitively from the API project; the API keeps
+         its ASP.NET Core references private (see its project file: a framework reference
+         that leaks into the desktop's deployment stops the app-local Microsoft.Extensions
+         copies from being published and breaks the conversation host), so the project that
+         actually serves and calls the endpoints names the framework itself. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="../../src/eThangAgent.Api/eThangAgent.Api.csproj" />
     <!-- The ceiling and the opt-in skip have one source of truth (issue #366). -->
     <ProjectReference Include="../eThangAgent.TestSupport/eThangAgent.TestSupport.csproj" />

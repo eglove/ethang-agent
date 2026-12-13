@@ -18,7 +18,42 @@
   <ItemGroup>
     <!-- The document is generated from the mapped endpoints, so a route and its
          description cannot drift apart. -->
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.*" />
+    <!-- PRIVATE, BECAUSE THE PACKAGE CARRIES ITS OWN ASP.NET CORE FRAMEWORK REFERENCE:
+         Microsoft.AspNetCore.OpenApi's nuspec declares a frameworkReference to
+         Microsoft.AspNetCore.App, so a project that references THIS project inherits that
+         framework even though the reference above is private. The desktop's publish then
+         generated a runtimeconfig naming ASP.NET Core, treated every Microsoft.Extensions
+         assembly as framework-provided, and stopped publishing the app-local copies - while
+         the conversation host (built on its own, without ASP.NET Core) still requires
+         Microsoft.Extensions.DependencyInjection/11.0.1 app-local, so every turn answered
+         "RootTurnUnavailable ... Could not load file or assembly
+         'Microsoft.Extensions.DependencyInjection, Version=11.0.0.0'" (2026-12-13).
+         PrivateAssets keeps the package out of the referencing project's dependency graph,
+         which is what stops the framework reference from travelling with it. -->
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.*" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- PRIVATE PACKAGES DO NOT REACH THE DESKTOP'S PUBLISH, and the deployment is one
+         folder assembled by the DESKTOP's publish - so the API's private runtime assets
+         (the endpoint-description surface and the document model it writes) travel as
+         content instead, the same shape the conversation host ships its manifest with.
+         They copy to the BUILD output as well as the publish output, because the projects
+         that reference this one - the desktop's deployment and the in-process tests -
+         get a referenced project's own package assets no more than they get its manifest.
+         No Exists() condition: an item is evaluated before the API has built, so a clean
+         checkout would silently drop the file from the deployment. The literal path is
+         copied by the time publish runs, and a package rename fails the copy loudly
+         instead of shipping an incomplete folder. -->
+    <Content Include="$(TargetDir)Microsoft.AspNetCore.OpenApi.dll"
+             Link="Microsoft.AspNetCore.OpenApi.dll"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             Visible="false" />
+    <Content Include="$(TargetDir)Microsoft.OpenApi.dll"
+             Link="Microsoft.OpenApi.dll"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest"
+             Visible="false" />
   </ItemGroup>
   <ItemGroup>
     <!-- The API is a peer frontend: it composes sessions through the same core the desktop
