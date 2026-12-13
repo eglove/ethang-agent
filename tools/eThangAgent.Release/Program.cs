@@ -13,6 +13,7 @@ internal static class Program
   private const string ManifestSchemaVersion = "1.12.0";
   private const string Repository = "eglove/ethang-agent";
   private const string RuntimeIdentifier = "win-x64";
+  private const string LauncherFileName = "ethang-agent.exe";
   private const string Usage =
       "usage: eThangAgent.Release pack --publish <dir> --out <dir> --version <version> [--repo-root <dir>]";
 
@@ -35,6 +36,13 @@ internal static class Program
     {
       string missing = $"publish directory not found: {publishDir}";
       Console.Error.WriteLine(missing);
+      return 1;
+    }
+
+    string launcher = Path.Combine(publishDir, LauncherFileName);
+    if (!File.Exists(launcher))
+    {
+      Console.Error.WriteLine($"launcher not found in the publish directory: {launcher}");
       return 1;
     }
 
@@ -233,10 +241,14 @@ internal static class Program
     Line(builder, "InstallerType: zip");
     Line(builder, "NestedInstallerType: portable");
     Line(builder, "NestedInstallerFiles:");
-    Line(builder, "- RelativeFilePath: ethang-agent.exe");
+    Line(builder, "- RelativeFilePath: " + LauncherFileName);
     Line(builder, "  PortableCommandAlias: ethang-agent");
     Line(builder, "Installers:");
     Line(builder, "- Architecture: x64");
+    // The launcher resolves the desktop, the hosts and its own assembly from the directory it
+    // sits in, so winget adds that directory to PATH instead of symlinking the launcher into
+    // %LOCALAPPDATA%\Microsoft\WinGet\Links, where the assembly it needs is not present.
+    Line(builder, "  ArchiveBinariesDependOnPath: true");
     Line(builder, "  InstallerUrl: https://github.com/" + Repository + "/releases/download/v" + version + "/" + archiveName);
     Line(builder, "  InstallerSha256: " + sha256);
     Line(builder, "ManifestType: installer");
