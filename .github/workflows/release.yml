@@ -1,0 +1,88 @@
+name: Release
+
+# A tag is the release trigger. CI and MegaLinter gate the commit the tag points
+# at, and neither can be chained from here: a workflow cannot depend on another
+# workflow's jobs, so the tag itself is the gate.
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Package & Release
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          dotnet-version: 11.0.x
+
+      # The tag names the version. The pack step refuses a tag that disagrees
+      # with <Version> in Directory.Build.props, so the assemblies, the archive
+      # name and the winget manifest cannot carry different versions.
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      # Self-contained: the package carries its own runtime, so installing it
+      # never depends on what the machine already has.
+      - name: Publish
+        run: dotnet publish src/eThangAgent.Desktop/eThangAgent.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/publish --nologo
+
+      - name: Pack archive and winget manifests
+        run: dotnet run --project tools/eThangAgent.Release -c Release -- pack --publish dist/publish --out dist --version ${{ steps.version.outputs.value }}
+
+      - name: Upload winget manifests
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: winget-manifests-${{ steps.version.outputs.value }}
+          path: dist/winget/**
+          if-no-files-found: error
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "dist/eThangAgent-${{ steps.version.outputs.value }}-win-x64.zip" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
+
+      # Runs only once the package exists in microsoft/winget-pkgs and the
+      # WINGET_TOKEN secret is set. The first submission is a manual pull
+      # request built from the manifests artifact above.
+      - name: Submit winget update
+        shell: bash
+        env:
+          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$WINGET_TOKEN" ]; then
+            echo 'WINGET_TOKEN is not set; skipping the winget submission.'
+            exit 0
+          fi
+          dotnet tool install --global wingetcreate
+          wingetcreate update eThang.agent \
+            --version "${{ steps.version.outputs.value }}" \
+            --urls "https://github.com/${{ github.repository }}/releases/download/$GITHUB_REF_NAME/eThangAgent-${{ steps.version.outputs.value }}-win-x64.zip" \
+            --submit \
+            --token "$WINGET_TOKEN"
