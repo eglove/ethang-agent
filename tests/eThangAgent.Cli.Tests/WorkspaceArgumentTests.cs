@@ -33,15 +33,22 @@ public sealed class WorkspaceArgumentTests
   [Fact]
   public void Resolve_ForARelativeDirectory_ReturnsTheAbsolutePath()
   {
-    DirectoryInfo workspace = TestTempRoot.CreateDirectory("ethang-cli-relative");
-    string relative = Path.GetRelativePath(Environment.CurrentDirectory, workspace.FullName);
-    Assert.False(Path.IsPathFullyQualified(relative),
-        "the path under test must be relative to the current directory");
+    // The probe is created under the current directory, so a relative path to it
+    // exists on every machine. The run root is not guaranteed to share a volume
+    // with the working directory, and a relative path cannot cross volumes.
+    string name = "ethang-cli-relative-" + Guid.NewGuid().ToString("N");
+    DirectoryInfo workspace = Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, name));
+    try
+    {
+      Result<string> resolved = WorkspaceArgument.Resolve(name);
 
-    Result<string> resolved = WorkspaceArgument.Resolve(relative);
-
-    Assert.True(resolved.IsSuccess, resolved.Error?.Message);
-    Assert.Equal(Path.GetFullPath(workspace.FullName), resolved.Value);
+      Assert.True(resolved.IsSuccess, resolved.Error?.Message);
+      Assert.Equal(Path.GetFullPath(workspace.FullName), resolved.Value);
+    }
+    finally
+    {
+      workspace.Delete(recursive: true);
+    }
   }
 
   /// <summary>A bare tilde is the user profile directory.</summary>

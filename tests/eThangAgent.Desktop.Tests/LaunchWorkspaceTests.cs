@@ -36,14 +36,21 @@ public sealed class LaunchWorkspaceTests
   [Fact]
   public void Resolve_ForARelativeDirectory_ReturnsTheAbsoluteRoot()
   {
-    DirectoryInfo workspace = TestTempRoot.CreateDirectory("ethang-launch-relative");
-    string relative = Path.GetRelativePath(Environment.CurrentDirectory, workspace.FullName);
-    Assert.False(Path.IsPathFullyQualified(relative),
-        "the path under test must be relative to the current directory");
+    // The probe is created under the current directory, so a relative path to it
+    // exists on every machine. The run root is not guaranteed to share a volume
+    // with the working directory, and a relative path cannot cross volumes.
+    string name = "ethang-launch-relative-" + Guid.NewGuid().ToString("N");
+    DirectoryInfo workspace = Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, name));
+    try
+    {
+      string? root = LaunchWorkspace.Resolve(name);
 
-    string? root = LaunchWorkspace.Resolve(relative);
-
-    Assert.Equal(WorkspaceIdentity.Normalize(workspace.FullName), root);
+      Assert.Equal(WorkspaceIdentity.Normalize(workspace.FullName), root);
+    }
+    finally
+    {
+      workspace.Delete(recursive: true);
+    }
   }
 
   /// <summary>Another spelling of one directory is the same root, so a trailing separator
