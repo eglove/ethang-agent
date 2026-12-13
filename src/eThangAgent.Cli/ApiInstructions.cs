@@ -24,8 +24,7 @@ internal static class ApiInstructions
     return string.Concat(Header(layout), Instructions(layout));
   }
 
-  /// <summary>What the service is, where its executable and document are, and how a
-  ///     deployment that carries only the desktop obtains it.</summary>
+  /// <summary>What the service is, and where its executable and document are.</summary>
   private static string Header(DeploymentLayout layout) => string.Create(CultureInfo.InvariantCulture, $$"""
     eThang Agent - HTTP API
 
@@ -36,11 +35,8 @@ internal static class ApiInstructions
       Default port      {{DefaultPort}}
       OpenAPI document  http://127.0.0.1:{{DefaultPort}}{{OpenApiPath}}
 
-    THE SERVICE IS ITS OWN EXECUTABLE, not a mode of the desktop. A deployment that carries it
-    has it beside this launcher, at the path above; a deployment that carries only the desktop
-    publishes it from the repository, which writes it beside the desktop:
-
-      dotnet publish src/eThangAgent.Api -c Release -o <the desktop's folder>
+    THE SERVICE IS ITS OWN EXECUTABLE, not a mode of the desktop, and it sits beside this
+    launcher at the path above.
 
 
     """);

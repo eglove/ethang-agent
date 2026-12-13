@@ -14,6 +14,7 @@ internal static class Program
   private const string Repository = "eglove/ethang-agent";
   private const string RuntimeIdentifier = "win-x64";
   private const string LauncherFileName = "ethang-agent.exe";
+  private const string ApiFileName = "eThangAgent.Api.exe";
   private const string Usage =
       "usage: eThangAgent.Release pack --publish <dir> --out <dir> --version <version> [--repo-root <dir>]";
 
@@ -39,11 +40,14 @@ internal static class Program
       return 1;
     }
 
-    string launcher = Path.Combine(publishDir, LauncherFileName);
-    if (!File.Exists(launcher))
+    foreach (string required in new[] { LauncherFileName, ApiFileName })
     {
-      Console.Error.WriteLine($"launcher not found in the publish directory: {launcher}");
-      return 1;
+      string executable = Path.Combine(publishDir, required);
+      if (!File.Exists(executable))
+      {
+        Console.Error.WriteLine($"executable not found in the publish directory: {executable}");
+        return 1;
+      }
     }
 
     if (!TryReadDeclaredVersion(options.RepoRoot, out string declared))
