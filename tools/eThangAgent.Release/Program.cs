@@ -207,7 +207,7 @@ internal static class Program
     Line(builder, "PackageName: eThang Agent");
     Line(builder, "PackageUrl: https://github.com/" + Repository);
     Line(builder, "License: MIT");
-    Line(builder, "LicenseUrl: https://github.com/" + Repository + "/blob/main/LICENSE");
+    Line(builder, "LicenseUrl: https://github.com/" + Repository + "/blob/HEAD/LICENSE");
     Line(builder, "ShortDescription: An AI agent harness that makes model quality stop mattering.");
     Line(builder, "Tags:");
     Line(builder, "- ai");
