@@ -21,6 +21,7 @@ internal sealed class WorkspaceHost : IDisposable
 {
   private readonly IClassicDesktopStyleApplicationLifetime _desktop;
   private SingleInstanceGate? _gate;
+  private string? _refusal;
   private bool _disposed;
 
   /// <param name="desktop">The lifetime the windows are registered with.</param>
@@ -62,6 +63,13 @@ internal sealed class WorkspaceHost : IDisposable
     vm.WorkspaceChosen += async (_, handoff) => await OpenWorkspaceAsync(handoff).ConfigureAwait(true);
     vm.SettingsRequested += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
 
+    // A refusal recorded before this launcher existed is what the user is waiting to read.
+    if (_refusal is { } refusal)
+    {
+      vm.LoadError = refusal;
+      _refusal = null;
+    }
+
     DesktopHost.EnableWindowCloseShutdown(_desktop);
     _desktop.MainWindow = launcher;
     Launcher = launcher;
@@ -84,7 +92,7 @@ internal sealed class WorkspaceHost : IDisposable
     string root = handoff.WorkspaceRoot;
     if (Session is { } open)
     {
-      await Console.Error.WriteLineAsync(
+      await RefuseAsync(
           $"workspace '{open.WorkspaceRoot}' is already open in this process; '{root}' was not opened.")
           .ConfigureAwait(true);
       return false;
@@ -92,7 +100,7 @@ internal sealed class WorkspaceHost : IDisposable
 
     if (WorkspaceInstanceHandoff.TrySignalExisting(root))
     {
-      await Console.Error.WriteLineAsync(
+      await RefuseAsync(
           $"workspace '{root}' is already open in another process; that window was raised.")
           .ConfigureAwait(true);
       return false;
@@ -102,7 +110,7 @@ internal sealed class WorkspaceHost : IDisposable
         signalled => Dispatcher.UIThread.Post(() => RaiseFor(signalled)));
     if (gate is null)
     {
-      await Console.Error.WriteLineAsync(
+      await RefuseAsync(
           $"workspace '{root}' is already open in another process; no second window was opened.")
           .ConfigureAwait(true);
       return false;
@@ -157,6 +165,24 @@ internal sealed class WorkspaceHost : IDisposable
     session.Window.Close();
     ShowLauncher();
     return true;
+  }
+
+  /// <summary>Reports a workspace this process did not open: to the launcher's own error line
+  ///     when one is showing, and to the launcher the process is about to show when none is.
+  ///     The console copy is for a launch started from a terminal.</summary>
+  /// <param name="message">The refusal, as the user reads it.</param>
+  private async Task RefuseAsync(string message)
+  {
+    if (Launcher?.DataContext is LauncherViewModel showing)
+    {
+      showing.LoadError = message;
+    }
+    else
+    {
+      _refusal = message;
+    }
+
+    await Console.Error.WriteLineAsync(message).ConfigureAwait(true);
   }
 
   /// <summary>Raises this process's window when it serves the workspace a launch asked for. False

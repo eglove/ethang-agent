@@ -67,7 +67,9 @@ public sealed class SingleInstanceGate : IDisposable
   ///     loop then creates its own, exactly as it did before readiness was guaranteed.
   ///     <para>A PIPE THAT CANNOT BE CREATED IS NOT A FAILED ACQUISITION: the name is owned
   ///     either way, and a signal that finds no pipe reports itself as no owner, which is the
-  ///     answer the caller already handles.</para></summary>
+  ///     answer the caller already handles. The name can also exist already, created by a
+  ///     process this one may not open, which is the same answer for the same reason.</para>
+  ///     </summary>
   private NamedPipeServerStream? Listen()
   {
     try
@@ -75,6 +77,10 @@ public sealed class SingleInstanceGate : IDisposable
       return CreateServer();
     }
     catch (IOException)
+    {
+      return null;
+    }
+    catch (UnauthorizedAccessException)
     {
       return null;
     }
@@ -102,7 +108,19 @@ public sealed class SingleInstanceGate : IDisposable
       }
     }
 
-    Mutex mutex = new(initiallyOwned: false, name);
+#pragma warning disable CA2000 // Ownership passes to the gate below; a null result created nothing.
+    Mutex? mutex = OpenMutex(name);
+#pragma warning restore CA2000
+    if (mutex is null)
+    {
+      lock (OwnedLock)
+      {
+        _ = Owned.Remove(name);
+      }
+
+      return null;
+    }
+
     bool owned;
     try
     {
@@ -126,6 +144,24 @@ public sealed class SingleInstanceGate : IDisposable
     }
 
     return new SingleInstanceGate(mutex, name, PipeNameFor(name));
+  }
+
+  /// <summary>A mutex on <paramref name="name"/>, or null when the name exists and this
+  ///     process may not open it. The caller owns what is returned.</summary>
+  /// <param name="name">The instance name.</param>
+  private static Mutex? OpenMutex(string name)
+  {
+    try
+    {
+      return new Mutex(initiallyOwned: false, name);
+    }
+    // THE NAME EXISTS AND THIS PROCESS MAY NOT OPEN IT: the owner runs with a security
+    // context this one cannot reach, so the name is owned by a process this one cannot
+    // contend with and cannot take over.
+    catch (UnauthorizedAccessException)
+    {
+      return null;
+    }
   }
 
   /// <summary>Sends <paramref name="payload"/> to whichever process owns
@@ -165,6 +201,13 @@ public sealed class SingleInstanceGate : IDisposable
       catch (IOException)
       {
         // The owner is between connections; try again inside the window.
+      }
+      // THE PIPE EXISTS AND THIS PROCESS MAY NOT WRITE TO IT: the owner runs with a security
+      // context this one cannot reach, so no signal can be delivered inside the window and
+      // no retry can change that.
+      catch (UnauthorizedAccessException)
+      {
+        return false;
       }
     }
 
@@ -215,6 +258,12 @@ public sealed class SingleInstanceGate : IDisposable
       catch (IOException)
       {
         // A connection that broke mid-read is not fatal: the next launch may still signal.
+      }
+      // THE PIPE CANNOT BE CREATED AT ALL: the name exists and this process may not open it,
+      // so there is nothing to listen on and no later attempt can change that.
+      catch (UnauthorizedAccessException)
+      {
+        return;
       }
     }
   }
