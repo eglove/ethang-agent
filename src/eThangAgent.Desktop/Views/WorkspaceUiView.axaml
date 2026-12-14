@@ -19,9 +19,9 @@
         <TextBlock Text="Reload"/>
       </Button>
     </DockPanel>
-    <Panel>
-      <NativeWebView x:Name="Browser" Source="{Binding PageAddress, Mode=OneWay}"
-                     IsVisible="{Binding HasPage}"/>
-    </Panel>
+    <!-- THE BROWSER IS ADDED HERE BY THE CODE-BEHIND, and only once there is a page to show.
+         A WebView that exists with no address would start a browser engine for a tab nobody
+         opened, and would be handed a null URL to navigate to. -->
+    <Panel x:Name="BrowserPane"/>
   </DockPanel>
 </UserControl>

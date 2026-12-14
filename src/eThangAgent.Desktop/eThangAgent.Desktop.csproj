@@ -15,6 +15,10 @@
     <!-- The Win32 icon resource the exe carries: what Explorer, the taskbar, and a window
          that sets no icon of its own show. -->
     <ApplicationIcon>Assets\eThangAgent.ico</ApplicationIcon>
+    <!-- The manifest declares the OS versions this process supports. Without it Windows
+         shims the process to an older version and a native child window cannot be created,
+         which is what the workspace UI's WebView needs. -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
     <!-- The same artwork as an avares resource, so a window sets its own Icon from the
