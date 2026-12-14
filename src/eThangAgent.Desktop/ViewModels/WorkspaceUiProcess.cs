@@ -19,7 +19,11 @@ internal sealed record WorkspaceUiEndpoint(Uri PageAddress, string BearerToken,
 ///     framework it needs. Spawning it is the same shape the conversation hosts use.</para>
 ///     <para>THE PORT IS EPHEMERAL AND THE TOKEN IS MINTED PER RUN. The server prints the
 ///     address it bound; nothing is written down, and closing the workspace kills the process
-///     and gives the port back.</para></summary>
+///     and gives the port back.</para>
+///     <para>BOTH PIPES ARE DRAINED FOR THE PROCESS'S WHOLE LIFE. The launcher reads stdout
+///     only until the listening line; a server that keeps writing there fills the pipe buffer,
+///     and the thread that writes blocks - which parks every request behind it, since the
+///     server writes its own diagnostics through the same pipe.</para></summary>
 internal static class WorkspaceUiProcess
 {
   /// <summary>The executable that serves the harness's HTTP surface.</summary>
@@ -28,12 +32,26 @@ internal static class WorkspaceUiProcess
   /// <summary>The one line the launcher reads out of the server's output.</summary>
   private const string ListeningPrefix = "listening ";
 
+  /// <summary>How many trailing lines of the server's diagnostics the launcher keeps for a
+  ///     failure report. Bounded, so a server that keeps writing costs the launcher a fixed
+  ///     amount of memory rather than the volume it wrote.</summary>
+  private const int DiagnosticsTail = 20;
+
   /// <summary>Starts a server for one workspace.</summary>
   /// <param name="workspaceRoot">The absolute workspace root whose UI is served.</param>
   /// <param name="ct">Cancellation.</param>
   /// <returns>The running server, or why it could not start.</returns>
+  internal static Task<Result<WorkspaceUiEndpoint>> StartAsync(string workspaceRoot,
+      CancellationToken ct) => StartAsync(workspaceRoot, databasePath: null, ct);
+
+  /// <summary>Starts a server for one workspace against a named app database.</summary>
+  /// <param name="workspaceRoot">The absolute workspace root whose UI is served.</param>
+  /// <param name="databasePath">The app database the server opens, or null for the location
+  ///     the server resolves for itself.</param>
+  /// <param name="ct">Cancellation.</param>
+  /// <returns>The running server, or why it could not start.</returns>
   internal static async Task<Result<WorkspaceUiEndpoint>> StartAsync(string workspaceRoot,
-      CancellationToken ct)
+      string? databasePath, CancellationToken ct)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
 
@@ -53,8 +71,13 @@ internal static class WorkspaceUiProcess
       CreateNoWindow = true,
     };
 
-    foreach (string argument in new[]
-        { "--port", "0", "--token", token, "--workspace", workspaceRoot })
+    List<string> arguments = ["--port", "0", "--token", token, "--workspace", workspaceRoot];
+    if (databasePath is not null)
+    {
+      arguments.AddRange(["--database", databasePath]);
+    }
+
+    foreach (string argument in arguments)
     {
       start.ArgumentList.Add(argument);
     }
@@ -67,15 +90,17 @@ internal static class WorkspaceUiProcess
           "the workspace UI server could not be started."));
     }
 
-    // STDERR IS DRAINED AS IT ARRIVES: a server that fills the pipe while nobody reads it
-    // blocks, and the launcher is waiting on stdout.
-    Task<string> complaints = process.StandardError.ReadToEndAsync(ct);
+    // THE DIAGNOSTICS PIPE IS READ FROM THE FIRST BYTE, before the launcher knows whether the
+    // server will listen: a server that fails reports why on stderr, and one that fills the
+    // pipe while nobody reads it blocks.
+    Task<string> complaints = DrainTailAsync(process.StandardError, DiagnosticsTail);
 
     while (true)
     {
       string? line = await process.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false);
       if (line is null)
       {
+        KillQuietly(process);
         string detail = (await complaints.ConfigureAwait(false)).Trim();
         process.Dispose();
         return Result.Failure<WorkspaceUiEndpoint>(new DomainError("UiServerFailed",
@@ -88,38 +113,91 @@ internal static class WorkspaceUiProcess
           && Uri.TryCreate(line[ListeningPrefix.Length..].Trim(), UriKind.Absolute,
               out Uri? address))
       {
+        // THE REST OF STDOUT IS READ TO ITS END AND DISCARDED, for as long as the server runs.
+        Task<string> output = DrainTailAsync(process.StandardOutput, capacity: 0);
+
         // Named decision (CA2000): the lifetime is handed to the endpoint, which owns the
         // process and stops it when the workspace closes.
 #pragma warning disable CA2000 // the endpoint owns the lifetime it is handed
         return Result.Success(new WorkspaceUiEndpoint(
             new Uri(address, "ui/?token=" + Uri.EscapeDataString(token)), token,
-            new ServerLifetime(process)));
+            new ServerLifetime(process, output, complaints)));
 #pragma warning restore CA2000
       }
     }
   }
 
+  /// <summary>Reads a pipe to its end, keeping only the last <paramref name="capacity"/>
+  ///     lines.</summary>
+  /// <param name="reader">The pipe to read.</param>
+  /// <param name="capacity">How many trailing lines to keep.</param>
+  /// <returns>The kept lines, joined, once the pipe closes.</returns>
+  private static async Task<string> DrainTailAsync(StreamReader reader, int capacity)
+  {
+    Queue<string> tail = new(capacity + 1);
+    while (await reader.ReadLineAsync(CancellationToken.None).ConfigureAwait(false) is { } line)
+    {
+      tail.Enqueue(line);
+      if (tail.Count > capacity)
+      {
+        _ = tail.Dequeue();
+      }
+    }
+
+    return string.Join(Environment.NewLine, tail);
+  }
+
+  /// <summary>Stops a process that is still running, and says nothing when it is already
+  ///     gone.</summary>
+  /// <param name="process">The process to stop.</param>
+  private static void KillQuietly(Process process)
+  {
+    try
+    {
+      if (!process.HasExited)
+      {
+        process.Kill(entireProcessTree: true);
+      }
+    }
+    catch (InvalidOperationException)
+    {
+      // The process was already gone: nothing to stop.
+    }
+  }
+
   /// <summary>The server process, stopped when the workspace closes.</summary>
   /// <param name="process">The process that was started.</param>
-  private sealed class ServerLifetime(Process process) : IAsyncDisposable
+  /// <param name="output">The reader draining the server's standard output.</param>
+  /// <param name="complaints">The reader draining the server's standard error.</param>
+  private sealed class ServerLifetime(Process process, Task<string> output,
+      Task<string> complaints)
+      : IAsyncDisposable
   {
     /// <inheritdoc />
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
+    {
+      KillQuietly(process);
+
+      // THE DRAINS END AT THE PIPES' CLOSE, which the kill causes: awaiting them here reads
+      // what they held instead of leaving a faulted task nobody observes.
+      await Quietly(output).ConfigureAwait(false);
+      await Quietly(complaints).ConfigureAwait(false);
+      process.Dispose();
+    }
+
+    /// <summary>Waits for a drain to finish, treating a pipe that broke as the shutdown it
+    ///     is.</summary>
+    /// <param name="drain">The drain to wait for.</param>
+    private static async Task Quietly(Task drain)
     {
       try
       {
-        if (!process.HasExited)
-        {
-          process.Kill(entireProcessTree: true);
-        }
+        await drain.ConfigureAwait(false);
       }
-      catch (InvalidOperationException)
+      catch (Exception exception) when (exception is IOException or ObjectDisposedException)
       {
-        // The process was already gone: nothing to stop.
+        // A pipe that broke as the process went down is the shutdown, not a failure.
       }
-
-      process.Dispose();
-      return ValueTask.CompletedTask;
     }
   }
 }

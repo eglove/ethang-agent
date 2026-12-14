@@ -60,7 +60,13 @@ internal sealed class ApiServer : IAsyncDisposable
     ArgumentNullException.ThrowIfNull(options);
 
     WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
-    _ = builder.Logging.ClearProviders().AddSimpleConsole(console => console.SingleLine = true);
+    // STDOUT CARRIES ONLY THE LISTENING LINE THE LAUNCHER READS. Every log record goes to
+    // stderr, which the launcher drains for the server's whole life; a record written to
+    // stdout fills the pipe the launcher stopped reading and blocks the request thread
+    // that wrote it.
+    _ = builder.Logging.ClearProviders()
+        .AddConsole(console => console.LogToStandardErrorThreshold = LogLevel.Trace)
+        .AddSimpleConsole(console => console.SingleLine = true);
     _ = builder.WebHost.UseUrls(LoopbackUrl(options.Port).ToString());
 
     _ = builder.Services
