@@ -117,6 +117,75 @@ public class TreeTextRendererTests
     Assert.Equal(expected, text);
   }
 
+  /// <summary>An observation of a window that is not the one holding the foreground says so and
+  ///     names the window that is: input aimed at a background window is refused, so the caller
+  ///     learns which window it is competing with before it acts.</summary>
+  [Fact]
+  public void Full_StatesWhenTheObservedWindowIsNotTheForeground_AndNamesTheWindowThatIs()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "window", "window", "Untitled - Notepad", bounds: [10, 20, 800, 600])) with
+    {
+      Foreground = new CaptureAppFocus(4321, "Guide - Google Chrome", "chrome.exe") { WindowId = 999 },
+    };
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains(
+        "foreground: NOT the foreground window - pid 4321 id 999 \"chrome.exe\" \"Guide - Google Chrome\" holds it; input aimed at this window is refused unless it can be brought forward",
+        text, StringComparison.Ordinal);
+  }
+
+  /// <summary>The window that holds the foreground says so in one sentence, so the observation
+  ///     states the fact rather than leaving it to be inferred from the absence of a warning.
+  ///     </summary>
+  [Fact]
+  public void Full_StatesWhenTheObservedWindowHoldsTheForeground()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(0, "window", "window", "Untitled - Notepad", bounds: [10, 20, 800, 600])) with
+    {
+      Foreground = new CaptureAppFocus(1234, "Untitled - Notepad", "Notepad.exe") { WindowId = 77 },
+    };
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains("foreground: this window holds the foreground", text, StringComparison.Ordinal);
+  }
+  /// <summary>A control's accessible name can be the whole document: a checkbox on a web page
+  ///     carries the page text as its name. A name longer than the cap renders its first 200
+  ///     characters followed by an ellipsis and a name_len token carrying the full length, so
+  ///     one row cannot cost thousands of characters and the caller can see it was cut.
+  ///     </summary>
+  [Fact]
+  public void Full_TruncatesALongName_AndStatesItsFullLength()
+  {
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(88, "checkbox", "checkbox", new string('x', 7134), bounds: [15, 30, 60, 24]));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    string shown = new('x', 200);
+    Assert.Contains(
+        " [88] checkbox \"" + shown + "\u2026\" name_len=7134 box=[5,10,60,24]", text, StringComparison.Ordinal);
+  }
+
+  /// <summary>A name at the cap renders whole and carries no name_len token: the token means
+  ///     the name was cut, so it never appears on a name that was not.
+  ///     </summary>
+  [Fact]
+  public void Full_RendersANameAtTheCap_WholeAndWithNoLengthToken()
+  {
+    string atCap = new('y', 200);
+    CaptureAppResult capture = Capture("s-1", "full", null, MainWindow,
+        El(88, "checkbox", "checkbox", atCap, bounds: [15, 30, 60, 24]));
+
+    string text = TreeTextRenderer.Render(capture);
+
+    Assert.Contains(" [88] checkbox \"" + atCap + "\" box=[5,10,60,24]", text, StringComparison.Ordinal);
+    Assert.DoesNotContain("name_len", text, StringComparison.Ordinal);
+  }
+
   [Fact]
   public void Delta_RendersChangedRowsOnly_WithSnapshotHeaderAndClosingSentence()
   {

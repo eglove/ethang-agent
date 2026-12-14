@@ -42,7 +42,8 @@ public sealed record ComputerToolInput(
     string? Reason,
     string? TemplatePath = null,
     double? MinScore = null,
-    VisionRect? Region = null)
+    VisionRect? Region = null,
+    bool? DocumentText = null)
 {
 
   /// <summary>Parses raw JSON arguments into validated input on the strict
@@ -105,13 +106,18 @@ public sealed record ComputerToolInput(
     ["select_text"] = ComputerAction.SelectText,
     ["select_option"] = ComputerAction.SelectOption,
     ["key"] = ComputerAction.Key,
+    ["key_sequence"] = ComputerAction.KeySequence,
     ["paste"] = ComputerAction.Paste,
     ["perform_action"] = ComputerAction.PerformAction,
     ["stop"] = ComputerAction.Stop,
     ["locate_image"] = ComputerAction.LocateImage,
     ["read_text"] = ComputerAction.ReadText,
+    ["read_clipboard"] = ComputerAction.ReadClipboard,
   }.ToFrozenDictionary();
 
+  /// <summary>The per-call character cap on key_sequence: each character is one injected key
+  ///     press, so the cap bounds how long one call can hold the input gate.</summary>
+  private const int MaxKeySequenceLength = 2000;
   /// <summary>The allowed argument keys per action (timeoutSeconds belongs to
   ///     every tool call). The list is echoed verbatim on UnknownParameter errors.
   ///     </summary>
@@ -122,7 +128,7 @@ public sealed record ComputerToolInput(
     [ComputerAction.ListApps] = ["action", ToolTimeout.ParameterName],
     [ComputerAction.ListMonitors] = ["action", ToolTimeout.ParameterName],
     [ComputerAction.ListWindows] = ["action", ToolTimeout.ParameterName, "app_ref"],
-    [ComputerAction.Observe] = ["action", ToolTimeout.ParameterName, "app_ref", "include_screenshot", "disable_diffing", "force", "offset", "limit", "region"],
+    [ComputerAction.Observe] = ["action", ToolTimeout.ParameterName, "app_ref", "include_screenshot", "disable_diffing", "force", "offset", "limit", "region", "document_text"],
     [ComputerAction.Click] = ["action", ToolTimeout.ParameterName, "target", "app_ref", "mouse_button", "click_count", "modifiers", "strategy", "return_state"],
     [ComputerAction.Drag] = ["action", ToolTimeout.ParameterName, "from_target", "to", "app_ref", "modifiers", "return_state"],
     [ComputerAction.Scroll] = ["action", ToolTimeout.ParameterName, "target", "scroll_direction", "scroll_amount", "app_ref", "strategy", "return_state"],
@@ -131,11 +137,13 @@ public sealed record ComputerToolInput(
     [ComputerAction.SelectText] = ["action", ToolTimeout.ParameterName, "target", "text", "prefix", "suffix", "selection_type", "app_ref", "return_state"],
     [ComputerAction.SelectOption] = ["action", ToolTimeout.ParameterName, "target", "value", "app_ref", "return_state"],
     [ComputerAction.Key] = ["action", ToolTimeout.ParameterName, "text", "repeat", "hold_seconds", "app_ref", "strategy", "return_state"],
+    [ComputerAction.KeySequence] = ["action", ToolTimeout.ParameterName, "text", "app_ref", "strategy", "return_state"],
     [ComputerAction.Paste] = ["action", ToolTimeout.ParameterName, "text", "format", "target", "app_ref", "return_state"],
     [ComputerAction.PerformAction] = ["action", ToolTimeout.ParameterName, "target", "action_name", "app_ref", "return_state"],
     [ComputerAction.Stop] = ["action", ToolTimeout.ParameterName, "reason"],
     [ComputerAction.LocateImage] = ["action", ToolTimeout.ParameterName, "app_ref", "template_path", "min_score"],
     [ComputerAction.ReadText] = ["action", ToolTimeout.ParameterName, "app_ref", "region"],
+    [ComputerAction.ReadClipboard] = ["action", ToolTimeout.ParameterName],
   }.ToFrozenDictionary();
 
   /// <summary>Builds the seam command, applying the documented defaults for
@@ -148,7 +156,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.ListApps] = _ => new ComputerCommand.ListApps(),
         [ComputerAction.ListMonitors] = _ => new ComputerCommand.ListMonitors(),
         [ComputerAction.ListWindows] = v => new ComputerCommand.ListWindows(v.AppRef!),
-        [ComputerAction.Observe] = v => new ComputerCommand.Observe(v.AppRef!, v.IncludeScreenshot ?? false, (v.DisableDiffing ?? false) || (v.Force ?? false), v.Offset ?? 0, v.Limit ?? 0, v.Region),
+        [ComputerAction.Observe] = v => new ComputerCommand.Observe(v.AppRef!, v.IncludeScreenshot ?? false, (v.DisableDiffing ?? false) || (v.Force ?? false), v.Offset ?? 0, v.Limit ?? 0, v.Region, v.DocumentText ?? false),
         [ComputerAction.Click] = v => new ComputerCommand.Click(v.Target!, v.AppRef, v.MouseButton ?? "left", v.ClickCount ?? 1, v.Modifiers ?? "", v.Strategy ?? "auto", v.ReturnState ?? "none"),
         [ComputerAction.Drag] = v => new ComputerCommand.Drag(v.From!, v.To!, v.AppRef, v.Modifiers ?? "", v.ReturnState ?? "none"),
         [ComputerAction.Scroll] = v => new ComputerCommand.Scroll(v.Target!, v.ScrollDirection!, v.ScrollAmount!.Value, v.AppRef, v.Strategy ?? "auto", v.ReturnState ?? "none"),
@@ -157,11 +165,13 @@ public sealed record ComputerToolInput(
         [ComputerAction.SelectText] = v => new ComputerCommand.SelectText(v.Target!, v.Text!, v.Prefix, v.Suffix, v.SelectionType ?? "text", v.AppRef, v.ReturnState ?? "none"),
         [ComputerAction.SelectOption] = v => new ComputerCommand.SelectOption(v.Target!, v.Value!, v.AppRef, v.ReturnState ?? "none"),
         [ComputerAction.Key] = v => new ComputerCommand.Key(v.Text!, v.Repeat, v.HoldSeconds, v.AppRef, v.Strategy ?? "auto", v.ReturnState ?? "none"),
+        [ComputerAction.KeySequence] = v => new ComputerCommand.KeySequence(v.Text!, v.AppRef, v.Strategy ?? "auto", v.ReturnState ?? "none"),
         [ComputerAction.Paste] = v => new ComputerCommand.Paste(v.Text!, v.Target, v.AppRef, v.Format ?? "text", v.ReturnState ?? "none"),
         [ComputerAction.PerformAction] = v => new ComputerCommand.PerformAction(v.Target!, v.ActionName!, v.AppRef, v.ReturnState ?? "none"),
         [ComputerAction.Stop] = v => new ComputerCommand.Stop(v.Reason),
         [ComputerAction.LocateImage] = v => new ComputerCommand.LocateImage(v.AppRef!, v.TemplatePath!, v.MinScore ?? 0.8),
         [ComputerAction.ReadText] = v => new ComputerCommand.ReadText(v.AppRef!, v.Region),
+        [ComputerAction.ReadClipboard] = _ => new ComputerCommand.ReadClipboard(),
       }.ToFrozenDictionary();
 
   /// <summary>Parses the per-action fields against the already-validated action.
@@ -183,7 +193,7 @@ public sealed record ComputerToolInput(
         f._prefix, f._suffix, f._selectionType, f._repeat, f._holdSeconds,
         f._format, f._actionName, f._mouseButton, f._clickCount, f._modifiers,
         f._strategy, f._returnState, f._reason,
-        f._templatePath, f._minScore, f._region);
+        f._templatePath, f._minScore, f._region, f._documentText);
 
     return Validate(action, input);
   }
@@ -222,6 +232,8 @@ public sealed record ComputerToolInput(
     public int? _offset { get; set; }
 
     public int? _limit { get; set; }
+
+    public bool? _documentText { get; set; }
   }
 
   // Sub-objects: app_ref and the three target shapes.
@@ -301,6 +313,13 @@ public sealed record ComputerToolInput(
       return force.Error;
     }
     f._force = force.Value;
+
+    Result<bool?> documentText = ToolArguments.OptionalBool(json, "document_text");
+    if (!documentText.IsSuccess)
+    {
+      return documentText.Error;
+    }
+    f._documentText = documentText.Value;
 
     DomainError? paging = ParsePaging(json, f);
     if (paging is not null)
@@ -576,6 +595,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.ListApps] = _ => Result.Success(_),
         [ComputerAction.ListMonitors] = _ => Result.Success(_),
         [ComputerAction.Stop] = _ => Result.Success(_),
+        [ComputerAction.ReadClipboard] = _ => Result.Success(_),
         [ComputerAction.ListWindows] = ValidateListWindows,
         [ComputerAction.Observe] = ValidateObserve,
         [ComputerAction.Click] = ValidateClickAction,
@@ -586,6 +606,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.SelectText] = ValidateSelectText,
         [ComputerAction.SelectOption] = ValidateSelectOption,
         [ComputerAction.Key] = ValidateKey,
+        [ComputerAction.KeySequence] = ValidateKeySequence,
         [ComputerAction.Paste] = ValidatePaste,
         [ComputerAction.PerformAction] = ValidatePerformAction,
         [ComputerAction.LocateImage] = ValidateLocateImage,
@@ -673,6 +694,16 @@ public sealed record ComputerToolInput(
           ToolErrorCodes.InvalidParameterValue, $"'hold_seconds' must be 0..30 whole seconds (got {input.HoldSeconds}); values are never clamped or coerced."))
       .Bind(_ => DispatchChecks(input));
 
+  /// <summary>key_sequence takes literal text, non-empty and within the per-call character cap:
+  ///     each character is one key press, so an unbounded string would hold the input gate for
+  ///     minutes. The cap is refused rather than clamped, and the message names it.</summary>
+  private static Result<ComputerToolInput> ValidateKeySequence(ComputerToolInput input) => Required(input, input.Text is not null, "text",
+      "The 'key_sequence' action requires text: the characters to press, non-empty.")
+      .Bind(_ => Check(input, input.Text == null || input.Text.Length > 0,
+          ToolErrorCodes.InvalidParameterValue, "'text' must be non-empty."))
+      .Bind(_ => Check(input, input.Text == null || input.Text.Length <= MaxKeySequenceLength,
+          ToolErrorCodes.InvalidParameterValue, $"'text' must be at most {MaxKeySequenceLength} characters (got {input.Text?.Length}); split a longer sequence into calls."))
+      .Bind(_ => DispatchChecks(input));
   private static Result<ComputerToolInput> ValidatePaste(ComputerToolInput input) => Required(input, input.Text is not null, "text",
       "The 'paste' action requires text: the content to place on the clipboard and paste, non-empty.")
       .Bind(_ => Check(input, input.Text == null || input.Text.Length > 0,
@@ -1087,7 +1118,7 @@ public sealed record ComputerToolInput(
 
   private static Result<ComputerTarget> CoordinateTarget(JsonElement target, string key)
   {
-    DomainError? unknownKey = ToolArguments.RejectUnknownParameters(target, "type", "x", "y");
+    DomainError? unknownKey = ToolArguments.RejectUnknownParameters(target, "type", "x", "y", "frame");
     if (unknownKey is not null)
     {
       return Result.Failure<ComputerTarget>(unknownKey);
@@ -1111,10 +1142,22 @@ public sealed record ComputerToolInput(
       return Result.Failure<ComputerTarget>(y.Error);
     }
 
+    Result<string?> frame = ToolArguments.OptionalString(target, "frame");
+    if (!frame.IsSuccess)
+    {
+      return Result.Failure<ComputerTarget>(frame.Error);
+    }
+
+    if (frame.Value is { Length: 0 })
+    {
+      return Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+          $"'{key}.frame' must be non-empty when given; omit it to address the newest delivered image."));
+    }
+
     Result<ComputerTarget> coordinate = x.Value < 0 || y.Value < 0
       ? Result.Failure<ComputerTarget>(new DomainError(ToolErrorCodes.InvalidParameterValue,
           $"coordinates must be >= 0 (got x={x.Value}, y={y.Value})."))
-      : Result.Success(ComputerTarget.Coordinate(x.Value, y.Value));
+      : Result.Success(ComputerTarget.Coordinate(x.Value, y.Value, frame.Value));
     return coordinate;
   }
 
@@ -1141,5 +1184,7 @@ public enum ComputerAction
   Stop,
   LocateImage,
   ReadText,
+  KeySequence,
+  ReadClipboard,
 }
 

@@ -168,6 +168,48 @@ public static class KeyChordNormalizer
       : throw new KeyChordException($"unknown key '{token}' in chord '{chordText}': use a letter, digit, F1-F24, punctuation, or a name like Return, Tab, Escape, Delete, PageUp.");
   }
 
+
+  /// <summary>Expands literal text into the chord sequence a physical keyboard would
+  ///     produce: one chord per character, resolved through the active layout, so a lowercase
+  ///     letter presses its key unmodified, an uppercase letter carries the shift the layout
+  ///     needs, and punctuation is the key a person would press. A newline is Return and a tab
+  ///     is Tab. A character the layout cannot produce is a typed failure naming the character
+  ///     and its position: the caller refuses the whole sequence before pressing anything,
+  ///     because a partial sequence would leave the target holding half a command.</summary>
+  public static IReadOnlyList<KeyChord> ParseSequence(string text)
+  {
+    if (string.IsNullOrEmpty(text))
+    {
+      throw new KeyChordException("key_sequence text is empty; pass the characters to press.");
+    }
+
+    List<KeyChord> chords = [];
+    for (int i = 0; i < text.Length; i++)
+    {
+      char character = text[i];
+      if (character == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+      {
+        continue; // a CRLF pair is one Return, pressed by the newline that follows
+      }
+
+      chords.Add(ChordFor(character, i));
+    }
+
+    return chords;
+  }
+
+  /// <summary>One character's chord: the line and tab controls map to their keys, and every
+  ///     other character resolves through the active layout. A character the layout cannot
+  ///     produce is a typed failure naming the character, its code point, and its position.</summary>
+  private static KeyChord ChordFor(char character, int index) => character switch
+  {
+    '\n' or '\r' => new KeyChord(0x0D, KeyModifiers.None),
+    '\t' => new KeyChord(0x09, KeyModifiers.None),
+    _ => TryLayoutKey(character, out ushort keyCode, out KeyModifiers implied)
+      ? new KeyChord(keyCode, implied)
+      : throw new KeyChordException(
+          $"character '{character}' (U+{(int)character:X4}) at position {index} cannot be typed on the active keyboard layout; nothing was pressed."),
+  };
   /// <summary>Maps one character to the virtual key the active layout produces it with,
   ///     plus the modifiers that character requires. False when the layout cannot type
   ///     the character at all.</summary>

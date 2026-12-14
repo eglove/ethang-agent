@@ -87,7 +87,7 @@ public sealed class PipeServer
   /// <summary>Methods that drive physical input (task 17 dispatch): they require the
   ///     controller lease and serialize through the InputSerializer gate.</summary>
   private static readonly HashSet<string> InputMethods = [with(comparer: StringComparer.Ordinal),
-    "click", "scroll", "drag", "type_text", "press_key", "hold_key", "paste",
+    "click", "scroll", "drag", "type_text", "press_key", "hold_key", "key_sequence", "paste",
     "element_focus", "element_set_value", "element_perform_action", "element_select_text", "element_press",
     "element_select_option",
   ];
@@ -98,7 +98,7 @@ public sealed class PipeServer
   private readonly HashSet<int> _authenticated = [];
   private readonly bool _targetedInput;
 
-  public PipeServer(BrokerConfig config, IBrokerObserver? observer = null, Func<int>? foregroundPid = null, InputHooks? hooks = null, bool targetedInput = false, Action<string>? log = null, Func<int, BrokerResponse?>? bringForward = null)
+  public PipeServer(BrokerConfig config, IBrokerObserver? observer = null, Func<int>? foregroundPid = null, InputHooks? hooks = null, bool targetedInput = false, Action<string>? log = null, Func<WindowTarget, BrokerResponse?>? bringForward = null)
   {
     _config = config ?? throw new ArgumentNullException(nameof(config));
     _targetedInput = targetedInput;
@@ -237,10 +237,29 @@ public sealed class PipeServer
       "list_windows" => BrokerResponse.Ok(Observer.ListWindows(parameters)),
       "list_monitors" => BrokerResponse.Ok(Observer.ListMonitors() ?? JsonSerializer.SerializeToElement(Array.Empty<object>())),
       "capture_app" => CaptureApp(parameters),
+      "read_clipboard" => ReadClipboard(),
       _ => null,
     };
   }
 
+
+  /// <summary>The host clipboard's text: what a copy in any app left there. A clipboard another
+  ///     process holds open is an expected transient failure and answers a typed refusal rather
+  ///     than an empty string, because empty is a different fact from unreadable.</summary>
+  private static BrokerResponse ReadClipboard()
+  {
+    try
+    {
+      string text = StaClipboard.GetText();
+      return BrokerResponse.Ok(JsonSerializer.SerializeToElement(new { text, length = text.Length }));
+    }
+#pragma warning disable CA1031 // Named decision: a clipboard held open by another process is an expected failure, not a crash.
+    catch (Exception)
+    {
+      return BrokerResponse.Fail("internal", "the clipboard could not be read: another process may hold it open; retry.");
+    }
+#pragma warning restore CA1031
+  }
   /// <summary>The input-method routes; null when the method drives no physical input.</summary>
   private BrokerResponse? TryDispatchInput(int id, string method, JsonElement? parameters, int connectionId) =>
     InputMethods.Contains(method) ? HandleInputMethod(id, method, parameters, connectionId) : null;
@@ -594,8 +613,7 @@ public sealed class PipeServer
   ///     and dispatches no chord.</summary>
   private BrokerResponse HandlePaste(InputOperation operation, JsonElement? parameters)
   {
-    int targetPid = InputRouter.TargetPid(parameters);
-    if (InputDispatch.RequireForeground(targetPid > 0 ? targetPid : null, InputDispatch.WantsForeground(parameters)) is { } foregroundRefusal)
+    if (InputDispatch.RequireForeground(TargetWindowResolver.Of(parameters), InputDispatch.WantsForeground(parameters)) is { } foregroundRefusal)
     {
       return foregroundRefusal;
     }

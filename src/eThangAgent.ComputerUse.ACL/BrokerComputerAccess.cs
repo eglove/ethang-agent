@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text.Json;
 using System.Windows;
 using eThangAgent.SharedKernel;
@@ -46,6 +47,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.SelectText)] = static c => ((ComputerCommand.SelectText)c).ReturnState,
       [typeof(ComputerCommand.SelectOption)] = static c => ((ComputerCommand.SelectOption)c).ReturnState,
       [typeof(ComputerCommand.Key)] = static c => ((ComputerCommand.Key)c).ReturnState,
+      [typeof(ComputerCommand.KeySequence)] = static c => ((ComputerCommand.KeySequence)c).ReturnState,
       [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).ReturnState,
       [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).ReturnState,
     }.ToFrozenDictionary();
@@ -63,6 +65,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.SelectText)] = static c => ((ComputerCommand.SelectText)c).App,
       [typeof(ComputerCommand.SelectOption)] = static c => ((ComputerCommand.SelectOption)c).App,
       [typeof(ComputerCommand.Key)] = static c => ((ComputerCommand.Key)c).App,
+      [typeof(ComputerCommand.KeySequence)] = static c => ((ComputerCommand.KeySequence)c).App,
       [typeof(ComputerCommand.Paste)] = static c => ((ComputerCommand.Paste)c).App,
       [typeof(ComputerCommand.PerformAction)] = static c => ((ComputerCommand.PerformAction)c).App,
     }.ToFrozenDictionary();
@@ -81,6 +84,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.SelectText)] = static _ => "element_select_text",
       [typeof(ComputerCommand.SelectOption)] = static _ => "element_select_option",
       [typeof(ComputerCommand.Key)] = static c => MethodForKey(((ComputerCommand.Key)c).HoldSeconds),
+      [typeof(ComputerCommand.KeySequence)] = static _ => "key_sequence",
       [typeof(ComputerCommand.Paste)] = static _ => "paste",
       [typeof(ComputerCommand.PerformAction)] = static _ => "element_perform_action",
     }.ToFrozenDictionary();
@@ -99,6 +103,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       [typeof(ComputerCommand.SelectText)] = static c => ParameterMapForSelectText((ComputerCommand.SelectText)c),
       [typeof(ComputerCommand.SelectOption)] = static c => ParameterMapForSelectOption((ComputerCommand.SelectOption)c),
       [typeof(ComputerCommand.Key)] = static c => ParameterMapForKey((ComputerCommand.Key)c),
+      [typeof(ComputerCommand.KeySequence)] = static c => ParameterMapForKeySequence((ComputerCommand.KeySequence)c),
       [typeof(ComputerCommand.Paste)] = static c => ParameterMapForPaste((ComputerCommand.Paste)c),
       [typeof(ComputerCommand.PerformAction)] = static c => ParameterMapForPerformAction((ComputerCommand.PerformAction)c),
     }.ToFrozenDictionary();
@@ -117,6 +122,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       ComputerCommand.Observe observe => await ObserveAsync(observe, ct).ConfigureAwait(false),
       ComputerCommand.LocateImage locate => await LocateImageAsync(locate, ct).ConfigureAwait(false),
       ComputerCommand.ReadText read => await ReadTextAsync(read, ct).ConfigureAwait(false),
+      ComputerCommand.ReadClipboard => await ReadClipboardAsync(ct).ConfigureAwait(false),
       ComputerCommand.Stop => await StopAsync(ct).ConfigureAwait(false),
       _ => await ActionAsync(command, ct).ConfigureAwait(false),
     };
@@ -218,7 +224,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   }
 
   private async Task<ComputerOutcome> ObserveAsync(ComputerCommand.Observe command, CancellationToken ct) =>
-    await RequestAsync("capture_app", ObserveParameters(command), ct, command.Region).ConfigureAwait(false);
+    await RequestAsync("capture_app", ObserveParameters(command), ct, command.Region, command.DocumentText).ConfigureAwait(false);
 
   /// <summary>The observe wire parameters. The paging window travels ONLY when the caller
   ///     named one: a present zero reads at the broker as a page of one element and as a
@@ -247,6 +253,39 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     return JsonSerializer.SerializeToElement(map, BrokerWire.Options);
   }
 
+  /// <summary>Reads the host clipboard's text and renders it as one block: the length line and
+  ///     the text verbatim. The clipboard is the host's, so a copy made in any app is what this
+  ///     returns, and an unreadable clipboard is the broker's typed refusal rather than an empty
+  ///     string.</summary>
+  private async Task<ComputerOutcome> ReadClipboardAsync(CancellationToken ct)
+  {
+    BrokerReply reply;
+    try
+    {
+      reply = await _supervisor.RequestEnvelopeAsync("read_clipboard", null, ct).ConfigureAwait(false);
+    }
+    catch (BrokerEnvelopeException envelope)
+    {
+      return new ComputerOutcome.Failure(ComputerErrorCodes.HelperUnavailable, envelope.Message);
+    }
+
+    if (reply.Error is { } error)
+    {
+      return BrokerErrorMapper.Map(error.Code, error.Message);
+    }
+
+    if (reply.Result is not { } result || result.ValueKind != JsonValueKind.Object
+        || !result.TryGetProperty("text", out JsonElement textEl) || textEl.ValueKind != JsonValueKind.String)
+    {
+      return new ComputerOutcome.Failure(ComputerErrorCodes.Internal, "the broker returned an unrecognized clipboard result shape.");
+    }
+
+    string text = textEl.GetString() ?? string.Empty;
+    return new ComputerOutcome.Observation(
+        string.Create(CultureInfo.InvariantCulture,
+            $"clipboard: {text.Length} character(s)\n{(text.Length == 0 ? "(the clipboard holds no text)" : text)}"),
+        "s-clipboard", [], null, null, null);
+  }
   private async Task<ComputerOutcome> StopAsync(CancellationToken ct)
   {
     if (!HoldsLease)
@@ -457,7 +496,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   {
     resolved = ResolvedTarget.None;
     return target.X is { } px && target.Y is { } py
-      ? ResolveCoordinateTarget(_frames, px, py, out resolved, "the coordinate target does not resolve against a delivered screenshot frame; observe with include_screenshot first.")
+      ? ResolveCoordinateTarget(_frames, px, py, target.Frame, out resolved, "coordinate target")
       : new ComputerOutcome.Failure(ComputerErrorCodes.InvalidApp, "target carries neither element index, selector, nor coordinates.");
   }
 
@@ -543,7 +582,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   {
     resolved = ResolvedTarget.None;
     return target.X is { } tx && target.Y is { } ty
-      ? ResolveCoordinateTarget(_frames, tx, ty, out resolved, "the drag 'to' coordinate does not resolve against a delivered screenshot frame; observe with include_screenshot first.")
+      ? ResolveCoordinateTarget(_frames, tx, ty, target.Frame, out resolved, "drag 'to' coordinate")
       : new ComputerOutcome.Failure(ComputerErrorCodes.InvalidApp, "drag 'to' carries neither element index, selector, nor coordinates.");
   }
 
@@ -561,20 +600,61 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
           check.Message ?? "drag 'to' element target does not resolve; observe first.");
   }
 
-  /// <summary>Resolves one coordinate pair against the newest delivered frame
-  ///     (STALE_STATE on any miss); the hit travels out through <paramref name="resolved"/>.</summary>
+  /// <summary>Resolves one coordinate pair against the delivered frame the target names, or the
+  ///     newest delivered image when it names none; a hit travels out through
+  ///     <paramref name="resolved"/>. The miss reason chooses the failure: a pixel outside the
+  ///     raster is COORDINATE_OUT_OF_RASTER naming the raster, the range it accepts and the
+  ///     zoom region it shows, and an unknown or non-actionable frame is STALE_STATE naming
+  ///     which frame and why.</summary>
+  /// <param name="frames">The registry of delivered frames.</param>
+  /// <param name="x">The coordinate's x in the named frame's pixels.</param>
+  /// <param name="y">The coordinate's y in the named frame's pixels.</param>
+  /// <param name="frameId">The frame the coordinate was read from, or null for the newest.</param>
+  /// <param name="resolved">The hit, when the coordinate resolves.</param>
+  /// <param name="slot">What the coordinate names, for the failure text.</param>
   private static ComputerOutcome.Failure? ResolveCoordinateTarget(
-      FrameRegistry frames, int x, int y, out ResolvedTarget resolved, string failureMessage)
+      FrameRegistry frames, int x, int y, string? frameId, out ResolvedTarget resolved, string slot)
   {
     resolved = ResolvedTarget.None;
-    if (frames.ResolveForCoordinate(FrameRegistry.LatestToken, x, y) is not FrameCoordinateResult.Hit hit)
+    FrameCoordinateResult result = frames.ResolveForCoordinate(frameId ?? FrameRegistry.LatestToken, x, y);
+    switch (result)
     {
-      return new ComputerOutcome.Failure(ComputerErrorCodes.StaleState, failureMessage);
+      case FrameCoordinateResult.Hit hit:
+        resolved = new ResolvedTarget(null, hit);
+        return null;
+      case FrameCoordinateResult.Miss miss:
+        return CoordinateFailure(x, y, miss.Reason, slot);
+      default:
+        throw new InvalidOperationException("unreachable: the result is a validated record family");
     }
-
-    resolved = new ResolvedTarget(null, hit);
-    return null;
   }
+
+  /// <summary>The typed failure for a coordinate that did not resolve: the reason chooses the
+  ///     code and the message, so a pixel outside the raster is told to change the pixel rather
+  ///     than to observe again.</summary>
+  private static ComputerOutcome.Failure CoordinateFailure(int x, int y, FrameResolutionMiss reason, string slot) =>
+    reason switch
+    {
+      FrameResolutionMiss.PixelOutOfRange outOfRange => new ComputerOutcome.Failure(
+          ComputerErrorCodes.CoordinateOutOfRaster,
+          string.Create(CultureInfo.InvariantCulture,
+              $"the {slot} ({x},{y}) is outside the delivered raster {outOfRange.PixelWidth}x{outOfRange.PixelHeight}: a coordinate target takes pixels of the DELIVERED image, 0..{outOfRange.PixelWidth - 1} across and 0..{outOfRange.PixelHeight - 1} down{RegionClause(outOfRange.Region)}, read off the image as-is and never converted into window or screen coordinates.")),
+      FrameResolutionMiss.UnknownFrame unknown => new ComputerOutcome.Failure(
+          ComputerErrorCodes.StaleState,
+          $"no delivered screenshot frame is on record as '{unknown.FrameId}' (it expired or was evicted); observe again to register a fresh frame, or omit frame to address the newest delivered image."),
+      FrameResolutionMiss.UnactionableFrame unactionable => new ComputerOutcome.Failure(
+          ComputerErrorCodes.StaleState,
+          string.Create(CultureInfo.InvariantCulture,
+              $"the delivered raster {unactionable.PixelWidth}x{unactionable.PixelHeight} is not actionable (a uniform capture carries nothing to click); observe again.")),
+      _ => throw new InvalidOperationException("unreachable: the miss is a validated record family"),
+    };
+
+  /// <summary>The clause naming the zoom region a cropped frame shows, or the empty string for
+  ///     a frame that shows the whole surface.</summary>
+  private static string RegionClause(VisionRect? region) =>
+    region is { } r
+      ? string.Create(CultureInfo.InvariantCulture, $" (this image is a zoom of region {r.X},{r.Y} {r.Width}x{r.Height} of the surface raster)")
+      : string.Empty;
 
   private static ComputerAppRef? AppOf(ComputerCommand command) =>
     AppReaders.TryGetValue(command.GetType(), out Func<ComputerCommand, ComputerAppRef?>? reader) ? reader(command) : null;
@@ -718,6 +798,9 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     ["foreground"] = FocusTarget,
   };
 
+  private static Dictionary<string, object?> ParameterMapForKeySequence(ComputerCommand.KeySequence s) =>
+      new() { ["text"] = s.Text, ["strategy"] = s.Strategy, ["foreground"] = FocusTarget };
+
   private static Dictionary<string, object?> ParameterMapForPaste(ComputerCommand.Paste p) =>
     new() { ["text"] = p.Text, ["format"] = p.Format, ["foreground"] = FocusTarget };
 
@@ -750,7 +833,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   ///     screenshot re-encoded through ScreenshotEncoder). List results render as an
   ///     Observation whose tree text IS the JSON rows (they carry no element table).</summary>
   private async Task<ComputerOutcome> RequestAsync(string method, JsonElement? parameters, CancellationToken ct,
-      VisionRect? region = null)
+      VisionRect? region = null, bool documentText = false)
   {
     BrokerReply reply;
     try
@@ -784,7 +867,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
 
     if (method == "capture_app")
     {
-      return CaptureToObservation(reply, region);
+      return CaptureToObservation(reply, region, documentText);
     }
 
     if (BrokerActionReceipt.From(reply) is { } receipt)
@@ -816,7 +899,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   ///     for the model (withheld when the broker marked it blank). A window capture and a
   ///     display capture travel the same pipeline; only the header and the ledger identity
   ///     differ, because only those depend on what was observed.</summary>
-  internal ComputerOutcome CaptureToObservation(BrokerReply reply, VisionRect? region = null)
+  internal ComputerOutcome CaptureToObservation(BrokerReply reply, VisionRect? region = null, bool documentText = false)
   {
     if (ObservedSurface.From(reply) is not { } surface)
     {
@@ -829,14 +912,26 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     return surface switch
     {
       ObservedSurface.AppWindow window => ObservationFor(
-          SurfaceView.OfWindow(window.Capture), region,
-          delivery => TreeTextRenderer.Render(window.Capture, delivery)),
+          SurfaceView.OfWindow(window.Capture), region, RenderFor(window.Capture, documentText), documentText),
       ObservedSurface.Monitor monitor => ObservationFor(
-          SurfaceView.OfMonitor(monitor.Capture), region,
-          delivery => TreeTextRenderer.Render(monitor.Capture, delivery)),
+          SurfaceView.OfMonitor(monitor.Capture), region, RenderFor(monitor.Capture, documentText), documentText),
       _ => throw new InvalidOperationException("unreachable: the surface is a validated record family"),
     };
   }
+
+  /// <summary>The renderer for one window capture: the element rows, or the document text in
+  ///     reading order when the caller asked for it.</summary>
+  private static Func<Delivery, string> RenderFor(CaptureAppResult capture, bool documentText) =>
+    documentText
+      ? delivery => TreeTextRenderer.RenderDocumentText(capture, delivery)
+      : delivery => TreeTextRenderer.Render(capture, delivery);
+
+  /// <summary>The renderer for one display capture: the element rows, or the document text in
+  ///     reading order when the caller asked for it.</summary>
+  private static Func<Delivery, string> RenderFor(CaptureMonitorResult capture, bool documentText) =>
+    documentText
+      ? delivery => TreeTextRenderer.RenderDocumentText(capture, delivery)
+      : delivery => TreeTextRenderer.Render(capture, delivery);
 
   /// <summary>One capture reduced to what the observation pipeline needs, whichever surface
   ///     it observed: the ledger identity, the screen rect its boxes are stated against, and
@@ -860,40 +955,38 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
         capture.PointerBlock, capture.ElementOffset, capture.ElementTotal, capture.ElementTruncated);
   }
 
+  /// <summary>Records this capture against the window's ledger row and returns the state id.
+  ///     A tree counts as shown to the model only when the rows were rendered: a document-text
+  ///     observation shows no rows, so index targets stay gated until a tree observation
+  ///     arrives.</summary>
+  private string RecordObservation(SurfaceView view, bool documentText)
+  {
+    _lastObservedPid = view.Key.Pid;
+    _lastObservedWindowId = view.Key.WindowId;
+    return _ledger.Record(
+        view.Key,
+        new LedgerWindow(view.Title, view.Bounds[0], view.Bounds[1], view.Bounds[2], view.Bounds[3]),
+        view.Elements,
+        treeShownToModel: view.SnapshotMode != "no_change" && !documentText,
+        screenshotOnly: false);
+  }
   /// <summary>The shared observation pipeline: ledger record, raster registration, tree
   ///     text, and the outcome the tool renders.</summary>
   private ComputerOutcome.Observation ObservationFor(SurfaceView view, VisionRect? region,
-      Func<Delivery, string> render)
+      Func<Delivery, string> render, bool documentText = false)
   {
-    bool treeShown = view.SnapshotMode != "no_change";
-    _lastObservedPid = view.Key.Pid;
-    _lastObservedWindowId = view.Key.WindowId;
-    string stateId = _ledger.Record(
-        view.Key,
-        new LedgerWindow(view.Title, view.Bounds[0], view.Bounds[1],
-            view.Bounds[2], view.Bounds[3]),
-        view.Elements, treeShownToModel: treeShown, screenshotOnly: false);
-    _ = stateId;
+    string stateId = RecordObservation(view, documentText);
 
     (int Width, int Height)? previous = _deliveredSizes.Previous(view.Key);
     RegisteredRaster raster = RegisterScreenshot(view.Screenshot, view.Bounds, view.Pointer, region);
 
     Delivery delivery = new(raster.Delivered?.Width, raster.Delivered?.Height, region, previous?.Width,
-        previous?.Height, raster.Delivered is not null);
+        previous?.Height, raster.Delivered is not null, raster.Frame?.FrameId);
     string treeText = render(delivery);
     _deliveredSizes.Record(view.Key, raster.Delivered);
     _boxes.Record(view.Key, TreeTextRenderer.BoxSpaceFor(view.Bounds,
         delivery.Width ?? view.Screenshot?.Width, delivery.Height ?? view.Screenshot?.Height));
-    IReadOnlyList<ComputerElement> elements = [.. view.Elements.Select(e => new ComputerElement(
-        e.Index, e.Role, e.Kind, e.Title, e.Value, e.Bounds, e.Enabled, e.Editable, e.Actions,
-        e.Focused, e.Selected, e.Pressable, e.HasMenu, e.ChildrenTotal, e.ChildrenShown, e.ChildrenOffset)
-    {
-      Scroll = e.Scroll is { } scroll
-        ? new ComputerElementScroll(scroll.VerticalPercent, scroll.ViewPercent,
-            scroll.HorizontallyScrollable, scroll.HorizontalPercent)
-        : null,
-      Handle = e.Handle,
-    })];
+    IReadOnlyList<ComputerElement> elements = ElementsOf(view.Elements);
     return new ComputerOutcome.Observation(treeText, stateId, elements, raster.Frame, raster.Withheld, raster.Screenshot)
     {
       ElementWindow = new ComputerElementWindow(
@@ -904,6 +997,21 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     };
   }
 
+
+  /// <summary>The observation's element table, projected from the wire rows: the scroll state
+  ///     and the handle travel with each row, because both are addressing facts the caller reads
+  ///     off the row it is looking at.</summary>
+  private static IReadOnlyList<ComputerElement> ElementsOf(IReadOnlyList<CaptureAppElement> elements) =>
+      [.. elements.Select(e => new ComputerElement(
+          e.Index, e.Role, e.Kind, e.Title, e.Value, e.Bounds, e.Enabled, e.Editable, e.Actions,
+          e.Focused, e.Selected, e.Pressable, e.HasMenu, e.ChildrenTotal, e.ChildrenShown, e.ChildrenOffset)
+      {
+        Scroll = e.Scroll is { } scroll
+          ? new ComputerElementScroll(scroll.VerticalPercent, scroll.ViewPercent,
+              scroll.HorizontallyScrollable, scroll.HorizontalPercent)
+          : null,
+        Handle = e.Handle,
+      })];
   /// <summary>Re-encodes a delivered raster as the observation's screenshot frame: a
   ///     blank raster is withheld with its reason, a delivered raster re-encodes through
   ///     ScreenshotEncoder and registers as a coordinate frame over the surface's screen
@@ -935,9 +1043,12 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     DeliveredScreenshot encoded = region is { } crop
       ? ScreenshotEncoder.EncodeRegion(png, crop, overlay)
       : ScreenshotEncoder.Encode(png, overlay);
+    VisionRect? delivered = region is { } requested
+      ? ScreenshotEncoder.DeliveredRegion(requested, shot.Width, shot.Height)
+      : null;
     ScreenshotWindowRect rect = FrameRectFor(bounds, shot, region);
     return new RegisteredRaster(new ToolResultImage("image/jpeg", encoded.Base64), null,
-        _frames.Add(encoded.Width, encoded.Height, rect, actionable: true), encoded);
+        _frames.Add(encoded.Width, encoded.Height, rect, actionable: true, delivered), encoded);
   }
 
   /// <summary>The pointer markers to draw onto the delivered raster, in the BROKER raster's

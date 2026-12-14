@@ -31,7 +31,7 @@ public abstract record ComputerCommand
   ///     DELIVERED raster's pixels - the same space a coordinate target uses - and a null
   ///     region delivers the whole window.</para></summary>
   public sealed record Observe(ComputerAppRef App, bool IncludeScreenshot, bool DisableDiffing,
-      int Offset = 0, int Limit = 0, VisionRect? Region = null) : ComputerCommand;
+      int Offset = 0, int Limit = 0, VisionRect? Region = null, bool DocumentText = false) : ComputerCommand;
 
   /// <summary>Clicks a target. Every input command names the app it acts on, and the
   ///     broker brings that window forward before dispatching: injection reaches whatever
@@ -73,6 +73,12 @@ public abstract record ComputerCommand
   public sealed record Key(string Text, int? Repeat, double? HoldSeconds, ComputerAppRef? App,
       string Strategy = "auto", string ReturnState = "none") : ComputerCommand;
 
+  /// <summary>Presses literal text one character at a time as the key chords a physical
+  ///     keyboard would produce, for surfaces that read key codes and drop injected unicode
+  ///     text (a canvas, a remote console).</summary>
+  public sealed record KeySequence(string Text, ComputerAppRef? App,
+      string Strategy = "auto", string ReturnState = "none") : ComputerCommand;
+
   /// <summary>Pastes via a broker-owned atomic clipboard borrow.</summary>
   public sealed record Paste(string Text, ComputerTarget? Target, ComputerAppRef? App,
       string Format = "text", string ReturnState = "none") : ComputerCommand;
@@ -90,6 +96,9 @@ public abstract record ComputerCommand
   /// <summary>Reads the text in the window's current raster, optionally restricted to one
   ///     region. Reported bounds are in the delivered raster's pixel space.</summary>
   public sealed record ReadText(ComputerAppRef App, VisionRect? Region) : ComputerCommand;
+
+  /// <summary>Reads the host clipboard's text: what a copy in any app left there.</summary>
+  public sealed record ReadClipboard() : ComputerCommand;
 
   /// <summary>Stops computer control and releases the controller lease.</summary>
 #pragma warning disable CA1716 // Named decision: 'Stop' is the model-facing action name (the spec's closed action set); the VB-only collision is accepted to keep the wire name.
@@ -203,7 +212,8 @@ public sealed record ComputerAppRef
 ///     needs no fresh observation.</para></summary>
 public sealed record ComputerTarget
 {
-  private ComputerTarget(int? elementIndex, string? role, string? name, int? x, int? y, string? handle)
+  private ComputerTarget(int? elementIndex, string? role, string? name, int? x, int? y, string? handle,
+      string? frame)
   {
     ElementIndex = elementIndex;
     Role = role;
@@ -211,6 +221,7 @@ public sealed record ComputerTarget
     X = x;
     Y = y;
     Handle = handle;
+    Frame = frame;
   }
 
   /// <summary>Element target by observation index.</summary>
@@ -218,7 +229,7 @@ public sealed record ComputerTarget
   {
     ArgumentOutOfRangeException.ThrowIfNegative(index);
 
-    return new ComputerTarget(index, null, null, null, null, null);
+    return new ComputerTarget(index, null, null, null, null, null, null);
   }
 
   /// <summary>Element target by role and name: at least one of the two must be given, and
@@ -229,7 +240,7 @@ public sealed record ComputerTarget
     string? givenName = NonEmpty(name, nameof(name));
     return givenRole is null && givenName is null
       ? throw new ArgumentException("An element selector needs a non-empty role, a non-empty name, or both.", nameof(role))
-      : new ComputerTarget(null, givenRole, givenName, null, null, null);
+      : new ComputerTarget(null, givenRole, givenName, null, null, null, null);
   }
 
   /// <summary>Element target by handle: the runtime-id token an observe row renders as
@@ -239,17 +250,23 @@ public sealed record ComputerTarget
   {
     ArgumentException.ThrowIfNullOrEmpty(handle);
 
-    return new ComputerTarget(null, null, null, null, null, handle);
+    return new ComputerTarget(null, null, null, null, null, handle, null);
   }
 
-  /// <summary>Coordinate target inside a registered frame.</summary>
-  public static ComputerTarget Coordinate(int x, int y)
+  /// <summary>Coordinate target inside a registered frame: the delivered image named by
+  ///     <paramref name="frame"/>, or the newest delivered image when it is null. An empty
+  ///     frame name is a caller error rather than 'the newest', because a caller that wrote an
+  ///     empty id meant something by it.</summary>
+  public static ComputerTarget Coordinate(int x, int y, string? frame = null)
   {
     ArgumentOutOfRangeException.ThrowIfNegative(x);
 
     ArgumentOutOfRangeException.ThrowIfNegative(y);
 
-    return new ComputerTarget(null, null, null, x, y, null);
+    return new ComputerTarget(null, null, null, x, y, null,
+        frame is { Length: 0 }
+          ? throw new ArgumentException("A frame name must be non-empty when given.", nameof(frame))
+          : frame);
   }
 
   /// <summary>The selector member as given, or null when absent; an empty string is a
@@ -267,6 +284,10 @@ public sealed record ComputerTarget
   public int? X { get; }
   public int? Y { get; }
   public string? Handle { get; }
+
+  /// <summary>The delivered frame this coordinate was read from, or null when the target names
+  ///     the newest delivered image.</summary>
+  public string? Frame { get; }
 }
 
 

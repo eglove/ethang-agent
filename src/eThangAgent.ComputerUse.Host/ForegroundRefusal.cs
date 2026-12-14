@@ -15,22 +15,26 @@ public sealed record ForegroundIdentity(string? ExeName, string? WindowTitle)
   public static ForegroundIdentity Unavailable { get; } = new(null, null);
 };
 
+/// <summary>The window that holds the foreground, as a refusal names it: its process, its
+///     window handle, and the process identity when it could be read. The handle is what tells
+///     two windows of one process apart, which is the case a pid-only comparison cannot see.</summary>
+public sealed record ForegroundWindow(int Pid, nint Handle, string? ExeName, string? WindowTitle);
+
 /// <summary>The foreground_required refusal text: one pure function every refusal site
 ///     routes through, so the wording cannot diverge between the precondition, the
 ///     targeted-delivery gate and the strategy=event gates.</summary>
 internal static class ForegroundRefusal
 {
-  /// <summary>The whole model-facing message. <paramref name="bringForwardOutcome"/> is
-  ///     null when no bring-forward was attempted, and otherwise carries what the attempt
-  ///     returned; <paramref name="exeName"/> and <paramref name="windowTitle"/> are null
-  ///     when the foreground process's identity could not be read.</summary>
+  /// <summary>The whole model-facing message: the window the action aimed at, and the window
+  ///     that holds the foreground. <paramref name="targetWindow"/> is 0 when the caller named
+  ///     no window, and <paramref name="bringForwardOutcome"/> is null when no bring-forward
+  ///     was attempted and otherwise carries what the attempt returned.</summary>
   internal static string Message(
     int targetPid,
-    int foregroundPid,
-    string? exeName,
-    string? windowTitle,
+    nint targetWindow,
+    ForegroundWindow foreground,
     string? bringForwardOutcome = null) =>
-    $"the target app (pid {targetPid}) is not the foreground window ({ForegroundClause(foregroundPid, exeName, windowTitle)}); nothing was dispatched. "
+    $"{TargetClause(targetPid, targetWindow)} is not the foreground window ({ForegroundClause(foreground)}); nothing was dispatched. "
     + (bringForwardOutcome is null
       ? ""
       : $"Bringing it forward was attempted and {bringForwardOutcome}. ")
@@ -74,16 +78,26 @@ internal static class ForegroundRefusal
 #pragma warning restore CA1031
   }
 
-  private static string ForegroundClause(int pid, string? exeName, string? windowTitle)
+  /// <summary>The target clause: the window when one was resolved, the process alone when
+  ///     the caller named no window.</summary>
+  private static string TargetClause(int pid, nint window) =>
+    window != 0
+      ? $"the target window (pid {pid}, id {window})"
+      : $"the target app (pid {pid})";
+
+  /// <summary>The competing window: its process, its window handle when one is known, and the
+  ///     process identity when it could be read.</summary>
+  private static string ForegroundClause(ForegroundWindow foreground)
   {
-    bool hasExe = !string.IsNullOrWhiteSpace(exeName);
-    bool hasTitle = !string.IsNullOrWhiteSpace(windowTitle);
+    bool hasExe = !string.IsNullOrWhiteSpace(foreground.ExeName);
+    bool hasTitle = !string.IsNullOrWhiteSpace(foreground.WindowTitle);
+    string id = foreground.Handle != 0 ? $", id {foreground.Handle}" : string.Empty;
     return (hasExe, hasTitle) switch
     {
-      (true, true) => $"foreground: pid {pid}, {exeName}, window \"{windowTitle}\"",
-      (true, false) => $"foreground: pid {pid}, {exeName}, window title unavailable",
-      (false, true) => $"foreground: pid {pid}, window \"{windowTitle}\"",
-      _ => $"foreground: pid {pid}, identity unavailable",
+      (true, true) => $"foreground: pid {foreground.Pid}{id}, {foreground.ExeName}, window \"{foreground.WindowTitle}\"",
+      (true, false) => $"foreground: pid {foreground.Pid}{id}, {foreground.ExeName}, window title unavailable",
+      (false, true) => $"foreground: pid {foreground.Pid}{id}, window \"{foreground.WindowTitle}\"",
+      _ => $"foreground: pid {foreground.Pid}{id}, identity unavailable",
     };
   }
 

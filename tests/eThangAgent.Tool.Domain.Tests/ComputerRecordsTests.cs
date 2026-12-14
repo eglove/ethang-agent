@@ -23,13 +23,14 @@ public class ComputerRecordsTests
   private static ComputerOutcome.Receipt Receipt(bool sent = true,
       string? evidence = null, string? tree = null) => new(sent, "accepted", evidence, tree);
 
-  private static readonly string[] KnownHints = ["retry", "reobserve", "never"];
+  private static readonly string[] KnownHints = ["retry", "reobserve", "never", "correct"];
 
   private static string[] Codes() =>
   [
     ComputerErrorCodes.AppNotFound, ComputerErrorCodes.AmbiguousApp, ComputerErrorCodes.ElementUnavailable,
     ComputerErrorCodes.AmbiguousElement,
-    ComputerErrorCodes.StaleState, ComputerErrorCodes.NotSettable, ComputerErrorCodes.NotSelectable,
+    ComputerErrorCodes.StaleState, ComputerErrorCodes.CoordinateOutOfRaster,
+    ComputerErrorCodes.NotSettable, ComputerErrorCodes.NotSelectable,
     ComputerErrorCodes.ActionUnavailable, ComputerErrorCodes.ForegroundRequired, ComputerErrorCodes.ControllerBusy,
     ComputerErrorCodes.ControlStopped, ComputerErrorCodes.HelperUnavailable, ComputerErrorCodes.VersionMismatch,
     ComputerErrorCodes.Timeout, ComputerErrorCodes.InvalidApp, ComputerErrorCodes.LaunchFailed,
@@ -210,6 +211,7 @@ public class ComputerRecordsTests
     string[] expected =
     [
       "APP_NOT_FOUND", "AMBIGUOUS_APP", "ELEMENT_UNAVAILABLE", "AMBIGUOUS_ELEMENT", "STALE_STATE",
+      "COORDINATE_OUT_OF_RASTER",
       "NOT_SETTABLE", "NOT_SELECTABLE", "ACTION_UNAVAILABLE", "FOREGROUND_REQUIRED",
       "CONTROLLER_BUSY", "CONTROL_STOPPED", "HELPER_UNAVAILABLE", "VERSION_MISMATCH",
       "TIMEOUT", "INVALID_APP", "LAUNCH_FAILED", "INTERNAL",
@@ -233,6 +235,7 @@ public class ComputerRecordsTests
   [InlineData("ELEMENT_UNAVAILABLE", "reobserve")]
   [InlineData("AMBIGUOUS_ELEMENT", "reobserve")]
   [InlineData("STALE_STATE", "reobserve")]
+  [InlineData("COORDINATE_OUT_OF_RASTER", "correct")]
   [InlineData("CONTROLLER_BUSY", "never")]
   [InlineData("CONTROL_STOPPED", "never")]
   [InlineData("NOT_SETTABLE", "never")]

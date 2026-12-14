@@ -12,7 +12,14 @@ public sealed record ScreenshotFrame(
     int PixelHeight,
     ScreenshotWindowRect WindowRect,
     bool Actionable,
-    DateTimeOffset RegisteredAt);
+    DateTimeOffset RegisteredAt)
+{
+  /// <summary>The region of the broker raster this frame's image was cropped from, or null
+  ///     when the image shows the whole surface. A pixel outside the raster is reported
+  ///     against the region the image actually shows, so the caller can see which part of
+  ///     the surface the image covered.</summary>
+  public VisionRect? Region { get; init; }
+}
 
 /// <summary>The screen-space rect a raster was sampled from, in global screen points
 ///     (x, y, width, height): the outer side of the delivered-raster-to-screen mapping.
@@ -26,13 +33,14 @@ public sealed record ScreenshotWindowRect(int X, int Y, int Width, int Height);
 public abstract record FrameResolutionMiss
 {
   /// <summary>The frame id is not in the registry (or has expired).</summary>
-  public sealed record UnknownFrame : FrameResolutionMiss;
+  public sealed record UnknownFrame(string FrameId) : FrameResolutionMiss;
 
   /// <summary>The frame was registered as non-actionable (e.g. a blank raster).</summary>
-  public sealed record UnactionableFrame : FrameResolutionMiss;
+  public sealed record UnactionableFrame(int PixelWidth, int PixelHeight) : FrameResolutionMiss;
 
-  /// <summary>The pixel lies outside the delivered raster.</summary>
-  public sealed record PixelOutOfRange : FrameResolutionMiss;
+  /// <summary>The pixel lies outside the delivered raster: the raster's size and the region
+  ///     of the surface it shows, so the failure can name both.</summary>
+  public sealed record PixelOutOfRange(int PixelWidth, int PixelHeight, VisionRect? Region) : FrameResolutionMiss;
 #pragma warning restore CA1034
 
   private FrameResolutionMiss()
@@ -87,7 +95,8 @@ public sealed class FrameRegistry
   /// <summary>Registers a frame's raster and source rect, returning the frame
   ///     reference the model later targets coordinates with. Registration never
   ///     fails for capacity reasons - the LRU eviction is silent.</summary>
-  public ComputerFrameRef Add(int pixelWidth, int pixelHeight, ScreenshotWindowRect windowRect, bool actionable)
+  public ComputerFrameRef Add(int pixelWidth, int pixelHeight, ScreenshotWindowRect windowRect, bool actionable,
+      VisionRect? region = null)
   {
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pixelWidth);
     ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pixelHeight);
@@ -96,7 +105,7 @@ public sealed class FrameRegistry
     lock (_gate)
     {
       string id = NewFrameId();
-      ScreenshotFrame frame = new(id, pixelWidth, pixelHeight, windowRect, actionable, _clock());
+      ScreenshotFrame frame = new(id, pixelWidth, pixelHeight, windowRect, actionable, _clock()) { Region = region };
       _byId[id] = _lru.AddFirst(new Entry(frame));
       EvictOverCapacity();
       return new ComputerFrameRef(id, pixelWidth, pixelHeight);
@@ -138,7 +147,7 @@ public sealed class FrameRegistry
         LinkedListNode<Entry>? head = _lru.First;
         if (head is null)
         {
-          return new FrameCoordinateResult.Miss(new FrameResolutionMiss.UnknownFrame());
+          return new FrameCoordinateResult.Miss(new FrameResolutionMiss.UnknownFrame(frameId));
         }
 
         key = head.Value.Frame.FrameId;
@@ -146,7 +155,7 @@ public sealed class FrameRegistry
 
       if (!_byId.TryGetValue(key, out LinkedListNode<Entry>? found))
       {
-        return new FrameCoordinateResult.Miss(new FrameResolutionMiss.UnknownFrame());
+        return new FrameCoordinateResult.Miss(new FrameResolutionMiss.UnknownFrame(key));
       }
 
       _lru.Remove(found);
@@ -154,12 +163,12 @@ public sealed class FrameRegistry
       ScreenshotFrame frame = found.Value.Frame;
       if (!frame.Actionable)
       {
-        return new FrameCoordinateResult.Miss(new FrameResolutionMiss.UnactionableFrame());
+        return new FrameCoordinateResult.Miss(new FrameResolutionMiss.UnactionableFrame(frame.PixelWidth, frame.PixelHeight));
       }
 
       if ((x < 0) || (y < 0) || (x >= frame.PixelWidth) || (y >= frame.PixelHeight))
       {
-        return new FrameCoordinateResult.Miss(new FrameResolutionMiss.PixelOutOfRange());
+        return new FrameCoordinateResult.Miss(new FrameResolutionMiss.PixelOutOfRange(frame.PixelWidth, frame.PixelHeight, frame.Region));
       }
 
       ScreenshotWindowRect rect = frame.WindowRect;

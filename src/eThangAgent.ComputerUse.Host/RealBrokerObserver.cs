@@ -317,6 +317,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       ? JsonSerializer.SerializeToElement(new
       {
         pid = focused.Pid,
+        window_id = (int)focused.Handle,
         title = focused.Title,
         exe = AppIdentity.Resolve(focused.Pid, ProcessPath(focused.Pid), _ => null).ExeName,
       })
@@ -443,6 +444,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       base_state_id = baseStateId,
       app = AppObject(resolvedPid),
       window = WindowObject(target, title, rect, lifecycle),
+      foreground = FocusObject(),
       elements = paged,
       element_offset = window.Offset,
       element_total = window.Total,

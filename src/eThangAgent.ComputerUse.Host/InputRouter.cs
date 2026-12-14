@@ -10,15 +10,6 @@ namespace eThangAgent.ComputerUse.Host;
 ///     No local serializer: the broker's serializer owns the operation.</summary>
 internal static class InputRouter
 {
-  /// <summary>The app_ref pid a paste targets (-1 when none). The paste gate reads
-  ///     it BEFORE the clipboard is touched (fix round 5, F6).</summary>
-  public static int TargetPid(JsonElement? parameters) =>
-    parameters is { } p && p.TryGetProperty("app_ref", out JsonElement appRef) && appRef.ValueKind == JsonValueKind.Object
-      && appRef.TryGetProperty("pid", out JsonElement pidEl) && pidEl.ValueKind == JsonValueKind.Number
-      && pidEl.TryGetInt32(out int pid)
-        ? pid
-        : -1;
-
   /// <summary>The element index a paste targets (-1 when the target is not an
   ///     element). Element-targeted pastes focus the element after the gate (F8) -
   ///     the gate itself applies to every paste.</summary>
@@ -59,11 +50,11 @@ internal sealed class NativeClipboard : IClipboardAccess
 {
   // Task 18 integration hardens the retry loop for clipboard-lock contention;
   // reading the current text is best-effort here.
-  public string? Save() => Clipboard.GetText();
+  public string? Save() => StaClipboard.GetText();
 
   public bool SetText(string text)
   {
-    Clipboard.SetText(text);
+    StaClipboard.SetText(text);
     return true;
   }
 
@@ -74,7 +65,7 @@ internal sealed class NativeClipboard : IClipboardAccess
       return true; // nothing worth restoring (or the previous content was empty)
     }
 
-    Clipboard.SetText(previousContent);
+    StaClipboard.SetText(previousContent);
     return true;
   }
 };

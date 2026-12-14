@@ -18,6 +18,20 @@ public class PipeServerDispatchTests
     Assert.Contains("no_such_method", reply.Error.Value.Message, StringComparison.Ordinal);
   }
 
+  /// <summary>read_clipboard is routed and answers the clipboard's text with its length, so the
+  ///     tool can return what a copy in any app left on the host clipboard.</summary>
+  [Fact]
+  public void ReadClipboard_IsRouted_AndAnswersTheTextAndItsLength()
+  {
+    PipeServer server = FakeConnectionFactory.Authorized(1);
+
+    BrokerResponse reply = server.Dispatch(9, "read_clipboard", null, connectionId: 1);
+
+    Assert.Null(reply.Error);
+    JsonElement result = reply.Result ?? throw new InvalidOperationException("no result");
+    Assert.Equal(JsonValueKind.String, result.GetProperty("text").ValueKind);
+    Assert.Equal(result.GetProperty("text").GetString()!.Length, result.GetProperty("length").GetInt32());
+  }
   [Fact]
   public void Authenticate_WithCorrectToken_ReturnsOk()
   {
@@ -330,7 +344,7 @@ internal static class FakeConnectionFactory
   /// <summary>A server whose foreground read is live and whose bring-forward seam is the
   ///     given action, so the foreground=true path is exercised without touching a real
   ///     window.</summary>
-  public static PipeServer WithForegroundAndBringForward(Func<int> foreground, Action<int> bringForward) =>
+  public static PipeServer WithForegroundAndBringForward(Func<int> foreground, Action<WindowTarget> bringForward) =>
     new(new BrokerConfig("ignored-pipe", "t"), foregroundPid: foreground, hooks: InertHooks(),
         bringForward: pid =>
         {

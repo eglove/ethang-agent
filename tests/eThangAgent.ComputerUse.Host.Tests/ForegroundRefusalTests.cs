@@ -17,7 +17,7 @@ public class ForegroundRefusalTests
   [Fact]
   public void Message_NamesTheForegroundPidExeAndWindowTitle()
   {
-    string message = ForegroundRefusal.Message(TargetPid, Foreground, Exe, Title);
+    string message = ForegroundRefusal.Message(TargetPid, 0, new ForegroundWindow(Foreground, 0, Exe, Title));
 
     Assert.Equal(
       "the target app (pid 1234) is not the foreground window (foreground: pid 58728, chrome.exe, window " + QuotedTitle + "); nothing was dispatched. "
@@ -37,7 +37,7 @@ public class ForegroundRefusalTests
   [Fact]
   public void Message_NamesTheActionsThatNeedNoForeground()
   {
-    string message = ForegroundRefusal.Message(TargetPid, Foreground, Exe, Title);
+    string message = ForegroundRefusal.Message(TargetPid, 0, new ForegroundWindow(Foreground, 0, Exe, Title));
 
     Assert.Contains("set_value, select_option, check and uncheck", message, StringComparison.Ordinal);
     Assert.Contains("need no foreground", message, StringComparison.Ordinal);
@@ -49,7 +49,7 @@ public class ForegroundRefusalTests
   {
     BrokerResponse attempt = BrokerResponse.Fail("action_unavailable", "foreground=true was requested but no bring-forward surface is wired; nothing was dispatched.");
 
-    string message = ForegroundRefusal.Message(TargetPid, Foreground, Exe, Title, ForegroundRefusal.AttemptOutcome(attempt));
+    string message = ForegroundRefusal.Message(TargetPid, 0, new ForegroundWindow(Foreground, 0, Exe, Title), ForegroundRefusal.AttemptOutcome(attempt));
 
     Assert.Contains("Bringing it forward was attempted and returned action_unavailable: foreground=true was requested but no bring-forward surface is wired; nothing was dispatched", message, StringComparison.Ordinal);
     Assert.DoesNotContain("Pass foreground=true", message, StringComparison.Ordinal);
@@ -58,7 +58,7 @@ public class ForegroundRefusalTests
   [Fact]
   public void Message_WithNoIdentity_DegradesToThePidAndInventsNoExeName()
   {
-    string message = ForegroundRefusal.Message(TargetPid, Foreground, null, null);
+    string message = ForegroundRefusal.Message(TargetPid, 0, new ForegroundWindow(Foreground, 0, null, null));
 
     Assert.Contains("foreground: pid 58728, identity unavailable", message, StringComparison.Ordinal);
     Assert.DoesNotContain(".exe", message, StringComparison.OrdinalIgnoreCase);
@@ -67,7 +67,7 @@ public class ForegroundRefusalTests
   [Fact]
   public void Message_WithOnlyAnExeName_SaysTheTitleWasUnavailable()
   {
-    string message = ForegroundRefusal.Message(TargetPid, Foreground, Exe, null);
+    string message = ForegroundRefusal.Message(TargetPid, 0, new ForegroundWindow(Foreground, 0, Exe, null));
 
     Assert.Contains("foreground: pid 58728, chrome.exe, window title unavailable", message, StringComparison.Ordinal);
   }
@@ -139,7 +139,7 @@ public class ForegroundRefusalTests
 
     BrokerResponse[] refusals =
     [
-      dispatch.RequireForeground(TargetPid, bringForward: false)!.Value,
+      dispatch.RequireForeground(new WindowTarget(TargetPid, 0), bringForward: false)!.Value,
       dispatch.Click(ClickParams(strategy: "event"), targetPid: TargetPid),
       dispatch.Scroll(ScrollParams(), targetPid: TargetPid),
       dispatch.Drag(DragParams(), targetPid: TargetPid),
@@ -162,7 +162,7 @@ public class ForegroundRefusalTests
       _ => new ForegroundIdentity(Exe, Title),
       bringForward: _ => BrokerResponse.Fail("action_unavailable", "no bring-forward surface is wired", "action_sent=false"));
 
-    BrokerResponse? reply = dispatch.RequireForeground(TargetPid, bringForward: true);
+    BrokerResponse? reply = dispatch.RequireForeground(new WindowTarget(TargetPid, 0), bringForward: true);
 
     Assert.Equal("foreground_required", reply?.Error?.Code);
     Assert.Equal("action_sent=false", reply?.Error?.Details);
@@ -175,7 +175,7 @@ public class ForegroundRefusalTests
   {
     InputDispatch dispatch = Dispatch(_ => new ForegroundIdentity(Exe, Title), bringForward: _ => null);
 
-    BrokerResponse? reply = dispatch.RequireForeground(TargetPid, bringForward: true);
+    BrokerResponse? reply = dispatch.RequireForeground(new WindowTarget(TargetPid, 0), bringForward: true);
 
     Assert.Equal("foreground_required", reply?.Error?.Code);
     Assert.Contains("Bringing it forward was attempted and reported no refusal, yet the target is still not foreground", reply?.Error?.Message, StringComparison.Ordinal);
@@ -188,14 +188,14 @@ public class ForegroundRefusalTests
       _ => new ForegroundIdentity(Exe, Title),
       bringForward: _ => BrokerResponse.Fail("app_not_found", "no visible window belongs to pid 1234; nothing was dispatched.", "action_sent=false"));
 
-    BrokerResponse? reply = dispatch.RequireForeground(TargetPid, bringForward: true);
+    BrokerResponse? reply = dispatch.RequireForeground(new WindowTarget(TargetPid, 0), bringForward: true);
 
     Assert.Equal("app_not_found", reply?.Error?.Code);
   }
 
   private static InputDispatch Dispatch(
     Func<int, ForegroundIdentity?> identity,
-    Func<int, BrokerResponse?>? bringForward = null,
+    Func<WindowTarget, BrokerResponse?>? bringForward = null,
     bool targeted = false) =>
     new(new InputDispatchServices(
       () => Foreground,
@@ -203,7 +203,9 @@ public class ForegroundRefusalTests
       DoubleBacked: true,
       Targeted: targeted,
       BringForward: bringForward,
-      ForegroundIdentity: identity));
+      ForegroundIdentity: identity,
+      ForegroundWindow: () => 0,
+      WindowForPid: _ => 0));
 
   private static JsonElement ClickParams(string? strategy = null) =>
     JsonSerializer.SerializeToElement(new

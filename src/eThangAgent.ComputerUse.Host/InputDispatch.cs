@@ -35,7 +35,7 @@ public sealed record InputHooks(
 ///     send hooks, and the two mode flags (double-backed wire-test surface, targeted
 ///     delivery). Parameter object for <see cref="InputDispatch"/>'s primary
 ///     constructor (S107: constructor parameter count).</summary>
-public sealed record InputDispatchServices(Func<int> ForegroundPid, InputHooks Hooks, bool DoubleBacked = false, bool Targeted = false, Func<int, BrokerResponse?>? BringForward = null, Action<PointerEventRecord>? PointerTrail = null, Func<int, ForegroundIdentity?>? ForegroundIdentity = null);
+public sealed record InputDispatchServices(Func<int> ForegroundPid, InputHooks Hooks, bool DoubleBacked = false, bool Targeted = false, Func<WindowTarget, BrokerResponse?>? BringForward = null, Action<PointerEventRecord>? PointerTrail = null, Func<int, ForegroundIdentity?>? ForegroundIdentity = null, Action<int>? Pause = null, Func<nint>? ForegroundWindow = null, Func<int, nint>? WindowForPid = null, Func<JsonElement?, WindowTarget?>? TargetWindow = null);
 
 public sealed partial class InputDispatch(InputDispatchServices services)
 {
@@ -49,6 +49,10 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   private readonly Func<int> _foregroundPid = services.ForegroundPid;
   private readonly Func<int, ForegroundIdentity?>? _foregroundIdentity = services.ForegroundIdentity ?? ForegroundIdentityRead.Read;
   private readonly Action<PointerEventRecord>? _pointerTrail = services.PointerTrail;
+  private readonly Action<int> _pause = services.Pause ?? Thread.Sleep;
+  private readonly Func<nint> _foregroundWindow = services.ForegroundWindow ?? ForegroundWindowHandle;
+  private readonly Func<int, nint> _windowForPid = services.WindowForPid ?? ForegroundWindowForPid;
+  private readonly Func<JsonElement?, WindowTarget?> _targetWindow = services.TargetWindow ?? TargetWindowResolver.Of;
   private Func<KeyChord, bool> ChordTarget { get; } = services.Hooks.SendChord ?? NativeInput.SendChord;
   private Func<string, bool> TextTarget { get; } = services.Hooks.SendText ?? NativeInput.SendText;
   private Func<string, int, int, bool> ButtonAtTarget { get; } = services.Hooks.SendMouseButtonAt ?? NoButtonAt;
@@ -205,53 +209,69 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   ///     naming both pids, unless the caller asked for the window to be brought forward
   ///     first. A null target pid means the caller named no app: the dispatch goes to the
   ///     current focus by intent and there is nothing to verify.</summary>
-  public BrokerResponse? RequireForeground(int? targetPid, bool bringForward)
+  public BrokerResponse? RequireForeground(WindowTarget? target, bool bringForward)
   {
-    if (targetPid is not int target || target <= 0)
+    if (target is not { } named || named.Pid <= 0)
     {
       return null;
     }
 
-    int current = _foregroundPid();
-    if (current == target)
+    WindowTarget resolved = named.WithHandle(_windowForPid(named.Pid));
+    if (IsForeground(resolved))
     {
       return null;
     }
 
     if (!bringForward)
     {
-      return ForegroundRefusalFor(target);
+      return ForegroundRefusalFor(resolved.Pid, resolved.Handle);
     }
 
     // The seam either surfaces the window (null) or names why it could not.
-    BrokerResponse? attempt = _bringForward(target);
+    BrokerResponse? attempt = _bringForward(resolved);
     if (attempt is not { } refusal)
     {
-      return _foregroundPid() == target ? null : ForegroundRefusalFor(target, ForegroundRefusal.AttemptOutcome(null));
+      return IsForeground(resolved) ? null : ForegroundRefusalFor(resolved.Pid, resolved.Handle, ForegroundRefusal.AttemptOutcome(null));
     }
 
     // A target with no window at all never became a foreground question: the app itself is
     // unresolvable, and its own refusal is the one that helps.
     return refusal.Error?.Code == "app_not_found"
       ? refusal
-      : ForegroundRefusalFor(target, ForegroundRefusal.AttemptOutcome(refusal));
+      : ForegroundRefusalFor(resolved.Pid, resolved.Handle, ForegroundRefusal.AttemptOutcome(refusal));
   }
+
+  /// <summary>True when the target window holds the foreground. A target with a resolved
+  ///     window is compared by window handle, because an app with several windows can hold the
+  ///     foreground with one of them while the action is aimed at another; a target whose window
+  ///     could not be resolved falls back to the process comparison.</summary>
+  private bool IsForeground(WindowTarget target) =>
+    target.Handle != 0 ? _foregroundWindow() == target.Handle : _foregroundPid() == target.Pid;
 
   /// <summary>The foreground_required refusal every gate produces: the foreground process's
   ///     pid, executable file name, and main window title, read once per refusal.</summary>
-  private BrokerResponse ForegroundRefusalFor(int targetPid, string? bringForwardOutcome = null)
+  private BrokerResponse ForegroundRefusalFor(int targetPid, nint targetWindow, string? bringForwardOutcome = null)
   {
     int foreground = _foregroundPid();
     ForegroundIdentity identity = ForegroundRefusal.Read(_foregroundIdentity, foreground);
     return BrokerResponse.Fail("foreground_required",
-      ForegroundRefusal.Message(targetPid, foreground, identity.ExeName, identity.WindowTitle, bringForwardOutcome),
+      ForegroundRefusal.Message(targetPid, targetWindow,
+        new ForegroundWindow(foreground, _foregroundWindow(), identity.ExeName, identity.WindowTitle), bringForwardOutcome),
       "action_sent=false");
+  }
+
+  /// <summary>The refusal for a target named only by its pid: the window it aims at is resolved
+  ///     when the parameters name one, so the refusal names the window the caller meant.</summary>
+  private BrokerResponse ForegroundRefusalFor(int targetPid, JsonElement? parameters, string? bringForwardOutcome = null)
+  {
+    WindowTarget target = _targetWindow(parameters) ?? new WindowTarget(targetPid, 0);
+    return ForegroundRefusalFor(target.Pid, target.Handle, bringForwardOutcome);
   }
 
   /// <summary>The bring-forward seam: production restores and activates the target window;
   ///     tests inject it. Null means the window is now foreground; a response is the
   ///     refusal to surface.</summary>
-  private readonly Func<int, BrokerResponse?> _bringForward = services.BringForward ?? NoBringForward;
+  private readonly Func<WindowTarget, BrokerResponse?> _bringForward = services.BringForward ?? NoBringForward;
 
   /// <summary>True when a bring-forward surface is wired: the production construction
   ///     path carries the real one, and only a test double leaves it absent.</summary>
@@ -263,9 +283,9 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   public bool HasRealForegroundIdentity => services.ForegroundIdentity is null;
 
   /// <summary>No bring-forward surface wired (test doubles): the refusal names it.</summary>
-  private static BrokerResponse? NoBringForward(int pid)
+  private static BrokerResponse? NoBringForward(WindowTarget target)
   {
-    _ = pid;
+    _ = target;
     return BrokerResponse.Fail("action_unavailable",
       "foreground=true was requested but no bring-forward surface is wired; nothing was dispatched.",
       "action_sent=false");
@@ -316,6 +336,52 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       : BrokerResponse.Fail("internal", $"SendInput reported failure for key '{keyText}'.", "action_sent=false");
   }
 
+
+  /// <summary>The pause between two chords of one key_sequence, in milliseconds: the target's
+  ///     input queue keeps up at this interval, and a shorter one drops characters on a canvas
+  ///     or a remote console.</summary>
+  private const int KeyGapMilliseconds = 30;
+
+  /// <summary>key_sequence: literal text pressed one character at a time through the same
+  ///     virtual-key chord path press_key uses, because a surface that reads key codes (a
+  ///     canvas, a remote console) drops injected unicode text. The whole sequence expands
+  ///     BEFORE the first chord is pressed, so a character the active layout cannot produce
+  ///     refuses the call with nothing dispatched. A send failure part-way is reported as
+  ///     possibly_sent naming how many chords landed.</summary>
+  public BrokerResponse KeySequence(string text)
+  {
+    IReadOnlyList<KeyChord> chords = KeyChordNormalizer.ParseSequence(text);
+    int pressed = 0;
+    foreach (KeyChord chord in chords)
+    {
+      _syntheticModifiers = chord.Modifiers;
+      bool sent = ChordTarget(chord);
+      _syntheticModifiers = KeyModifiers.None;
+      if (!sent)
+      {
+        return BrokerResponse.Ok(JsonSerializer.SerializeToElement(new
+        {
+          action_sent = pressed > 0,
+          dispatch_status = BrokerReceipt.PossiblySent,
+          detail = $"{pressed} of {chords.Count} key chords dispatched; the rest were not",
+        }));
+      }
+
+      pressed++;
+      _ = Interlocked.Increment(ref _dispatchCount);
+      if (pressed < chords.Count)
+      {
+        _pause(KeyGapMilliseconds);
+      }
+    }
+
+    return BrokerResponse.Ok(JsonSerializer.SerializeToElement(new
+    {
+      action_sent = true,
+      dispatch_status = BrokerReceipt.Accepted,
+      detail = $"{pressed} key chords dispatched",
+    }));
+  }
   /// <summary>hold_key: registered ACTIVE first, key down, key-up after the window
   ///     (skipped when A3 cancelled the record). Honesty: possibly_sent receipt.</summary>
   public BrokerResponse HoldKey(string keyText, double holdSeconds)
@@ -414,7 +480,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     string? strategy = Str(parameters, "strategy");
     if (!GateAllows(strategy, targetPid))
     {
-      return ForegroundRefusalFor(targetPid);
+      return ForegroundRefusalFor(targetPid, parameters);
     }
 
     string button = Str(parameters, "mouse_button") ?? "left";
@@ -478,7 +544,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     string? strategy = Str(parameters, "strategy");
     if (!GateAllows(strategy, targetPid))
     {
-      return ForegroundRefusalFor(targetPid);
+      return ForegroundRefusalFor(targetPid, parameters);
     }
 
     if (!TryReadScrollDirection(parameters, out string direction))
@@ -597,7 +663,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     // window-targeted operations and are exempt; everything that reaches a delivery
     // hook must be aimed at the window that is actually in front.
     if (ReachesDeliveryHook(method, parameters)
-      && RequireForeground(targetPid > 0 ? targetPid : null, WantsForeground(parameters)) is { } foregroundRefusal)
+      && RequireForeground(_targetWindow(parameters), WantsForeground(parameters)) is { } foregroundRefusal)
     {
       return foregroundRefusal;
     }
@@ -609,7 +675,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     // ungated; paste gates in the broker's paste routing.
     if (Targeted && ReachesDeliveryHook(method, parameters) && !GateAllowsForPaste(targetPid))
     {
-      return ForegroundRefusalFor(targetPid);
+      return ForegroundRefusalFor(targetPid, parameters);
     }
     try
     {
@@ -631,7 +697,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   ///     currently has focus. Strategy-less keys stay ungated. Null when ungated.</summary>
   private BrokerResponse? GateKeyMethods(string method, JsonElement? parameters, int targetPid) =>
     method is "press_key" or "hold_key" && !GateAllows(Str(parameters, "strategy"), targetPid)
-      ? ForegroundRefusalFor(targetPid)
+      ? ForegroundRefusalFor(targetPid, parameters)
       : null;
 
   /// <summary>The ungated method switch: keyboard/text first, then the pointer and
@@ -641,6 +707,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
     return method switch
     {
       "press_key" => PressKey(KeyText(parameters)),
+      "key_sequence" => KeySequence(Text(parameters) ?? string.Empty),
       "hold_key" => HoldKey(KeyText(parameters), HoldSeconds(parameters)),
       "type_text" => TypeText(Text(parameters) ?? "", parameters),
       _ => RoutePointer(method, parameters, targetPid),
@@ -677,7 +744,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   {
     return method switch
     {
-      "press_key" or "hold_key" or "drag" or "type_text" => true,
+      "press_key" or "hold_key" or "key_sequence" or "drag" or "type_text" => true,
       "click" or "scroll" => TargetsPointNotElement(parameters),
       _ => false,
     };
@@ -710,7 +777,7 @@ public sealed partial class InputDispatch(InputDispatchServices services)
       : null;
     if (!GateAllows(strategy, targetPid))
     {
-      return ForegroundRefusalFor(targetPid);
+      return ForegroundRefusalFor(targetPid, parameters);
     }
 
     if (!TryReadDragEndpoints(parameters, out string button, out int fromX, out int fromY, out int toX, out int toY))
@@ -978,22 +1045,22 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   ///     and the foreground does not move. So the read-back is the answer, and a caller that
   ///     gets a refusal is told the alternative that needs no foreground at all.</para>
   ///     </summary>
-  internal static BrokerResponse? BringWindowForward(int pid)
+  internal static BrokerResponse? BringWindowForward(WindowTarget target)
   {
-    nint window = ForegroundWindowForPid(pid);
+    nint window = target.Handle != 0 ? target.Handle : ForegroundWindowForPid(target.Pid);
     if (window == 0)
     {
       return BrokerResponse.Fail("app_not_found",
-        $"no visible window belongs to pid {pid}; nothing was dispatched.",
+        $"no visible window belongs to pid {target.Pid}; nothing was dispatched.",
         "action_sent=false");
     }
 
     Restore(window);
     Activate(window);
-    return ReadForegroundPid() == pid
+    return GetForegroundWindow() == window
       ? null
       : BrokerResponse.Fail("foreground_required",
-        $"pid {pid}'s window would not come to the foreground",
+        $"the window id {window} of pid {target.Pid} would not come to the foreground",
         "action_sent=false");
   }
 
@@ -1031,6 +1098,9 @@ public sealed partial class InputDispatch(InputDispatchServices services)
   }
 
   /// <summary>The window that currently holds the foreground.</summary>
+  internal static nint ForegroundWindowHandle() => GetForegroundWindow();
+
+  /// <summary>The foreground window handle, for tests that pin the window-level gate.</summary>
   internal static nint ForegroundWindowForTest() => GetForegroundWindow();
 
   /// <summary>The first visible top-level window owned by the pid; 0 when the process has

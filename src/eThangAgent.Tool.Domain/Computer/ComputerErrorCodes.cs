@@ -13,6 +13,7 @@ public static class ComputerErrorCodes
   public const string ElementUnavailable = "ELEMENT_UNAVAILABLE";
   public const string AmbiguousElement = "AMBIGUOUS_ELEMENT";
   public const string StaleState = "STALE_STATE";
+  public const string CoordinateOutOfRaster = "COORDINATE_OUT_OF_RASTER";
   public const string NotSettable = "NOT_SETTABLE";
   public const string NotSelectable = "NOT_SELECTABLE";
   public const string ActionUnavailable = "ACTION_UNAVAILABLE";
@@ -27,9 +28,10 @@ public static class ComputerErrorCodes
   public const string Internal = "INTERNAL";
 
   /// <summary>The retry hint for one surface code: 'reobserve' when the desktop
-  ///     has moved under the model (fresh observe first), 'never' when repeating
-  ///     cannot help, 'retry' when the same call may succeed later. Unknown codes
-  ///     default to 'retry' — the conservative, optimistic hint.</summary>
+  ///     has moved under the model (fresh observe first), 'correct' when the call's own
+  ///     arguments are what is wrong and repeating them unchanged cannot succeed,
+  ///     'never' when repeating cannot help, 'retry' when the same call may succeed
+  ///     later. Unknown codes default to 'retry' — the conservative, optimistic hint.</summary>
   public static string RetryHint(string code) => Hints.GetValueOrDefault(code, "retry");
 
   /// <summary>The code-to-hint table; the codes absent from it answer 'retry'.</summary>
@@ -39,6 +41,7 @@ public static class ComputerErrorCodes
         [ElementUnavailable] = "reobserve",
         [AmbiguousElement] = "reobserve",
         [StaleState] = "reobserve",
+        [CoordinateOutOfRaster] = "correct",
         [ControllerBusy] = "never",
         [ControlStopped] = "never",
         [NotSettable] = "never",

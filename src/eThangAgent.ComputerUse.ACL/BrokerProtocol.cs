@@ -158,9 +158,13 @@ public sealed record CaptureMonitor(int Index, string Name, bool Primary, int[] 
 ///     it.</summary>
 public sealed record CaptureAppFocus(int Pid, string? Title, string? Exe)
 {
+  /// <summary>The window handle of the window that holds the foreground, when the broker named
+  ///     one: it is what tells two windows of one process apart.</summary>
+  public int? WindowId { get; init; }
+
   internal static CaptureAppFocus? From(JsonElement el) =>
     el.ValueKind == JsonValueKind.Object && Wire.Int(el, "pid") is { } pid
-      ? new CaptureAppFocus(pid, Wire.Str(el, "title"), Wire.Str(el, "exe"))
+      ? new CaptureAppFocus(pid, Wire.Str(el, "title"), Wire.Str(el, "exe")) { WindowId = Wire.Int(el, "window_id") }
       : null;
 }
 
@@ -324,6 +328,12 @@ public sealed record CaptureAppResult(
   /// <summary>The pointer block: where the cursor is and what pointer input landed since
   ///     the previous observation. Null when the broker sent none.</summary>
   public CaptureAppPointerBlock? PointerBlock { get; init; }
+
+  /// <summary>The window that holds the foreground when the capture was taken, or null when the
+  ///     broker sent none. A window observation states whether THIS window is the one that
+  ///     holds it, because input aimed at a window that is not in front is refused.</summary>
+  public CaptureAppFocus? Foreground { get; init; }
+
   /// <summary>Parses the reply's result as a capture_app result; null when the result is
   ///     absent, not an object, or missing required keys of the wrong kinds.</summary>
   public static CaptureAppResult? From(BrokerReply reply)
@@ -347,8 +357,14 @@ public sealed record CaptureAppResult(
         ElementTotal = Wire.Int(root, "element_total") ?? elements.Count,
         ElementTruncated = Wire.Bool(root, "element_truncated"),
         PointerBlock = CaptureAppPointerBlock.FromRoot(root),
+        Foreground = ForegroundOf(root),
       }
       : null;
+
+  /// <summary>Reads the optional foreground object: absent or malformed reads as no window
+  ///     holding the foreground, which the renderer states rather than hides.</summary>
+  private static CaptureAppFocus? ForegroundOf(JsonElement root) =>
+    root.TryGetProperty("foreground", out JsonElement foreground) ? CaptureAppFocus.From(foreground) : null;
 
   /// <summary>Reads the mandatory header keys: state_id, a known snapshot_mode, and the
   ///     app/window objects parsed through their typed records. Any miss fails the parse.</summary>

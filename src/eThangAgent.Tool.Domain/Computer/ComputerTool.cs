@@ -23,7 +23,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
   [
     "list_apps", "list_windows", "list_monitors", "observe", "click", "drag", "scroll", "type",
     "set_value", "select_text", "select_option", "key", "paste", "perform_action", "stop",
-    "locate_image", "read_text",
+    "locate_image", "read_text", "key_sequence", "read_clipboard",
   ];
 
   /// <inheritdoc />
@@ -37,7 +37,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         new ToolParameter("app_ref", ToolParameterType.ObjectValue,
             "Object selecting the surface: exactly one of name (string), pid (integer), aumid (string), or monitor (integer display index), optionally plus window_id (integer) for an app. Required for list_windows and observe; optional elsewhere. The bare-string shorthand is not accepted."),
         new ToolParameter("target", ToolParameterType.ObjectValue,
-            "{type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}. Required for click, scroll, set_value, select_text, select_option, perform_action; optional for type and paste."),
+            "{type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>, frame: <string, optional>}. Required for click, scroll, set_value, select_text, select_option, perform_action; optional for type and paste."),
         new ToolParameter("include_screenshot", ToolParameterType.Flag,
             "Optional, observe only (default false): capture a screenshot of the window."),
         new ToolParameter("disable_diffing", ToolParameterType.Flag,
@@ -68,7 +68,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         new ToolParameter("scroll_amount", ToolParameterType.WholeNumber,
             "Required, scroll only: integer 0..100 - how much of the region's content to move, as a PERCENTAGE (50 moves half a page). Never clamped."),
         new ToolParameter("text", ToolParameterType.Text,
-            "Required for type, select_text, key, and paste: the characters to type, the text to select, a key name or X-keysym chord, or the paste content. Non-empty. " +
+            "Required for type, select_text, key, key_sequence, and paste: the characters to type, the text to select, a key name or X-keysym chord, the characters to press as keys, or the paste content. Non-empty. " +
             "Key names (case-insensitive): a-z, 0-9, F1-F24, Return, Enter, Tab, Escape, Esc, Backspace, Delete, Del, Insert, Home, End, PageUp, Prior, PageDown, Next, Up, Down, Left, Right, Space. " +
             "Modifiers join with '+' and come first: ctrl, control, alt, shift, win, super, meta (e.g. ctrl+shift+Tab, alt+F4). One key per call; repeat and hold_seconds repeat it."),
         new ToolParameter("value", ToolParameterType.Text,
@@ -93,7 +93,10 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
             "Required, locate_image only: the image file to find inside the window's raster. The template needs visual variation (a shape, icon, or text); a flat patch is refused."),
         new ToolParameter("min_score", ToolParameterType.WholeNumber,
             "Optional, locate_image only: the match threshold 0..1 (default 0.8). Never clamped."),
-        new ToolParameter("region", ToolParameterType.ObjectValue,
+        new ToolParameter("document_text", ToolParameterType.Flag,
+            "Optional, observe only (default false): return the surface's document text in reading order instead of the element rows. " +
+            "The tree's text rows are assembled into lines by the boxes they occupy, so a page whose tree splits every line into per-word fragments arrives as one block. " +
+            "A document-text observation renders no rows, so index targets stay gated until a tree observation arrives."),        new ToolParameter("region", ToolParameterType.ObjectValue,
             "Optional, observe and read_text: {x, y, width, height} in DELIVERED-RASTER pixels. " +
             "observe crops the screenshot to that rect and resamples it up to fill the delivery ceiling, so text too small to read at whole-window scale arrives legible; " +
             "read_text restricts the OCR to that area. " +
@@ -122,11 +125,12 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" A handle target resolves to that element's CURRENT index in the latest observation, so a click by handle needs no fresh observe; address by handle when you have the row from an earlier observation and the tree may have moved.")
         .Append(" A handle the latest observation does not carry is ELEMENT_UNAVAILABLE naming the handle - the window may have closed or the control been rebuilt - so observe again to see the handles the window carries now.")
         .Append(" A row whose runtime id could not be read renders no #token, and no handle target can name it; address such a row by index.")
+        .Append(" A row whose name is longer than 200 characters renders its first 200 characters, an ellipsis, and a name_len=<total characters> token: the name was cut for display only, so the row stays addressable by index or handle, and a role-and-name selector still matches the FULL name.")
         .Append(" The selector form names the control instead of its position, so it survives the tree being renumbered between observations: role is matched case-insensitively against the role the observe rows show (for example 'button'), and name is matched against the row's name.")
         .Append(" An EXACT name match wins outright; only when no element carries the exact name does a case-insensitive match apply, so a page holding both 'Open' and 'open' resolves 'open' to the element that reads 'open'.")
         .Append(" The selector resolves against the latest observation of the referenced window and travels to the app as an element index - it is the same click, addressed by name.")
         .Append(" No element matching the selector is ELEMENT_UNAVAILABLE naming the role and name searched; more than one match is AMBIGUOUS_ELEMENT listing every candidate's index, role, name, and box, so you pick one by index rather than observing again.")
-        .Append(" Observe accepts include_screenshot, disable_diffing, force, offset, limit, and region (force always re-scans and returns the full tree); stop accepts reason; drag takes from_target and to; perform_action takes action_name;")
+        .Append(" Observe accepts include_screenshot, disable_diffing, force, offset, limit, region, and document_text (force always re-scans and returns the full tree); stop accepts reason; drag takes from_target and to; perform_action takes action_name;")
         .Append(" select_text takes prefix, suffix, and selection_type; select_option takes value; key takes repeat and hold_seconds; paste takes format; click takes mouse_button, click_count, and modifiers.")
         .Append(" select_option selects ONE option by name in a combo box, a list, or an option group, through the accessibility pattern rather than a click: the option is chosen by its name, so it works whether or not the control's popup is a separate window.")
         .Append(" It resolves in one of two ways, in this order: when the target is itself a selectable item, that item is selected; otherwise the target must open a popup, so it is expanded, the descendant whose name matches value is selected, and the popup is collapsed again.")
@@ -136,12 +140,15 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" perform_action accepts action_name 'select' when the element advertises SelectionItem, which selects that one list item or radio button without naming an option.")
         .Append(" locate_image takes template_path (an image file to find inside the window's raster) and min_score (0..1, default 0.8);")
         .Append(" read_text takes an optional region {x, y, width, height} in raster pixels.")
+        .Append(" read_clipboard takes no argument and returns the host clipboard's text as a `clipboard: <N> character(s)` line followed by the text verbatim, or `(the clipboard holds no text)` when it is empty: it is the read half of paste, so a copy made in any app (ctrl+c, or a Copy menu) arrives as text without a screenshot or an accessibility tree.")
         .Append(" These two are the vision path for surfaces that expose pixels instead of an accessibility tree - a remote desktop, a video frame, a drawing:")
         .Append(" they render one line per finding carrying x, y, width, height, centre, and score (matches) or confidence (words), all in RASTER pixels - the same space a coordinate target accepts, so a reported centre is usable as-is.")
         .Append(" A template with no visual variation is refused rather than matched everywhere.")
         .Append(" Every input action naming an app_ref for an APP brings that window to the foreground first, automatically: injection reaches whatever window holds focus, so the tool focuses the target rather than requiring the caller to ask.")
         .Append(MonitorContract())
         .Append(" When the target still is not foreground, the FOREGROUND_REQUIRED refusal names the process that holds it - its pid, its executable file name, and its main window title - so you can see what you are competing with instead of guessing.")
+        .Append(" The check is per WINDOW, not per process: an app with several windows can hold the foreground with one of them while the action is aimed at another, so a target naming window_id is verified against THAT window, and a target naming only a pid is verified against the app's first visible window. The refusal names both windows - the target window's pid and id, and the foreground window's pid, id, executable, and title - so a click that aimed at the wrong window of the right app reads as exactly that.")
+        .Append(" An observation of a window states a `foreground:` line: either that this window holds the foreground, or which window does, with its pid, id, executable, and title - so you know before you act whether input aimed at this window will be refused.")
         .Append(" When a bring-forward was attempted, the refusal also states that it was attempted and what the attempt returned; when the foreground process's identity cannot be read (it exited, or its window has no title), the refusal names the pid alone and says the identity was unavailable rather than inventing a name.")
         .Append(" A native Open or Save dialog is an ordinary window, not a special case: observe it, set_value its file-name edit to the ABSOLUTE path, then click its Open or Save button by element index.")
         .Append(" Both steps are UIA operations on the dialog itself, so neither depends on which window holds focus; type and Return do, and are the fallback only when the edit exposes no Value pattern.")
@@ -163,20 +170,24 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" Key names are case-insensitive: a-z, 0-9, F1-F24, punctuation, Return, Enter, Tab, Escape, Esc, Backspace, Delete, Del, Insert, Home, End, PageUp, Prior, PageDown, Next, Up, Down, Left, Right, Space;")
         .Append(" punctuation resolves through the active keyboard layout, so '.' is the period key and '!' carries the shift it needs;")
         .Append(" modifiers ctrl|control|alt|shift|win|super|meta join with '+' and come first (ctrl+shift+Tab). One key per call.")
+        .Append(" key_sequence takes literal text in text and presses it one character at a time, each character as the key chord the active keyboard layout produces for it - the physical-keyboard path, for surfaces that read key codes and drop injected text (a canvas, a remote console). A newline presses Return and a tab presses Tab. The whole sequence is expanded before the first key is pressed, so a character the active layout cannot produce refuses the call naming the character and its position with nothing pressed at all. text is at most 2000 characters per call; the receipt states `[computer] <N> key chords dispatched`, and a send that fails part-way reports dispatch=possibly_sent naming how many chords landed.")
+        .Append(" document_text true returns the observed surface's document text in reading order instead of the element rows: the tree's text rows are assembled into lines by the boxes they occupy - rows sharing a line joined in x order, lines in y order - so a page whose accessibility tree splits every line into per-word fragments arrives as the block it reads as. The header states how many lines were assembled from how many text rows. A surface whose tree carries no text rows says so and names how many rows it does carry. A document-text observation renders no rows, so index targets stay gated until a tree observation arrives, while a role-and-name or handle target still resolves against the observation on record.")
         .Append(" Observe shows one page of the element tree: 400 elements by default, starting at offset. When elements exist beyond the page, the tree text ends with a `paging:` line naming the total and the offset that reaches the next page - so a large tree is walked page by page and never silently cut. A tree deeper than the walk's depth cap says so in that line, and elements below that depth are not reachable by paging.")
         .Append(" Output: observe renders the element tree text as content; with include_screenshot true the screenshot is attached as an image when the model has image input,")
         .Append(" otherwise the line `[computer] screenshot withheld: model has no image input` is appended (the capture is still requested).")
         .Append(" A screenshot is downscaled so its longest edge is at most 1280 pixels, and the tree header's `coordinates:` line states the contract exactly:")
         .Append(" a coordinate target takes DELIVERED-RASTER pixels - the pixel you read off the image, never multiplied by anything. When the text in a region is too small to read, observe again with region={x,y,width,height} to get that area zoomed.")
         .Append(" A zoomed observation adds a `zoom:` line naming the region the image was cropped from and stating that its x and y are pixels of THAT zoomed image: a coordinate target resolves such a pixel against that region, so the pixel you read off the zoomed image is used as-is and needs no conversion.")
+        .Append(" Every delivered raster also adds a `frame:` line naming the id its image was registered under. A coordinate target takes an optional frame member carrying that id and then resolves its pixel against THAT image, whatever was delivered after it; omitting frame addresses the newest delivered image. So a pixel read off a full-window image is still addressable after a zoom, and a pixel read off a zoom is addressable while it is the newest image.")
         .Append(" When this observation's raster is a different size from the previous observation of the same window, the header adds a `size changed:` line naming the previous size and stating that a coordinate read from that earlier image is not valid for this one - read the coordinate off the image in THIS result.")
         .Append(" An observation whose raster size matches the previous one, or the first observation of a window, states neither line.")
         .Append(" Every other action renders one line `[computer] ok <action> action_sent=<true|false> dispatch=<accepted|possibly_sent>`;")
         .Append(" when the command requested a post-action state and the receipt carries a tree, that tree is appended;")
         .Append(" when a click, drag, or scroll reports effect_evidence=unchanged, the line `[computer] effect_evidence=unchanged - the app state is byte-identical; do not repeat the same coordinate; prefer an element index or keyboard` is appended.")
         .Append(" Failures render `Error [Code]: <message>` plus a `retry=<hint>` line where hint is reobserve (ELEMENT_UNAVAILABLE, AMBIGUOUS_ELEMENT, STALE_STATE - the desktop moved or the selector was not specific enough, observe first),")
+        .Append(" correct (COORDINATE_OUT_OF_RASTER - the pixel lies outside the delivered image and the call's own arguments are what must change),")
         .Append(" never (CONTROLLER_BUSY, CONTROL_STOPPED, NOT_SETTABLE, NOT_SELECTABLE, ACTION_UNAVAILABLE, VERSION_MISMATCH - repeating cannot help), or retry (everything else).")
-        .Append(" Error codes: APP_NOT_FOUND, AMBIGUOUS_APP, ELEMENT_UNAVAILABLE, AMBIGUOUS_ELEMENT, STALE_STATE, NOT_SETTABLE, NOT_SELECTABLE, ACTION_UNAVAILABLE, FOREGROUND_REQUIRED,")
+        .Append(" Error codes: APP_NOT_FOUND, AMBIGUOUS_APP, ELEMENT_UNAVAILABLE, AMBIGUOUS_ELEMENT, STALE_STATE, COORDINATE_OUT_OF_RASTER, NOT_SETTABLE, NOT_SELECTABLE, ACTION_UNAVAILABLE, FOREGROUND_REQUIRED,")
         .Append(" CONTROLLER_BUSY, CONTROL_STOPPED, HELPER_UNAVAILABLE, VERSION_MISMATCH, TIMEOUT, INVALID_APP, LAUNCH_FAILED, INTERNAL. Parser errors use Error [Code]: too.");
     return d.ToString();
   }

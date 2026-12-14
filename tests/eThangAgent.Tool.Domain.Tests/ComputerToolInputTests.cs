@@ -215,6 +215,94 @@ public class ComputerToolInputTests
     Assert.Equal(2, command.HoldSeconds);
   }
 
+  /// <summary>read_clipboard takes no argument of its own: the clipboard is the host's, and the
+  ///     action names it.</summary>
+  [Fact]
+  public void ReadClipboard_ParsesToTheCommand()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout("\"action\":\"read_clipboard\""));
+    _ = Assert.IsType<ComputerCommand.ReadClipboard>(input.ToCommand());
+  }
+
+  [Fact]
+  public void ReadClipboard_WithAnArgument_IsAnUnknownParameter()
+  {
+    string json = WithTimeout("\"action\":\"read_clipboard\"," + AppRef);
+    Assert.Equal("UnknownParameter", ErrorCode(json));
+  }
+  /// <summary>document_text asks observe for the document text in reading order instead of the
+  ///     element rows, so a page whose tree is per-word fragments arrives as a block.</summary>
+  [Fact]
+  public void Observe_DocumentText_ParsesTheFlag()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"observe\",\"app_ref\":{\"pid\":42},\"document_text\":true"));
+    ComputerCommand.Observe command = Assert.IsType<ComputerCommand.Observe>(input.ToCommand());
+    Assert.True(command.DocumentText);
+  }
+
+  [Fact]
+  public void Observe_WithoutDocumentText_DefaultsToFalse()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout("\"action\":\"observe\",\"app_ref\":{\"pid\":42}"));
+    ComputerCommand.Observe command = Assert.IsType<ComputerCommand.Observe>(input.ToCommand());
+    Assert.False(command.DocumentText);
+  }
+
+  /// <summary>document_text is an observe-only argument: on any other action it is an unknown
+  ///     parameter rather than a silently ignored key.</summary>
+  [Fact]
+  public void DocumentText_OnANonObserveAction_IsAnUnknownParameter()
+  {
+    string json = WithTimeout("\"action\":\"click\"," + ElementTarget + ",\"document_text\":true");
+    Assert.Equal("UnknownParameter", ErrorCode(json));
+  }
+  /// <summary>key_sequence carries the literal characters to press and nothing else: the
+  ///     expansion into chords is the broker's, so the command travels as the text itself.</summary>
+  [Fact]
+  public void KeySequence_CarriesTheTextToPress()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"key_sequence\",\"text\":\"Get-Date\""));
+    ComputerCommand.KeySequence command = Assert.IsType<ComputerCommand.KeySequence>(input.ToCommand());
+    Assert.Equal("Get-Date", command.Text);
+    Assert.Equal("auto", command.Strategy);
+  }
+
+  [Fact]
+  public void KeySequence_WithoutText_Fails()
+  {
+    string json = WithTimeout("\"action\":\"key_sequence\"");
+    Assert.Equal("MissingParameter", ErrorCode(json));
+  }
+
+  [Fact]
+  public void KeySequence_EmptyText_Fails()
+  {
+    string json = WithTimeout("\"action\":\"key_sequence\",\"text\":\"\"");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+  }
+
+  /// <summary>The per-call cap is refused rather than clamped, and the refusal names the cap:
+  ///     each character is one injected key press, so an unbounded string would hold the input
+  ///     gate for minutes.</summary>
+  [Fact]
+  public void KeySequence_TextOverTheCap_Fails_NamingTheCap()
+  {
+    string json = WithTimeout("\"action\":\"key_sequence\",\"text\":\"" + new string('a', 2001) + "\"");
+    Result<ComputerToolInput> parsed = Parse(json);
+    Assert.False(parsed.IsSuccess);
+    Assert.Equal("InvalidParameterValue", parsed.Error.Code);
+    Assert.Contains("2000", parsed.Error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void KeySequence_TextAtTheCap_IsAccepted()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"key_sequence\",\"text\":\"" + new string('a', 2000) + "\""));
+    Assert.Equal(2000, input.Text?.Length);
+  }
   [Fact]
   public void Paste_ParsesFormat()
   {
@@ -410,6 +498,39 @@ public class ComputerToolInputTests
   public void Target_CoordinateMissingY_Fails()
   {
     string json = WithTimeout("\"action\":\"click\",\"target\":{\"type\":\"coordinate\",\"x\":5}");
+    Assert.Equal("InvalidParameterValue", ErrorCode(json));
+  }
+
+  /// <summary>A coordinate target may name the delivered frame it was read from, so a pixel
+  ///     read off an image is still addressable after a newer observation was delivered.</summary>
+  [Fact]
+  public void Target_CoordinateWithAFrame_CarriesTheFrameId()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"coordinate\",\"x\":10,\"y\":20,\"frame\":\"frame-1a2b3c4d\"}"));
+    ComputerCommand.Click command = Assert.IsType<ComputerCommand.Click>(input.ToCommand());
+    Assert.Equal("frame-1a2b3c4d", command.Target.Frame);
+    Assert.Equal(10, command.Target.X);
+  }
+
+  /// <summary>A coordinate target with no frame names the newest delivered image, which is
+  ///     what every coordinate target meant before the frame member existed.</summary>
+  [Fact]
+  public void Target_CoordinateWithoutAFrame_CarriesNoFrameId()
+  {
+    ComputerToolInput input = ParseOk(WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"coordinate\",\"x\":10,\"y\":20}"));
+    ComputerCommand.Click command = Assert.IsType<ComputerCommand.Click>(input.ToCommand());
+    Assert.Null(command.Target.Frame);
+  }
+
+  /// <summary>An empty frame is refused rather than read as 'the newest': an empty string names
+  ///     no frame, and the caller wrote something it did not mean.</summary>
+  [Fact]
+  public void Target_CoordinateWithAnEmptyFrame_Fails()
+  {
+    string json = WithTimeout(
+        "\"action\":\"click\",\"target\":{\"type\":\"coordinate\",\"x\":10,\"y\":20,\"frame\":\"\"}");
     Assert.Equal("InvalidParameterValue", ErrorCode(json));
   }
 

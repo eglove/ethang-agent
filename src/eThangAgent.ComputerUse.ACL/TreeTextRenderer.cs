@@ -17,13 +17,16 @@ namespace eThangAgent.ComputerUse.ACL;
 /// <param name="ScreenshotDelivered">Whether this observation delivered a raster of its own. A
 ///     withheld raster is an image the model never received, so nothing may be stated about how
 ///     its size compares with an earlier one.</param>
+/// <param name="FrameId">The id the delivered raster was registered under, or null when no
+///     frame was registered for it.</param>
 internal readonly record struct Delivery(
     int? Width,
     int? Height,
     VisionRect? Region,
     int? PreviousWidth,
     int? PreviousHeight,
-    bool ScreenshotDelivered);
+    bool ScreenshotDelivered,
+    string? FrameId = null);
 
 /// <summary>Renders the capture_app element table into the model-facing tree text
 ///     (spec 3.2): page header, per-element rows on the fixed flag order, the
@@ -34,6 +37,7 @@ public static class TreeTextRenderer
   private const int DefaultTrimCap = 1500;
   private const int IndentCap = 24;
   private const int MaxValueLength = 60;
+  private const int MaxNameLength = 200;
   private const char Ellipsis = '\u2026';
 
   /// <summary>The display list as one line per display. A result that does not carry the
@@ -81,6 +85,114 @@ public static class TreeTextRenderer
         $"monitor {monitor.Index} {Quote(monitor.Name)} {monitor.Bounds[2]}x{monitor.Bounds[3]} at ({monitor.Bounds[0]},{monitor.Bounds[1]}) scale={monitor.Scale:0.###}{(monitor.Primary ? " primary" : string.Empty)}");
   }
 
+  /// <summary>Renders one window capture as its document text in reading order: the same header
+  ///     the tree render carries, then the text fragments assembled into lines. The element rows
+  ///     are not rendered, so the caller has not been shown the tree and index targets stay gated
+  ///     until a tree observation arrives; role-and-name and handle targets still resolve against
+  ///     the observation on record.</summary>
+  internal static string RenderDocumentText(CaptureAppResult capture, Delivery delivery)
+  {
+    ArgumentNullException.ThrowIfNull(capture);
+    BoxSpace boxes = BoxSpaceFor(capture, delivery.Width, delivery.Height);
+    StringBuilder sb = new();
+    AppendHeader(sb, capture, delivery, boxes);
+    return sb.Append(DocumentTextBlock(capture.Elements)).ToString();
+  }
+
+  /// <summary>The same render for one display capture: the display header, then the document
+  ///     text of every window on it in one reading order.</summary>
+  internal static string RenderDocumentText(CaptureMonitorResult capture, Delivery delivery)
+  {
+    ArgumentNullException.ThrowIfNull(capture);
+    BoxSpace boxes = BoxSpaceFor(capture, delivery.Width, delivery.Height);
+    StringBuilder sb = new();
+    AppendMonitorHeader(sb, capture, delivery, boxes);
+    return sb.Append(DocumentTextBlock(capture.Elements)).ToString();
+  }
+
+  /// <summary>The document text block: the observation's text rows assembled into lines in
+  ///     reading order - rows grouped by the line their boxes share, ordered by x within a line
+  ///     and by y across lines. A surface whose tree carries no text rows says so instead of
+  ///     rendering an empty block.</summary>
+  internal static string DocumentTextBlock(IReadOnlyList<CaptureAppElement> elements)
+  {
+    List<CaptureAppElement> fragments = [.. elements.Where(IsTextFragment)];
+    if (fragments.Count == 0)
+    {
+      return string.Create(CultureInfo.InvariantCulture,
+          $"document text: this observation carries no text rows ({elements.Count} rows present), so there is no text to assemble; observe without document_text to see the element rows.\n");
+    }
+
+    List<string> lines = [.. ReadingOrderLines(fragments)];
+    StringBuilder sb = new();
+    _ = sb.Append(CultureInfo.InvariantCulture,
+        $"document text ({lines.Count} line(s) assembled from {fragments.Count} text rows in reading order):\n");
+    foreach (string line in lines)
+    {
+      _ = sb.Append(line).Append('\n');
+    }
+
+    return sb.ToString();
+  }
+
+  /// <summary>True when the row is a text fragment: its role is the text role and its name is
+  ///     not empty. A row whose name is a whole document is not a fragment, so the page is not
+  ///     stated twice.</summary>
+  private static bool IsTextFragment(CaptureAppElement e) =>
+    HasText(e.Title) && string.Equals(e.Role, "Text", StringComparison.OrdinalIgnoreCase);
+
+  /// <summary>Groups the fragments into lines by the vertical band their boxes share, orders
+  ///     each line by x, and joins the fragments with single spaces: the reading order the
+  ///     accessibility tree's per-word fragmentation hides.</summary>
+  private static IEnumerable<string> ReadingOrderLines(IReadOnlyList<CaptureAppElement> fragments)
+  {
+    List<List<CaptureAppElement>> lines = [];
+    foreach (CaptureAppElement fragment in fragments.OrderBy(static e => e.Bounds[1]).ThenBy(static e => e.Bounds[0]))
+    {
+      List<CaptureAppElement>? line = lines.FirstOrDefault(existing => SameLine(existing[0], fragment));
+      if (line is null)
+      {
+        lines.Add([fragment]);
+      }
+      else
+      {
+        line.Add(fragment);
+      }
+    }
+
+    foreach (List<CaptureAppElement> line in lines)
+    {
+      string joined = string.Join(' ', line.OrderBy(static e => e.Bounds[0]).Select(static e => Flatten(e.Title).Trim()));
+      yield return CollapseSpaces(joined);
+    }
+  }
+
+  /// <summary>True when two fragments sit on one line: their top edges are within half the
+  ///     smaller box's height, which keeps a wrapped fragment (a taller box) on its own first
+  ///     line while a label centred in a taller control still joins the line it reads on.</summary>
+  private static bool SameLine(CaptureAppElement a, CaptureAppElement b) =>
+    Math.Abs(a.Bounds[1] - b.Bounds[1]) <= Math.Min(a.Bounds[3], b.Bounds[3]) / 2;
+
+  /// <summary>Runs of whitespace collapse to one space, so a fragment that was only a space
+  ///     does not double the gap between the words around it.</summary>
+  private static string CollapseSpaces(string text)
+  {
+    StringBuilder sb = new(text.Length);
+    bool lastWasSpace = false;
+    foreach (char c in text)
+    {
+      bool space = char.IsWhiteSpace(c);
+      if (space && lastWasSpace)
+      {
+        continue;
+      }
+
+      _ = sb.Append(space ? ' ' : c);
+      lastWasSpace = space;
+    }
+
+    return sb.ToString().Trim();
+  }
   /// <summary>Renders one capture_app result. Delta results (base_state_id present)
   ///     render changed rows only behind the ax_snapshot line; no_change results
   ///     render the single summary sentence; full results render the tree trimmed
@@ -248,6 +360,11 @@ public static class TreeTextRenderer
     CaptureAppWindow w = capture.Window;
     _ = sb.Append("window: ").Append(Quote(w.Title)).Append(" id=")
         .Append(CultureInfo.InvariantCulture, $"{w.WindowId} bounds=[{w.Bounds[0]},{w.Bounds[1]},{w.Bounds[2]},{w.Bounds[3]}]\n");
+    if (capture.Foreground is { } foreground)
+    {
+      _ = sb.Append("foreground: ").Append(ForegroundSentence(foreground, w.WindowId)).Append('\n');
+    }
+
     AppendScreenshotScale(sb, capture.Screenshot, w.Bounds, "window", delivery);
     _ = sb.Append(BoxSpaceSentence(boxes)).Append('\n');
     AppendScrollSummary(sb, capture.Elements);
@@ -260,6 +377,21 @@ public static class TreeTextRenderer
     {
       _ = sb.Append("surface: kind=").Append(w.SurfaceKind).Append(" lifecycle=").Append(w.SurfaceLifecycle).Append('\n');
     }
+  }
+
+  /// <summary>Whether the observed window is the one that holds the foreground, and when it is
+  ///     not, which window does: input aimed at a window that is not in front is refused, so the
+  ///     caller learns which window it is competing with before it acts.</summary>
+  internal static string ForegroundSentence(CaptureAppFocus foreground, int windowId)
+  {
+    if (foreground.WindowId == windowId)
+    {
+      return "this window holds the foreground";
+    }
+
+    string id = foreground.WindowId is { } handle ? $" id {handle}" : string.Empty;
+    return string.Create(CultureInfo.InvariantCulture,
+        $"NOT the foreground window - pid {foreground.Pid}{id} {Quote(foreground.Exe ?? "-")} {Quote(foreground.Title)} holds it; input aimed at this window is refused unless it can be brought forward");
   }
 
   /// <summary>The display header: which display this is, and which window holds focus -
@@ -324,6 +456,12 @@ public static class TreeTextRenderer
         $"screenshot: {width}x{height} pixels for a {bounds[2]}x{bounds[3]} {noun} (the {noun} is {factor:0.###}x this raster){CropNote(delivered)}.\n");
     _ = sb.Append(CultureInfo.InvariantCulture,
         $"coordinates: x and y are DELIVERED-RASTER pixels, 0..{width - 1} across and 0..{height - 1} down - exactly what you read off the image. Do NOT multiply by {factor:0.###}; a coordinate target takes the raster pixel as-is.\n");
+    if (delivery.FrameId is { Length: > 0 } frame)
+    {
+      _ = sb.Append(CultureInfo.InvariantCulture,
+          $"frame: {frame} {width}x{height} - name this id as a coordinate target's frame to address a pixel of THIS image, whatever was delivered after it; omitting frame takes the newest delivered image.\n");
+    }
+
     AppendSpaceSentences(sb, delivered, width, height, delivery);
   }
 
@@ -643,7 +781,7 @@ public static class TreeTextRenderer
     }
 
     StringBuilder line = new();
-    _ = line.Append(CultureInfo.InvariantCulture, $"scroll: [{index}] {Quote(Flatten(title))} ");
+    _ = line.Append(CultureInfo.InvariantCulture, $"scroll: [{index}] {NameToken(title)} ");
     _ = line.Append(ScrollPositionText(scroll.VerticalPercent, scroll.ViewPercent));
     _ = line.Append(CultureInfo.InvariantCulture, $" ({token})");
     return line.ToString();
@@ -757,7 +895,7 @@ public static class TreeTextRenderer
     _ = sb.Append(e.Role);
     if (HasText(e.Title))
     {
-      _ = sb.Append(' ').Append(Quote(Flatten(e.Title)));
+      _ = sb.Append(' ').Append(NameToken(e.Title));
     }
 
     if (HasText(e.Value))
@@ -982,6 +1120,19 @@ public static class TreeTextRenderer
 
   /// <summary>Newlines flatten to spaces so one element stays one line.</summary>
   private static string Flatten(string? s) => (s ?? string.Empty).Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal);
+
+  /// <summary>A row's name: whole when it fits the cap, otherwise its first characters, an
+  ///     ellipsis, and a name_len token carrying the full length. A control's accessible name
+  ///     can be an entire document, so an unbounded name costs thousands of characters on one
+  ///     row; the token says the name was cut, and the row stays addressable by index or
+  ///     handle. A name at or under the cap renders whole with no token.</summary>
+  private static string NameToken(string? name)
+  {
+    string flat = Flatten(name);
+    return flat.Length <= MaxNameLength
+      ? Quote(flat)
+      : string.Create(CultureInfo.InvariantCulture, $"{Quote(flat[..MaxNameLength] + Ellipsis)} name_len={flat.Length}");
+  }
 
   private static string Truncate(string value) => value.Length <= MaxValueLength
     ? value
