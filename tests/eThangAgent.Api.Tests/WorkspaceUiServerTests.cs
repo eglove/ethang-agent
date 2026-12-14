@@ -71,20 +71,50 @@ public class WorkspaceUiServerTests
         Assert.Contains("UiNotPresent", page, StringComparison.Ordinal);
       }, authorUi: false);
 
+  /// <summary>A UI that imports a stylesheet is served it, and the shell and its assets
+  ///     are uncacheable so a reload always fetches the module a rebuild produced.</summary>
+  [Fact]
+  public Task StartAsync_WhenTheUiImportsAStylesheet_ServesItUncacheable()
+      => WithUiAsync(async running =>
+      {
+        string page = await running.GetAsync("ui/?" + Token(running)).ConfigureAwait(false);
+        Assert.Contains("href=\"/ui/main.css?", page, StringComparison.Ordinal);
+
+        string css = await running.GetAsync("ui/main.css?" + Token(running))
+            .ConfigureAwait(false);
+        Assert.Contains("color", css, StringComparison.Ordinal);
+
+        using HttpClient client = new();
+        using HttpResponseMessage module = await client
+            .GetAsync(new Uri(running.BaseAddress, "ui/main.js?" + Token(running)),
+                TestContext.Current.CancellationToken).ConfigureAwait(false);
+        Assert.True(module.IsSuccessStatusCode, $"GET ui/main.js answered {module.StatusCode}");
+        Assert.Contains("no-store", module.Headers.CacheControl?.ToString() ?? "",
+            StringComparison.Ordinal);
+      }, stylesheet: true);
+
   /// <summary>Runs one body against a server serving a workspace that authored a UI.
   ///     </summary>
   /// <param name="body">What to do with the running server.</param>
   /// <param name="authorUi">False to serve a workspace that has no UI.</param>
+  /// <param name="stylesheet">True to author a stylesheet the entry imports.</param>
   /// <returns>The body's task.</returns>
-  private static async Task WithUiAsync(Func<RunningUi, Task> body, bool authorUi = true)
+  private static async Task WithUiAsync(Func<RunningUi, Task> body, bool authorUi = true,
+      bool stylesheet = false)
   {
     ArgumentNullException.ThrowIfNull(body);
 
     using UiWorkspace workspace = new();
     if (authorUi)
     {
+      if (stylesheet)
+      {
+        _ = workspace.Write(".ethang/ui/style.css", ".view { color: #e8e8f0; }");
+      }
+
       _ = workspace.Write(".ethang/ui/main.ts",
-          "import { Effect, Layer } from \"effect\"\n"
+          (stylesheet ? "import \"./style.css\"\n" : string.Empty)
+          + "import { Effect, Layer } from \"effect\"\n"
           + "import { BrowserHost, Html } from \"@effect/ui/html\"\n"
           + "const App = Html.component({ name: \"App\" }).make({\n"
           + "  init: () => ({}), update: ($) => $.model,\n"

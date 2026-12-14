@@ -40,9 +40,12 @@ internal static class WorkspaceUiEndpoints
 
   /// <summary>The shell. A source that does not compile is a page saying so, not a blank
   ///     pane.</summary>
-  private static async Task<IResult> IndexAsync(WorkspaceUiHost host, CancellationToken ct)
+  private static async Task<IResult> IndexAsync(WorkspaceUiHost host, HttpContext context,
+      CancellationToken ct)
   {
     ArgumentNullException.ThrowIfNull(host);
+    ArgumentNullException.ThrowIfNull(context);
+    NoStore(context);
 
     // A WORKSPACE WITH NO UI IS A PAGE SAYING SO, not a blank pane: the tab only exists when
     // the directory does, so reaching this is a source that was deleted under an open tab.
@@ -58,9 +61,12 @@ internal static class WorkspaceUiEndpoints
   }
 
   /// <summary>The compiled module.</summary>
-  private static async Task<IResult> ScriptAsync(WorkspaceUiHost host, CancellationToken ct)
+  private static async Task<IResult> ScriptAsync(WorkspaceUiHost host, HttpContext context,
+      CancellationToken ct)
   {
     ArgumentNullException.ThrowIfNull(host);
+    ArgumentNullException.ThrowIfNull(context);
+    NoStore(context);
 
     Result<WorkspaceUiBundle> bundle = await host.BundleAsync(false, ct).ConfigureAwait(false);
     return bundle.IsSuccess
@@ -69,9 +75,12 @@ internal static class WorkspaceUiEndpoints
   }
 
   /// <summary>The compiled stylesheet, or a 404 when the source imported none.</summary>
-  private static async Task<IResult> StyleAsync(WorkspaceUiHost host, CancellationToken ct)
+  private static async Task<IResult> StyleAsync(WorkspaceUiHost host, HttpContext context,
+      CancellationToken ct)
   {
     ArgumentNullException.ThrowIfNull(host);
+    ArgumentNullException.ThrowIfNull(context);
+    NoStore(context);
 
     Result<WorkspaceUiBundle> bundle = await host.BundleAsync(false, ct).ConfigureAwait(false);
     return bundle switch
@@ -94,6 +103,12 @@ internal static class WorkspaceUiEndpoints
         : Results.Json(new RebuildResponse(false, bundle.Error.Message),
             statusCode: StatusCodes.Status400BadRequest);
   }
+
+  /// <summary>Marks a response uncacheable. The shell and its assets keep their URLs
+  ///     across a rebuild, so a cached copy is the previous module shown again.</summary>
+  /// <param name="context">The response to mark.</param>
+  private static void NoStore(HttpContext context) =>
+      context.Response.Headers.CacheControl = "no-store";
 
   /// <summary>One directory of the workspace.</summary>
   private static IResult Tree(WorkspaceUiHost host, string? path)
