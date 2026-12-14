@@ -16,7 +16,7 @@ public class EmbeddedSkillCatalogTests
         "receiving-code-review", "requesting-code-review", "reviewing-workflows", "scientific-method",
         "systematic-debugging",
         "test-driven-development", "using-git-worktrees", "using-skills",
-        "verification-before-completion", "writing-workflows",
+        "verification-before-completion", "workspace-ui", "writing-workflows",
     ];
 
   [Fact]
@@ -321,6 +321,27 @@ public class EmbeddedSkillCatalogTests
       Assert.True(findings.Count == 0,
           $"{s.Name}: " + string.Join("; ", findings.Select(f => $"{f.Rule}: {f.Message}")));
     });
+  }
+
+  /// <summary>The workspace-ui skill is the map a session reads before authoring a workspace
+  ///     UI, so it names the declaration, the credential the shell hands the page, the routes
+  ///     the page reads through, and the toolchain that ships with the harness.</summary>
+  [Fact]
+  public async Task TheWorkspaceUiSkill_NamesTheDeclarationTheCredentialAndTheRoutes()
+  {
+    Result<SkillDefinition> r = await _catalog.GetAsync("workspace-ui",
+        ct: TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess, r.Error?.Message);
+    string body = r.Value.Body;
+
+    Assert.Contains(".ethang/ui/main.ts", body, StringComparison.Ordinal);
+    Assert.Contains("window.ethang", body, StringComparison.Ordinal);
+    Assert.Contains("Authorization: Bearer", body, StringComparison.Ordinal);
+    Assert.Contains("/ui/tree", body, StringComparison.Ordinal);
+    Assert.Contains("/ui/file", body, StringComparison.Ordinal);
+    Assert.Contains("/v1/sessions", body, StringComparison.Ordinal);
+    Assert.Contains("esbuild", body, StringComparison.Ordinal);
+    Assert.Contains("no restart", body, StringComparison.Ordinal);
   }
 
   [Fact]

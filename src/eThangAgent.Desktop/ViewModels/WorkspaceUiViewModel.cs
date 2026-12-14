@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using eThangAgent.SharedKernel;
+using eThangAgent.WorkspaceUi.ACL;
 using eThangAgent.WorkspaceUiDomain;
 
 namespace eThangAgent.Desktop.ViewModels;
@@ -23,6 +24,8 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
 
   private readonly string _workspaceRoot;
   private readonly Func<CancellationToken, Task<Result<WorkspaceUiEndpoint>>> _start;
+  private readonly Action<Action> _marshal;
+  private readonly WorkspaceUiPresenceWatcher _presence;
   private readonly HttpClient _http = new();
   private WorkspaceUiEndpoint? _endpoint;
   private FileSystemWatcher? _watch;
@@ -43,13 +46,21 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   ///     without opening a listener.</summary>
   /// <param name="workspaceRoot">The absolute workspace root.</param>
   /// <param name="start">How the server is started.</param>
+  /// <param name="marshal">How a change observed off the UI thread is delivered to it.
+  ///     </param>
   public WorkspaceUiViewModel(string workspaceRoot,
-      Func<CancellationToken, Task<Result<WorkspaceUiEndpoint>>> start)
+      Func<CancellationToken, Task<Result<WorkspaceUiEndpoint>>> start,
+      Action<Action>? marshal = null)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
     ArgumentNullException.ThrowIfNull(start);
     _workspaceRoot = workspaceRoot;
     _start = start;
+    _marshal = marshal ?? (action => Avalonia.Threading.Dispatcher.UIThread.Post(action));
+    _presence = new WorkspaceUiPresenceWatcher(workspaceRoot);
+    HasUi = _presence.Present;
+    _presence.Changed += OnPresenceChanged;
+    _presence.Start();
   }
 
   /// <summary>The address the panel shows, or null until the server is listening.</summary>
@@ -64,6 +75,12 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   /// <summary>Whether the page is on screen, so the tab can show its status instead.</summary>
   public bool HasPage => PageAddress is not null;
 
+  /// <summary>Whether the workspace authors a UI right now: the entry file exists. The tab
+  ///     strip follows this, so a UI written while the window is open gets its tab without the
+  ///     window being reopened, and one deleted under an open tab takes the tab with it.</summary>
+  [ObservableProperty]
+  public partial bool HasUi { get; private set; }
+
   /// <summary>Starts the server, once, and points the panel at it.
   ///     <para>THE FIRST SELECTION IS THE START. Every later selection is a no-op, so moving
   ///     between tabs never restarts a browser engine or recompiles the source.</para>
@@ -73,6 +90,12 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   {
     if (_activated || _disposed)
     {
+      return;
+    }
+
+    if (!HasUi)
+    {
+      Status = "This workspace has no UI: it needs a .ethang/ui/main.ts.";
       return;
     }
 
@@ -147,6 +170,50 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     _watch.EnableRaisingEvents = true;
   }
 
+  /// <summary>A change of presence arrives on the watcher's thread, so it is delivered to
+  ///     the UI thread before it touches anything bound to the window.</summary>
+  /// <param name="sender">The watcher that raised it.</param>
+  /// <param name="e">The change, carrying whether the entry file exists now.</param>
+  private void OnPresenceChanged(object? sender, WorkspaceUiPresenceChangedEventArgs e) =>
+      _marshal(() => ApplyPresence(e.Present));
+
+  /// <summary>Applies a change of presence: a UI that appeared offers a tab, and one that
+  ///     vanished takes its server and its page with it.</summary>
+  /// <param name="present">Whether the entry file exists now.</param>
+  private void ApplyPresence(bool present)
+  {
+    if (_disposed || HasUi == present)
+    {
+      return;
+    }
+
+    HasUi = present;
+    Status = "Starting the workspace UI\u2026";
+    if (!present)
+    {
+      _ = StopAsync();
+    }
+  }
+
+  /// <summary>Stops serving the UI: the server is released, the page is dropped and the
+  ///     next selection starts a fresh one. The source watch goes too, because the directory
+  ///     it was watching is the thing that went away.</summary>
+  private async Task StopAsync()
+  {
+    _activated = false;
+    _revision = 0;
+    PageAddress = null;
+    OnPropertyChanged(nameof(HasPage));
+    Unwatch();
+
+    WorkspaceUiEndpoint? endpoint = _endpoint;
+    _endpoint = null;
+    if (endpoint?.Server is { } server)
+    {
+      await server.DisposeAsync().ConfigureAwait(false);
+    }
+  }
+
   /// <summary>Coalesces a burst of file events into one rebuild.</summary>
   private void OnSourceChanged(object sender, FileSystemEventArgs e)
   {
@@ -185,6 +252,23 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     return builder.Uri;
   }
 
+  /// <summary>Stops watching the UI's source.</summary>
+  private void Unwatch()
+  {
+    if (_watch is null)
+    {
+      return;
+    }
+
+    _watch.EnableRaisingEvents = false;
+    _watch.Changed -= OnSourceChanged;
+    _watch.Created -= OnSourceChanged;
+    _watch.Deleted -= OnSourceChanged;
+    _watch.Renamed -= OnSourceChanged;
+    _watch.Dispose();
+    _watch = null;
+  }
+
   /// <inheritdoc />
   public async ValueTask DisposeAsync()
   {
@@ -194,17 +278,9 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     }
 
     _disposed = true;
-
-    if (_watch is not null)
-    {
-      _watch.EnableRaisingEvents = false;
-      _watch.Changed -= OnSourceChanged;
-      _watch.Created -= OnSourceChanged;
-      _watch.Deleted -= OnSourceChanged;
-      _watch.Renamed -= OnSourceChanged;
-      _watch.Dispose();
-      _watch = null;
-    }
+    _presence.Changed -= OnPresenceChanged;
+    _presence.Dispose();
+    Unwatch();
 
     if (_pending is not null)
     {

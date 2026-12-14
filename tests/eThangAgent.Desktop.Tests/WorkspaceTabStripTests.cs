@@ -36,6 +36,8 @@ public class WorkspaceTabStripTests
   /// <summary>Every view the workspace offers has a tab, and the strip renders all of them.
   ///     <para>THE COUNT IS ASSERTED, not just the presence of one: a strip that silently
   ///     dropped a tab would leave a view unreachable with nothing on screen saying so.</para>
+  ///     <para>THE UI VIEW IS THE ONE A WORKSPACE OFFERS ONLY WHEN IT AUTHORED A UI, and this
+  ///     fixture authored none, so the strip carries every other view and no UI tab.</para>
   ///     </summary>
   [AvaloniaFact]
   public void TheStrip_RendersATabForEveryWorkspaceView()
@@ -46,7 +48,9 @@ public class WorkspaceTabStripTests
         .First(c => c.Name == "WorkspaceTabStrip");
     Assert.True(strip.IsEffectivelyVisible, "the tab strip must render");
     Assert.Equal(tab.Workbench.Tabs.Count, strip.ItemCount);
-    Assert.Equal(Enum.GetValues<WorkspaceView>().Length, tab.Workbench.Tabs.Count);
+    WorkspaceView[] offered =
+        [.. Enum.GetValues<WorkspaceView>().Where(view => view != WorkspaceView.Ui)];
+    Assert.Equal(offered, tab.Workbench.Tabs.Select(item => item.View));
     window.Close();
   }
 

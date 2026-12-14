@@ -4057,6 +4057,23 @@ internal sealed partial class MainViewModel : ObservableObject
       // Reusing it means app shutdown and tab close can never drift apart.
       await CloseTabAsync(tab).ConfigureAwait(true);
     }
+
+    // THE WORKSPACE'S UI DIES WITH THE WORKSPACE. Its listener, its compiler and the server
+    // process that hosts them belong to this window, so a shutdown that left them running
+    // would outlive the app that started them.
+    if (WorkspaceUi is { } ui)
+    {
+      try
+      {
+        await ui.DisposeAsync().ConfigureAwait(true);
+      }
+#pragma warning disable CA1031 // Named decision: teardown is best effort, like the tab loop above.
+      catch
+#pragma warning restore CA1031
+      {
+        // Swallowed deliberately: see the named decision above.
+      }
+    }
   }
 
   /// <summary>Closes the workspace this shell is bound to: the same teardown as

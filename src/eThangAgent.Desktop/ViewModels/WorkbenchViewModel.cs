@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace eThangAgent.Desktop.ViewModels;
@@ -29,12 +31,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     Ui = ui;
     Tabs =
     [
-      // THE WORKSPACE'S OWN UI COMES FIRST, and only when the workspace authored one: a tab
-      // that exists for every workspace would offer a page that cannot load.
-      .. ui is null
-          ? Array.Empty<WorkspaceTabStripItem>()
-          : [new WorkspaceTabStripItem(WorkspaceView.Ui, "UI",
-              "This workspace's own interface, served by the harness")],
       new WorkspaceTabStripItem(WorkspaceView.Agents, "Agents", "The agents running in this workspace"),
       new WorkspaceTabStripItem(WorkspaceView.Workflows, "Workflows", "Workflows, their runs, and the selected run's log"),
       new WorkspaceTabStripItem(WorkspaceView.Ledger, "Ledger", "The scientific-method ledger: what this workspace has learned"),
@@ -43,6 +39,18 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       new WorkspaceTabStripItem(WorkspaceView.Files, "Files", "The workspace's file tree (not yet built)"),
       new WorkspaceTabStripItem(WorkspaceView.Database, "Database", "The app's own database (not yet built)"),
     ];
+
+    // THE WORKSPACE'S OWN UI COMES FIRST, and only when the workspace authored one: a tab that
+    // exists for every workspace would offer a page that cannot load. The tab is added and
+    // removed as the entry file comes and goes, so a UI written while the window is open gets
+    // its tab without the window being reopened.
+    if (ui is { HasUi: true })
+    {
+      Tabs.Insert(0, UiTab());
+    }
+
+    ui?.PropertyChanged += OnUiChanged;
+
     Select(WorkspaceView.Agents);
   }
 
@@ -69,8 +77,9 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   /// <summary>This workspace's own UI, or null when it authored none.</summary>
   public WorkspaceUiViewModel? Ui { get; }
 
-  /// <summary>Every tab the strip shows, in the order it shows them.</summary>
-  public IReadOnlyList<WorkspaceTabStripItem> Tabs { get; }
+  /// <summary>Every tab the strip shows, in the order it shows them. Observable, because
+  ///     the workspace's own UI tab appears and disappears with the entry file.</summary>
+  public ObservableCollection<WorkspaceTabStripItem> Tabs { get; }
 
   /// <summary>The currently selected view.</summary>
   [ObservableProperty]
@@ -136,7 +145,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 
     // THE UI STARTS ON FIRST SELECTION AND NEVER AGAIN. Opening it costs a browser engine, a
     // compiler and a listener, so a workspace whose UI nobody opened pays for none of them.
-    if (view == WorkspaceView.Ui && Ui is not null)
+    if (view == WorkspaceView.Ui && Ui is { HasUi: true })
     {
       _ = Ui.ActivateAsync();
     }
@@ -175,8 +184,47 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     }
   }
 
+  /// <summary>The UI the workspace authors, as a tab in the strip.</summary>
+  /// <returns>The tab.</returns>
+  private static WorkspaceTabStripItem UiTab() =>
+      new(WorkspaceView.Ui, "UI", "This workspace's own interface, served by the harness");
+
+  /// <summary>Follows the workspace's UI as it appears and disappears.</summary>
+  private void OnUiChanged(object? sender, PropertyChangedEventArgs e)
+  {
+    if (e.PropertyName != nameof(WorkspaceUiViewModel.HasUi))
+    {
+      return;
+    }
+
+    SyncUiTab();
+  }
+
+  /// <summary>Adds the UI tab when the workspace authors a UI and removes it when it stops
+  ///     authoring one. A tab that was showing a UI that went away falls back to the agents,
+  ///     because the view it named no longer exists.</summary>
+  private void SyncUiTab()
+  {
+    WorkspaceTabStripItem? tab = Tabs.FirstOrDefault(item => item.View == WorkspaceView.Ui);
+    bool authored = Ui is { HasUi: true };
+    if (authored && tab is null)
+    {
+      Tabs.Insert(0, UiTab());
+    }
+    else if (!authored && tab is not null)
+    {
+      _ = Tabs.Remove(tab);
+      if (SelectedView == WorkspaceView.Ui)
+      {
+        Select(WorkspaceView.Agents);
+      }
+    }
+  }
+
   public void Dispose()
   {
+    Ui?.PropertyChanged -= OnUiChanged;
+
     Workflows.Dispose();
     Ledgers.Dispose();
     Git.Dispose();
