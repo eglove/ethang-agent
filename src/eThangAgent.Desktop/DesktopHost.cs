@@ -16,6 +16,7 @@ using eThangAgent.OpenRouter.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.Windows.ACL;
+using eThangAgent.WorkspaceUi.ACL;
 using Microsoft.Extensions.DependencyInjection;
 using CommitStyle = eThangAgent.ToolDomain.CommitStyle;
 using CommitStylePreference = eThangAgent.ToolDomain.CommitStylePreference;
@@ -275,11 +276,18 @@ internal static class DesktopHost
         session.Services.GetService<IAgentEvents>(),
         session.Services.GetService<AgentSupervisorRegistry>());
 
+    // THE WORKSPACE'S OWN UI, WHEN IT AUTHORED ONE. The check is a single existence test, so a
+    // workspace without a UI pays nothing and its strip carries no UI tab at all.
+    WorkspaceUiViewModel? workspaceUi = HasWorkspaceUi(workspaceRoot)
+        ? new WorkspaceUiViewModel(workspaceRoot)
+        : null;
+
     MainViewModel vm = new(
         createSession: null,
         new MainViewModelOptions
         {
           WorkspaceRoot = workspaceRoot,
+          WorkspaceUi = workspaceUi,
           PreferredProviderId = boot.PreferredProviderId,
           CommitStyle = boot.CommitStyle,
           Preferences = boot.Preferences,
@@ -342,6 +350,13 @@ internal static class DesktopHost
     ];
     return new DesktopSession(window, vm, loopSource, loops);
   }
+
+  /// <summary>Whether a workspace authored a UI: the entry module exists under
+  ///     <c>.ethang/ui</c>.</summary>
+  /// <param name="workspaceRoot">The absolute workspace root.</param>
+  /// <returns>True when the workspace has a UI to host.</returns>
+  private static bool HasWorkspaceUi(string workspaceRoot) =>
+      new DirectoryWorkspaceUiLocator().Locate(workspaceRoot) is { IsSuccess: true, Value: not null };
 
   /// <summary>Builds the launcher view-model and window over the bootstrap's recent-workspace
   ///     store. MUST run on the UI thread — Avalonia controls are thread-affine.</summary>

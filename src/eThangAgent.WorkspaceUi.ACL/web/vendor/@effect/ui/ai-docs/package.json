@@ -1,0 +1,18 @@
+{
+  "name": "ai-docs",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "imports": {
+    "#domain/*": "./src/10_ui/fixtures/domain/*.ts",
+    "#queries/*": "./src/10_ui/fixtures/queries/*.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "^4.1.5",
+    "@effect/ui": "workspace:*",
+    "@effect/ui-opentui": "workspace:*",
+    "@effect/vitest": "^4.1.6",
+    "@opentui/core": "^0.9.9",
+    "effect": "^4.1.6"
+  }
+}

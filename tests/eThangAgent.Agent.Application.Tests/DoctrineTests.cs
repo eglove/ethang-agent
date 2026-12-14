@@ -124,6 +124,7 @@ public sealed partial class DoctrineTests
         "src/eThangAgent.Composition/WorkflowDirectoryWatcher.cs", // the same named fallback over the workflow directories: the sweep catches what the FSW misses, and the debounce coalesces an event burst into one catalog scan
         "src/eThangAgent.Desktop/ViewModels/GitBranchWatcher.cs", // the debounce is an event-burst coalesce over FSW .git writes (one query per git gesture), not a poll — the SkillDirectoryWatcher precedent
         "src/eThangAgent.Desktop/ViewModels/GitViewViewModel.cs", // same shape over the WORKSPACE ROOT: the debounce coalesces an FSW write burst into one git query, so a build or a multi-file save is one refresh, not one per file — never a poll
+        "src/eThangAgent.Desktop/ViewModels/WorkspaceUiViewModel.cs", // the debounce is an event-burst coalesce over FSW writes to the UI's source: one compile per burst, never a poll
         "src/eThangAgent.Desktop/ViewModels/PullRequestPaneViewModel.cs", // issue #10: gh-backed data has NO push channel (design D6), so the GitHub view's 20 s visible-only poll is the realtime story — it runs only while selected and skips entirely while degraded
         "src/eThangAgent.FileSystem.ACL/WorkspaceFileWatcher.cs", // issue #348: the debounce is an event-burst coalesce over FSW writes (one pass per burst), not a poll — the SkillDirectoryWatcher precedent
     ];
@@ -381,6 +382,9 @@ public sealed partial class DoctrineTests
         // builds the same composed container a session needs.
         "ApiServer.StartAsync",
         "ApiComposition.CreateAsync",
+        "WorkspaceUiServer.StartAsync",
+        // Compiling a workspace's UI runs the bundler the app ships.
+        "EsbuildWorkspaceUiBuilder",
     ];
 
     // A test attribute, whatever the runner that supplies it: xUnit's Fact/Theory and the

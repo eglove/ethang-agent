@@ -55,6 +55,10 @@ internal sealed record MainViewModelOptions
   ///     construction, so every surface downstream compares one spelling of one directory.</summary>
   public string? WorkspaceRoot { get; init; }
 
+  /// <summary>This workspace's own UI, when it authored one. Null = the workspace has no
+  ///     <c>.ethang/ui</c>, so the strip carries no UI tab at all.</summary>
+  public WorkspaceUiViewModel? WorkspaceUi { get; init; }
+
   /// <summary>Host hook fired when a session tab opens (after Tabs.Add): the watchdog host
   ///     attaches the session's container-scoped watchdog here. Null: no-op (tests, hosts
   ///     without a watchdog).</summary>
@@ -265,6 +269,10 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     none. Fixed at construction: a window IS one workspace, so there is no setter and no
   ///     picker that could change it under the open tabs.</summary>
   public string? WorkspaceRoot { get; }
+
+  /// <summary>This workspace's own UI, or null when it authored none. Fixed at construction
+  ///     with the workspace: it is the workspace's face, not a per-tab choice.</summary>
+  public WorkspaceUiViewModel? WorkspaceUi { get; }
 
   /// <summary>True when this shell is bound to a workspace: what enables the rail's New Agent
   ///     entry, and what the empty state and the window title name.</summary>
@@ -517,6 +525,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // Each member is an optional seam: a null one behaves exactly as the
     // corresponding absent parameter always did.
     AppPreferences = options?.Preferences;
+    WorkspaceUi = options?.WorkspaceUi;
     WorkspaceRoot = NormalizeBoundRoot(options);
     SeedSettingsPrefills(options);
     _streamSink = options?.UiStreamSink;
@@ -2756,7 +2765,7 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     agent's - so it is built per TAB and shared by every cell in it.
   ///     <para>Every view renders its own unavailable state when its seam is null, so a host
   ///     without one of these services gets a working rail rather than a blank pane.</para></summary>
-  private static WorkbenchViewModel BuildWorkbench(AgentSession session) => new(
+  private WorkbenchViewModel BuildWorkbench(AgentSession session) => new(
       new WorkflowsViewViewModel(
           session.Services.GetService<IWorkflowStore>(),
           session.Services.GetService<IChangeSignal>(),
@@ -2780,7 +2789,9 @@ internal sealed partial class MainViewModel : ObservableObject
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
       // The LEDGER view (issue #318): the state keys are workspace-scoped, and its primary
       // source is the StateChangedEvent the host forwards over the wire.
-      BuildLedgerView(session));
+      BuildLedgerView(session),
+      // The workspace's own UI: present only when the workspace authored one.
+      WorkspaceUi);
 
   /// <summary>The tab's ledger view (issue #318): the workspace's experiment ledgers, event-driven
   ///     off <see cref="StateChangedEvent"/> with the change signal as a backstop.

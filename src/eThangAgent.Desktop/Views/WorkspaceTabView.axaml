@@ -163,6 +163,15 @@
          workbench rail's panes - a permanent column beside the agent grid - and are now the
          window strip's tabs, so the grid keeps the full width and a view is one click away. -->
     <Panel IsVisible="{Binding !Workbench.IsAgentsSelected, Mode=OneWay}">
+      <!-- THE WORKSPACE'S OWN UI. The page is served by the harness on a loopback origin and
+           is an ordinary client of it, so this pane is a browser pointed at the harness. It
+           exists only when the workspace authored a .ethang/ui, and it starts nothing until
+           the tab is selected. -->
+      <Panel x:Name="WorkspaceUiPane"
+             IsVisible="{Binding Workbench.IsUiSelected, Mode=OneWay}">
+        <views:WorkspaceUiView DataContext="{Binding Workbench.Ui}"/>
+      </Panel>
+
       <!-- A VIEW THIS SLICE HAS NOT BUILT SAYS SO. An empty pane reads as a failure, so the
            tab that does nothing names itself rather than rendering blank. -->
       <SelectableTextBlock Text="{Binding Workbench.UnbuiltMessage, Mode=OneWay}"

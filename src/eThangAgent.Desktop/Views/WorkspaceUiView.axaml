@@ -1,0 +1,27 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+             x:Class="eThangAgent.Desktop.Views.WorkspaceUiView"
+             x:DataType="vm:WorkspaceUiViewModel">
+  <!-- THE WORKSPACE'S OWN INTERFACE. The page is served by the harness and is an ordinary
+       client of it, so this control is a browser pointed at a local origin and nothing more:
+       no host object, no bridge, no protocol of its own. -->
+  <DockPanel>
+    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="8,6,8,4">
+      <TextBlock Text="UI" FontWeight="SemiBold" Opacity="0.8" VerticalAlignment="Center"/>
+      <TextBlock x:Name="UiStatusText" Text="{Binding Status}" Margin="10,0,0,0"
+                 VerticalAlignment="Center" FontSize="11.5" Opacity="0.7"
+                 TextWrapping="Wrap"/>
+      <Button DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="8,2"
+              FontSize="11.5" Command="{Binding ReloadCommand}"
+              IsVisible="{Binding HasPage}"
+              ToolTip.Tip="Compile the source again and reload the page">
+        <TextBlock Text="Reload"/>
+      </Button>
+    </DockPanel>
+    <Panel>
+      <NativeWebView x:Name="Browser" Source="{Binding PageAddress, Mode=OneWay}"
+                     IsVisible="{Binding HasPage}"/>
+    </Panel>
+  </DockPanel>
+</UserControl>

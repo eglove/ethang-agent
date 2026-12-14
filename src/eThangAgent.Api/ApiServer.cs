@@ -50,9 +50,11 @@ internal sealed class ApiServer : IAsyncDisposable
   ///     </summary>
   /// <param name="composition">The prepared composition.</param>
   /// <param name="options">The resolved port and token.</param>
+  /// <param name="workspaceUi">The workspace's UI to serve beside the agent surface, or null
+  ///     when this server serves none.</param>
   /// <param name="ct">Cancellation.</param>
   internal static async Task<ApiServer> StartAsync(ApiComposition composition, ApiOptions options,
-      CancellationToken ct = default)
+      WorkspaceUiHost? workspaceUi = null, CancellationToken ct = default)
   {
     ArgumentNullException.ThrowIfNull(composition);
     ArgumentNullException.ThrowIfNull(options);
@@ -74,9 +76,21 @@ internal sealed class ApiServer : IAsyncDisposable
             .AllowAnyHeader()
             .AllowAnyMethod()));
 
+    if (workspaceUi is not null)
+    {
+      _ = builder.Services.AddSingleton(workspaceUi);
+    }
+
     WebApplication app = builder.Build();
     _ = app.UseCors();
     ApiEndpoints.Map(app);
+
+    // THE WORKSPACE'S OWN UI IS SERVED BY THE SAME SERVER. One origin means one token, one
+    // client contract and no bridge: the page is an ordinary HTTP client of the agent.
+    if (workspaceUi is not null)
+    {
+      WorkspaceUiEndpoints.Map(app);
+    }
 
     await app.StartAsync(ct).ConfigureAwait(false);
 

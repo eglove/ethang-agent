@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
+    <ProjectReference Include="../eThangAgent.WorkspaceUi.Domain/eThangAgent.WorkspaceUi.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- THE COMPILER AND THE FRAMEWORK TRAVEL WITH THE APP. A workspace UI is authored in
+         TypeScript against Effect, and neither a TypeScript compiler nor an Effect install
+         exists in a workspace - so the harness carries both, and a workspace UI is a handful
+         of source files with nothing to install. web/esbuild is the bundler; web/vendor is
+         the framework tree esbuild resolves bare imports against. -->
+    <Content Include="web\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

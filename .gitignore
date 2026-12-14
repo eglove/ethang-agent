@@ -297,9 +297,11 @@ dist/
 # Agent scratch space
 .work/
 
-# Workspace identity marker (issue #317): a per-directory generated id, so it is local
-# state like the scratch folders above, never a repo artifact.
-.ethang/
+# The workspace's harness-facing directory. Everything in it is local state - the workspace
+# identity marker (issue #317) among it - EXCEPT the UI, which is authored content that
+# belongs to the project and is versioned with it.
+.ethang/*
+!.ethang/ui/
 
 # Agent session state (ZCode harness)
 .zcode/

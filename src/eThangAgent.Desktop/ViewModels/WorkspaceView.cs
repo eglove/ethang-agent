@@ -13,6 +13,11 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     same rule the rail followed for an icon it could not honour.</para></summary>
 internal enum WorkspaceView
 {
+  /// <summary>The workspace's own interface, when it authored one. It is the FIRST tab because
+  ///     it is the workspace's face: a workspace that built itself a UI opens on the thing it
+  ///     built, and the agents that maintain it are one click away.</summary>
+  Ui,
+
   /// <summary>The agent grid: every agent this workspace is running, one cell each.</summary>
   Agents,
 

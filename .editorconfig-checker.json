@@ -3,5 +3,8 @@
   "Disable": {
     "Indentation": true
   },
-  "Exclude": ["^src/eThangAgent.Storage.ACL/Ef/Migrations/"]
+  "Exclude": [
+    "^src/eThangAgent.Storage.ACL/Ef/Migrations/",
+    "^src/eThangAgent.WorkspaceUi.ACL/web/"
+  ]
 }

@@ -77,11 +77,19 @@ internal sealed class DesktopSession : IAsyncDisposable
     StopLoops();
   }
 
-  /// <summary>Disposes the session: the loops stop and the source is released.</summary>
-  public ValueTask DisposeAsync()
+  /// <summary>Disposes the session: the loops stop, the workspace's UI server stops, and the
+  ///     source is released.</summary>
+  public async ValueTask DisposeAsync()
   {
     StopLoops();
-    return ValueTask.CompletedTask;
+
+    // THE WORKSPACE'S UI ORIGIN DIES WITH THE WORKSPACE. Its listener, its browser and its
+    // compiler belong to this window, so closing the workspace gives the port back rather than
+    // leaving a server running against a directory nobody is looking at.
+    if (_vm?.WorkspaceUi is { } ui)
+    {
+      await ui.DisposeAsync().ConfigureAwait(false);
+    }
   }
 
   /// <summary>Cancels and disposes the loop source exactly once. Disposal races a cancel arriving

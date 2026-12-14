@@ -19,14 +19,22 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       WorkflowsViewViewModel workflows,
       GitViewViewModel git,
       PullRequestPaneViewModel pullRequests,
-      LedgerViewViewModel? ledgers = null)
+      LedgerViewViewModel? ledgers = null,
+      WorkspaceUiViewModel? ui = null)
   {
     Workflows = workflows ?? throw new ArgumentNullException(nameof(workflows));
     Git = git ?? throw new ArgumentNullException(nameof(git));
     PullRequests = pullRequests ?? throw new ArgumentNullException(nameof(pullRequests));
     Ledgers = ledgers ?? LedgerViewViewModel.CreateUnavailable();
+    Ui = ui;
     Tabs =
     [
+      // THE WORKSPACE'S OWN UI COMES FIRST, and only when the workspace authored one: a tab
+      // that exists for every workspace would offer a page that cannot load.
+      .. ui is null
+          ? Array.Empty<WorkspaceTabStripItem>()
+          : [new WorkspaceTabStripItem(WorkspaceView.Ui, "UI",
+              "This workspace's own interface, served by the harness")],
       new WorkspaceTabStripItem(WorkspaceView.Agents, "Agents", "The agents running in this workspace"),
       new WorkspaceTabStripItem(WorkspaceView.Workflows, "Workflows", "Workflows, their runs, and the selected run's log"),
       new WorkspaceTabStripItem(WorkspaceView.Ledger, "Ledger", "The scientific-method ledger: what this workspace has learned"),
@@ -58,12 +66,18 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   ///     CLI, so it polls on a long interval and only while visible.</summary>
   public PullRequestPaneViewModel PullRequests { get; }
 
+  /// <summary>This workspace's own UI, or null when it authored none.</summary>
+  public WorkspaceUiViewModel? Ui { get; }
+
   /// <summary>Every tab the strip shows, in the order it shows them.</summary>
   public IReadOnlyList<WorkspaceTabStripItem> Tabs { get; }
 
   /// <summary>The currently selected view.</summary>
   [ObservableProperty]
   public partial WorkspaceView SelectedView { get; private set; }
+
+  /// <summary>True while the workspace's own UI is the selected view.</summary>
+  public bool IsUiSelected => SelectedView == WorkspaceView.Ui;
 
   /// <summary>True while the agent grid is the selected view, which is the default: a
   ///     workspace opens on the agents it is running.</summary>
@@ -111,6 +125,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       tab.IsSelected = tab.View == view;
     }
 
+    OnPropertyChanged(nameof(IsUiSelected));
     OnPropertyChanged(nameof(IsAgentsSelected));
     OnPropertyChanged(nameof(IsWorkflowsSelected));
     OnPropertyChanged(nameof(IsLedgerSelected));
@@ -118,6 +133,13 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     OnPropertyChanged(nameof(IsGitHubSelected));
     OnPropertyChanged(nameof(IsUnbuiltSelected));
     OnPropertyChanged(nameof(UnbuiltMessage));
+
+    // THE UI STARTS ON FIRST SELECTION AND NEVER AGAIN. Opening it costs a browser engine, a
+    // compiler and a listener, so a workspace whose UI nobody opened pays for none of them.
+    if (view == WorkspaceView.Ui && Ui is not null)
+    {
+      _ = Ui.ActivateAsync();
+    }
 
     // Only the SELECTED view runs its realtime source. The GitHub view spawns a subprocess
     // per tick, so leaving it started while another view is on screen would cost real work

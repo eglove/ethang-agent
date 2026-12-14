@@ -49,12 +49,16 @@
          the deployment folder; referencing it puts its exe next to the Desktop's on every build
          and publish, so the deployment carries the service the launcher describes. -->
     <ProjectReference Include="../eThangAgent.Api/eThangAgent.Api.csproj" />
+    <ProjectReference Include="../eThangAgent.WorkspaceUi.ACL/eThangAgent.WorkspaceUi.ACL.csproj" />
     <ProjectReference Include="../eThangAgent.Agent.Application/eThangAgent.Agent.Application.csproj" />
     <ProjectReference Include="../eThangAgent.Conversation.Domain/eThangAgent.Conversation.Domain.csproj" />
     <ProjectReference Include="..\eThangAgent.OpenRouter.ACL\eThangAgent.OpenRouter.ACL.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.6" />
+    <!-- The workspace's own UI is a web page, and this is the control that hosts one. It wraps
+         the platform's engine - WebView2 on Windows - so the app ships no browser of its own. -->
+    <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />

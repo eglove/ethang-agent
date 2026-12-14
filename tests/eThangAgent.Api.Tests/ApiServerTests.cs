@@ -107,7 +107,7 @@ public class ApiServerTests
     ApiComposition composition = await ApiComposition.CreateAsync(databasePath, report: null, ct)
         .ConfigureAwait(false);
     ApiServer server = await ApiServer
-        .StartAsync(composition, new ApiOptions(0, serverToken, databasePath), ct)
+        .StartAsync(composition, new ApiOptions(0, serverToken, databasePath), null, ct)
         .ConfigureAwait(false);
 
     try
