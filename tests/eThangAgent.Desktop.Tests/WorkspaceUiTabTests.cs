@@ -1,4 +1,3 @@
-using eThangAgent.Api;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
 
@@ -45,7 +44,7 @@ public sealed class WorkspaceUiTabTests
         _ =>
         {
           started++;
-          return Task.FromResult(Result.Failure<WorkspaceUiServerHandle>(
+          return Task.FromResult(Result.Failure<WorkspaceUiEndpoint>(
               new DomainError("NotStarted", "a test starts no listener.")));
         }));
 
@@ -68,8 +67,8 @@ public sealed class WorkspaceUiTabTests
 
   /// <summary>A starter that never runs, for the tests that never select the tab.
   ///     </summary>
-  private static Task<Result<WorkspaceUiServerHandle>> Never(CancellationToken ct) =>
-      Task.FromResult(Result.Failure<WorkspaceUiServerHandle>(
+  private static Task<Result<WorkspaceUiEndpoint>> Never(CancellationToken ct) =>
+      Task.FromResult(Result.Failure<WorkspaceUiEndpoint>(
           new DomainError("NotStarted", "a test starts no listener.")));
 
 #pragma warning restore CA2000

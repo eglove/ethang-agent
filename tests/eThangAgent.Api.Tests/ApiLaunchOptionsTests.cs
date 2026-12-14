@@ -40,10 +40,31 @@ public class ApiLaunchOptionsTests
   [Fact]
   public void Parse_RefusesAnUnknownArgument()
   {
-    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--workspace", "x"]);
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--nope", "x"]);
 
     Assert.False(parsed.IsSuccess);
     Assert.Equal("UnknownArgument", parsed.Error.Code);
+  }
+
+  /// <summary>A launch that names a workspace serves that workspace's own UI.</summary>
+  [Fact]
+  public void Parse_ReadsTheWorkspace()
+  {
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--workspace", @"C:\work"]);
+
+    Assert.True(parsed.IsSuccess);
+    Assert.Equal(@"C:\work", parsed.Value.WorkspaceRoot);
+  }
+
+  /// <summary>Port 0 asks the operating system to pick a free port, which is how a launcher
+  ///     starts a server for its own use.</summary>
+  [Fact]
+  public void Parse_AcceptsPortZero()
+  {
+    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--port", "0"]);
+
+    Assert.True(parsed.IsSuccess);
+    Assert.Equal(0, parsed.Value.Port);
   }
 
   [Fact]

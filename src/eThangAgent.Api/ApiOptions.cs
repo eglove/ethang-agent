@@ -9,7 +9,10 @@ namespace eThangAgent.Api;
 /// <param name="Port">The port the launch asked for, or null to use the stored one.</param>
 /// <param name="DatabasePath">The app database the launch named, or null for the default.</param>
 /// <param name="Token">The bearer token this run demands, or null to use the stored one.</param>
-internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string? Token)
+/// <param name="WorkspaceRoot">The workspace whose own UI this run serves, or null to serve
+///     none.</param>
+internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string? Token,
+    string? WorkspaceRoot = null)
 {
   /// <summary>Parses the launch's arguments. An unrecognized argument or a value that is not
   ///     a port is a named failure rather than a silently ignored token: a caller that typed
@@ -19,62 +22,105 @@ internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string?
   {
     ArgumentNullException.ThrowIfNull(args);
 
-    int? port = null;
-    string? databasePath = null;
-    string? token = null;
+    Launch launch = new();
     int index = 0;
 
     while (index < args.Length)
     {
       string argument = args[index++];
-      switch (argument)
+      Result<bool> applied = Apply(argument, args, ref index, launch);
+      if (!applied.IsSuccess)
       {
-        case "--port":
-          if (index >= args.Length)
-          {
-            return Result.Failure<ApiLaunchOptions>(new DomainError("MissingPortValue",
-                "--port needs a value."));
-          }
-
-          string portText = args[index++];
-          if (!int.TryParse(portText, NumberStyles.Integer, CultureInfo.InvariantCulture,
-              out int parsed))
-          {
-            return Result.Failure<ApiLaunchOptions>(new DomainError("InvalidPortValue",
-                $"--port '{portText}' is not a number."));
-          }
-
-          port = parsed;
-          break;
-
-        case "--database":
-          if (index >= args.Length)
-          {
-            return Result.Failure<ApiLaunchOptions>(new DomainError("MissingDatabaseValue",
-                "--database needs a path."));
-          }
-
-          databasePath = args[index++];
-          break;
-
-        case "--token":
-          if (index >= args.Length)
-          {
-            return Result.Failure<ApiLaunchOptions>(new DomainError("MissingTokenValue",
-                "--token needs a value."));
-          }
-
-          token = args[index++];
-          break;
-
-        default:
-          return Result.Failure<ApiLaunchOptions>(new DomainError("UnknownArgument",
-              $"unknown argument '{argument}'; the API accepts --port <n>, --database <path> and "
-              + "--token <value>."));
+        return Result.Failure<ApiLaunchOptions>(applied.Error);
       }
     }
 
-    return Result.Success(new ApiLaunchOptions(port, databasePath, token));
+    return Result.Success(new ApiLaunchOptions(launch.Port, launch.DatabasePath, launch.Token,
+        launch.WorkspaceRoot));
+  }
+
+  /// <summary>Applies one flag and its value to the launch being built.</summary>
+  /// <param name="argument">The flag.</param>
+  /// <param name="args">The process arguments.</param>
+  /// <param name="index">The next argument to read.</param>
+  /// <param name="launch">The launch being built.</param>
+  /// <returns>Success, or the refusal for this flag.</returns>
+  private static Result<bool> Apply(string argument, string[] args, ref int index, Launch launch) =>
+      argument switch
+      {
+        "--port" => SetPort(args, ref index, launch),
+        "--database" => SetText(args, ref index, "--database", "MissingDatabaseValue",
+            value => launch.DatabasePath = value),
+        "--token" => SetText(args, ref index, "--token", "MissingTokenValue",
+            value => launch.Token = value),
+        "--workspace" => SetText(args, ref index, "--workspace", "MissingWorkspaceValue",
+            value => launch.WorkspaceRoot = value),
+        _ => Result.Failure<bool>(new DomainError("UnknownArgument",
+            $"unknown argument '{argument}'; the API accepts --port <n>, --database <path>, "
+            + "--token <value> and --workspace <path>.")),
+      };
+
+  /// <summary>Reads one flag's value into the launch being built.</summary>
+  /// <param name="args">The process arguments.</param>
+  /// <param name="index">The next argument to read, advanced past the value.</param>
+  /// <param name="flag">The flag, for the message.</param>
+  /// <param name="code">The error code a missing value earns.</param>
+  /// <param name="assign">Where the value goes.</param>
+  /// <returns>Success, or the refusal.</returns>
+  private static Result<bool> SetText(string[] args, ref int index, string flag, string code,
+      Action<string> assign)
+  {
+    if (index >= args.Length)
+    {
+      return Result.Failure<bool>(new DomainError(code, $"{flag} needs a value."));
+    }
+
+    assign(args[index++]);
+    return Result.Success(true);
+  }
+
+  /// <summary>Reads the port, which must be a number.</summary>
+  /// <param name="args">The process arguments.</param>
+  /// <param name="index">The next argument to read.</param>
+  /// <param name="launch">The launch being built.</param>
+  /// <returns>Success, or the refusal.</returns>
+  private static Result<bool> SetPort(string[] args, ref int index, Launch launch)
+  {
+    Result<bool> read = SetText(args, ref index, "--port", "MissingPortValue",
+        value => launch.PortText = value);
+    if (!read.IsSuccess)
+    {
+      return read;
+    }
+
+    if (!int.TryParse(launch.PortText, NumberStyles.Integer, CultureInfo.InvariantCulture,
+        out int parsed))
+    {
+      return Result.Failure<bool>(new DomainError("InvalidPortValue",
+          $"--port '{launch.PortText}' is not a number."));
+    }
+
+    launch.Port = parsed;
+    return Result.Success(true);
+  }
+
+  /// <summary>The launch being built, one flag at a time.</summary>
+  private sealed class Launch
+  {
+    /// <summary>The port, once parsed.</summary>
+    public int? Port { get; set; }
+
+    /// <summary>The port as it was written, for the refusal message.</summary>
+    public string? PortText { get; set; }
+
+    /// <summary>The app database the launch named.</summary>
+    public string? DatabasePath { get; set; }
+
+    /// <summary>The bearer token the launch named.</summary>
+    public string? Token { get; set; }
+
+    /// <summary>The workspace whose UI the launch serves.</summary>
+    public string? WorkspaceRoot { get; set; }
   }
 }
 
@@ -137,10 +183,12 @@ internal sealed record ApiOptions(int Port, string? BearerToken, string? Databas
   {
     if (launchPort is { } named)
     {
-      return IsPort(named)
+      // PORT 0 MEANS 'ANY FREE PORT': a launcher that starts a server for its own use asks the
+      // operating system to pick one rather than guessing at a number that may be taken.
+      return named is >= 0 and <= 65535
           ? Result.Success(named)
           : Result.Failure<int>(new DomainError("InvalidPortValue",
-              $"--port {named} is outside the range 1-65535."));
+              $"--port {named} is outside the range 0-65535."));
     }
 
     string? stored = await preferences.GetAsync(PortPreferenceKey, ct).ConfigureAwait(false);

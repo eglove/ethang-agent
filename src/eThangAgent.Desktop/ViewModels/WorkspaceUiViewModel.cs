@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net.Http.Headers;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
-using eThangAgent.Api;
 using eThangAgent.SharedKernel;
 using eThangAgent.WorkspaceUiDomain;
 
@@ -23,9 +22,9 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   private static readonly TimeSpan ChangeSettle = TimeSpan.FromMilliseconds(500);
 
   private readonly string _workspaceRoot;
-  private readonly Func<CancellationToken, Task<Result<WorkspaceUiServerHandle>>> _start;
+  private readonly Func<CancellationToken, Task<Result<WorkspaceUiEndpoint>>> _start;
   private readonly HttpClient _http = new();
-  private WorkspaceUiServerHandle? _handle;
+  private WorkspaceUiEndpoint? _endpoint;
   private FileSystemWatcher? _watch;
   private CancellationTokenSource? _pending;
   private int _revision;
@@ -36,8 +35,7 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   ///     </summary>
   /// <param name="workspaceRoot">The absolute workspace root.</param>
   public WorkspaceUiViewModel(string workspaceRoot)
-      : this(workspaceRoot, (ct) => WorkspaceUiServer.StartAsync(
-          new WorkspaceUiServerOptions(workspaceRoot), ct))
+      : this(workspaceRoot, (ct) => WorkspaceUiProcess.StartAsync(workspaceRoot, ct))
   {
   }
 
@@ -46,7 +44,7 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   /// <param name="workspaceRoot">The absolute workspace root.</param>
   /// <param name="start">How the server is started.</param>
   public WorkspaceUiViewModel(string workspaceRoot,
-      Func<CancellationToken, Task<Result<WorkspaceUiServerHandle>>> start)
+      Func<CancellationToken, Task<Result<WorkspaceUiEndpoint>>> start)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
     ArgumentNullException.ThrowIfNull(start);
@@ -79,7 +77,7 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     }
 
     _activated = true;
-    Result<WorkspaceUiServerHandle> started = await _start(CancellationToken.None)
+    Result<WorkspaceUiEndpoint> started = await _start(CancellationToken.None)
         .ConfigureAwait(true);
     if (!started.IsSuccess)
     {
@@ -87,9 +85,9 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
       return;
     }
 
-    _handle = started.Value;
+    _endpoint = started.Value;
     Status = string.Empty;
-    PageAddress = _handle.PageAddress;
+    PageAddress = _endpoint.PageAddress;
     OnPropertyChanged(nameof(HasPage));
     Watch();
   }
@@ -102,14 +100,14 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   [RelayCommand]
   public async Task ReloadAsync()
   {
-    if (_handle is not { } handle)
+    if (_endpoint is not { } endpoint)
     {
       return;
     }
 
     using HttpRequestMessage request = new(HttpMethod.Post,
-        new Uri(handle.BaseAddress, "ui/rebuild"));
-    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", handle.BearerToken);
+        new Uri(endpoint.PageAddress, "rebuild"));
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.BearerToken);
 
     try
     {
@@ -123,7 +121,7 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     }
 
     _revision++;
-    PageAddress = Bump(handle.PageAddress, _revision);
+    PageAddress = Bump(endpoint.PageAddress, _revision);
     OnPropertyChanged(nameof(HasPage));
   }
 
@@ -217,10 +215,11 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
 
     _http.Dispose();
 
-    if (_handle is not null)
+    if (_endpoint?.Server is { } server)
     {
-      await _handle.DisposeAsync().ConfigureAwait(false);
-      _handle = null;
+      await server.DisposeAsync().ConfigureAwait(false);
     }
+
+    _endpoint = null;
   }
 }
