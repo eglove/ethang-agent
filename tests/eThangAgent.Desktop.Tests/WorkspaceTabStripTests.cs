@@ -23,10 +23,10 @@ public class WorkspaceTabStripTests
   [AvaloniaFact]
   public void AWorkspace_OpensOnItsAgents()
   {
-    (MainWindow window, AgentTabViewModel tab) = Show();
+    (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
 
-    Assert.Equal(WorkspaceView.Agents, tab.Workbench.SelectedView);
-    Assert.True(tab.Workbench.IsAgentsSelected);
+    Assert.Equal(WorkspaceView.Agents, shell.Workbench!.SelectedView);
+    Assert.True(shell.Workbench.IsAgentsSelected);
     ScrollViewer cells = window.GetVisualDescendants().OfType<ScrollViewer>()
         .First(s => s.Name == "CellScroll");
     Assert.True(cells.IsEffectivelyVisible, "the agent grid must be the view a workspace opens on");
@@ -42,15 +42,15 @@ public class WorkspaceTabStripTests
   [AvaloniaFact]
   public void TheStrip_RendersATabForEveryWorkspaceView()
   {
-    (MainWindow window, AgentTabViewModel tab) = Show();
+    (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
 
     ItemsControl strip = window.GetVisualDescendants().OfType<ItemsControl>()
         .First(c => c.Name == "WorkspaceTabStrip");
     Assert.True(strip.IsEffectivelyVisible, "the tab strip must render");
-    Assert.Equal(tab.Workbench.Tabs.Count, strip.ItemCount);
+    Assert.Equal(shell.Workbench!.Tabs.Count, strip.ItemCount);
     WorkspaceView[] offered =
         [.. Enum.GetValues<WorkspaceView>().Where(view => view != WorkspaceView.Ui)];
-    Assert.Equal(offered, tab.Workbench.Tabs.Select(item => item.View));
+    Assert.Equal(offered, shell.Workbench.Tabs.Select(item => item.View));
     window.Close();
   }
 
@@ -61,14 +61,14 @@ public class WorkspaceTabStripTests
   [AvaloniaFact]
   public void ClickingTheWorkflowsTab_ShowsTheWorkflowsView_AndHidesTheGrid()
   {
-    (MainWindow window, AgentTabViewModel tab) = Show();
+    (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
 
     Button workflows = window.GetVisualDescendants().OfType<Button>()
         .First(b => b.Tag is WorkspaceView.Workflows);
     workflows.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Dispatcher.UIThread.RunJobs();
 
-    Assert.Equal(WorkspaceView.Workflows, tab.Workbench.SelectedView);
+    Assert.Equal(WorkspaceView.Workflows, shell.Workbench!.SelectedView);
     ItemsControl workflowList = window.GetVisualDescendants().OfType<ItemsControl>()
         .First(c => c.Name == "WorkflowCardList");
     ScrollViewer cells = window.GetVisualDescendants().OfType<ScrollViewer>()
@@ -85,7 +85,7 @@ public class WorkspaceTabStripTests
   [AvaloniaFact]
   public void TheAgentGrid_TakesTheFullTabWidth()
   {
-    (MainWindow window, AgentTabViewModel _) = Show();
+    (MainWindow window, _, _) = Show();
 
     ScrollViewer cells = window.GetVisualDescendants().OfType<ScrollViewer>()
         .First(s => s.Name == "CellScroll");
@@ -102,13 +102,13 @@ public class WorkspaceTabStripTests
   [AvaloniaFact]
   public void SelectingAnotherView_StopsTheGitHubPoll()
   {
-    (MainWindow window, AgentTabViewModel tab) = Show();
+    (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
 
-    tab.Workbench.Select(WorkspaceView.GitHub);
-    tab.Workbench.Select(WorkspaceView.Workflows);
+    shell.Workbench!.Select(WorkspaceView.GitHub);
+    shell.Workbench.Select(WorkspaceView.Workflows);
 
-    Assert.False(tab.Workbench.IsGitHubSelected);
-    Assert.True(tab.Workbench.IsWorkflowsSelected);
+    Assert.False(shell.Workbench.IsGitHubSelected);
+    Assert.True(shell.Workbench.IsWorkflowsSelected);
     window.Close();
   }
 
@@ -118,13 +118,13 @@ public class WorkspaceTabStripTests
   [AvaloniaFact]
   public void AnUnbuiltView_NamesItselfInsteadOfRenderingBlank()
   {
-    (MainWindow window, AgentTabViewModel tab) = Show();
+    (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
 
-    tab.Workbench.Select(WorkspaceView.Files);
+    shell.Workbench!.Select(WorkspaceView.Files);
     Dispatcher.UIThread.RunJobs();
 
-    Assert.True(tab.Workbench.IsUnbuiltSelected);
-    Assert.Contains("not built", tab.Workbench.UnbuiltMessage, StringComparison.OrdinalIgnoreCase);
+    Assert.True(shell.Workbench.IsUnbuiltSelected);
+    Assert.Contains("not built", shell.Workbench.UnbuiltMessage, StringComparison.OrdinalIgnoreCase);
     Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(),
         block => block.Text is not null
             && block.Text.Contains("not built", StringComparison.OrdinalIgnoreCase)
@@ -139,7 +139,7 @@ public class WorkspaceTabStripTests
   [AvaloniaFact]
   public void TheWorkbenchRail_IsGone()
   {
-    (MainWindow window, AgentTabViewModel _) = Show();
+    (MainWindow window, _, _) = Show();
 
     Assert.DoesNotContain(window.GetVisualDescendants().OfType<Border>(),
         border => border.Name is "WorkbenchStrip" or "WorkbenchContent");
@@ -151,9 +151,10 @@ public class WorkspaceTabStripTests
   }
 
   /// <summary>Shows the window over a tab built by the fixtures, so the strip's own binding is
-  ///     what renders: the window is the strip's host, and a tab alone no longer carries one.
+  ///     what renders: the window is the strip's host, and the strip reads the SHELL's workbench
+  ///     - the workspace's views, not any one agent's.
   ///     </summary>
-  private static (MainWindow Window, AgentTabViewModel Tab) Show()
+  private static (MainWindow Window, MainViewModel Shell, AgentTabViewModel Tab) Show()
   {
     AgentTabViewModel tab = TestFixtures.CreateTab();
     MainViewModel shell = new(
@@ -164,6 +165,6 @@ public class WorkspaceTabStripTests
     MainWindow window = new(shell) { Width = 1400, Height = 800 };
     window.Show();
     Dispatcher.UIThread.RunJobs();
-    return (window, tab);
+    return (window, shell, tab);
   }
 }

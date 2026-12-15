@@ -60,11 +60,11 @@ public sealed class WorkflowsViewRenderingTests
     {
       Width = 1200,
       Height = 900,
-      Content = new WorkspaceTabView { DataContext = tab },
+      Content = new WorkspaceViewsView { DataContext = tab.Workbench },
     };
     window.Show();
     Dispatcher.UIThread.RunJobs();
-    WorkspaceTabView surface = (WorkspaceTabView)window.Content;
+    WorkspaceViewsView surface = (WorkspaceViewsView)window.Content;
 
     tab.Workbench.Select(WorkspaceView.Workflows);
     Dispatcher.UIThread.RunJobs();
@@ -94,11 +94,11 @@ public sealed class WorkflowsViewRenderingTests
     {
       Width = 1200,
       Height = 900,
-      Content = new WorkspaceTabView { DataContext = tab },
+      Content = new WorkspaceViewsView { DataContext = tab.Workbench },
     };
     window.Show();
     Dispatcher.UIThread.RunJobs();
-    WorkspaceTabView surface = (WorkspaceTabView)window.Content;
+    WorkspaceViewsView surface = (WorkspaceViewsView)window.Content;
 
     tab.Workbench.Select(WorkspaceView.Workflows);
     Dispatcher.UIThread.RunJobs();
@@ -123,7 +123,7 @@ public sealed class WorkflowsViewRenderingTests
     {
       Width = 1200,
       Height = 700,
-      Content = new WorkspaceTabView { DataContext = tab },
+      Content = new WorkspaceViewsView { DataContext = tab.Workbench },
     };
     window.Show();
     Dispatcher.UIThread.RunJobs();

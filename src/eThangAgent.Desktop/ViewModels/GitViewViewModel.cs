@@ -173,6 +173,10 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   [ObservableProperty]
   public partial string BranchDisplay { get; private set; } = "";
 
+  /// <summary>The checked-out branch's bare name, as git reported it — what a pull request's
+  ///     head branch is seeded from.</summary>
+  public string Branch { get; private set; } = "";
+
   /// <summary>The dirty summary: 'clean', '2 untracked', '3 changed'.
   ///     A view that says nothing about dirtiness is indistinguishable from a clean tree.</summary>
   [ObservableProperty]
@@ -283,6 +287,7 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   ///     assigned before the collection it describes.</para></summary>
   private void RenderStatus(GitStatus status)
   {
+    Branch = status.Branch;
     BranchDisplay = status.Upstream is { Length: > 0 } upstream
         ? $"{status.Branch} \u2192 {upstream}"
         : status.Branch;

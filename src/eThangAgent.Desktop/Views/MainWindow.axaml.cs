@@ -5,7 +5,6 @@ using eThangAgent.Agent.Application.Sessions;
 using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
-using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain.Mcp;
@@ -67,7 +66,7 @@ internal partial class MainWindow : Window
   {
     if (sender is Button { Tag: WorkspaceView view } && _vm is { } vm)
     {
-      (vm.SelectedTab ?? vm.Grid)?.Workbench.Select(view);
+      vm.Workbench?.Select(view);
     }
   }
 
@@ -226,76 +225,41 @@ internal partial class MainWindow : Window
     return preferences is null ? null : () => new ToolsSettingsViewModel(preferences);
   }
 
-  /// <summary>Shows the Model Settings window for the selected tab: the model
-  ///     choice (searchable catalog, auto row where the provider offers one),
-  ///     effort, the twelve sampling knobs, and the OpenRouter section (hidden
-  ///     elsewhere). A cancelled dialog is a no-op; a confirmed one applies the
-  ///     snapshot on the shell (session + per-workspace preferences, the model
-  ///     choice included). The window's persistence seam delegates here —
-  ///     nothing persists unless save succeeds.</summary>
+  /// <summary>Shows the Model Settings window: the model choice (searchable catalog, auto row
+  ///     where the provider offers one), effort, the twelve sampling knobs, and the OpenRouter
+  ///     section (hidden elsewhere). A cancelled dialog is a no-op; a confirmed one applies the
+  ///     snapshot on the shell (session + per-workspace preferences, the model choice included).
+  ///     The window's persistence seam delegates here — nothing persists unless save succeeds.
+  ///     <para>THE TARGET IS THE SHELL'S TO RESOLVE: an open agent's live session when one is
+  ///     selected, else the workspace's stored preferences, so the dialog opens before any agent
+  ///     does.</para></summary>
   private async Task ShowModelSettingsDialogAsync()
   {
-    if (_vm!.SelectedTab is not { } tab)
+    if (_vm is not { } shell)
     {
-      return; // no selected tab — the menu entry is hidden anyway
+      return; // design-time / headless shell without a view-model
     }
 
-    if (tab.Container.Preferences is not { } preferences)
+    if (await shell.PrepareModelSettingsAsync() is not { } target)
     {
       return; // host composed the session without model preferences — nothing to edit
     }
 
-    // The model section's seams are bundled: the catalog load and its revalidation join, the
-    // session's committed choice to pre-select, and the usage evidence the Cheapest sentence is
-    // priced at. A host with no catalog loader supplies no section at all, and a tab with no
-    // ledger supplies no evidence - the sentence then states the documented default rung.
-    ModelSectionSeams? modelSection = _vm.SelectedTabCatalogLoader is { } loadCatalog
-        ? new ModelSectionSeams(loadCatalog, preferences.Entries ?? [],
-            _vm.SelectedTabCatalogRefresher, preferences.ModelVariant,
-            preferences.Retention ?? RetentionPolicy.ZeroDataRetention,
-            CheapestEvidenceLoader(tab), _vm.OfferedModelVendors, tab.Container.ProviderName)
-        : null;
     ModelSettingsViewModel vm = new(
-        preferences,
-        tab.Container.ProviderName,
-        persist: snapshot => _ = _vm.ApplySamplingSettingsAsync(snapshot),
-        await _vm.ReadSamplingPrefsForSelectedTabAsync(),
-        modelSection);
+        target.Preferences,
+        target.ProviderName,
+        persist: snapshot => _ = shell.ApplySamplingSettingsAsync(snapshot),
+        target.StoredKnobs,
+        target.ModelSection);
     ModelSettingsWindow dialog = new(vm);
     _ = await dialog.ShowDialog<ModelSettingsSnapshot?>(this);
   }
 
-  /// <summary>The Cheapest sentence's evidence for one tab: the ledger's per-provider report and
-  ///     the workspace's median shape, or null when the tab has no ledger or no workspace to
-  ///     scope it by.
-  ///     <para>THE TWO READS ARE INDEPENDENT: a report that fails still leaves the workspace shape
-  ///     available.</para></summary>
-  private static Func<CancellationToken, Task<CheapestEvidence>>? CheapestEvidenceLoader(
-      AgentTabViewModel tab)
-  {
-    IUsageQueries? usage = tab.Container.Services.GetService<IUsageQueries>();
-    string? workspaceId = tab.WorkspaceId;
-    return usage is null || workspaceId is null
-        ? null
-        : ct => ReadCheapestEvidenceAsync(usage, workspaceId, ct);
-  }
-
-  /// <summary>One tab's evidence, read off the UI thread: the workspace's per-provider report
-  ///     and its median shape, each absent rather than fatal when its read fails.</summary>
-  private static async Task<CheapestEvidence> ReadCheapestEvidenceAsync(IUsageQueries usage,
-      string workspaceId, CancellationToken ct)
-  {
-    Result<ProviderPerformanceReport> report = await usage
-        .ProviderPerformanceAsync(ProviderPerformanceRequest.ForWorkspace(workspaceId), ct)
-        .ConfigureAwait(false);
-    Result<CostShape?> shape = await usage.WorkspaceShapeAsync(ct).ConfigureAwait(false);
-    return new CheapestEvidence(report.ValueOrNull, shape.ValueOrNull);
-  }
-
-  /// <summary>Shows the MCP servers dialog (issue #106) over the selected tab's
-  ///     own seams: the store the form writes through, the SHARED pooled access the
-  ///     status view reads (the same object the mcp tool dispatches through), and
-  ///     the workspace id. No tab: structured failure, not silence.</summary>
+  /// <summary>Shows the MCP servers dialog (issue #106) over the shell's seams: the store the
+  ///     form writes through, the SHARED pooled access the status view reads (the same object
+  ///     the mcp tool dispatches through), and the workspace id. The selected agent's session
+  ///     answers when one is open, else the workspace's own services. Neither: structured
+  ///     failure, not silence.</summary>
   private async Task ShowMcpServersDialogAsync()
   {
     if (_vm is not { } vm)
@@ -307,7 +271,7 @@ internal partial class MainWindow : Window
         vm.SelectedMcpServersLoader;
     if (loader is null)
     {
-      await ShowOpenFailedAsync("Open an agent tab before configuring MCP servers.");
+      await ShowOpenFailedAsync("This workspace has no MCP configuration surface to open.");
       return;
     }
 

@@ -117,7 +117,7 @@ public class WorkflowLogRenderingTests
     {
       Width = 1200,
       Height = 900,
-      Content = new WorkspaceTabView { DataContext = tab },
+      Content = new WorkspaceViewsView { DataContext = tab.Workbench },
     };
     window.Show();
     Dispatcher.UIThread.RunJobs();

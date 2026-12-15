@@ -14,6 +14,22 @@
       <Setter Property="HorizontalContentAlignment" Value="Center"/>
       <Setter Property="VerticalContentAlignment" Value="Center"/>
     </Style>
+    <!-- Issue #318 D3: a REFUTED verdict is the highest-value record in a ledger - it is what
+         stops the next session spending budget on something already disproved - so it must be
+         scannable rather than buried in a chronological list. The class carries a frame as well
+         as the colour, so the distinction survives a reader who cannot separate the hues. -->
+    <Style Selector="Border.ledger-refuted">
+      <Setter Property="Background" Value="#2EFF8A65"/>
+      <Setter Property="BorderBrush" Value="#66FF8A65"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
+    <!-- A ledger still holding open predictions is mid-flight, so its card says so rather than
+         reading like a finished record. -->
+    <Style Selector="Border.ledger-open">
+      <Setter Property="Background" Value="#1F6F8FC9"/>
+      <Setter Property="BorderBrush" Value="#556F8FC9"/>
+      <Setter Property="BorderThickness" Value="1"/>
+    </Style>
   </Window.Styles>
   <Grid ColumnDefinitions="Auto,*">
 
@@ -33,7 +49,7 @@
                 Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
                 Margin="0,2" Command="{Binding ChooseModelSettingsCommand}"
-                IsVisible="{Binding HasSelectedTab}"
+                IsVisible="{Binding HasWorkspace}"
                 ToolTip.Tip="Model Settings — model, effort, sampling knobs, and provider routing">
           <lucide:LucideIcon Kind="SlidersHorizontal" Size="18"/>
         </Button>
@@ -41,7 +57,7 @@
                 Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
                 Margin="0,2" Command="{Binding OpenMcpServersCommand}"
-                IsVisible="{Binding HasSelectedTab}"
+                IsVisible="{Binding HasWorkspace}"
                 ToolTip.Tip="MCP Servers — configured servers and their live state">
           <lucide:LucideIcon Kind="Plug" Size="18"/>
         </Button>
@@ -155,8 +171,8 @@
                hidden, so the strip states what the workspace offers without opening anything. -->
           <ItemsControl x:Name="WorkspaceTabStrip" DockPanel.Dock="Left" Margin="8,0,0,0"
                         VerticalAlignment="Center"
-                        IsVisible="{Binding HasSelectedTab}"
-                        ItemsSource="{Binding SelectedTab.Workbench.Tabs, Mode=OneWay}">
+                        IsVisible="{Binding HasWorkspace}"
+                        ItemsSource="{Binding Workbench.Tabs, Mode=OneWay}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate>
                 <StackPanel Orientation="Horizontal"/>
@@ -178,40 +194,49 @@
         </DockPanel>
       </Border>
 
-      <ItemsControl x:Name="KeepAliveHost" Grid.Row="2" ItemsSource="{Binding Tabs}"
-                    Focusable="False">
-        <ItemsControl.ItemsPanel>
-          <ItemsPanelTemplate>
-            <Panel/>
-          </ItemsPanelTemplate>
-        </ItemsControl.ItemsPanel>
-        <ItemsControl.ItemTemplate>
-          <DataTemplate x:DataType="vm:AgentTabViewModel">
-            <!-- The wrapper owns the visibility binding (it reads the grid's VM); the tab
-                 view's own DataContext switch must not re-scope it.
-                 ONE WINDOW IS ONE GRID: this collection holds the window's single agent grid,
-                 created when the first agent starts and kept for the window's life. The grid
-                 and the workbench rail are both the grid's - the cells inside it bind their
-                 own sessions. -->
-            <Panel IsVisible="{Binding IsSelected}">
-              <views:WorkspaceTabView DataContext="{Binding}"/>
-            </Panel>
-          </DataTemplate>
-        </ItemsControl.ItemTemplate>
-      </ItemsControl>
+      <!-- THE AGENTS VIEW: the grid when an agent is open, the empty prompt when none is. One
+           window is one workspace, so the view is the window's and the grid is what it holds. -->
+      <Panel x:Name="AgentsSurface" Grid.Row="2"
+             IsVisible="{Binding Workbench.IsAgentsSelected, Mode=OneWay, FallbackValue=True}">
+        <ItemsControl x:Name="KeepAliveHost" ItemsSource="{Binding Tabs}"
+                      IsVisible="{Binding HasTabs}"
+                      Focusable="False">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <Panel/>
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:AgentTabViewModel">
+              <!-- The wrapper owns the visibility binding (it reads the grid's VM); the tab
+                   view's own DataContext switch must not re-scope it.
+                   ONE WINDOW IS ONE GRID: this collection holds the window's single agent grid,
+                   created when the first agent starts and kept for the window's life. -->
+              <Panel IsVisible="{Binding IsSelected}">
+                <views:WorkspaceTabView DataContext="{Binding}"/>
+              </Panel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
 
-      <!-- Empty shell: shown while this window holds no agent. The '+' above is what starts
-           the first one, so the pane names it rather than reading as a failure. -->
-      <StackPanel x:Name="EmptyState" Grid.Row="2" VerticalAlignment="Center" Spacing="10"
-                  IsVisible="{Binding !HasTabs}">
-        <TextBlock x:Name="EmptyStateText"
-            Text="{Binding EmptyStateText}"
-            TextWrapping="Wrap" TextAlignment="Center" Opacity="0.65" FontSize="15"/>
-        <TextBlock
-            Text="No API key configured yet — open Settings to add one."
-            TextWrapping="Wrap" TextAlignment="Center" Opacity="0.85" FontSize="14"
-            IsVisible="{Binding !HasConfiguredProvider}"/>
-      </StackPanel>
+        <!-- Empty shell: shown while this window holds no agent. The '+' above is what starts
+             the first one, so the pane names it rather than reading as a failure. -->
+        <StackPanel x:Name="EmptyState" VerticalAlignment="Center" Spacing="10"
+                    IsVisible="{Binding !HasTabs}">
+          <TextBlock x:Name="EmptyStateText"
+              Text="{Binding EmptyStateText}"
+              TextWrapping="Wrap" TextAlignment="Center" Opacity="0.65" FontSize="15"/>
+          <TextBlock
+              Text="No API key configured yet — open Settings to add one."
+              TextWrapping="Wrap" TextAlignment="Center" Opacity="0.85" FontSize="14"
+              IsVisible="{Binding !HasConfiguredProvider}"/>
+        </StackPanel>
+      </Panel>
+
+      <!-- THE WORKSPACE VIEWS: the strip's other tabs, each a pane of the workspace's own.
+           THE VIEWS ARE THE WORKSPACE'S, not an agent's: they exist from the moment the window
+           binds to a workspace, before any agent is open. -->
+      <views:WorkspaceViewsView Grid.Row="2" DataContext="{Binding Workbench}"/>
     </Grid>
   </Grid>
 </Window>

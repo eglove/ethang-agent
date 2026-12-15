@@ -59,6 +59,11 @@ internal sealed record MainViewModelOptions
   ///     <c>.ethang/ui</c>, so the strip carries no UI tab at all.</summary>
   public WorkspaceUiViewModel? WorkspaceUi { get; init; }
 
+  /// <summary>Builds the bound workspace's own services — the seams its views and dialogs read
+  ///     before any agent exists. Null (a host with no workspace composition, or a test) leaves
+  ///     those views in their unavailable state rather than failing the shell.</summary>
+  public Func<AgentSettings?, WorkspaceServices>? WorkspaceServicesFactory { get; init; }
+
   /// <summary>Host hook fired when a session tab opens (after Tabs.Add): the watchdog host
   ///     attaches the session's container-scoped watchdog here. Null: no-op (tests, hosts
   ///     without a watchdog).</summary>
@@ -146,6 +151,19 @@ internal sealed record MainViewModelOptions
   public ILanguageServerInstaller? LanguageInstaller { get; init; }
 }
 
+/// <summary>What the Model Settings dialog opens on: the preferences its knobs edit, the
+///     provider they are keyed by, the model section's seams, and the stored knob texts the
+///     dialog prefills from.</summary>
+/// <param name="Preferences">The preferences the dialog's knobs edit.</param>
+/// <param name="ProviderName">The provider the settings are keyed by.</param>
+/// <param name="ModelSection">The model section's seams, or null when no catalog is reachable.</param>
+/// <param name="StoredKnobs">The persisted knob texts, or null when nothing is stored.</param>
+internal sealed record ModelSettingsTarget(
+    SessionModelPreferences Preferences,
+    string ProviderName,
+    ModelSectionSeams? ModelSection,
+    IReadOnlyDictionary<string, string>? StoredKnobs);
+
 /// <summary>Shell-level state for the main window: the left menu bar (New Agent, Sessions,
 ///     the per-tab Model and Effort entries, and the bottom-anchored Settings entry) and the
 ///     open agent tabs. The window is bound to ONE workspace for its whole life, so every tab
@@ -216,6 +234,14 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <summary>Lists resumable sessions for the Sessions dialog (null when the host
   ///     has no shared store — the dialog then reports the catalog unavailable).</summary>
   private readonly SessionCatalogQueryHandler? _sessionCatalog;
+
+  /// <summary>Builds the bound workspace's own services from the current settings, or null
+  ///     when the host wired no workspace composition.</summary>
+  private Func<AgentSettings?, WorkspaceServices>? _workspaceServicesFactory;
+
+  /// <summary>The bound workspace's own services, alive for the window's life and rebuilt when
+  ///     the settings change. Null when unbound or when the host wired none.</summary>
+  private WorkspaceServices? _workspaceServices;
 
   /// <summary>In-flight session starts (issue #234), keyed by the tab they land in. A
   ///     session-request launch is answered IMMEDIATELY but appended as a cell only when the
@@ -369,6 +395,13 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     so no command here can act on the governor.</summary>
   public IRelayCommand ToggleResourceDetailsCommand { get; }
 
+
+  /// <summary>The window's workspace views: the top strip's tabs and the one view it shows.
+  ///     One window is one workspace, so the workbench is the window's rather than an agent
+  ///     tab's, and it exists from the moment the window binds to a workspace. Null for an
+  ///     unbound shell (the launcher's host).</summary>
+  [ObservableProperty]
+  public partial WorkbenchViewModel? Workbench { get; private set; }
 
   public bool HasTabs => Tabs.Count > 0;
 
@@ -535,6 +568,8 @@ internal sealed partial class MainViewModel : ObservableObject
     _sessionOpened = options?.SessionOpened;
     _sessionClosed = options?.SessionClosed;
 
+    InitializeWorkspace(options);
+
     _sessionFactory = options?.SessionFactory;
     _keyProtector = options?.ApiKeyProtector;
     ProviderProbe = ProbeFrom(options);
@@ -661,15 +696,16 @@ internal sealed partial class MainViewModel : ObservableObject
       () => WorkspaceSettingsRequested?.Invoke(this, EventArgs.Empty),
       () => HasWorkspace);
 
-  /// <summary>The Model entry: gated on a selected tab (every provider has a picker).</summary>
+  /// <summary>The Model entry: gated on a bound workspace (the settings it edits are the
+  ///     workspace's, and every provider has a picker).</summary>
   private RelayCommand CreateChooseModelSettingsCommand() => new(
       () => ModelSettingsRequested?.Invoke(this, EventArgs.Empty),
-      () => HasSelectedTab);
+      () => HasWorkspace);
 
-  /// <summary>The MCP entry: gated on a selected tab (the dialog is per session).</summary>
+  /// <summary>The MCP entry: gated on a bound workspace (the server list is the workspace's).</summary>
   private RelayCommand CreateOpenMcpServersCommand() => new(
       () => McpServersRequested?.Invoke(this, EventArgs.Empty),
-      () => HasSelectedTab);
+      () => HasWorkspace);
 
   /// <summary>Seeds the provider surface: the configured providers (from the settings
   ///     snapshot when present, else the host-supplied list) and the pre-selected one.</summary>
@@ -702,9 +738,6 @@ internal sealed partial class MainViewModel : ObservableObject
 
   partial void OnSelectedTabChanged(AgentTabViewModel? value)
   {
-    ChooseModelSettingsCommand.NotifyCanExecuteChanged();
-    OpenMcpServersCommand.NotifyCanExecuteChanged();
-
     // Keep-alive tabs: every open tab's view stays built; IsSelected toggles the
     // visibility of exactly one. A null selection hides all.
     foreach (AgentTabViewModel tab in Tabs)
@@ -923,35 +956,81 @@ internal sealed partial class MainViewModel : ObservableObject
     }
   }
 
-  /// <summary>Loads one vendor's catalog for the model picker, or null when no tab is
-  ///     selected. The loader escapes collection evaluation in the picker's view-model, which
-  ///     runs it off the UI thread.
+  /// <summary>Loads one vendor's catalog for the model picker: the selected agent's session
+  ///     when one is open, else the workspace's own services. Null when neither is wired. The
+  ///     loader escapes collection evaluation in the picker's view-model, which runs it off the
+  ///     UI thread.
   ///     <para>A VENDOR WITH NO TRANSPORT IS A NAMED FAILURE, not an exception: the picker
   ///     states that vendor's failure and keeps the other vendor's rows.</para></summary>
-  public Func<string, CancellationToken, Task<Result<IReadOnlyList<ModelProviderEntry>>>>? SelectedTabCatalogLoader
+  public Func<string, CancellationToken, Task<Result<IReadOnlyList<ModelProviderEntry>>>>? SelectedTabCatalogLoader =>
+      CatalogLoaderFor(refreshing: false);
+
+  /// <summary>Joins source revalidation for one vendor, for the Model Settings dialog.</summary>
+  public Func<string, CancellationToken, Task<Result<IReadOnlyList<ModelProviderEntry>>>>? SelectedTabCatalogRefresher =>
+      CatalogLoaderFor(refreshing: true);
+
+  /// <summary>The catalog seam the Model Settings dialog reads through: the selected agent's
+  ///     session when one is open, else the workspace's own services, else none.</summary>
+  /// <param name="refreshing">True to join source revalidation, false to read the catalog.</param>
+  private Func<string, CancellationToken, Task<Result<IReadOnlyList<ModelProviderEntry>>>>? CatalogLoaderFor(
+      bool refreshing)
   {
-    get
+    AgentTabViewModel? tab = SelectedTab;
+    if (tab is not null)
     {
-      AgentTabViewModel? tab = SelectedTab;
-      return tab is null
-          ? null
+      return refreshing
+          ? (vendor, ct) => RefreshCatalogAsync(tab, vendor, ct)
           : (vendor, ct) => ReadCatalogAsync(tab, vendor, ct);
     }
-  }
 
-
-  /// <summary>Joins source revalidation for one vendor, for the selected tab's settings
-  ///     dialog.</summary>
-  public Func<string, CancellationToken, Task<Result<IReadOnlyList<ModelProviderEntry>>>>? SelectedTabCatalogRefresher
-  {
-    get
+    WorkspaceServices? workspace = _workspaceServices;
+    if (workspace is null)
     {
-      AgentTabViewModel? tab = SelectedTab;
-      return tab is null
-          ? null
-          : (vendor, ct) => RefreshCatalogAsync(tab, vendor, ct);
+      return null;
     }
+
+    Func<string, CancellationToken, Task<Result<IReadOnlyList<ModelProviderEntry>>>> loader = refreshing
+        ? (vendor, ct) => RefreshWorkspaceCatalogAsync(workspace.Provider, vendor, ct)
+        : (vendor, ct) => ReadWorkspaceCatalogAsync(workspace.Provider, vendor, ct);
+    return loader;
   }
+
+  /// <summary>Reads one vendor's catalog from the workspace's own services, or the named
+  ///     failure that says this workspace has no catalog for it.</summary>
+  /// <param name="services">The workspace's container.</param>
+  /// <param name="vendor">The vendor id.</param>
+  /// <param name="ct">The read's cancellation.</param>
+  private static Task<Result<IReadOnlyList<ModelProviderEntry>>> ReadWorkspaceCatalogAsync(
+      IServiceProvider services, string vendor, CancellationToken ct)
+  {
+    Result<IModelCatalog> catalog = WorkspaceCatalogOf(services, vendor);
+    return catalog.IsSuccess
+        ? catalog.Value.GetAsync(ct)
+        : Task.FromResult(Result.Failure<IReadOnlyList<ModelProviderEntry>>(catalog.Error));
+  }
+
+  /// <summary>Joins one vendor's source revalidation from the workspace's own services.</summary>
+  /// <param name="services">The workspace's container.</param>
+  /// <param name="vendor">The vendor id.</param>
+  /// <param name="ct">The read's cancellation.</param>
+  private static Task<Result<IReadOnlyList<ModelProviderEntry>>> RefreshWorkspaceCatalogAsync(
+      IServiceProvider services, string vendor, CancellationToken ct)
+  {
+    Result<IModelCatalog> catalog = WorkspaceCatalogOf(services, vendor);
+    return catalog.IsSuccess
+        ? catalog.Value.RefreshAsync(ct)
+        : Task.FromResult(Result.Failure<IReadOnlyList<ModelProviderEntry>>(catalog.Error));
+  }
+
+  /// <summary>The catalog one vendor names in the workspace's services, or the named failure
+  ///     that says this workspace has none.</summary>
+  /// <param name="services">The workspace's container.</param>
+  /// <param name="vendor">The vendor id.</param>
+  private static Result<IModelCatalog> WorkspaceCatalogOf(IServiceProvider services, string vendor) =>
+      services.GetService<IModelProviderResolver>() is { } resolver
+          ? resolver.Catalog(vendor)
+          : Result.Failure<IModelCatalog>(new DomainError("CatalogUnavailable",
+              "this workspace has no model catalog wired."));
 
   /// <summary>Reads one vendor's catalog for a tab, or the named failure that says this tab
   ///     has no transport for it. A missing credential is the usual cause, and it is reported as
@@ -990,6 +1069,32 @@ internal sealed partial class MainViewModel : ObservableObject
   private static Result<IModelCatalog> CatalogOf(AgentTabViewModel tab, string vendor)
       => tab.Container.Services.GetRequiredService<IModelProviderResolver>().Catalog(vendor);
 
+  /// <summary>Binds the shell to its workspace's own services and builds the workspace's views.
+  ///     Called once from the constructor.</summary>
+  /// <param name="options">The shell configuration the workspace seams come from.</param>
+  private void InitializeWorkspace(MainViewModelOptions? options)
+  {
+    _workspaceServicesFactory = options?.WorkspaceServicesFactory;
+    _workspaceServices = BuildWorkspaceServices(_settings);
+    Workbench = BuildWorkspaceWorkbench();
+  }
+
+  /// <summary>The workspace + provider a Model Settings save addresses: the selected agent's
+  ///     session when one is open, else the bound workspace under the preferred provider. Null
+  ///     for an unbound shell.</summary>
+  private (string ProviderName, string WorkspaceRoot)? ModelSettingsScope
+  {
+    get
+    {
+      if (SelectedTab is { } tab)
+      {
+        return (tab.ProviderName, tab.WorkspaceRoot);
+      }
+
+      return WorkspaceRoot is { } root ? (PreferredProviderId, root) : null;
+    }
+  }
+
   /// <summary>Applies a picker choice to the selected tab and persists it per
   ///     workspace + provider (best effort — the same named decision as the other
   ///     preferences). There is no 'no model' value: the picker cannot empty the list and
@@ -1007,14 +1112,13 @@ internal sealed partial class MainViewModel : ObservableObject
       ModelVariant? variant = null, RetentionPolicy? retention = null)
   {
     ArgumentNullException.ThrowIfNull(entries);
-    AgentTabViewModel? tab = SelectedTab;
-    if (tab is null)
+    if (ModelSettingsScope is not { } scope)
     {
       return;
     }
 
-    tab.ViewModel.ApplyModelChoice(entries, variant, retention);
-    await PersistModelChoiceAsync(tab.ProviderName, tab.WorkspaceRoot,
+    SelectedTab?.LiveViewModel?.ApplyModelChoice(entries, variant, retention);
+    await PersistModelChoiceAsync(scope.ProviderName, scope.WorkspaceRoot,
         entries, variant, retention);
   }
 
@@ -1036,14 +1140,13 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     own reasoning behavior.</summary>
   public async Task ApplyEffortChoiceAsync(ReasoningEffort? effort)
   {
-    AgentTabViewModel? tab = SelectedTab;
-    if (tab is null)
+    if (ModelSettingsScope is not { } scope)
     {
       return;
     }
 
-    tab.ViewModel.ApplyEffortChoice(effort);
-    await PersistEffortChoiceAsync(tab.ProviderName, tab.WorkspaceRoot, effort);
+    SelectedTab?.LiveViewModel?.ApplyEffortChoice(effort);
+    await PersistEffortChoiceAsync(scope.ProviderName, scope.WorkspaceRoot, effort);
   }
 
   /// <summary>Applies a Model Settings save to the selected tab and persists it
@@ -1060,22 +1163,24 @@ internal sealed partial class MainViewModel : ObservableObject
   public async Task ApplySamplingSettingsAsync(ModelSettingsSnapshot snapshot)
   {
     ArgumentNullException.ThrowIfNull(snapshot);
-    AgentTabViewModel? tab = SelectedTab;
-    if (tab is null)
+    if (ModelSettingsScope is not { } scope)
     {
       return;
     }
 
-    tab.ViewModel.ApplySamplingSettings(snapshot.Preferences);
-    string providerName = tab.ProviderName;
-    string workspaceRoot = tab.WorkspaceRoot;
+    string providerName = scope.ProviderName;
+    string workspaceRoot = scope.WorkspaceRoot;
+    // A LIVE SESSION TAKES THE SAVE AT ONCE; with no agent open the stored preferences are
+    // the whole target, and the next agent opens on them.
+    AgentSessionViewModel? live = SelectedTab?.LiveViewModel;
+    live?.ApplySamplingSettings(snapshot.Preferences);
     // The embedded model section rides the same save: Unchanged leaves the
     // session's model choice (and its persisted preference) untouched; Auto
     // clears it (automatic resolution applies from the next turn); Pinned pins
     // the chosen id. Same apply + per-workspace persistence the old picker used.
     if (snapshot.Model is { Kind: ModelChoiceKind.Pinned } model)
     {
-      tab.ViewModel.ApplyModelChoice(model.Entries, model.Variant, model.Retention);
+      live?.ApplyModelChoice(model.Entries, model.Variant, model.Retention);
       await PersistModelChoiceAsync(providerName, workspaceRoot, model.Entries, model.Variant,
           model.Retention);
     }
@@ -1136,6 +1241,26 @@ internal sealed partial class MainViewModel : ObservableObject
             persisted.CloudflareGatewayId)
         .WithLocalServer(persisted.LocalServerBaseUrl);
     _sessionFactory = _sessionFactory?.WithSettings(_settings);
+
+    // THE WORKSPACE'S OWN SERVICES FOLLOW THE SETTINGS TOO: the vendor catalogs they hold were
+    // wired from the previous credential set, so a key saved here reaches the model search
+    // before any agent exists.
+    if (_workspaceServicesFactory is not null)
+    {
+      WorkspaceServices? previous = _workspaceServices;
+      _workspaceServices = BuildWorkspaceServices(_settings);
+      if (Tabs.Count == 0)
+      {
+        WorkspaceView selected = Workbench?.SelectedView ?? WorkspaceView.Agents;
+        Workbench?.Dispose();
+        RestoreWorkspaceWorkbench(selected);
+      }
+
+      if (previous is not null)
+      {
+        await previous.DisposeAsync().ConfigureAwait(true);
+      }
+    }
 
     PushLiveKeys(persisted.OpenRouterKey, persisted.ManagementKey, _settings);
     RefreshProviderSurface(_settings);
@@ -2717,7 +2842,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // Issue #307 D6: the rail is the TAB's, so the shell builds ONE per tab and hands it to
     // every session view-model in it. A cell swap (a chain advance, /new) then rebuilds the
     // session without rebuilding a pane the user is reading.
-    WorkbenchViewModel workbench = BuildWorkbench(session);
+    WorkbenchViewModel workbench = AdoptSessionWorkbench(session);
     AgentSessionViewModel sessionVm = BuildSessionViewModel(session, workbench,
         () => sessionVmRef ??
             throw new InvalidOperationException("session view-model not initialized"),
@@ -2792,6 +2917,86 @@ internal sealed partial class MainViewModel : ObservableObject
       BuildLedgerView(session),
       // The workspace's own UI: present only when the workspace authored one.
       WorkspaceUi);
+
+  /// <summary>Builds the bound workspace's own services from the current settings, or null when
+  ///     the shell is unbound or the host wired no workspace composition.</summary>
+  /// <param name="settings">The settings the vendor catalogs are wired from.</param>
+  private WorkspaceServices? BuildWorkspaceServices(AgentSettings? settings) =>
+      WorkspaceRoot is null || _workspaceServicesFactory is null
+          ? null
+          : _workspaceServicesFactory(settings);
+
+  /// <summary>The workspace's views over the workspace's own services: what the window shows
+  ///     before any agent exists. Every view renders its own unavailable state when its seam is
+  ///     missing, so a host without a workspace composition still gets a working strip.</summary>
+  private WorkbenchViewModel? BuildWorkspaceWorkbench()
+  {
+    if (WorkspaceRoot is null)
+    {
+      return null;
+    }
+
+    IServiceProvider? services = _workspaceServices?.Provider;
+    return new WorkbenchViewModel(
+        new WorkflowsViewViewModel(
+            services?.GetService<IWorkflowStore>(),
+            services?.GetService<IChangeSignal>(),
+            _uiMarshal,
+            events: services?.GetService<IAgentEvents>(),
+            scripts: services?.GetService<WorkflowScriptLocator>(),
+            liveness: services?.GetService<IWorkflowRunLiveness>()),
+        new GitViewViewModel(WorkspaceRoot, services?.GetService<IGitQueryAccess>(), _uiMarshal),
+        new PullRequestPaneViewModel(WorkspaceRoot, services?.GetService<IGitHubAccess>(), _uiMarshal),
+        BuildWorkspaceLedgerView(services),
+        WorkspaceUi);
+  }
+
+  /// <summary>The ledger view over the workspace's own services.</summary>
+  /// <param name="services">The workspace's container, or null when none is wired.</param>
+  private LedgerViewViewModel BuildWorkspaceLedgerView(IServiceProvider? services)
+  {
+    LedgerViewViewModel view = new(
+        services?.GetService<IExperimentLedgerAccess>(),
+        services?.GetService<IChangeSignal>(),
+        _uiMarshal,
+        events: services?.GetService<IAgentEvents>());
+    view.Start();
+    return view;
+  }
+
+  /// <summary>Rebuilds the window's workbench over the workspace's own services, keeping the
+  ///     view the user was looking at.</summary>
+  /// <param name="selected">The view that was selected before the swap.</param>
+  private void RestoreWorkspaceWorkbench(WorkspaceView selected)
+  {
+    Workbench = BuildWorkspaceWorkbench();
+    if (Workbench is not null && selected != WorkspaceView.Agents)
+    {
+      Workbench.Select(selected);
+    }
+  }
+
+  /// <summary>Adopts the workbench built over an agent's session as the window's, keeping the
+  ///     view the user was looking at and releasing the one it replaces.</summary>
+  /// <param name="session">The session whose container answers the views' seams.</param>
+  private WorkbenchViewModel AdoptSessionWorkbench(AgentSession session)
+  {
+    WorkbenchViewModel built = BuildWorkbench(session);
+    WorkbenchViewModel? previous = Workbench;
+    WorkspaceView selected = previous?.SelectedView ?? WorkspaceView.Agents;
+    Workbench = built;
+    if (previous is not null && !ReferenceEquals(previous, built))
+    {
+      previous.Dispose();
+    }
+
+    if (selected != WorkspaceView.Agents)
+    {
+      built.Select(selected);
+    }
+
+    return built;
+  }
 
   /// <summary>The tab's ledger view (issue #318): the workspace's experiment ledgers, event-driven
   ///     off <see cref="StateChangedEvent"/> with the change signal as a backstop.
@@ -3003,21 +3208,11 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
-    ModelSelection? restoredChoice = await ReadModelChoiceAsync(session.ProviderName, session.WorkspaceRoot);
+    (ModelSelection? restoredChoice, ReasoningEffort? restoredEffort) =
+        await RestoreStoredPreferencesAsync(session.ProviderName, session.WorkspaceRoot, preferences);
     if (restoredChoice is not null)
     {
-      // The selection restores whole: a reopened workspace serves the same models in the same
-      // order, under the same vendor, the same variant and the same retention tier.
-      //
-      // THE ENTRIES ARE WHAT RESTORES. Assigning ModelIds would replace the list with
-      // vendor-unset entries, so a Cloudflare model would come back as an anonymous id and the
-      // walk would serve it with whichever provider the session happened to record.
-      preferences.Entries = restoredChoice.Entries;
       sessionVm.Status.BackupCountText = AgentSessionViewModel.BackupCountText(restoredChoice.Entries.Count);
-      preferences.ModelVariant = restoredChoice.Variant == ModelVariant.Standard
-          ? null
-          : restoredChoice.Variant;
-      preferences.Retention = restoredChoice.Retention;
       sessionVm.Status.ModelId = restoredChoice.Head;
       sessionVm.Status.ServingVariant = restoredChoice.Variant == ModelVariant.Standard
           ? string.Empty
@@ -3025,26 +3220,9 @@ internal sealed partial class MainViewModel : ObservableObject
       sessionVm.Status.ServingRetention = AgentSessionViewModel.RetentionBadge(restoredChoice.Retention);
     }
 
-    ReasoningEffort? restoredEffort = await ReadEffortChoiceAsync(session.ProviderName, session.WorkspaceRoot);
     if (restoredEffort is { } effort)
     {
-      preferences.ReasoningEffort = effort;
       sessionVm.Status.Effort = EffortLevels.DisplayName(effort);
-    }
-
-    // Restored sampling knobs and serialized OpenRouter settings ride the same
-    // live preferences: the first turn resolves straight to them, no re-pick.
-    IReadOnlyDictionary<string, string>? restoredKnobs =
-        await ReadSamplingPrefsAsync(session.ProviderName, session.WorkspaceRoot);
-    if (restoredKnobs is { } knobs)
-    {
-      ApplyRestoredKnobs(preferences, knobs);
-    }
-
-    string? restoredSettings = await ReadProviderSettingsAsync(session.ProviderName, session.WorkspaceRoot);
-    if (restoredSettings is not null)
-    {
-      preferences.ProviderSettings = restoredSettings;
     }
 
     // The restored selection is what the next turn will use, so the session's vision fact is
@@ -3054,6 +3232,55 @@ internal sealed partial class MainViewModel : ObservableObject
     {
       await vision.RefreshAsync(CancellationToken.None).ConfigureAwait(true);
     }
+  }
+
+  /// <summary>Restores one (provider, workspace) pair's stored model, effort, sampling and
+  ///     provider settings onto <paramref name="preferences"/>. The same read serves an opening
+  ///     agent and the Model Settings dialog opened before any agent exists.</summary>
+  /// <param name="providerName">The provider the preferences are keyed by.</param>
+  /// <param name="workspaceRoot">The workspace the preferences are keyed by.</param>
+  /// <param name="preferences">The preferences the stored values land on.</param>
+  private async Task<(ModelSelection? Choice, ReasoningEffort? Effort)> RestoreStoredPreferencesAsync(
+      string providerName, string workspaceRoot, SessionModelPreferences preferences)
+  {
+    ModelSelection? restoredChoice = await ReadModelChoiceAsync(providerName, workspaceRoot);
+    if (restoredChoice is not null)
+    {
+      // The selection restores whole: a reopened workspace serves the same models in the same
+      // order, under the same vendor, the same variant and the same retention tier.
+      //
+      // THE ENTRIES ARE WHAT RESTORES. Assigning ModelIds would replace the list with
+      // vendor-unset entries, so a Cloudflare model would come back as an anonymous id and the
+      // walk would serve it with whichever provider the session happened to record.
+      preferences.Entries = restoredChoice.Entries;
+      preferences.ModelVariant = restoredChoice.Variant == ModelVariant.Standard
+          ? null
+          : restoredChoice.Variant;
+      preferences.Retention = restoredChoice.Retention;
+    }
+
+    ReasoningEffort? restoredEffort = await ReadEffortChoiceAsync(providerName, workspaceRoot);
+    if (restoredEffort is { } effort)
+    {
+      preferences.ReasoningEffort = effort;
+    }
+
+    // Restored sampling knobs and serialized OpenRouter settings ride the same
+    // live preferences: the first turn resolves straight to them, no re-pick.
+    IReadOnlyDictionary<string, string>? restoredKnobs =
+        await ReadSamplingPrefsAsync(providerName, workspaceRoot);
+    if (restoredKnobs is { } knobs)
+    {
+      ApplyRestoredKnobs(preferences, knobs);
+    }
+
+    string? restoredSettings = await ReadProviderSettingsAsync(providerName, workspaceRoot);
+    if (restoredSettings is not null)
+    {
+      preferences.ProviderSettings = restoredSettings;
+    }
+
+    return (restoredChoice, restoredEffort);
   }
 
   /// <summary>Subscribes the tab's live surfaces: the unread-steering badge (W4.4 —
@@ -3381,23 +3608,41 @@ internal sealed partial class MainViewModel : ObservableObject
   public Func<CancellationToken, Task<Result<IReadOnlyList<SessionCatalogEntry>>>>? SessionCatalogLoader
       => _sessionCatalog is null ? null : ct => _sessionCatalog.ListAsync(WorkspaceRoot, ct);
 
-  /// <summary>The selected tab's MCP seams (issue #106): the store the dialog's form
-  ///     writes through, the SHARED pooled access its status view reads (the same
-  ///     object the session's mcp tool dispatches through), and the workspace id the
-  ///     store scopes rows by. Null when no tab is selected (the menu entry is hidden
-  ///     then) or the host wired no MCP store (headless stubs).</summary>
-  public Func<(IMcpServerStore Store, IMcpServerAccess Access, string WorkspaceId)>? SelectedMcpServersLoader
+  /// <summary>The MCP seams the dialog reads (issue #106): the store the dialog's form writes
+  ///     through, the SHARED pooled access its status view reads (the same object the
+  ///     session's mcp tool dispatches through), and the workspace id the store scopes rows by.
+  ///     The selected agent's session answers when one is open; otherwise the workspace's own
+  ///     services do. Null when neither is wired (headless stubs).</summary>
+  public Func<(IMcpServerStore Store, IMcpServerAccess Access, string WorkspaceId)>? SelectedMcpServersLoader =>
+      ResolveMcpSeams() is { } seams ? () => seams : null;
+
+  /// <summary>The MCP seams one dialog opening reads: the selected agent's session when one is
+  ///     open, else the workspace's own services, else null.</summary>
+  private (IMcpServerStore Store, IMcpServerAccess Access, string WorkspaceId)? ResolveMcpSeams()
   {
-    get
-    {
-      IMcpServerStore? store = SelectedTab?.Container.Services.GetService<IMcpServerStore>();
-      IMcpServerAccess? access = SelectedTab?.Container.Services.GetService<IMcpServerAccess>();
-      return store is null || access is null
-          ? null
-          : () => (store, access, SelectedTab!.Container.Services
-              .GetRequiredService<IWorkspaceContext>().WorkspaceId);
-    }
+    IServiceProvider? session = SelectedTab?.LiveContainer?.Services;
+    IServiceProvider? workspace = _workspaceServices?.Provider;
+    return (FirstService<IMcpServerStore>(session, workspace),
+            FirstService<IMcpServerAccess>(session, workspace),
+            McpWorkspaceId(session)) is ({ } store, { } access, { } workspaceId)
+        ? (store, access, workspaceId)
+        : null;
   }
+
+  /// <summary>The workspace id the MCP rows are scoped by: the session's when one is open,
+  ///     else the workspace's own.</summary>
+  /// <param name="session">The session's container, or null.</param>
+  private string? McpWorkspaceId(IServiceProvider? session) =>
+      session?.GetService<IWorkspaceContext>()?.WorkspaceId ?? _workspaceServices?.WorkspaceId;
+
+  /// <summary>One service from the session's container when it has one, else from the
+  ///     workspace's, else null.</summary>
+  /// <typeparam name="T">The service type.</typeparam>
+  /// <param name="session">The session's container, or null.</param>
+  /// <param name="workspace">The workspace's container, or null.</param>
+  private static T? FirstService<T>(IServiceProvider? session, IServiceProvider? workspace)
+      where T : class =>
+      session?.GetService<T>() ?? workspace?.GetService<T>();
 
   /// <summary>The ids of the sessions currently open in this window — the Sessions dialog
   ///     greys these out, since resuming an open session would fork it.
@@ -3649,15 +3894,96 @@ internal sealed partial class MainViewModel : ObservableObject
         : null;
   }
 
-  /// <summary>Loads the selected tab's persisted sampling knob texts for the
-  ///     Model Settings window's prefill (null when no tab or nothing stored).
-  ///     </summary>
-  public async Task<IReadOnlyDictionary<string, string>?> ReadSamplingPrefsForSelectedTabAsync()
+  /// <summary>Loads the persisted sampling knob texts for the Model Settings window's prefill
+  ///     (null when the shell has no workspace and no tab, or nothing is stored).</summary>
+  public Task<IReadOnlyDictionary<string, string>?> ReadSamplingPrefsForSelectedTabAsync() =>
+      ModelSettingsScope is { } scope
+          ? ReadSamplingPrefsAsync(scope.ProviderName, scope.WorkspaceRoot)
+          : Task.FromResult<IReadOnlyDictionary<string, string>?>(null);
+
+  /// <summary>Everything the Model Settings dialog opens on: the selected agent's live session
+  ///     when one is open, else the bound workspace's stored preferences for the preferred
+  ///     provider. Null when the shell has neither.</summary>
+  public async Task<ModelSettingsTarget?> PrepareModelSettingsAsync()
   {
-    AgentTabViewModel? tab = SelectedTab;
-    return tab is null
+    if (SelectedTab is { } tab && tab.LiveContainer is { } session)
+    {
+      return await PrepareLiveModelSettingsAsync(tab, session).ConfigureAwait(true);
+    }
+
+    if (WorkspaceRoot is not { } root)
+    {
+      return null;
+    }
+
+    string providerName = PreferredProviderId;
+    SessionModelPreferences stored = new();
+    _ = await RestoreStoredPreferencesAsync(providerName, root, stored).ConfigureAwait(true);
+    ModelSectionSeams? section = ModelSectionFor(stored, providerName,
+        CheapestEvidenceLoaderFor(_workspaceServices?.Provider, _workspaceServices?.WorkspaceId));
+    return new ModelSettingsTarget(stored, providerName, section,
+        await ReadSamplingPrefsAsync(providerName, root).ConfigureAwait(true));
+  }
+
+  /// <summary>The Model Settings target for an open agent: its live preferences and its
+  ///     session's own seams.</summary>
+  /// <param name="tab">The selected tab.</param>
+  /// <param name="session">The tab's live session.</param>
+  private async Task<ModelSettingsTarget?> PrepareLiveModelSettingsAsync(AgentTabViewModel tab,
+      AgentSession session)
+  {
+    if (session.Preferences is not { } preferences)
+    {
+      return null;
+    }
+
+    ModelSectionSeams? section = ModelSectionFor(preferences, session.ProviderName,
+        CheapestEvidenceLoaderFor(session.Services, tab.WorkspaceId));
+    return new ModelSettingsTarget(preferences, session.ProviderName, section,
+        await ReadSamplingPrefsForSelectedTabAsync().ConfigureAwait(true));
+  }
+
+  /// <summary>The model section's seams for one preference set, or null when no catalog is
+  ///     reachable.</summary>
+  /// <param name="preferences">The preferences the section pre-selects from.</param>
+  /// <param name="providerName">The provider the settings are keyed by.</param>
+  /// <param name="cheapest">The usage evidence the Cheapest sentence is priced at.</param>
+  private ModelSectionSeams? ModelSectionFor(SessionModelPreferences preferences,
+      string providerName, Func<CancellationToken, Task<CheapestEvidence>>? cheapest) =>
+      SelectedTabCatalogLoader is { } loadCatalog
+          ? new ModelSectionSeams(loadCatalog, preferences.Entries ?? [], SelectedTabCatalogRefresher,
+              preferences.ModelVariant,
+              preferences.Retention ?? RetentionPolicy.ZeroDataRetention,
+              cheapest, OfferedModelVendors, providerName)
+          : null;
+
+  /// <summary>The Cheapest sentence's usage evidence for one container: the ledger's
+  ///     per-provider report and the workspace's median shape, or null when the container wired
+  ///     no usage queries or no workspace id.</summary>
+  /// <param name="services">The container the usage queries resolve from.</param>
+  /// <param name="workspaceId">The workspace the report is scoped by.</param>
+  private static Func<CancellationToken, Task<CheapestEvidence>>? CheapestEvidenceLoaderFor(
+      IServiceProvider? services, string? workspaceId)
+  {
+    IUsageQueries? usage = services?.GetService<IUsageQueries>();
+    return usage is null || workspaceId is null
         ? null
-        : await ReadSamplingPrefsAsync(tab.ProviderName, tab.WorkspaceRoot);
+        : ct => ReadCheapestEvidenceAsync(usage, workspaceId, ct);
+  }
+
+  /// <summary>One container's evidence, read off the UI thread: the workspace's per-provider
+  ///     report and its median shape, each absent rather than fatal when its read fails.</summary>
+  /// <param name="usage">The usage read model.</param>
+  /// <param name="workspaceId">The workspace the report is scoped by.</param>
+  /// <param name="ct">The read's cancellation.</param>
+  internal static async Task<CheapestEvidence> ReadCheapestEvidenceAsync(IUsageQueries usage,
+      string workspaceId, CancellationToken ct)
+  {
+    Result<ProviderPerformanceReport> report = await usage
+        .ProviderPerformanceAsync(ProviderPerformanceRequest.ForWorkspace(workspaceId), ct)
+        .ConfigureAwait(false);
+    Result<CostShape?> shape = await usage.WorkspaceShapeAsync(ct).ConfigureAwait(false);
+    return new CheapestEvidence(report.ValueOrNull, shape.ValueOrNull);
   }
 
   /// <summary>Persists (or, for the all-unset map, clears) the per-workspace
@@ -3897,6 +4223,12 @@ internal sealed partial class MainViewModel : ObservableObject
     tab.Workbench.Dispose();
     _ = Tabs.Remove(tab);
     SelectedTab = Tabs.LastOrDefault();
+    // THE WORKSPACE'S VIEWS OUTLIVE ITS AGENTS: with the last tab gone the window goes back to
+    // the workspace's own services rather than holding a disposed workbench.
+    if (Tabs.Count == 0 && !_shuttingDown)
+    {
+      RestoreWorkspaceWorkbench(tab.Workbench.SelectedView);
+    }
 
     foreach (AgentCellViewModel cell in cells)
     {
@@ -4054,6 +4386,26 @@ internal sealed partial class MainViewModel : ObservableObject
       // The tab-close path already owns 'complete the session, dispose the container'.
       // Reusing it means app shutdown and tab close can never drift apart.
       await CloseTabAsync(tab).ConfigureAwait(true);
+    }
+
+    // THE WORKSPACE'S OWN SERVICES DIE WITH THE WORKSPACE: the change signal's connection and
+    // the MCP pool belong to this window, and a shutdown that left them running would outlive
+    // the window that started them.
+    Workbench?.Dispose();
+    Workbench = null;
+    if (_workspaceServices is { } workspaceServices)
+    {
+      _workspaceServices = null;
+      try
+      {
+        await workspaceServices.DisposeAsync().ConfigureAwait(true);
+      }
+#pragma warning disable CA1031 // Named decision: teardown is best effort, like the tab loop above.
+      catch
+#pragma warning restore CA1031
+      {
+        // Swallowed deliberately: see the named decision above.
+      }
     }
 
     // THE WORKSPACE'S UI DIES WITH THE WORKSPACE. Its listener, its compiler and the server

@@ -48,7 +48,8 @@ internal sealed record DesktopBootstrap(
     IReadOnlyList<SessionFileEntry> GlobalSessionFiles,
     IReadOnlyList<SessionFileEntry> GlobalSkillDirectories,
     IReadOnlyList<SessionFileEntry> GlobalWorkflowDirectories,
-    ProviderCatalogProbe? ProviderProbe = null);
+    ProviderCatalogProbe? ProviderProbe = null,
+    AppDatabase? Database = null);
 
 /// <summary>Composition root for the desktop frontend: shared core + desktop-specific seams.
 ///     Startup loads settings from app preferences (provider API keys live DPAPI-
@@ -137,7 +138,8 @@ internal static class DesktopHost
         globalSessionFiles,
         globalSkillDirectories,
         globalWorkflowDirectories,
-        new ProviderCatalogProbe(database));
+        new ProviderCatalogProbe(database),
+        database);
   }
 
   /// <summary>Builds the OpenRouter sign-in for a base URL: the browser is the OS default
@@ -298,6 +300,11 @@ internal static class DesktopHost
           SessionOpened = session => watchdogLoop.Attach(session.RootId,
               new AgentWatchdog(ServicesFor(session))),
           SessionClosed = rootId => watchdogLoop.Detach(rootId),
+          // THE WORKSPACE'S OWN SERVICES, built from the shared database: the views and dialogs
+          // the window shows before any agent exists read them.
+          WorkspaceServicesFactory = boot.Database is { } database
+              ? settings => WorkspaceComposition.CreateWorkspace(settings ?? boot.Settings, workspaceRoot, database)
+              : null,
         });
     vmRef = vm;
     // Spec D4/D14: the resource governor runs on its OWN fast clock, independent of

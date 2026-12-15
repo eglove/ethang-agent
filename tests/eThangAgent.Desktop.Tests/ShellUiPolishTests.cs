@@ -133,30 +133,35 @@ public class ShellUiPolishTests
     }
   }
 
-  /// <summary>Regression: the MCP Servers rail button is guarded on HasSelectedTab,
-  ///     so its command must re-query when the selection changes. A button Avalonia
-  ///     never re-evaluates keeps its startup disabled state forever — the bug
-  ///     report's greyed-out button. Driven through a real window: the open selects
-  ///     the tab, and the button must re-enable from the command's own
-  ///     CanExecuteChanged, with no further notification.</summary>
+  /// <summary>The Model Settings and MCP Servers rail entries belong to the WORKSPACE: a window
+  ///     bound to one offers them from the moment it loads, before any agent exists, and an
+  ///     unbound shell offers neither.</summary>
   [AvaloniaFact]
-  public async Task Rail_Tab_Buttons_Are_Enabled_When_A_Tab_Is_Selected()
+  public async Task Rail_Tab_Buttons_Are_Enabled_As_Soon_As_A_Workspace_Is_Bound()
   {
-    MainViewModel shell = CreateShellWindowVm();
-    MainWindow window = new(shell);
-    window.Show();
+    MainWindow unbound = new(CreateShellWindowVm());
+    unbound.Show();
     Dispatcher.UIThread.RunJobs(); // let the Command bindings resolve
 
-    Button mcp = window.GetControl<Button>("McpServersMenuItem");
-    Assert.False(mcp.IsEffectivelyEnabled);
+    Assert.False(unbound.GetControl<Button>("McpServersMenuItem").IsEffectivelyEnabled);
+    Assert.False(unbound.GetControl<Button>("ModelSettingsMenuItem").IsEffectivelyEnabled);
+    unbound.Close();
 
-    // The same path the rail's New Agent entry drives: a successful open selects the
-    // tab, and the button must re-enable from the command's own CanExecuteChanged
-    // — with no further notification.
-    _ = await shell.OpenAgentAsync(@"C:\work\alpha", "openrouter").ConfigureAwait(true);
+    MainViewModel shell = CreateBoundShellVm(@"C:\work\alpha");
+    MainWindow window = new(shell);
+    window.Show();
     Dispatcher.UIThread.RunJobs();
 
-    Assert.True(mcp.IsEffectivelyEnabled, "McpServersMenuItem must re-enable once a tab is selected");
+    Assert.Empty(shell.Tabs);
+    Assert.True(window.GetControl<Button>("McpServersMenuItem").IsEffectivelyEnabled,
+        "McpServersMenuItem must be enabled before any agent is open");
+    Assert.True(window.GetControl<Button>("ModelSettingsMenuItem").IsEffectivelyEnabled,
+        "ModelSettingsMenuItem must be enabled before any agent is open");
+
+    _ = await shell.OpenAgentAsync(@"C:\work\alpha", "openrouter").ConfigureAwait(true);
+    Dispatcher.UIThread.RunJobs();
+    Assert.True(window.GetControl<Button>("McpServersMenuItem").IsEffectivelyEnabled);
+    window.Close();
   }
 
   [AvaloniaFact]

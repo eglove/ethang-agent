@@ -36,402 +36,92 @@
       <Setter Property="BorderBrush" Value="#CCFF6B6B"/>
       <Setter Property="BorderThickness" Value="2"/>
     </Style>
-    <!-- Issue #312 D2: a PARKED chain is visually distinct from a running one. This is the
-         whole reason the record has a Parked status - 'waiting for you' and 'working' must not
-         look alike - so the card frame, not only the status word, carries the difference. -->
-    <Style Selector="Border.chain-parked">
-      <Setter Property="Background" Value="#2EFFB454"/>
-      <Setter Property="BorderBrush" Value="#66FFB454"/>
-      <Setter Property="BorderThickness" Value="1"/>
-    </Style>
-    <!-- A finished chain is a RECORD (D7), so it dims like a finished cell rather than
-         disappearing. -->
-    <Style Selector="Border.chain-finished">
-      <Setter Property="Background" Value="#1AFFFFFF"/>
-      <Setter Property="Opacity" Value="0.78"/>
-    </Style>
-    <!-- An unreadable row is a named marker (#279's containment), never a blank card. -->
-    <Style Selector="Border.chain-corrupt">
-      <Setter Property="Background" Value="#2EFF6B6B"/>
-    </Style>
-    <!-- Issue #318 D3: a REFUTED verdict is the highest-value record in a ledger - it is what
-         stops the next session spending budget on something already disproved - so it must be
-         scannable rather than buried in a chronological list. The class carries a frame as well
-         as the colour, so the distinction survives a reader who cannot separate the hues. -->
-    <Style Selector="Border.ledger-refuted">
-      <Setter Property="Background" Value="#2EFF8A65"/>
-      <Setter Property="BorderBrush" Value="#66FF8A65"/>
-      <Setter Property="BorderThickness" Value="1"/>
-    </Style>
-    <!-- A ledger still holding open predictions is mid-flight, so its card says so rather than
-         reading like a finished record. -->
-    <Style Selector="Border.ledger-open">
-      <Setter Property="Background" Value="#1F6F8FC9"/>
-      <Setter Property="BorderBrush" Value="#556F8FC9"/>
-      <Setter Property="BorderThickness" Value="1"/>
-    </Style>
   </UserControl.Styles>
-  <!-- Issue #307 D1/D6: a workspace tab. The tab IS the workspace; what lives inside it is
-       1..N agent cells laid out in a grid, and the workbench rail beside them.
+  <!-- Issue #307 D1/D6: the workspace's agent grid. What lives inside it is 1..N agent cells
+       laid out in a grid.
        <para>Before #307 a tab was one session and one chat. The grid splits the available
        space EVENLY (D8), every cell renders live (D3), and every cell has its own chat input
-       (D4) because there is no orchestrator and therefore no privileged conversation (D9).
-       The rail is the TAB's, not a cell's: its views are workspace-scoped (plans, git, PRs,
-       database), so they must not move when a cell arrives or departs.</para> -->
+       (D4) because there is no orchestrator and therefore no privileged conversation (D9).</para>
+       <para>THE WORKSPACE VIEWS ARE THE WINDOW'S, not the grid's: the strip and its panes sit
+       on the window above this view, so the grid is the Agents view and nothing else.</para> -->
   <Grid x:Name="TabRoot">
     <!-- THE GRID (D1/D8): one cell looks exactly like the old tab, two split, three tile.
          AgentGridLayout computes the geometry - a pure function - and the code-behind applies
          it on every layout pass, so the view never re-derives it inline. Past what fits at
          the 480 x 360 minimum the grid scrolls; there is no cell maximum (D8). -->
-    <Panel IsVisible="{Binding Workbench.IsAgentsSelected, Mode=OneWay}">
-      <DockPanel>
-        <!-- THE EMPTY TAB (issue #339): a tab whose last card was closed is an ordinary
-             state, so it says so and names the '+' rather than rendering a blank pane that
-             reads as a failure. -->
-        <Border x:Name="EmptyTabPane" DockPanel.Dock="Top" IsVisible="{Binding IsEmpty}"
-                Margin="16,24" Padding="16" Background="#0A000000" CornerRadius="4">
-          <StackPanel Spacing="6">
-            <SelectableTextBlock x:Name="EmptyTabTitle" Text="No agents in this workspace"
-                                 FontSize="13" FontWeight="SemiBold"/>
-            <SelectableTextBlock x:Name="EmptyTabHint" Text="Press '+' above to start one."
-                                 FontSize="11" Opacity="0.75" TextWrapping="Wrap"/>
-          </StackPanel>
-        </Border>
-        <ScrollViewer x:Name="CellScroll"
-                    IsVisible="{Binding !IsEmpty}"
-                    HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-          <ItemsControl x:Name="CellGrid" ItemsSource="{Binding Cells, Mode=OneWay}">
-            <!-- The grid divides the space itself (AgentGridPanel): a WrapPanel would wrap on
-                 the cells' own desired sizes, which is not the even split D8 describes. -->
-            <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate>
-                <views:AgentGridPanel/>
-              </ItemsPanelTemplate>
-            </ItemsControl.ItemsPanel>
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:AgentCellViewModel">
-                <Border x:Name="CellFrame" Margin="2" Background="#0A000000"
-                        Classes.idle="{Binding IsIdle}"
-                        Classes.finished="{Binding IsFinished}"
-                        Classes.alerting="{Binding IsAlerting}">
-                  <DockPanel>
-                    <Border DockPanel.Dock="Top" Background="#15000000" Padding="8,3">
-                      <DockPanel LastChildFill="False">
-                        <!-- The agent's name, the only line a cell header states. -->
-                        <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
-                          <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="SemiBold"/>
-                        </StackPanel>
-                        <Button DockPanel.Dock="Right" Padding="4,0"
-                                Background="Transparent" BorderThickness="0" Margin="6,0,0,0"
-                                Click="OnDismissCellClick" Tag="{Binding}"
-                                ToolTip.Tip="Close this agent">
-                          <lucide:LucideIcon Kind="X" Size="10"/>
-                        </Button>
-                      </DockPanel>
-                    </Border>
-                    <!-- The agent's final report (parent D5, issue #331): what it concluded,
-                         not only that it ended. Read from the shared store after settle, because
-                         the settled fact carries a byte count and never the report. -->
-                    <Border DockPanel.Dock="Top" Margin="8,4,8,0" Padding="6,4"
-                            Background="#14FFFFFF" CornerRadius="4"
-                            IsVisible="{Binding HasReport}">
-                      <StackPanel>
-                        <TextBlock Text="REPORT" FontSize="9" FontWeight="SemiBold" Opacity="0.6"/>
-                        <SelectableTextBlock x:Name="ReportText" Text="{Binding Report}" FontSize="11"
-                                             TextWrapping="Wrap"/>
+    <DockPanel>
+      <!-- THE EMPTY TAB (issue #339): a tab whose last card was closed is an ordinary
+           state, so it says so and names the '+' rather than rendering a blank pane that
+           reads as a failure. -->
+      <Border x:Name="EmptyTabPane" DockPanel.Dock="Top" IsVisible="{Binding IsEmpty}"
+              Margin="16,24" Padding="16" Background="#0A000000" CornerRadius="4">
+        <StackPanel Spacing="6">
+          <SelectableTextBlock x:Name="EmptyTabTitle" Text="No agents in this workspace"
+                               FontSize="13" FontWeight="SemiBold"/>
+          <SelectableTextBlock x:Name="EmptyTabHint" Text="Press '+' above to start one."
+                               FontSize="11" Opacity="0.75" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+      <ScrollViewer x:Name="CellScroll"
+                  IsVisible="{Binding !IsEmpty}"
+                  HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+        <ItemsControl x:Name="CellGrid" ItemsSource="{Binding Cells, Mode=OneWay}">
+          <!-- The grid divides the space itself (AgentGridPanel): a WrapPanel would wrap on
+               the cells' own desired sizes, which is not the even split D8 describes. -->
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <views:AgentGridPanel/>
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:AgentCellViewModel">
+              <Border x:Name="CellFrame" Margin="2" Background="#0A000000"
+                      Classes.idle="{Binding IsIdle}"
+                      Classes.finished="{Binding IsFinished}"
+                      Classes.alerting="{Binding IsAlerting}">
+                <DockPanel>
+                  <Border DockPanel.Dock="Top" Background="#15000000" Padding="8,3">
+                    <DockPanel LastChildFill="False">
+                      <!-- The agent's name, the only line a cell header states. -->
+                      <StackPanel DockPanel.Dock="Left" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="11" FontWeight="SemiBold"/>
                       </StackPanel>
-                    </Border>
-                    <!-- A failed read is STATED: an empty report panel would read as 'this agent
-                         concluded nothing', which is a different fact. -->
-                    <SelectableTextBlock DockPanel.Dock="Top" Margin="8,4,8,0" FontSize="11"
-                                         Foreground="#FF8A80" TextWrapping="Wrap"
-                                         Text="{Binding ReportNotice}"
-                                         IsVisible="{Binding ReportNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                    <!-- The cell's chat surface is the unchanged AgentView: every cell renders
-                         live (D3), which the per-session stream sink already provides - the
-                         deltas and reasoning of each agent reach its own cell as they arrive. -->
-                    <views:AgentView DataContext="{Binding ViewModel}"/>
-                  </DockPanel>
-                </Border>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </ScrollViewer>
-      </DockPanel>
-    </Panel>
-    <!-- THE WORKSPACE VIEWS: one at a time, in the tab's own content area. They were the
-         workbench rail's panes - a permanent column beside the agent grid - and are now the
-         window strip's tabs, so the grid keeps the full width and a view is one click away. -->
-    <Panel IsVisible="{Binding !Workbench.IsAgentsSelected, Mode=OneWay}">
-      <!-- THE WORKSPACE'S OWN UI. The page is served by the harness on a loopback origin and
-           is an ordinary client of it, so this pane is a browser pointed at the harness. It
-           exists only when the workspace authored a .ethang/ui, and it starts nothing until
-           the tab is selected. -->
-      <Panel x:Name="WorkspaceUiPane"
-             IsVisible="{Binding Workbench.IsUiSelected, Mode=OneWay}">
-        <views:WorkspaceUiView DataContext="{Binding Workbench.Ui}"/>
-      </Panel>
-
-      <!-- A VIEW THIS SLICE HAS NOT BUILT SAYS SO. An empty pane reads as a failure, so the
-           tab that does nothing names itself rather than rendering blank. -->
-      <SelectableTextBlock Text="{Binding Workbench.UnbuiltMessage, Mode=OneWay}"
-                           IsVisible="{Binding Workbench.IsUnbuiltSelected, Mode=OneWay}"
-                           Opacity="0.6" Margin="16,20" FontSize="12.5" TextWrapping="Wrap"/>
-        <!-- WORKFLOWS (D5): the workspace's workflow definitions and scripts, the selected
-             one's runs, the selected run's graph, and the script the graph renders. The pane
-             is its own control because the graph carries its own rules (read-only, and a step
-             drawn only once a run records it) and those rules belong beside the view-model
-             that produces them, not inline here. -->
-        <Panel x:Name="WorkflowsPane"
-               IsVisible="{Binding Workbench.IsWorkflowsSelected, Mode=OneWay}">
-          <views:WorkflowsView DataContext="{Binding Workbench.Workflows}"/>
-        </Panel>
-
-
-        <!-- SCIENTIFIC-METHOD LEDGER (issue #318): its OWN rail view BESIDE Workflows (Q18).
-             The plan is the design and the ledger is what was LEARNED - two artifacts with two
-             lifetimes, so each gets its own entry.
-             READ-ONLY (D1): the ledger is written by sessions through the experiment tool, and
-             this pane has no writer to offer.
-             D5: THE STORED LINE RENDERS VERBATIM. A parser that reformatted it would be a
-             second definition of the ledger's format and would break the first time a session
-             wrote something slightly different. The parse contributes the KIND (for the
-             marker and colour) and whether the verdict was refuted (D3) - never the wording. -->
-        <DockPanel IsVisible="{Binding Workbench.IsLedgerSelected, Mode=OneWay}" Margin="8,8,8,0">
-          <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
-            <TextBlock Text="LEDGER" FontWeight="SemiBold" Opacity="0.8"/>
-            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
-                       Text="{Binding Workbench.Ledgers.StatusLine, Mode=OneWay}" Opacity="0.6"/>
-          </DockPanel>
-          <ScrollViewer>
-            <StackPanel>
-              <!-- A load failure renders HERE, never as an empty pane: 'no ledgers' and
-                   'cannot read ledgers' must not look the same. -->
-              <SelectableTextBlock Text="{Binding Workbench.Ledgers.LoadError, Mode=OneWay}"
-                                   Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
-                                   IsVisible="{Binding Workbench.Ledgers.LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-              <TextBlock Text="No ledgers yet." Opacity="0.55" Margin="0,4"
-                         IsVisible="{Binding Workbench.Ledgers.IsEmpty, Mode=OneWay}"/>
-              <!-- D2: the LEDGERS first, each with its open-prediction count - the number
-                   that tells a user whether the loop is being run honestly, and the same one
-                   the finish gate reads. -->
-              <ItemsControl x:Name="LedgerCardList" ItemsSource="{Binding Workbench.Ledgers.Ledgers, Mode=OneWay}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:LedgerCardViewModel">
-                    <!-- An open ledger is still mid-flight, so its card says so rather than
-                         reading like a finished record. -->
-                    <Border Padding="6,4" Margin="0,0,0,6" CornerRadius="4"
-                            Background="#1AFFFFFF"
-                            Classes.ledger-open="{Binding HasOpenPredictions}">
-                      <StackPanel>
-                        <SelectableTextBlock Text="{Binding Slug}" FontWeight="SemiBold"
-                                             TextWrapping="Wrap"/>
-                        <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="11"
-                                   TextWrapping="Wrap"/>
-                        <Button Content="Open" Padding="6,0" FontSize="10.5"
-                                Background="Transparent" BorderThickness="0"
-                                Tag="{Binding}" Click="OnLedgerOpenClick"
-                                ToolTip.Tip="Show this ledger's records"/>
-                      </StackPanel>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-              <!-- The detail: the selected ledger's records, in stored order. A hint stands in
-                   until one is opened, so an unselected pane does not read as an empty ledger. -->
-              <TextBlock Text="Select a ledger to see its records." Opacity="0.55" Margin="0,6,0,4"
-                         IsVisible="{Binding !Workbench.Ledgers.HasSelection, Mode=OneWay}"/>
-              <TextBlock Text="This ledger has no records yet." Opacity="0.55" Margin="0,6,0,4"
-                         IsVisible="{Binding Workbench.Ledgers.SelectedIsEmpty, Mode=OneWay}"/>
-              <ItemsControl x:Name="LedgerRecordList" ItemsSource="{Binding Workbench.Ledgers.Records, Mode=OneWay}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:LedgerLineViewModel">
-                    <!-- D3: a REFUTED verdict's line carries its own class, so the highest-value
-                         record in the ledger is scannable rather than buried in the list. -->
-                    <Border Padding="4,2" Margin="0,0,0,2" CornerRadius="3"
-                            Background="Transparent"
-                            Classes.ledger-refuted="{Binding IsRefuted}">
-                      <Grid ColumnDefinitions="Auto,*">
-                        <lucide:LucideIcon Grid.Column="0" Kind="{Binding Marker}" Size="12"
-                            Margin="0,0,6,0" VerticalAlignment="Center"
-                            Foreground="{Binding Converter={x:Static views:WorkbenchConverters.LedgerLineBrush}}"/>
-                        <!-- THE STORED LINE, VERBATIM (D5). Never a re-rendering of the
-                             parsed pieces. -->
-                        <SelectableTextBlock Grid.Column="1" Text="{Binding Text}"
-                                             TextWrapping="Wrap" FontSize="11.5"/>
-                      </Grid>
-                    </Border>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </StackPanel>
-          </ScrollViewer>
-        </DockPanel>
-
-        <!-- GIT (issue #9): branch, working-tree changes, and the selected path's
-             diff. Read-only by design (D4) - nothing here stages or commits. The status
-             list and the diff are two scroll regions of one pane, so a long diff cannot
-             push the change list out of reach. -->
-        <DockPanel IsVisible="{Binding Workbench.IsGitSelected, Mode=OneWay}" Margin="8,8,8,0">
-          <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
-            <TextBlock Text="GIT" FontWeight="SemiBold" Opacity="0.8"/>
-            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
-                        Text="{Binding Workbench.Git.StatusLine, Mode=OneWay}" Opacity="0.6"/>
-          </DockPanel>
-          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
-            <Grid ColumnDefinitions="Auto,*" Margin="0,1">
-              <TextBlock Grid.Column="0" Text="branch" Opacity="0.55" Width="52" FontSize="11"/>
-              <SelectableTextBlock Grid.Column="1" Text="{Binding Workbench.Git.BranchDisplay, Mode=OneWay}"
-                          FontSize="11.5" TextWrapping="Wrap"/>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,*" Margin="0,1">
-              <TextBlock Grid.Column="0" Text="dirty" Opacity="0.55" Width="52" FontSize="11"/>
-              <SelectableTextBlock Grid.Column="1" Text="{Binding Workbench.Git.DirtyDisplay, Mode=OneWay}"
-                          FontSize="11.5" TextWrapping="Wrap"/>
-            </Grid>
-            <Grid ColumnDefinitions="Auto,*" Margin="0,1">
-              <TextBlock Grid.Column="0" Text="head" Opacity="0.55" Width="52" FontSize="11"/>
-              <SelectableTextBlock Grid.Column="1" Text="{Binding Workbench.Git.HeadDisplay, Mode=OneWay}"
-                          FontSize="11.5" TextWrapping="Wrap"/>
-            </Grid>
-          </StackPanel>
-          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel>
-              <!-- A workspace that is not a repository renders HERE, never as an empty
-                   change list: 'not a repo' and 'a clean repo' must not look alike. -->
-              <SelectableTextBlock Text="{Binding Workbench.Git.EmptyReason, Mode=OneWay}"
-                          Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
-                          IsVisible="{Binding Workbench.Git.EmptyReason, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-              <TextBlock Text="CHANGES" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
-                         Margin="0,0,0,3"
-                         IsVisible="{Binding Workbench.Git.Changes.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
-              <ItemsControl x:Name="GitChangeList" ItemsSource="{Binding Workbench.Git.Changes, Mode=OneWay}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:GitChangeRowViewModel">
-                    <Button Padding="2,1" Margin="0" HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left" Background="Transparent"
-                            Click="OnGitChangeClick" Tag="{Binding SelectablePath}">
-                      <Grid ColumnDefinitions="Auto,*,Auto">
-                        <TextBlock Grid.Column="0" Text="{Binding Code}" FontFamily="Consolas, Courier New"
-                                         FontSize="11" Opacity="0.75" Margin="0,0,6,0"/>
-                        <SelectableTextBlock Grid.Column="1" Text="{Binding Path}" FontSize="11.5"
-                                         TextWrapping="Wrap"/>
-                        <TextBlock Grid.Column="2" Text="{Binding Label}" FontSize="10.5"
-                                         Opacity="0.55" Margin="6,0,0,0"/>
-                      </Grid>
-                    </Button>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-              <TextBlock Text="Nothing changed." Opacity="0.55" Margin="0,4"
-                         IsVisible="{Binding Workbench.Git.IsClean, Mode=OneWay}"/>
-
-              <TextBlock Text="{Binding Workbench.Git.DiffHeading, Mode=OneWay}" FontWeight="SemiBold"
-                         Opacity="0.8" FontSize="10.5" Margin="0,8,0,3"/>
-              <SelectableTextBlock Text="{Binding Workbench.Git.DiffError, Mode=OneWay}"
-                          Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,4"
-                          IsVisible="{Binding Workbench.Git.DiffError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-              <ItemsControl x:Name="GitDiffList" ItemsSource="{Binding Workbench.Git.DiffLines, Mode=OneWay}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:DiffLineViewModel">
-                    <SelectableTextBlock Text="{Binding Text}" FontFamily="Consolas, Courier New"
-                            FontSize="11" TextWrapping="Wrap"
-                            Foreground="{Binding Kind, Converter={x:Static views:WorkbenchConverters.DiffLineBrush}}"/>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </StackPanel>
-          </ScrollViewer>
-        </DockPanel>
-        <!-- GITHUB (issue #10, design D6): the repository's open pull requests, one PR's
-             detail, and a create form. Every degradation state renders its own actionable
-             sentence here - a blank pane is a bug, not an empty state. -->
-        <DockPanel IsVisible="{Binding Workbench.IsGitHubSelected, Mode=OneWay}" Margin="8,8,8,0">
-          <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
-            <TextBlock Text="GITHUB" FontWeight="SemiBold" Opacity="0.8"/>
-            <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
-                       Text="{Binding Workbench.PullRequests.StatusLine, Mode=OneWay}" Opacity="0.6"/>
-          </DockPanel>
-          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel>
-              <!-- The degradation states and the empty-list state share one slot: exactly
-                   one of them is ever the answer to 'why is there nothing here'. -->
-              <SelectableTextBlock Text="{Binding Workbench.PullRequests.EmptyReason, Mode=OneWay}"
-                                   Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
-                                   IsVisible="{Binding Workbench.PullRequests.EmptyReason, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-
-              <ItemsControl x:Name="PullRequestList"
-                            ItemsSource="{Binding Workbench.PullRequests.PullRequests, Mode=OneWay}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:PullRequestRowViewModel">
-                    <Button Padding="2,1" Margin="0" HorizontalAlignment="Stretch"
-                            HorizontalContentAlignment="Left" Background="Transparent"
-                            Click="OnPullRequestClick" Tag="{Binding Number}">
-                      <StackPanel>
-                        <SelectableTextBlock Text="{Binding Display}" FontSize="11.5" TextWrapping="Wrap"/>
-                        <DockPanel LastChildFill="False">
-                          <TextBlock Text="{Binding AuthorDisplay}" FontSize="10.5" Opacity="0.55" Margin="0,0,8,0"/>
-                          <TextBlock Text="{Binding ReviewDisplay}" FontSize="10.5" Opacity="0.7" Margin="0,0,8,0"/>
-                          <TextBlock Text="{Binding ChecksDisplay}" FontSize="10.5" Opacity="0.7"/>
-                        </DockPanel>
-                      </StackPanel>
-                    </Button>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-
-              <!-- CREATE: the one write this view performs, and only offered while the
-                   pane is Ready - a form whose submit could only fail is worse than none. -->
-              <Button x:Name="NewPullRequestButton" Content="New pull request" Padding="6,2"
-                      HorizontalAlignment="Left" Margin="0,8,0,4"
-                      IsVisible="{Binding Workbench.PullRequests.IsReady, Mode=OneWay}"
-                      Click="OnNewPullRequestClick"/>
-
-              <StackPanel IsVisible="{Binding Workbench.PullRequests.IsCreating, Mode=OneWay}"
-                          Margin="0,4,0,0">
-                <TextBlock Text="TITLE" FontSize="10.5" Opacity="0.6" Margin="0,0,0,2"/>
-                <TextBox Text="{Binding Workbench.PullRequests.NewTitle, Mode=TwoWay}"
-                         PlaceholderText="What does this change do?" FontSize="11.5"/>
-                <TextBlock Text="DESCRIPTION" FontSize="10.5" Opacity="0.6" Margin="0,4,0,2"/>
-                <TextBox Text="{Binding Workbench.PullRequests.NewBody, Mode=TwoWay}"
-                         AcceptsReturn="True" Height="72" TextWrapping="Wrap" FontSize="11.5"/>
-                <Grid ColumnDefinitions="*,*" Margin="0,4,0,0">
-                  <StackPanel Grid.Column="0" Margin="0,0,4,0">
-                    <TextBlock Text="HEAD" FontSize="10.5" Opacity="0.6"/>
-                    <TextBox Text="{Binding Workbench.PullRequests.NewHeadBranch, Mode=TwoWay}" FontSize="11.5"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="1" Margin="4,0,0,0">
-                    <TextBlock Text="BASE" FontSize="10.5" Opacity="0.6"/>
-                    <TextBox Text="{Binding Workbench.PullRequests.NewBaseBranch, Mode=TwoWay}" FontSize="11.5"/>
-                  </StackPanel>
-                </Grid>
-                <CheckBox Content="Draft" FontSize="11"
-                          IsChecked="{Binding Workbench.PullRequests.NewDraft, Mode=TwoWay}"/>
-                <SelectableTextBlock Text="{Binding Workbench.PullRequests.CreateError, Mode=OneWay}"
-                                     Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,2,0,0"
-                                     IsVisible="{Binding Workbench.PullRequests.CreateError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                  <Button x:Name="SubmitPullRequestButton" Content="Create" Padding="8,2"
-                          IsEnabled="{Binding !Workbench.PullRequests.IsSubmitting, Mode=OneWay}"
-                          Click="OnSubmitPullRequestClick"/>
-                  <Button Content="Cancel" Padding="8,2" Margin="6,0,0,0"
-                          Click="OnCancelPullRequestClick"/>
-                </StackPanel>
-              </StackPanel>
-
-              <!-- DETAIL: the selected PR's body. A read failure says so rather than
-                   rendering an empty description, which would look like a PR with no text. -->
-              <TextBlock Text="{Binding Workbench.PullRequests.SelectedDisplay, Mode=OneWay}"
-                         FontWeight="SemiBold" FontSize="10.5" Opacity="0.8" Margin="0,10,0,3"
-                         IsVisible="{Binding Workbench.PullRequests.Selected, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-              <SelectableTextBlock Text="{Binding Workbench.PullRequests.DetailError, Mode=OneWay}"
-                                   Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,4"
-                                   IsVisible="{Binding Workbench.PullRequests.DetailError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-              <SelectableTextBlock Text="{Binding Workbench.PullRequests.SelectedBody, Mode=OneWay}"
-                                   FontSize="11.5" TextWrapping="Wrap"/>
-            </StackPanel>
-          </ScrollViewer>
-        </DockPanel>
-    </Panel>
+                      <Button DockPanel.Dock="Right" Padding="4,0"
+                              Background="Transparent" BorderThickness="0" Margin="6,0,0,0"
+                              Click="OnDismissCellClick" Tag="{Binding}"
+                              ToolTip.Tip="Close this agent">
+                        <lucide:LucideIcon Kind="X" Size="10"/>
+                      </Button>
+                    </DockPanel>
+                  </Border>
+                  <!-- The agent's final report (parent D5, issue #331): what it concluded,
+                       not only that it ended. Read from the shared store after settle, because
+                       the settled fact carries a byte count and never the report. -->
+                  <Border DockPanel.Dock="Top" Margin="8,4,8,0" Padding="6,4"
+                          Background="#14FFFFFF" CornerRadius="4"
+                          IsVisible="{Binding HasReport}">
+                    <StackPanel>
+                      <TextBlock Text="REPORT" FontSize="9" FontWeight="SemiBold" Opacity="0.6"/>
+                      <SelectableTextBlock x:Name="ReportText" Text="{Binding Report}" FontSize="11"
+                                           TextWrapping="Wrap"/>
+                    </StackPanel>
+                  </Border>
+                  <!-- A failed read is STATED: an empty report panel would read as 'this agent
+                       concluded nothing', which is a different fact. -->
+                  <SelectableTextBlock DockPanel.Dock="Top" Margin="8,4,8,0" FontSize="11"
+                                       Foreground="#FF8A80" TextWrapping="Wrap"
+                                       Text="{Binding ReportNotice}"
+                                       IsVisible="{Binding ReportNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                  <!-- The cell's chat surface is the unchanged AgentView: every cell renders
+                       live (D3), which the per-session stream sink already provides - the
+                       deltas and reasoning of each agent reach its own cell as they arrive. -->
+                  <views:AgentView DataContext="{Binding ViewModel}"/>
+                </DockPanel>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </DockPanel>
   </Grid>
 </UserControl>

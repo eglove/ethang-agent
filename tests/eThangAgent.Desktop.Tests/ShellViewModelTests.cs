@@ -984,17 +984,22 @@ public class ShellViewModelTests
   //    never re-evaluates stays greyed forever.
 
   [Fact]
-  public void McpServers_Command_Is_Gated_When_No_Tab_Is_Selected()
+  public void McpServers_Command_Is_Gated_On_A_Bound_Workspace()
   {
-    MainViewModel vm = CreateShell();
+    MainViewModel unbound = CreateShell();
+    MainViewModel bound = CreateBoundShell(@"C:\work\alpha");
 
-    Assert.False(vm.OpenMcpServersCommand.CanExecute(null));
+    Assert.False(unbound.OpenMcpServersCommand.CanExecute(null));
+    Assert.True(bound.OpenMcpServersCommand.CanExecute(null));
   }
 
   [Fact]
-  public async Task McpServers_Command_Enables_Once_A_Tab_Is_Selected()
+  public async Task McpServers_Command_Enables_Before_Any_Agent_Is_Opened()
   {
-    MainViewModel vm = CreateShell((root, _) => FakeSession(root));
+    MainViewModel vm = CreateBoundShell(@"C:\work\alpha", (root, _) => FakeSession(root));
+
+    Assert.Empty(vm.Tabs);
+    Assert.True(vm.OpenMcpServersCommand.CanExecute(null));
 
     _ = await vm.OpenAgentAsync(@"C:\work\alpha", "openrouter");
 
@@ -1002,14 +1007,14 @@ public class ShellViewModelTests
   }
 
   [Fact]
-  public async Task McpServers_Command_Disables_Again_When_The_Last_Tab_Closes()
+  public async Task McpServers_Command_Stays_Enabled_When_The_Last_Tab_Closes()
   {
-    MainViewModel vm = CreateShell((root, _) => FakeSession(root));
+    MainViewModel vm = CreateBoundShell(@"C:\work\alpha", (root, _) => FakeSession(root));
     AgentTabViewModel alpha = (await vm.OpenAgentAsync(@"C:\work\alpha", "openrouter")).Value!;
 
     await vm.CloseTabAsync(alpha);
 
-    Assert.False(vm.OpenMcpServersCommand.CanExecute(null));
+    Assert.True(vm.OpenMcpServersCommand.CanExecute(null));
   }
 
   [Fact]

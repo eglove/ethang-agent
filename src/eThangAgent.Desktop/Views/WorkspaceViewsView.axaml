@@ -1,0 +1,284 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+             xmlns:views="using:eThangAgent.Desktop.Views"
+             xmlns:lucide="using:Lucide.Avalonia"
+             x:Class="eThangAgent.Desktop.Views.WorkspaceViewsView"
+             x:DataType="vm:WorkbenchViewModel">
+  <!-- THE WORKSPACE VIEWS: one at a time, in the window's content area. They were the
+       workbench rail's panes - a permanent column beside the agent grid - and are now the
+       window strip's tabs, so the grid keeps the full width and a view is one click away.
+       THE VIEWS ARE THE WORKSPACE'S, not an agent's: the strip and these panes exist from
+       the moment the window binds to a workspace, before any agent is open. -->
+  <Panel IsVisible="{Binding !IsAgentsSelected, Mode=OneWay, FallbackValue=False}">
+    <!-- THE WORKSPACE'S OWN UI. The page is served by the harness on a loopback origin and
+         is an ordinary client of it, so this pane is a browser pointed at the harness. It
+         exists only when the workspace authored a .ethang/ui, and it starts nothing until
+         the tab is selected. -->
+    <Panel x:Name="WorkspaceUiPane"
+           IsVisible="{Binding IsUiSelected, Mode=OneWay}">
+      <views:WorkspaceUiView DataContext="{Binding Ui}"/>
+    </Panel>
+
+    <!-- A VIEW THIS SLICE HAS NOT BUILT SAYS SO. An empty pane reads as a failure, so the
+         tab that does nothing names itself rather than rendering blank. -->
+    <SelectableTextBlock Text="{Binding UnbuiltMessage, Mode=OneWay}"
+                         IsVisible="{Binding IsUnbuiltSelected, Mode=OneWay}"
+                         Opacity="0.6" Margin="16,20" FontSize="12.5" TextWrapping="Wrap"/>
+      <!-- WORKFLOWS (D5): the workspace's workflow definitions and scripts, the selected
+           one's runs, the selected run's graph, and the script the graph renders. The pane
+           is its own control because the graph carries its own rules (read-only, and a step
+           drawn only once a run records it) and those rules belong beside the view-model
+           that produces them, not inline here. -->
+      <Panel x:Name="WorkflowsPane"
+             IsVisible="{Binding IsWorkflowsSelected, Mode=OneWay}">
+        <views:WorkflowsView DataContext="{Binding Workflows}"/>
+      </Panel>
+
+
+      <!-- SCIENTIFIC-METHOD LEDGER (issue #318): its OWN rail view BESIDE Workflows (Q18).
+           The plan is the design and the ledger is what was LEARNED - two artifacts with two
+           lifetimes, so each gets its own entry.
+           READ-ONLY (D1): the ledger is written by sessions through the experiment tool, and
+           this pane has no writer to offer.
+           D5: THE STORED LINE RENDERS VERBATIM. A parser that reformatted it would be a
+           second definition of the ledger's format and would break the first time a session
+           wrote something slightly different. The parse contributes the KIND (for the
+           marker and colour) and whether the verdict was refuted (D3) - never the wording. -->
+      <DockPanel IsVisible="{Binding IsLedgerSelected, Mode=OneWay}" Margin="8,8,8,0">
+        <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+          <TextBlock Text="LEDGER" FontWeight="SemiBold" Opacity="0.8"/>
+          <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                     Text="{Binding Ledgers.StatusLine, Mode=OneWay}" Opacity="0.6"/>
+        </DockPanel>
+        <ScrollViewer>
+          <StackPanel>
+            <!-- A load failure renders HERE, never as an empty pane: 'no ledgers' and
+                 'cannot read ledgers' must not look the same. -->
+            <SelectableTextBlock Text="{Binding Ledgers.LoadError, Mode=OneWay}"
+                                 Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
+                                 IsVisible="{Binding Ledgers.LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <TextBlock Text="No ledgers yet." Opacity="0.55" Margin="0,4"
+                       IsVisible="{Binding Ledgers.IsEmpty, Mode=OneWay}"/>
+            <!-- D2: the LEDGERS first, each with its open-prediction count - the number
+                 that tells a user whether the loop is being run honestly, and the same one
+                 the finish gate reads. -->
+            <ItemsControl x:Name="LedgerCardList" ItemsSource="{Binding Ledgers.Ledgers, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LedgerCardViewModel">
+                  <!-- An open ledger is still mid-flight, so its card says so rather than
+                       reading like a finished record. -->
+                  <Border Padding="6,4" Margin="0,0,0,6" CornerRadius="4"
+                          Background="#1AFFFFFF"
+                          Classes.ledger-open="{Binding HasOpenPredictions}">
+                    <StackPanel>
+                      <SelectableTextBlock Text="{Binding Slug}" FontWeight="SemiBold"
+                                           TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="11"
+                                 TextWrapping="Wrap"/>
+                      <Button Content="Open" Padding="6,0" FontSize="10.5"
+                              Background="Transparent" BorderThickness="0"
+                              Tag="{Binding}" Click="OnLedgerOpenClick"
+                              ToolTip.Tip="Show this ledger's records"/>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <!-- The detail: the selected ledger's records, in stored order. A hint stands in
+                 until one is opened, so an unselected pane does not read as an empty ledger. -->
+            <TextBlock Text="Select a ledger to see its records." Opacity="0.55" Margin="0,6,0,4"
+                       IsVisible="{Binding !Ledgers.HasSelection, Mode=OneWay}"/>
+            <TextBlock Text="This ledger has no records yet." Opacity="0.55" Margin="0,6,0,4"
+                       IsVisible="{Binding Ledgers.SelectedIsEmpty, Mode=OneWay}"/>
+            <ItemsControl x:Name="LedgerRecordList" ItemsSource="{Binding Ledgers.Records, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LedgerLineViewModel">
+                  <!-- D3: a REFUTED verdict's line carries its own class, so the highest-value
+                       record in the ledger is scannable rather than buried in the list. -->
+                  <Border Padding="4,2" Margin="0,0,0,2" CornerRadius="3"
+                          Background="Transparent"
+                          Classes.ledger-refuted="{Binding IsRefuted}">
+                    <Grid ColumnDefinitions="Auto,*">
+                      <lucide:LucideIcon Grid.Column="0" Kind="{Binding Marker}" Size="12"
+                          Margin="0,0,6,0" VerticalAlignment="Center"
+                          Foreground="{Binding Converter={x:Static views:WorkbenchConverters.LedgerLineBrush}}"/>
+                      <!-- THE STORED LINE, VERBATIM (D5). Never a re-rendering of the
+                           parsed pieces. -->
+                      <SelectableTextBlock Grid.Column="1" Text="{Binding Text}"
+                                           TextWrapping="Wrap" FontSize="11.5"/>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- GIT (issue #9): branch, working-tree changes, and the selected path's
+           diff. Read-only by design (D4) - nothing here stages or commits. The status
+           list and the diff are two scroll regions of one pane, so a long diff cannot
+           push the change list out of reach. -->
+      <DockPanel IsVisible="{Binding IsGitSelected, Mode=OneWay}" Margin="8,8,8,0">
+        <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+          <TextBlock Text="GIT" FontWeight="SemiBold" Opacity="0.8"/>
+          <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                      Text="{Binding Git.StatusLine, Mode=OneWay}" Opacity="0.6"/>
+        </DockPanel>
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+          <Grid ColumnDefinitions="Auto,*" Margin="0,1">
+            <TextBlock Grid.Column="0" Text="branch" Opacity="0.55" Width="52" FontSize="11"/>
+            <SelectableTextBlock Grid.Column="1" Text="{Binding Git.BranchDisplay, Mode=OneWay}"
+                        FontSize="11.5" TextWrapping="Wrap"/>
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*" Margin="0,1">
+            <TextBlock Grid.Column="0" Text="dirty" Opacity="0.55" Width="52" FontSize="11"/>
+            <SelectableTextBlock Grid.Column="1" Text="{Binding Git.DirtyDisplay, Mode=OneWay}"
+                        FontSize="11.5" TextWrapping="Wrap"/>
+          </Grid>
+          <Grid ColumnDefinitions="Auto,*" Margin="0,1">
+            <TextBlock Grid.Column="0" Text="head" Opacity="0.55" Width="52" FontSize="11"/>
+            <SelectableTextBlock Grid.Column="1" Text="{Binding Git.HeadDisplay, Mode=OneWay}"
+                        FontSize="11.5" TextWrapping="Wrap"/>
+          </Grid>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <!-- A workspace that is not a repository renders HERE, never as an empty
+                 change list: 'not a repo' and 'a clean repo' must not look alike. -->
+            <SelectableTextBlock Text="{Binding Git.EmptyReason, Mode=OneWay}"
+                        Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
+                        IsVisible="{Binding Git.EmptyReason, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <TextBlock Text="CHANGES" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                       Margin="0,0,0,3"
+                       IsVisible="{Binding Git.Changes.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
+            <ItemsControl x:Name="GitChangeList" ItemsSource="{Binding Git.Changes, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:GitChangeRowViewModel">
+                  <Button Padding="2,1" Margin="0" HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Left" Background="Transparent"
+                          Click="OnGitChangeClick" Tag="{Binding SelectablePath}">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <TextBlock Grid.Column="0" Text="{Binding Code}" FontFamily="Consolas, Courier New"
+                                       FontSize="11" Opacity="0.75" Margin="0,0,6,0"/>
+                      <SelectableTextBlock Grid.Column="1" Text="{Binding Path}" FontSize="11.5"
+                                       TextWrapping="Wrap"/>
+                      <TextBlock Grid.Column="2" Text="{Binding Label}" FontSize="10.5"
+                                       Opacity="0.55" Margin="6,0,0,0"/>
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Text="Nothing changed." Opacity="0.55" Margin="0,4"
+                       IsVisible="{Binding Git.IsClean, Mode=OneWay}"/>
+
+            <TextBlock Text="{Binding Git.DiffHeading, Mode=OneWay}" FontWeight="SemiBold"
+                       Opacity="0.8" FontSize="10.5" Margin="0,8,0,3"/>
+            <SelectableTextBlock Text="{Binding Git.DiffError, Mode=OneWay}"
+                        Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,4"
+                        IsVisible="{Binding Git.DiffError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <ItemsControl x:Name="GitDiffList" ItemsSource="{Binding Git.DiffLines, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:DiffLineViewModel">
+                  <SelectableTextBlock Text="{Binding Text}" FontFamily="Consolas, Courier New"
+                          FontSize="11" TextWrapping="Wrap"
+                          Foreground="{Binding Kind, Converter={x:Static views:WorkbenchConverters.DiffLineBrush}}"/>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+      <!-- GITHUB (issue #10, design D6): the repository's open pull requests, one PR's
+           detail, and a create form. Every degradation state renders its own actionable
+           sentence here - a blank pane is a bug, not an empty state. -->
+      <DockPanel IsVisible="{Binding IsGitHubSelected, Mode=OneWay}" Margin="8,8,8,0">
+        <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+          <TextBlock Text="GITHUB" FontWeight="SemiBold" Opacity="0.8"/>
+          <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                     Text="{Binding PullRequests.StatusLine, Mode=OneWay}" Opacity="0.6"/>
+        </DockPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <!-- The degradation states and the empty-list state share one slot: exactly
+                 one of them is ever the answer to 'why is there nothing here'. -->
+            <SelectableTextBlock Text="{Binding PullRequests.EmptyReason, Mode=OneWay}"
+                                 Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
+                                 IsVisible="{Binding PullRequests.EmptyReason, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+
+            <ItemsControl x:Name="PullRequestList"
+                          ItemsSource="{Binding PullRequests.PullRequests, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:PullRequestRowViewModel">
+                  <Button Padding="2,1" Margin="0" HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Left" Background="Transparent"
+                          Click="OnPullRequestClick" Tag="{Binding Number}">
+                    <StackPanel>
+                      <SelectableTextBlock Text="{Binding Display}" FontSize="11.5" TextWrapping="Wrap"/>
+                      <DockPanel LastChildFill="False">
+                        <TextBlock Text="{Binding AuthorDisplay}" FontSize="10.5" Opacity="0.55" Margin="0,0,8,0"/>
+                        <TextBlock Text="{Binding ReviewDisplay}" FontSize="10.5" Opacity="0.7" Margin="0,0,8,0"/>
+                        <TextBlock Text="{Binding ChecksDisplay}" FontSize="10.5" Opacity="0.7"/>
+                      </DockPanel>
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <!-- CREATE: the one write this view performs, and only offered while the
+                 pane is Ready - a form whose submit could only fail is worse than none. -->
+            <Button x:Name="NewPullRequestButton" Content="New pull request" Padding="6,2"
+                    HorizontalAlignment="Left" Margin="0,8,0,4"
+                    IsVisible="{Binding PullRequests.IsReady, Mode=OneWay}"
+                    Click="OnNewPullRequestClick"/>
+
+            <StackPanel IsVisible="{Binding PullRequests.IsCreating, Mode=OneWay}"
+                        Margin="0,4,0,0">
+              <TextBlock Text="TITLE" FontSize="10.5" Opacity="0.6" Margin="0,0,0,2"/>
+              <TextBox Text="{Binding PullRequests.NewTitle, Mode=TwoWay}"
+                       PlaceholderText="What does this change do?" FontSize="11.5"/>
+              <TextBlock Text="DESCRIPTION" FontSize="10.5" Opacity="0.6" Margin="0,4,0,2"/>
+              <TextBox Text="{Binding PullRequests.NewBody, Mode=TwoWay}"
+                       AcceptsReturn="True" Height="72" TextWrapping="Wrap" FontSize="11.5"/>
+              <Grid ColumnDefinitions="*,*" Margin="0,4,0,0">
+                <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                  <TextBlock Text="HEAD" FontSize="10.5" Opacity="0.6"/>
+                  <TextBox Text="{Binding PullRequests.NewHeadBranch, Mode=TwoWay}" FontSize="11.5"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                  <TextBlock Text="BASE" FontSize="10.5" Opacity="0.6"/>
+                  <TextBox Text="{Binding PullRequests.NewBaseBranch, Mode=TwoWay}" FontSize="11.5"/>
+                </StackPanel>
+              </Grid>
+              <CheckBox Content="Draft" FontSize="11"
+                        IsChecked="{Binding PullRequests.NewDraft, Mode=TwoWay}"/>
+              <SelectableTextBlock Text="{Binding PullRequests.CreateError, Mode=OneWay}"
+                                   Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,2,0,0"
+                                   IsVisible="{Binding PullRequests.CreateError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+              <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <Button x:Name="SubmitPullRequestButton" Content="Create" Padding="8,2"
+                        IsEnabled="{Binding !PullRequests.IsSubmitting, Mode=OneWay}"
+                        Click="OnSubmitPullRequestClick"/>
+                <Button Content="Cancel" Padding="8,2" Margin="6,0,0,0"
+                        Click="OnCancelPullRequestClick"/>
+              </StackPanel>
+            </StackPanel>
+
+            <!-- DETAIL: the selected PR's body. A read failure says so rather than
+                 rendering an empty description, which would look like a PR with no text. -->
+            <TextBlock Text="{Binding PullRequests.SelectedDisplay, Mode=OneWay}"
+                       FontWeight="SemiBold" FontSize="10.5" Opacity="0.8" Margin="0,10,0,3"
+                       IsVisible="{Binding PullRequests.Selected, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <SelectableTextBlock Text="{Binding PullRequests.DetailError, Mode=OneWay}"
+                                 Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,4"
+                                 IsVisible="{Binding PullRequests.DetailError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <SelectableTextBlock Text="{Binding PullRequests.SelectedBody, Mode=OneWay}"
+                                 FontSize="11.5" TextWrapping="Wrap"/>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+  </Panel>
+</UserControl>

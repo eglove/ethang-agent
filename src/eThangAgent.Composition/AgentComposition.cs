@@ -1401,8 +1401,15 @@ public static class AgentComposition
   private static IServiceCollection AddProviderServices(
       IServiceCollection services, AgentSettings settings, string providerName)
   {
+    if (!settings.HasCloudflare && providerName == Providers.Cloudflare)
+    {
+      throw new InvalidOperationException(
+          $"Provider '{Providers.DisplayName(Providers.Cloudflare)}' is selected but its account id and API token are "
+          + "not configured. Add them under Settings (gear icon) before opening a session with it.");
+    }
+
     IServiceCollection wired = AddOpenRouterTransport(services, settings);
-    wired = AddCloudflareTransport(wired, settings, providerName);
+    wired = AddCloudflareTransport(wired, settings);
     wired = AddLocalTransport(wired, settings);
     wired = wired.AddSingleton<IModelProviderResolver, ProviderResolver>();
 
@@ -1432,7 +1439,7 @@ public static class AgentComposition
   ///     running is still a connection fault on the turn, which is the distinction that matters -
   ///     the vendor is absent from every surface until it is configured, and present and
   ///     reachable-or-faulting once it is.</para></summary>
-  private static IServiceCollection AddLocalTransport(IServiceCollection services,
+  internal static IServiceCollection AddLocalTransport(IServiceCollection services,
       AgentSettings settings)
   {
     if (!settings.HasLocalServer)
@@ -1449,7 +1456,7 @@ public static class AgentComposition
 
   /// <summary>OpenRouter's configuration, its live key carriers, and the named HttpClient
   ///     every OpenRouter request goes through.</summary>
-  private static IServiceCollection AddOpenRouterTransport(IServiceCollection services, AgentSettings settings)
+  internal static IServiceCollection AddOpenRouterTransport(IServiceCollection services, AgentSettings settings)
   {
     string apiKey = settings.OpenRouter.ApiKey ?? throw new InvalidOperationException(
         $"Provider '{Providers.OpenRouter}' is selected but its API key is not configured. " +
@@ -1498,16 +1505,9 @@ public static class AgentComposition
   ///     <para>OPENING A SESSION ON THE VENDOR STILL REQUIRES THE CREDENTIAL, which is a
   ///     different question from whether the vendor's models can be listed.</para>
   ///     </summary>
-  private static IServiceCollection AddCloudflareTransport(IServiceCollection services,
-      AgentSettings settings, string providerName)
+  internal static IServiceCollection AddCloudflareTransport(IServiceCollection services,
+      AgentSettings settings)
   {
-    if (!settings.HasCloudflare && providerName == Providers.Cloudflare)
-    {
-      throw new InvalidOperationException(
-          $"Provider '{Providers.DisplayName(Providers.Cloudflare)}' is selected but its account id and API token are "
-          + "not configured. Add them under Settings (gear icon) before opening a session with it.");
-    }
-
     CloudflareCredentialCarrier carrier = new();
     carrier.Set(settings.Cloudflare?.AccountId, settings.Cloudflare?.ApiToken,
         settings.Cloudflare?.GatewayId);
@@ -1563,7 +1563,7 @@ public static class AgentComposition
   /// <summary>A local server's factory and catalog, keyed by its vendor id - registered only
   ///     when an address is configured, so a vendor the user never set up has no catalog to read
   ///     and reports <c>ProviderNotConfigured</c> rather than a connection fault.</summary>
-  private static IServiceCollection AddLocalModelServices(IServiceCollection services,
+  internal static IServiceCollection AddLocalModelServices(IServiceCollection services,
       AgentSettings settings)
   {
     return settings.HasLocalServer
@@ -1585,7 +1585,7 @@ public static class AgentComposition
 
   /// <summary>OpenRouter's factory, management client, and catalog, keyed by its vendor id.
   ///     </summary>
-  private static IServiceCollection AddOpenRouterModelServices(IServiceCollection services)
+  internal static IServiceCollection AddOpenRouterModelServices(IServiceCollection services)
   {
     return services
         // The usage ledger rides along so the Cheapest variant can price its order at this
@@ -1607,7 +1607,7 @@ public static class AgentComposition
   ///     is: the credential can arrive after the container was built, and a vendor with no
   ///     registration can never serve the models it unlocks. A read without a credential is a
   ///     named <c>ProviderNotConfigured</c> failure from the catalog itself.</para></summary>
-  private static IServiceCollection AddCloudflareModelServices(IServiceCollection services)
+  internal static IServiceCollection AddCloudflareModelServices(IServiceCollection services)
   {
     return services
         .AddKeyedSingleton<IModelProviderFactory>(Providers.Cloudflare, (sp, _) =>
@@ -1656,17 +1656,17 @@ public static class AgentComposition
           sp.GetRequiredService<IModelCatalogCache>());
 
   /// <summary>The named HttpClient every OpenRouter request goes through.</summary>
-  private const string OpenRouterHttpClientName = "OpenRouter";
+  internal const string OpenRouterHttpClientName = "OpenRouter";
 
   /// <summary>The named HttpClient every Cloudflare request goes through.</summary>
-  private const string CloudflareHttpClientName = "Cloudflare";
+  internal const string CloudflareHttpClientName = "Cloudflare";
 
   /// <summary>The named HttpClient every local-server request goes through.
   ///     <para>ITS TIMEOUT IS LONG BECAUSE A LOCAL MODEL IS SLOW: a 35B model on a workstation
   ///     can take minutes to answer a long prompt, and a client timeout tuned to a hosted
   ///     provider would abandon a call that is working. The turn's own budget is what bounds
   ///     a genuinely stuck call.</para></summary>
-  private const string LocalHttpClientName = "Local";
+  internal const string LocalHttpClientName = "Local";
 
 
   /// <summary>Best-effort exec-path grant audit (R1.4): a denied dispatch lands as a
