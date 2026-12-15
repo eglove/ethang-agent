@@ -224,7 +224,7 @@ public class ApiSessionTests
     try
     {
       ApiServer server = await ApiServer
-          .StartAsync(composition, new ApiOptions(0, null, databasePath), null, ct)
+          .StartAsync(composition, new ApiOptions(0, null, databasePath), ct)
           .ConfigureAwait(false);
       try
       {

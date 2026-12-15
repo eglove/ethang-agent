@@ -130,8 +130,8 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     OnPropertyChanged(nameof(IsFilesSelected));
     OnPropertyChanged(nameof(IsDatabaseSelected));
 
-    // THE UI STARTS ON FIRST SELECTION AND NEVER AGAIN. Opening it costs a browser engine, a
-    // compiler and a listener, so a workspace whose UI nobody opened pays for none of them.
+    // THE UI LOADS ON FIRST SELECTION AND NEVER AGAIN. Opening it costs a compiler run and a
+    // loaded assembly, so a workspace whose UI nobody opened pays for neither.
     if (view == WorkspaceView.Ui && Ui is { HasUi: true })
     {
       _ = Ui.ActivateAsync();
@@ -173,7 +173,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   /// <summary>The UI the workspace authors, as a tab in the strip.</summary>
   /// <returns>The tab.</returns>
   private static WorkspaceTabStripItem UiTab() =>
-      new(WorkspaceView.Ui, "UI", "This workspace's own interface, served by the harness");
+      new(WorkspaceView.Ui, "UI", "This workspace's own interface, built against the desktop");
 
   /// <summary>Follows the workspace's UI as it appears and disappears.</summary>
   private void OnUiChanged(object? sender, PropertyChangedEventArgs e)

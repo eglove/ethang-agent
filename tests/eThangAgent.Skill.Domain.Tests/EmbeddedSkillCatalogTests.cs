@@ -340,25 +340,23 @@ public class EmbeddedSkillCatalogTests
   }
 
   /// <summary>The workspace-ui skill is the map a session reads before authoring a workspace
-  ///     UI, so it names the declaration, the credential the shell hands the page, the routes
-  ///     the page reads through, and the toolchain that ships with the harness.</summary>
+  ///     UI, so it names the declaration, the entry contract, the seams the UI is handed, and
+  ///     the dependencies that ship with the desktop.</summary>
   [Fact]
-  public async Task TheWorkspaceUiSkill_NamesTheDeclarationTheCredentialAndTheRoutes()
+  public async Task TheWorkspaceUiSkill_NamesTheDeclarationTheEntryAndTheSeams()
   {
     Result<SkillDefinition> r = await _catalog.GetAsync("workspace-ui",
         ct: TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess, r.Error?.Message);
     string body = r.Value.Body;
 
-    Assert.Contains(".ethang/ui/main.ts", body, StringComparison.Ordinal);
-    Assert.Contains("window.ethang", body, StringComparison.Ordinal);
-    Assert.Contains("Authorization: Bearer", body, StringComparison.Ordinal);
-    Assert.Contains("/ui/tree", body, StringComparison.Ordinal);
-    Assert.Contains("/ui/file", body, StringComparison.Ordinal);
-    Assert.Contains("/v1/sessions", body, StringComparison.Ordinal);
-    Assert.Contains("esbuild", body, StringComparison.Ordinal);
-    Assert.Contains(".ethang/ui/tsconfig.json", body, StringComparison.Ordinal);
+    Assert.Contains(".ethang/ui/Main.cs", body, StringComparison.Ordinal);
+    Assert.Contains("IWorkspaceUiEntry", body, StringComparison.Ordinal);
+    Assert.Contains("IWorkspaceUiContext", body, StringComparison.Ordinal);
+    Assert.Contains("IGitRepositoryAccess", body, StringComparison.Ordinal);
+    Assert.Contains("Lucide.Avalonia", body, StringComparison.Ordinal);
     Assert.Contains("no restart", body, StringComparison.Ordinal);
+    Assert.Contains("no port", body, StringComparison.Ordinal);
   }
 
   [Fact]

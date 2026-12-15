@@ -11,11 +11,3 @@ DISABLE_LINTERS:
   - ACTION_ZIZMOR # Audits query the GitHub API (401 Unauthorized without a runner token) - cannot function in CI
   - REPOSITORY_DEVSKIM
 
-# The compiler and framework tree the app ships are third-party assets.
-ADDITIONAL_EXCLUDED_DIRECTORIES:
-  - src/eThangAgent.WorkspaceUi.ACL/web
-
-# ts-standard needs a project file, and the workspace UI carries its own.
-TYPESCRIPT_STANDARD_ARGUMENTS:
-  - --project
-  - .ethang/ui/tsconfig.json

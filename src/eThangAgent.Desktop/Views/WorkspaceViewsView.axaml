@@ -11,10 +11,10 @@
        THE VIEWS ARE THE WORKSPACE'S, not an agent's: the strip and these panes exist from
        the moment the window binds to a workspace, before any agent is open. -->
   <Panel IsVisible="{Binding !IsAgentsSelected, Mode=OneWay, FallbackValue=False}">
-    <!-- THE WORKSPACE'S OWN UI. The page is served by the harness on a loopback origin and
-         is an ordinary client of it, so this pane is a browser pointed at the harness. It
-         exists only when the workspace authored a .ethang/ui, and it starts nothing until
-         the tab is selected. -->
+    <!-- THE WORKSPACE'S OWN UI. The pane hosts the control the workspace's own source
+         built, compiled against the assemblies this window already runs and handed the
+         workspace's seams directly. It exists only when the workspace authored a
+         .ethang/ui, and it compiles nothing until the tab is selected. -->
     <Panel x:Name="WorkspaceUiPane"
            IsVisible="{Binding IsUiSelected, Mode=OneWay}">
       <views:WorkspaceUiView DataContext="{Binding Ui}"/>

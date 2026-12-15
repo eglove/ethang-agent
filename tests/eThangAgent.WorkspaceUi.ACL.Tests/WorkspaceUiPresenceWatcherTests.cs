@@ -14,7 +14,7 @@ public sealed class WorkspaceUiPresenceWatcherTests
   public void Present_WhenTheEntryExists_IsTrueBeforeWatching()
   {
     using TempWorkspace workspace = new();
-    string entry = workspace.WriteUi("export const x = 1");
+    string entry = workspace.WriteUi("// x");
     using WorkspaceUiPresenceWatcher watcher = new(workspace.Root);
 
     Assert.True(watcher.Present);
@@ -27,13 +27,13 @@ public sealed class WorkspaceUiPresenceWatcherTests
   public void Present_WhenTheDirectoryHoldsAnotherFile_IsFalse()
   {
     using TempWorkspace workspace = new();
-    _ = workspace.Write(".ethang/ui/other.ts", "export const x = 1");
+    _ = workspace.Write(".ethang/ui/Other.cs", "// x");
     using WorkspaceUiPresenceWatcher watcher = new(workspace.Root);
     List<bool> reported = [];
     watcher.Changed += (_, e) => reported.Add(e.Present);
 
     watcher.Start();
-    _ = workspace.Write(".ethang/ui/another.ts", "export const y = 2");
+    _ = workspace.Write(".ethang/ui/Another.cs", "// y");
 
     Assert.False(watcher.Present);
     Assert.Empty(reported);
@@ -50,7 +50,7 @@ public sealed class WorkspaceUiPresenceWatcherTests
     bool reported = await AwaitChangeAsync(watcher, () =>
     {
       watcher.Start();
-      _ = workspace.WriteUi("export const x = 1");
+      _ = workspace.WriteUi("// x");
     }).ConfigureAwait(true);
 
     Assert.True(reported);
@@ -70,7 +70,7 @@ public sealed class WorkspaceUiPresenceWatcherTests
       watcher.Start();
       _ = Directory.CreateDirectory(Path.Combine(workspace.Root, ".ethang"));
       _ = Directory.CreateDirectory(Path.Combine(workspace.Root, ".ethang", "ui"));
-      _ = workspace.WriteUi("export const x = 1");
+      _ = workspace.WriteUi("// x");
     }).ConfigureAwait(true);
 
     Assert.True(reported);
@@ -81,7 +81,7 @@ public sealed class WorkspaceUiPresenceWatcherTests
   public async Task Start_WhenTheEntryIsDeleted_ReportsItsAbsence()
   {
     using TempWorkspace workspace = new();
-    string entry = workspace.WriteUi("export const x = 1");
+    string entry = workspace.WriteUi("// x");
     using WorkspaceUiPresenceWatcher watcher = new(workspace.Root);
 
     bool reported = await AwaitChangeAsync(watcher, () =>
@@ -100,7 +100,7 @@ public sealed class WorkspaceUiPresenceWatcherTests
   public async Task Start_WhenTheUiDirectoryIsDeleted_ReportsItsAbsence()
   {
     using TempWorkspace workspace = new();
-    _ = workspace.WriteUi("export const x = 1");
+    _ = workspace.WriteUi("// x");
     using WorkspaceUiPresenceWatcher watcher = new(workspace.Root);
 
     bool reported = await AwaitChangeAsync(watcher, () =>

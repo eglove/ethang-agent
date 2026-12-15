@@ -3,9 +3,9 @@
              xmlns:vm="using:eThangAgent.Desktop.ViewModels"
              x:Class="eThangAgent.Desktop.Views.WorkspaceUiView"
              x:DataType="vm:WorkspaceUiViewModel">
-  <!-- THE WORKSPACE'S OWN INTERFACE. The page is served by the harness and is an ordinary
-       client of it, so this control is a browser pointed at a local origin and nothing more:
-       no host object, no bridge, no protocol of its own. -->
+  <!-- THE WORKSPACE'S OWN INTERFACE. The control is built by the workspace's own source and
+       placed straight into this pane: it is an Avalonia control in the window's tree, not a
+       page in a browser, so it reads the harness's seams directly. -->
   <DockPanel>
     <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="8,6,8,4">
       <TextBlock Text="UI" FontWeight="SemiBold" Opacity="0.8" VerticalAlignment="Center"/>
@@ -15,13 +15,10 @@
       <Button DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="8,2"
               FontSize="11.5" Command="{Binding ReloadCommand}"
               IsVisible="{Binding HasPage}"
-              ToolTip.Tip="Compile the source again and reload the page">
+              ToolTip.Tip="Compile the source again and rebuild the control">
         <TextBlock Text="Reload"/>
       </Button>
     </DockPanel>
-    <!-- THE BROWSER IS ADDED HERE BY THE CODE-BEHIND, and only once there is a page to show.
-         A WebView that exists with no address would start a browser engine for a tab nobody
-         opened, and would be handed a null URL to navigate to. -->
-    <Panel x:Name="BrowserPane"/>
+    <ContentControl x:Name="UiPane" Content="{Binding Content}"/>
   </DockPanel>
 </UserControl>

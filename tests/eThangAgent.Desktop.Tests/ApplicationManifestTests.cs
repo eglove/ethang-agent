@@ -1,10 +1,9 @@
 namespace eThangAgent.Desktop.Tests;
 
 /// <summary>The application manifest.
-///     <para>WINDOWS NEEDS THE SUPPORTED OS LIST BEFORE A NATIVE CHILD WINDOW CAN BE CREATED,
-///     and the workspace UI's WebView attaches through one. Without the manifest the process
-///     is shimmed to an older Windows version and the window creation fails with an
-///     InvalidOperationException at the moment the tab is opened.</para></summary>
+///     <para>WINDOWS NEEDS THE SUPPORTED OS LIST BEFORE A NATIVE CHILD WINDOW CAN BE CREATED.
+///     Without the manifest the process is shimmed to an older Windows version and the window
+///     creation fails with an InvalidOperationException.</para></summary>
 public sealed class ApplicationManifestTests
 {
   /// <summary>The manifest declares the OS versions the process supports.</summary>

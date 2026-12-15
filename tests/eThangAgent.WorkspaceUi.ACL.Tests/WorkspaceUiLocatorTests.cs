@@ -12,7 +12,7 @@ public sealed class WorkspaceUiLocatorTests
   public void Locate_WhenTheEntryExists_ReturnsItsSource()
   {
     using TempWorkspace workspace = new();
-    string entry = workspace.WriteUi("export const x = 1");
+    string entry = workspace.WriteUi("// x");
 
     Result<WorkspaceUiSource?> located = new DirectoryWorkspaceUiLocator().Locate(workspace.Root);
 
@@ -40,7 +40,7 @@ public sealed class WorkspaceUiLocatorTests
   public void Locate_WhenTheDirectoryHoldsNoEntry_ReturnsNothing()
   {
     using TempWorkspace workspace = new();
-    _ = workspace.Write(".ethang/ui/other.ts", "export const x = 1");
+    _ = workspace.Write(".ethang/ui/Other.cs", "// x");
 
     Result<WorkspaceUiSource?> located = new DirectoryWorkspaceUiLocator().Locate(workspace.Root);
 

@@ -9,10 +9,7 @@ namespace eThangAgent.Api;
 /// <param name="Port">The port the launch asked for, or null to use the stored one.</param>
 /// <param name="DatabasePath">The app database the launch named, or null for the default.</param>
 /// <param name="Token">The bearer token this run demands, or null to use the stored one.</param>
-/// <param name="WorkspaceRoot">The workspace whose own UI this run serves, or null to serve
-///     none.</param>
-internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string? Token,
-    string? WorkspaceRoot = null)
+internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string? Token)
 {
   /// <summary>Parses the launch's arguments. An unrecognized argument or a value that is not
   ///     a port is a named failure rather than a silently ignored token: a caller that typed
@@ -35,8 +32,7 @@ internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string?
       }
     }
 
-    return Result.Success(new ApiLaunchOptions(launch.Port, launch.DatabasePath, launch.Token,
-        launch.WorkspaceRoot));
+    return Result.Success(new ApiLaunchOptions(launch.Port, launch.DatabasePath, launch.Token));
   }
 
   /// <summary>Applies one flag and its value to the launch being built.</summary>
@@ -53,11 +49,9 @@ internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string?
             value => launch.DatabasePath = value),
         "--token" => SetText(args, ref index, "--token", "MissingTokenValue",
             value => launch.Token = value),
-        "--workspace" => SetText(args, ref index, "--workspace", "MissingWorkspaceValue",
-            value => launch.WorkspaceRoot = value),
         _ => Result.Failure<bool>(new DomainError("UnknownArgument",
-            $"unknown argument '{argument}'; the API accepts --port <n>, --database <path>, "
-            + "--token <value> and --workspace <path>.")),
+            $"unknown argument '{argument}'; the API accepts --port <n>, --database <path> "
+            + "and --token <value>.")),
       };
 
   /// <summary>Reads one flag's value into the launch being built.</summary>
@@ -118,9 +112,6 @@ internal sealed record ApiLaunchOptions(int? Port, string? DatabasePath, string?
 
     /// <summary>The bearer token the launch named.</summary>
     public string? Token { get; set; }
-
-    /// <summary>The workspace whose UI the launch serves.</summary>
-    public string? WorkspaceRoot { get; set; }
   }
 }
 

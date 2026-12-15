@@ -2,13 +2,19 @@
   <ItemGroup>
     <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
     <ProjectReference Include="../eThangAgent.WorkspaceUi.Domain/eThangAgent.WorkspaceUi.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Tool.Domain/eThangAgent.Tool.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Workflow.Domain/eThangAgent.Workflow.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.State.Domain/eThangAgent.State.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Model.Domain/eThangAgent.Model.Domain.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <!-- THE COMPILER AND THE FRAMEWORK TRAVEL WITH THE APP. A workspace UI is authored in
-         TypeScript against Effect, and neither a TypeScript compiler nor an Effect install
-         exists in a workspace - so the harness carries both, and a workspace UI is a handful
-         of source files with nothing to install. web/esbuild is the bundler; web/vendor is
-         the framework tree esbuild resolves bare imports against. -->
-    <Content Include="web\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- THE UI IS AVALONIA, THE SAME AS THE DESKTOP. The contract speaks Control because
+         the control the workspace builds is placed in the window's own tree - there is no
+         bridge, no browser and no second toolkit to keep in step. -->
+    <PackageReference Include="Avalonia" Version="12.1.6" />
+    <!-- THE COMPILER TRAVELS WITH THE APP. A workspace UI is C# source in the workspace and
+         no compiler is installed there, so the harness carries one and compiles the source
+         against the assemblies the desktop already has loaded. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
   </ItemGroup>
 </Project>

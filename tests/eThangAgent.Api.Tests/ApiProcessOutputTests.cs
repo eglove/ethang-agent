@@ -24,7 +24,6 @@ public sealed class ApiProcessOutputTests
   public async Task Stdout_CarriesOnlyTheListeningLine_WhileTheServerAnswersEveryRequest()
   {
     string root = TestTempRoot.CreateDirectory("ethang-api-output").FullName;
-    string workspace = Directory.CreateDirectory(Path.Combine(root, "workspace")).FullName;
     string executable = Path.Combine(AppContext.BaseDirectory, "eThangAgent.Api.exe");
     Assert.True(File.Exists(executable),
         "the API executable is not beside the tests: " + executable);
@@ -40,7 +39,6 @@ public sealed class ApiProcessOutputTests
         {
           "--port", "0", "--token", Token,
           "--database", Path.Combine(root, "app.db"),
-          "--workspace", workspace,
         })
     {
       start.ArgumentList.Add(argument);

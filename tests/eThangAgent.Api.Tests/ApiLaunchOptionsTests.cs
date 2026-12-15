@@ -46,16 +46,6 @@ public class ApiLaunchOptionsTests
     Assert.Equal("UnknownArgument", parsed.Error.Code);
   }
 
-  /// <summary>A launch that names a workspace serves that workspace's own UI.</summary>
-  [Fact]
-  public void Parse_ReadsTheWorkspace()
-  {
-    Result<ApiLaunchOptions> parsed = ApiLaunchOptions.Parse(["--workspace", @"C:\work"]);
-
-    Assert.True(parsed.IsSuccess);
-    Assert.Equal(@"C:\work", parsed.Value.WorkspaceRoot);
-  }
-
   /// <summary>Port 0 asks the operating system to pick a free port, which is how a launcher
   ///     starts a server for its own use.</summary>
   [Fact]

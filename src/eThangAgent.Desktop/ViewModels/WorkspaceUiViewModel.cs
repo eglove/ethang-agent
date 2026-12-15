@@ -1,5 +1,4 @@
-using System.Globalization;
-using System.Net.Http.Headers;
+using Avalonia.Controls;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using eThangAgent.SharedKernel;
@@ -9,13 +8,13 @@ using eThangAgent.WorkspaceUiDomain;
 namespace eThangAgent.Desktop.ViewModels;
 
 /// <summary>This workspace's own UI, as the window hosts it.
-///     <para>IT STARTS NOTHING UNTIL THE TAB IS OPENED. A workspace UI is a browser engine, a
-///     compiler and an HTTP listener; a workspace whose UI nobody opened should pay for none of
-///     them, so the server starts on the tab's first selection and not before.</para>
-///     <para>THE PAGE IS AN ORDINARY CLIENT OF THE HARNESS. It is served from the harness's own
-///     loopback origin and calls the same <c>/v1</c> surface any other client calls, so the
-///     panel is a browser pointed at the harness rather than a bridge into it - and the same UI
-///     opens in a browser with nothing changed.</para></summary>
+///     <para>IT COMPILES NOTHING UNTIL THE TAB IS OPENED. A workspace UI is a compiler run
+///     and an assembly loaded; a workspace whose UI nobody opened should pay for neither, so
+///     the first selection is what compiles it and every later selection is a no-op.</para>
+///     <para>THE UI IS AN AVALONIA CONTROL THE WORKSPACE'S OWN SOURCE BUILT. It is compiled
+///     against the assemblies this window already runs and handed the workspace's seams
+///     directly, so it reads what the desktop's own views read with no port, no token and no
+///     second process between them.</para></summary>
 internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDisposable
 {
   /// <summary>How long a change under the UI's source waits before it is compiled, so a save
@@ -23,39 +22,39 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   private static readonly TimeSpan ChangeSettle = TimeSpan.FromMilliseconds(500);
 
   private readonly string _workspaceRoot;
-  private readonly Func<CancellationToken, Task<Result<WorkspaceUiEndpoint>>> _start;
+  private readonly Func<Result<WorkspaceUiContext>> _context;
   private readonly Action<Action> _marshal;
   private readonly WorkspaceUiPresenceWatcher _presence;
-  private readonly HttpClient _http = new();
-  private WorkspaceUiEndpoint? _endpoint;
+  private WorkspaceUiAssembly? _assembly;
+  private WorkspaceUiContext? _services;
   private FileSystemWatcher? _watch;
   private CancellationTokenSource? _pending;
-  private int _revision;
   private bool _activated;
   private bool _disposed;
 
-  /// <summary>Binds to a workspace's UI, starting the server when the tab is first opened.
+  /// <summary>Binds to a workspace's UI, compiling it when the tab is first opened.
   ///     </summary>
   /// <param name="workspaceRoot">The absolute workspace root.</param>
   public WorkspaceUiViewModel(string workspaceRoot)
-      : this(workspaceRoot, (ct) => WorkspaceUiProcess.StartAsync(workspaceRoot, ct))
+      : this(workspaceRoot, () => Result.Failure<WorkspaceUiContext>(new DomainError(
+          "UiServicesUnavailable", "this host offers the workspace UI no services.")))
   {
   }
 
-  /// <summary>Binds to a workspace's UI through a named starter, so a test can host the tab
-  ///     without opening a listener.</summary>
+  /// <summary>Binds to a workspace's UI through a named source of seams, so a test can host
+  ///     the tab without a workspace composition.</summary>
   /// <param name="workspaceRoot">The absolute workspace root.</param>
-  /// <param name="start">How the server is started.</param>
+  /// <param name="context">The workspace's seams, resolved when the UI is first loaded.
+  ///     </param>
   /// <param name="marshal">How a change observed off the UI thread is delivered to it.
   ///     </param>
-  public WorkspaceUiViewModel(string workspaceRoot,
-      Func<CancellationToken, Task<Result<WorkspaceUiEndpoint>>> start,
+  public WorkspaceUiViewModel(string workspaceRoot, Func<Result<WorkspaceUiContext>> context,
       Action<Action>? marshal = null)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(workspaceRoot);
-    ArgumentNullException.ThrowIfNull(start);
+    ArgumentNullException.ThrowIfNull(context);
     _workspaceRoot = workspaceRoot;
-    _start = start;
+    _context = context;
     _marshal = marshal ?? (action => Avalonia.Threading.Dispatcher.UIThread.Post(action));
     _presence = new WorkspaceUiPresenceWatcher(workspaceRoot);
     HasUi = _presence.Present;
@@ -63,17 +62,18 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     _presence.Start();
   }
 
-  /// <summary>The address the panel shows, or null until the server is listening.</summary>
+  /// <summary>The control the tab shows, or null until the UI has been built or while its
+  ///     source does not compile.</summary>
   [ObservableProperty]
-  public partial Uri? PageAddress { get; private set; }
+  public partial Control? Content { get; private set; }
 
-  /// <summary>What the tab says while there is no page: that it is starting, or why it could
-  ///     not.</summary>
+  /// <summary>What the tab says while there is no control: that it is starting, or why it
+  ///     could not be built.</summary>
   [ObservableProperty]
   public partial string Status { get; private set; } = "Starting the workspace UI\u2026";
 
-  /// <summary>Whether the page is on screen, so the tab can show its status instead.</summary>
-  public bool HasPage => PageAddress is not null;
+  /// <summary>Whether the UI is on screen, so the tab can show its status instead.</summary>
+  public bool HasPage => Content is not null;
 
   /// <summary>Whether the workspace authors a UI right now: the entry file exists. The tab
   ///     strip follows this, so a UI written while the window is open gets its tab without the
@@ -81,71 +81,90 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   [ObservableProperty]
   public partial bool HasUi { get; private set; }
 
-  /// <summary>Starts the server, once, and points the panel at it.
-  ///     <para>THE FIRST SELECTION IS THE START. Every later selection is a no-op, so moving
-  ///     between tabs never restarts a browser engine or recompiles the source.</para>
-  ///     </summary>
-  /// <returns>A task that settles when the server is listening or has refused.</returns>
-  public async Task ActivateAsync()
+  /// <summary>Compiles the UI and builds its control, once, and shows it.
+  ///     <para>THE FIRST SELECTION IS THE LOAD. Every later selection is a no-op, so moving
+  ///     between tabs never recompiles the source or rebuilds a control that is still on
+  ///     screen.</para></summary>
+  /// <returns>A task that settles when the UI is on screen or has refused.</returns>
+  public Task ActivateAsync()
   {
     if (_activated || _disposed)
     {
-      return;
+      return Task.CompletedTask;
     }
 
     if (!HasUi)
     {
-      Status = "This workspace has no UI: it needs a .ethang/ui/main.ts.";
-      return;
+      Status = "This workspace has no UI: it needs a .ethang/ui/Main.cs.";
+      return Task.CompletedTask;
     }
 
     _activated = true;
-    Result<WorkspaceUiEndpoint> started = await _start(CancellationToken.None)
-        .ConfigureAwait(true);
-    if (!started.IsSuccess)
-    {
-      Status = started.Error.Message;
-      return;
-    }
-
-    _endpoint = started.Value;
-    Status = string.Empty;
-    PageAddress = _endpoint.PageAddress;
-    OnPropertyChanged(nameof(HasPage));
+    Load();
     Watch();
+    return Task.CompletedTask;
   }
 
   /// <summary>Compiles the source again and shows the result.
-  ///     <para>THE COMPILE COMES FIRST. A reload that raced the compile would show the previous
-  ///     module, which is exactly the state the author asked to leave behind.</para>
-  ///     </summary>
-  /// <returns>A task that settles when the panel has been pointed at the new module.</returns>
+  ///     <para>THE OLD CONTROL GOES FIRST. Its types live in the assembly the load context
+  ///     holds, so dropping it before unloading is what lets the rebuild replace the UI
+  ///     instead of stacking a second copy of it.</para></summary>
+  /// <returns>A task that settles when the panel shows the new control or the compiler's
+  ///     complaint.</returns>
   [RelayCommand]
-  public async Task ReloadAsync()
+  public Task ReloadAsync()
   {
-    if (_endpoint is not { } endpoint)
+    if (_disposed)
     {
+      return Task.CompletedTask;
+    }
+
+    Release();
+    Load();
+    return Task.CompletedTask;
+  }
+
+  /// <summary>Compiles the source, loads it and places the control it built.</summary>
+  private void Load()
+  {
+    WorkspaceUiContext? services = _services;
+    if (services is null)
+    {
+      Result<WorkspaceUiContext> resolved = _context();
+      if (!resolved.IsSuccess)
+      {
+        Status = resolved.Error.Message;
+        return;
+      }
+
+      services = resolved.Value;
+      _services = services;
+    }
+
+    WorkspaceUiSource source = new(_workspaceRoot,
+        Path.Combine(_workspaceRoot, WorkspaceUiConvention.RelativeDirectory),
+        Path.Combine(_workspaceRoot, WorkspaceUiConvention.RelativeDirectory,
+            WorkspaceUiConvention.EntryFileName));
+    Result<WorkspaceUiAssembly> loaded = WorkspaceUiLoader.Load(source, CancellationToken.None);
+    if (!loaded.IsSuccess)
+    {
+      Status = loaded.Error.Message;
       return;
     }
 
-    using HttpRequestMessage request = new(HttpMethod.Post,
-        new Uri(endpoint.PageAddress, "rebuild"));
-    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", endpoint.BearerToken);
-
-    try
-    {
-      using HttpResponseMessage response = await _http.SendAsync(request, CancellationToken.None)
-          .ConfigureAwait(true);
-    }
-    catch (HttpRequestException)
-    {
-      // A rebuild that could not be asked for leaves the panel on the module it already has,
-      // which is a working page rather than a broken one.
-    }
-
-    _revision++;
-    PageAddress = Bump(endpoint.PageAddress, _revision);
+    _assembly = loaded.Value;
+    Content = _assembly.Create(services);
+    Status = string.Empty;
     OnPropertyChanged(nameof(HasPage));
+  }
+
+  /// <summary>Drops the control and unloads the assembly that built it.</summary>
+  private void Release()
+  {
+    Content = null;
+    OnPropertyChanged(nameof(HasPage));
+    _assembly?.Dispose();
+    _assembly = null;
   }
 
   /// <summary>Watches the UI's source, so an edit made in a conversation shows up in the panel
@@ -178,7 +197,7 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
       _marshal(() => ApplyPresence(e.Present));
 
   /// <summary>Applies a change of presence: a UI that appeared offers a tab, and one that
-  ///     vanished takes its server and its page with it.</summary>
+  ///     vanished takes its control and its services with it.</summary>
   /// <param name="present">Whether the entry file exists now.</param>
   private void ApplyPresence(bool present)
   {
@@ -195,22 +214,21 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     }
   }
 
-  /// <summary>Stops serving the UI: the server is released, the page is dropped and the
-  ///     next selection starts a fresh one. The source watch goes too, because the directory
-  ///     it was watching is the thing that went away.</summary>
+  /// <summary>Stops showing the UI: the control is dropped, the assembly unloaded and the
+  ///     workspace's services released, so the next selection starts fresh. The source watch
+  ///     goes too, because the directory it was watching is the thing that went away.
+  ///     </summary>
   private async Task StopAsync()
   {
     _activated = false;
-    _revision = 0;
-    PageAddress = null;
-    OnPropertyChanged(nameof(HasPage));
+    Release();
     Unwatch();
 
-    WorkspaceUiEndpoint? endpoint = _endpoint;
-    _endpoint = null;
-    if (endpoint?.Server is { } server)
+    WorkspaceUiContext? services = _services;
+    _services = null;
+    if (services is not null)
     {
-      await server.DisposeAsync().ConfigureAwait(false);
+      await services.DisposeAsync().ConfigureAwait(false);
     }
   }
 
@@ -235,21 +253,6 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
 
       await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(ReloadAsync).ConfigureAwait(false);
     }, token);
-  }
-
-  /// <summary>The page's address with a revision, so the panel navigates instead of ignoring a
-  ///     URL it is already showing.</summary>
-  /// <param name="address">The address the server reported.</param>
-  /// <param name="revision">The revision to carry.</param>
-  /// <returns>The address to load.</returns>
-  private static Uri Bump(Uri address, int revision)
-  {
-    UriBuilder builder = new(address)
-    {
-      Query = address.Query.TrimStart('?') + "&r="
-          + revision.ToString(CultureInfo.InvariantCulture),
-    };
-    return builder.Uri;
   }
 
   /// <summary>Stops watching the UI's source.</summary>
@@ -281,6 +284,7 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     _presence.Changed -= OnPresenceChanged;
     _presence.Dispose();
     Unwatch();
+    Release();
 
     if (_pending is not null)
     {
@@ -289,13 +293,11 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
       _pending = null;
     }
 
-    _http.Dispose();
-
-    if (_endpoint?.Server is { } server)
+    WorkspaceUiContext? services = _services;
+    _services = null;
+    if (services is not null)
     {
-      await server.DisposeAsync().ConfigureAwait(false);
+      await services.DisposeAsync().ConfigureAwait(false);
     }
-
-    _endpoint = null;
   }
 }

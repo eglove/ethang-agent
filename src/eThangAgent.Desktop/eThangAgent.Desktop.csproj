@@ -16,8 +16,7 @@
          that sets no icon of its own show. -->
     <ApplicationIcon>Assets\eThangAgent.ico</ApplicationIcon>
     <!-- The manifest declares the OS versions this process supports. Without it Windows
-         shims the process to an older version and a native child window cannot be created,
-         which is what the workspace UI's WebView needs. -->
+         shims the process to an older version and a native child window cannot be created. -->
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
@@ -64,9 +63,6 @@
     <!-- The Database view's result grid: sorting, column resizing, and row virtualization
          come from the control rather than from a hand-built table. -->
     <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
-    <!-- The workspace's own UI is a web page, and this is the control that hosts one. It wraps
-         the platform's engine - WebView2 on Windows - so the app ships no browser of its own. -->
-    <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />

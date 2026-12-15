@@ -2,12 +2,13 @@ using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
+using eThangAgent.WorkspaceUi.ACL;
 
 namespace eThangAgent.Desktop.Tests;
 
 /// <summary>The workspace's own UI as a tab in the strip.
 ///     <para>THE TAB EXISTS BECAUSE THE WORKSPACE AUTHORED ONE. A workspace with no
-///     <c>.ethang/ui</c> carries no UI tab at all, so the strip never offers a page that
+///     <c>.ethang/ui</c> carries no UI tab at all, so the strip never offers a control that
 ///     cannot load - and the tab follows the entry file, so a UI written while the window is
 ///     open gets its tab without the window being reopened.</para></summary>
 public sealed class WorkspaceUiTabTests : IDisposable
@@ -76,7 +77,7 @@ public sealed class WorkspaceUiTabTests : IDisposable
   }
 
   /// <summary>A UI deleted under an open tab takes its tab with it, and a view that was
-  ///     showing it falls back to the agents rather than to a page that cannot load.
+  ///     showing it falls back to the agents rather than to a control that cannot load.
   ///     </summary>
   [Fact]
   public async Task Tabs_WhenTheUiIsRemoved_DisappearAndFallBackToTheAgents()
@@ -94,37 +95,47 @@ public sealed class WorkspaceUiTabTests : IDisposable
     Assert.Equal(WorkspaceView.Agents, workbench.SelectedView);
   }
 
-  /// <summary>Selecting the UI tab is what starts its server, and only then.</summary>
+  /// <summary>Selecting the UI tab is what compiles it, and only then.</summary>
   [Fact]
-  public async Task Select_WhenTheUiTabIsChosen_StartsIt()
+  public async Task Select_WhenTheUiTabIsChosen_LoadsIt()
   {
     _ = WriteUi();
-    int started = 0;
-    await using WorkspaceUiViewModel ui = Ui(_ =>
+    int resolved = 0;
+    await using WorkspaceUiViewModel ui = Ui(() =>
     {
-      started++;
-      return Task.FromResult(Result.Failure<WorkspaceUiEndpoint>(
-          new DomainError("NotStarted", "a test starts no listener.")));
+      resolved++;
+      return Result.Failure<WorkspaceUiContext>(
+          new DomainError("NotLoaded", "a test compiles no UI."));
     });
     using WorkbenchViewModel workbench = Build(ui);
 
-    Assert.Equal(0, started);
+    Assert.Equal(0, resolved);
     workbench.Select(WorkspaceView.Ui);
-    Assert.Equal(1, started);
+    Assert.Equal(1, resolved);
   }
 
-  /// <summary>The shell's teardown stops the UI's server: closing the window is what ends
-  ///     the process that serves the page, so nothing is left listening against a workspace
-  ///     nobody is looking at.</summary>
+  /// <summary>The shell's teardown releases the workspace's services: closing the window is
+  ///     what ends the UI, so nothing is left holding a container against a workspace nobody
+  ///     is looking at.</summary>
   [Fact]
-  public async Task Shutdown_WhenTheShellCloses_StopsTheUiServer()
+  public async Task Shutdown_WhenTheShellCloses_ReleasesTheUiServices()
   {
     _ = WriteUi();
-    RecordingServer server = new();
-    WorkspaceUiViewModel ui = Ui(_ => Task.FromResult(Result.Success(
-        new WorkspaceUiEndpoint(new Uri("http://127.0.0.1:1/ui/"), "token", server))));
+    RecordingOwner owner = new();
+    WorkspaceUiViewModel ui = Ui(() => Result.Success(new WorkspaceUiContext
+    {
+      WorkspaceRoot = _root,
+      WorkspaceId = "test",
+      Git = null!,
+      Ledger = null!,
+      Workflows = null!,
+      Database = null!,
+      State = null!,
+      Usage = null!,
+      Owner = owner,
+    }));
     await ui.ActivateAsync().ConfigureAwait(true);
-    Assert.False(server.Disposed);
+    Assert.False(owner.Disposed);
 
     MainViewModel shell = new(
         (_, _) => Task.FromResult(Result.Failure<AgentSession>(
@@ -133,24 +144,24 @@ public sealed class WorkspaceUiTabTests : IDisposable
     await shell.ShutdownAllAsync().WaitAsync(TestCeiling.Value,
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-    Assert.True(server.Disposed, "the workspace UI server must stop with the shell");
+    Assert.True(owner.Disposed, "the workspace UI's services must be released with the shell");
   }
 
-  /// <summary>Writes the UI's entry module, which is the whole declaration.</summary>
+  /// <summary>Writes the UI's entry file, which is the whole declaration.</summary>
   private string WriteUi()
   {
     string directory = Path.Combine(_root, ".ethang", "ui");
     _ = Directory.CreateDirectory(directory);
-    string entry = Path.Combine(directory, "main.ts");
-    File.WriteAllText(entry, "export const x = 1");
+    string entry = Path.Combine(directory, "Main.cs");
+    File.WriteAllText(entry, "public static class Placeholder { }");
     return entry;
   }
 
   /// <summary>The workspace's UI view-model over this test's directory, with presence
   ///     delivered inline so the test observes it without a UI thread.</summary>
-  private WorkspaceUiViewModel Ui(
-      Func<CancellationToken, Task<Result<WorkspaceUiEndpoint>>>? start = null) =>
-      new(_root, start ?? (_ => Never()), action => action());
+  private WorkspaceUiViewModel Ui(Func<Result<WorkspaceUiContext>>? context = null) =>
+      new(_root, context ?? (() => Result.Failure<WorkspaceUiContext>(
+          new DomainError("NotLoaded", "a test compiles no UI."))), action => action());
 
   /// <summary>Builds a strip over the seams a headless fixture has.</summary>
   private WorkbenchViewModel Build(WorkspaceUiViewModel? ui) =>
@@ -161,12 +172,6 @@ public sealed class WorkspaceUiTabTests : IDisposable
           TestFixtures.FilesView(_root),
           ledgers: null,
           ui: ui);
-
-  /// <summary>A starter that never runs, for the tests that never select the tab.
-  ///     </summary>
-  private static Task<Result<WorkspaceUiEndpoint>> Never() =>
-      Task.FromResult(Result.Failure<WorkspaceUiEndpoint>(
-          new DomainError("NotStarted", "a test starts no listener.")));
 
   /// <summary>Waits for the next presence report, bounded by the test ceiling so a signal
   ///     that never arrives fails the test instead of hanging it.</summary>
@@ -183,10 +188,10 @@ public sealed class WorkspaceUiTabTests : IDisposable
     return changed.Task.WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken);
   }
 
-  /// <summary>A server that records being stopped.</summary>
-  private sealed class RecordingServer : IAsyncDisposable
+  /// <summary>Services that record being released.</summary>
+  private sealed class RecordingOwner : IAsyncDisposable
   {
-    /// <summary>Whether the server was stopped.</summary>
+    /// <summary>Whether the services were released.</summary>
     public bool Disposed { get; private set; }
 
     /// <inheritdoc />

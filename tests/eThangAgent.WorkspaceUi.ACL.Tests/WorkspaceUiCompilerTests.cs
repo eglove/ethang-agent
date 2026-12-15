@@ -1,0 +1,91 @@
+using eThangAgent.SharedKernel;
+using eThangAgent.WorkspaceUiDomain;
+using Xunit;
+
+namespace eThangAgent.WorkspaceUi.ACL.Tests;
+
+/// <summary>Compiling a workspace's own source against the assemblies the host already runs.
+///     </summary>
+public sealed class WorkspaceUiCompilerTests
+{
+  /// <summary>The UI every test here compiles: one entry that builds a control.</summary>
+  internal static readonly string ValidUi = string.Join("\n",
+      "using Avalonia.Controls;",
+      "using eThangAgent.WorkspaceUi.ACL;",
+      "",
+      "public sealed class WorkspaceUi : IWorkspaceUiEntry",
+      "{",
+      "  public Control Create(IWorkspaceUiContext context) =>",
+      "      new TextBlock { Text = context.WorkspaceRoot };",
+      "}");
+
+  /// <summary>A source that compiles produces an assembly the loader can read.</summary>
+  [Fact]
+  public void Compile_WhenTheSourceIsValid_ProducesAnAssembly()
+  {
+    using TempWorkspace workspace = new();
+    _ = workspace.WriteUi(ValidUi);
+
+    Result<byte[]> compiled = WorkspaceUiCompiler.Compile(Source(workspace), TestContext.Current.CancellationToken);
+
+    Assert.True(compiled.IsSuccess, compiled.IsSuccess ? string.Empty : compiled.Error.Message);
+    Assert.NotEmpty(compiled.Value);
+  }
+
+  /// <summary>A source that does not compile reports the compiler's own message, which is
+  ///     what the tab shows the author.</summary>
+  [Fact]
+  public void Compile_WhenTheSourceIsBroken_ReportsTheCompilerMessage()
+  {
+    using TempWorkspace workspace = new();
+    _ = workspace.WriteUi("public sealed class WorkspaceUi { this is not C# }");
+
+    Result<byte[]> compiled = WorkspaceUiCompiler.Compile(Source(workspace), TestContext.Current.CancellationToken);
+
+    Assert.False(compiled.IsSuccess);
+    Assert.Equal("UiCompileFailed", compiled.Error.Code);
+    Assert.Contains("Main.cs", compiled.Error.Message, StringComparison.Ordinal);
+  }
+
+  /// <summary>A directory with no source is refused by name rather than compiled into an
+  ///     empty assembly.</summary>
+  [Fact]
+  public void Compile_WhenThereIsNoSource_Refuses()
+  {
+    using TempWorkspace workspace = new();
+    string directory = Directory.CreateDirectory(Path.Combine(workspace.Root, ".ethang", "ui")).FullName;
+    WorkspaceUiSource source = new(workspace.Root, directory, Path.Combine(directory, "Main.cs"));
+
+    Result<byte[]> compiled = WorkspaceUiCompiler.Compile(source,
+        TestContext.Current.CancellationToken);
+
+    Assert.False(compiled.IsSuccess);
+    Assert.Equal("UiSourceEmpty", compiled.Error.Code);
+  }
+
+  /// <summary>Every source file in the directory is compiled together, so a UI is more than
+  ///     its entry file.</summary>
+  [Fact]
+  public void Compile_WhenTheUiSpansSeveralFiles_CompilesThemTogether()
+  {
+    using TempWorkspace workspace = new();
+    _ = workspace.WriteUi(ValidUi);
+    _ = workspace.Write(".ethang/ui/Panel.cs",
+        "public static class Panel { public static string Title => \"panel\"; }");
+
+    Result<byte[]> compiled = WorkspaceUiCompiler.Compile(Source(workspace), TestContext.Current.CancellationToken);
+
+    Assert.True(compiled.IsSuccess, compiled.IsSuccess ? string.Empty : compiled.Error.Message);
+  }
+
+  /// <summary>The source a test's workspace declares.</summary>
+  /// <param name="workspace">The workspace on disk.</param>
+  /// <returns>The located source.</returns>
+  internal static WorkspaceUiSource Source(TempWorkspace workspace)
+  {
+    ArgumentNullException.ThrowIfNull(workspace);
+    Result<WorkspaceUiSource?> located = new DirectoryWorkspaceUiLocator().Locate(workspace.Root);
+    Assert.True(located.IsSuccess);
+    return located.Value;
+  }
+}

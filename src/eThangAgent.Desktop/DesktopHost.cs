@@ -278,9 +278,12 @@ internal static class DesktopHost
         session.Services.GetService<AgentSupervisorRegistry>());
 
     // THE WORKSPACE'S OWN UI, WHEN IT AUTHORED ONE. The view-model watches the entry file and
-    // starts nothing until the UI tab is opened, so a workspace without a UI pays one shallow
+    // compiles nothing until the UI tab is opened, so a workspace without a UI pays one shallow
     // directory watch and its strip carries no UI tab at all.
-    WorkspaceUiViewModel workspaceUi = new(workspaceRoot);
+    WorkspaceUiViewModel workspaceUi = boot.Database is { } appDatabase
+        ? new(workspaceRoot, () => WorkspaceUiContextFactory.Create(boot.Settings, workspaceRoot,
+            appDatabase))
+        : new(workspaceRoot);
 
     MainViewModel vm = new(
         createSession: null,

@@ -4,7 +4,7 @@ namespace eThangAgent.WorkspaceUi.ACL;
 
 /// <summary>Reports whether a workspace authors a UI, and reports it again when that changes.
 ///     <para>THE ENTRY FILE IS THE WHOLE ANSWER. A workspace has a UI when
-///     <c>.ethang/ui/main.ts</c> exists and none otherwise, so the watcher holds one shallow
+///     <c>.ethang/ui/Main.cs</c> exists and none otherwise, so the watcher holds one shallow
 ///     watch over the deepest directory of that chain that exists yet and moves it down as the
 ///     author creates the directories. Watching the workspace root recursively would put a
 ///     handle over every file a build writes; this holds one handle over one directory.

@@ -1,0 +1,130 @@
+using System.Reflection;
+using System.Text;
+using Avalonia.Controls;
+using eThangAgent.SharedKernel;
+using eThangAgent.WorkspaceUiDomain;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Emit;
+
+namespace eThangAgent.WorkspaceUi.ACL;
+
+/// <summary>Compiles a workspace UI's C# source into an assembly the desktop can load.
+///     <para>THE REFERENCES ARE THE DESKTOP'S OWN. Every assembly the process has loaded is
+///     offered to the compiler, so a UI imports Avalonia, the icon set and the harness's
+///     domain seams at the same versions the window is running, and nothing has to be
+///     installed in the workspace.</para>
+///     <para>ONLY ERRORS STOP A COMPILE. A warning is the author's to read in their editor,
+///     not a reason for the tab to refuse to show.</para></summary>
+public static class WorkspaceUiCompiler
+{
+  /// <summary>The name the compiled assembly carries.</summary>
+  internal const string AssemblyName = "WorkspaceUi";
+
+  /// <summary>Compiles every C# file under the UI's source directory.</summary>
+  /// <param name="source">The UI to compile.</param>
+  /// <param name="ct">Cancellation.</param>
+  /// <returns>The compiled assembly's bytes, or the compiler's own complaint.</returns>
+  public static Result<byte[]> Compile(WorkspaceUiSource source, CancellationToken ct = default)
+  {
+    ArgumentNullException.ThrowIfNull(source);
+
+    string[] files = Directory.Exists(source.Directory)
+        ? [.. Directory.EnumerateFiles(source.Directory, "*.cs", SearchOption.AllDirectories)
+            .OrderBy(static file => file, StringComparer.OrdinalIgnoreCase)]
+        : [];
+    if (files.Length == 0)
+    {
+      return Result.Failure<byte[]>(new DomainError("UiSourceEmpty",
+          "the UI has no C# source: put the entry in .ethang/ui/Main.cs."));
+    }
+
+    CSharpParseOptions parse = new(LanguageVersion.Latest);
+    IEnumerable<SyntaxTree> trees = files.Select(file => CSharpSyntaxTree.ParseText(
+        File.ReadAllText(file, Encoding.UTF8), parse, file, Encoding.UTF8, ct));
+
+    CSharpCompilation compilation = CSharpCompilation.Create(AssemblyName, trees, References(),
+        new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary,
+            optimizationLevel: OptimizationLevel.Debug,
+            nullableContextOptions: NullableContextOptions.Enable));
+
+    using MemoryStream assembly = new();
+    EmitResult emitted = compilation.Emit(assembly, cancellationToken: ct);
+    if (!emitted.Success)
+    {
+      string complaint = string.Join(Environment.NewLine, emitted.Diagnostics
+          .Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error)
+          .Select(static diagnostic => diagnostic.ToString()));
+      return Result.Failure<byte[]>(new DomainError("UiCompileFailed", complaint));
+    }
+
+    return Result.Success(assembly.ToArray());
+  }
+
+  /// <summary>Every assembly the process can offer the compiler, each path once.</summary>
+  /// <returns>The metadata references.</returns>
+  private static List<MetadataReference> References()
+  {
+    HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
+    List<MetadataReference> references = [];
+
+    // THE TWO THE CONTRACT NAMES, offered whether or not this process has touched them yet:
+    // a UI cannot be written without them, and a host that loaded neither would otherwise
+    // refuse every source for a reason that has nothing to do with the source.
+    Assembly[] anchors = [typeof(Control).Assembly, typeof(IWorkspaceUiEntry).Assembly];
+    foreach (Assembly assembly in anchors.Concat(AppDomain.CurrentDomain.GetAssemblies()))
+    {
+      string location = assembly.Location;
+      if (assembly.IsDynamic || string.IsNullOrEmpty(location) || !File.Exists(location)
+          || !seen.Add(Path.GetFileName(location)))
+      {
+        continue;
+      }
+
+      references.Add(MetadataReference.CreateFromFile(location));
+    }
+
+    // THE FRAMEWORK'S OWN SURFACE, for the types nothing in this process has touched yet:
+    // a UI that writes a LINQ query or a DateTime needs the assembly that defines it.
+    if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string platform)
+    {
+      foreach (string location in platform
+          .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+          .Where(location => seen.Add(Path.GetFileName(location))))
+      {
+        references.Add(MetadataReference.CreateFromFile(location));
+      }
+    }
+
+    // EVERY ASSEMBLY THE APP SHIPS, not only the ones this process happens to have loaded:
+    // a UI that wants the editor or the grid must compile before the view that uses them has
+    // ever been opened.
+    foreach (string location in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll")
+        .Where(location => seen.Add(Path.GetFileName(location))))
+    {
+      if (TryReference(location) is { } reference)
+      {
+        references.Add(reference);
+      }
+    }
+
+    return references;
+  }
+
+  /// <summary>Reads one file as a metadata reference, or null when it is not a managed
+  ///     assembly.</summary>
+  /// <param name="location">The file to read.</param>
+  /// <returns>The reference, or null.</returns>
+  private static PortableExecutableReference? TryReference(string location)
+  {
+    try
+    {
+      return MetadataReference.CreateFromFile(location);
+    }
+    catch (BadImageFormatException)
+    {
+      // A native library sitting beside the app is not a reference the compiler can take.
+      return null;
+    }
+  }
+}

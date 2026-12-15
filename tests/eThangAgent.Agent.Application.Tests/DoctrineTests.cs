@@ -382,9 +382,6 @@ public sealed partial class DoctrineTests
         // builds the same composed container a session needs.
         "ApiServer.StartAsync",
         "ApiComposition.CreateAsync",
-        "WorkspaceUiServer.StartAsync",
-        // Compiling a workspace's UI runs the bundler the app ships.
-        "EsbuildWorkspaceUiBuilder",
     ];
 
     // A test attribute, whatever the runner that supplies it: xUnit's Fact/Theory and the

@@ -5,7 +5,6 @@ using eThangAgent.Composition;
 using eThangAgent.ConversationDomain;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
-using eThangAgent.WorkspaceUi.ACL;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
@@ -421,8 +420,7 @@ internal static class ApiEndpoints
     if (options.BearerToken is { } expected)
     {
       string? presented = PresentedToken(context.Request.Headers.Authorization.ToString());
-      if (!TokenEquals(presented, expected)
-          && !TokenEquals(NavigationToken(context.Request), expected))
+      if (!TokenEquals(presented, expected))
       {
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         await context.Response.WriteAsJsonAsync(new ErrorResponse("Unauthorized",
@@ -433,27 +431,6 @@ internal static class ApiEndpoints
     }
 
     await next(context).ConfigureAwait(false);
-  }
-
-  /// <summary>The token a browser navigation carries, or null when the request is not one.
-  ///     <para>A NAVIGATION CANNOT PRESENT A HEADER. The workspace UI's shell and the module it
-  ///     loads are fetched by the browser itself, so those routes read the token from the query
-  ///     string; every other route reads the header only, so a token in a URL cannot open the
-  ///     agent surface.</para></summary>
-  /// <param name="request">The request being served.</param>
-  /// <returns>The presented token, or null.</returns>
-  private static string? NavigationToken(HttpRequest request)
-  {
-    ArgumentNullException.ThrowIfNull(request);
-
-    if (!request.Path.StartsWithSegments(WorkspaceUiPage.IndexPath.TrimEnd('/'),
-        StringComparison.OrdinalIgnoreCase))
-    {
-      return null;
-    }
-
-    string token = request.Query[WorkspaceUiPage.TokenParameter].ToString();
-    return string.IsNullOrEmpty(token) ? null : token;
   }
 
   /// <summary>The token behind an Authorization header, or null when the header names none.

@@ -4,8 +4,8 @@ namespace eThangAgent.WorkspaceUi.ACL.Tests;
 
 /// <summary>A workspace on disk for the life of one test, removed when the test ends.
 ///     <para>THE UI IS AUTHORED CONTENT, so a test that exercises it needs real files in a
-///     real directory: the compiler resolves imports from the filesystem, and a fake one
-///     would prove nothing about whether a workspace's source actually compiles.</para>
+///     real directory: the compiler reads the source from disk, and a fake one would prove
+///     nothing about whether a workspace's source actually compiles.</para>
 ///     </summary>
 internal sealed class TempWorkspace : IDisposable
 {
@@ -32,10 +32,10 @@ internal sealed class TempWorkspace : IDisposable
     return path;
   }
 
-  /// <summary>Writes a UI entry module under <c>.ethang/ui</c>.</summary>
-  /// <param name="source">The module's text.</param>
+  /// <summary>Writes a UI entry under <c>.ethang/ui</c>.</summary>
+  /// <param name="source">The source's text.</param>
   /// <returns>The absolute path written.</returns>
-  public string WriteUi(string source) => Write(".ethang/ui/main.ts", source);
+  public string WriteUi(string source) => Write(".ethang/ui/Main.cs", source);
 
   /// <inheritdoc />
   public void Dispose()

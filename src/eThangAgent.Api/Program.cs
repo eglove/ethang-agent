@@ -1,11 +1,10 @@
 using System.Globalization;
 using eThangAgent.Api;
 using eThangAgent.SharedKernel;
-using eThangAgent.WorkspaceUi.ACL;
 
 // eThangAgent.Api: the harness as a local HTTP service.
 //
-//   eThangAgent.Api [--port <n>] [--database <path>] [--token <value>] [--workspace <path>]
+//   eThangAgent.Api [--port <n>] [--database <path>] [--token <value>]
 //
 // The server binds 127.0.0.1 only and serves the same agent the desktop serves: the same
 // system prompt, the same tools, the same workspace, the same database. It is a peer
@@ -38,19 +37,8 @@ try
     return 2;
   }
 
-  // THE WORKSPACE'S OWN UI, WHEN ONE WAS NAMED: a launcher that wants a workspace's UI served
-  // starts this process with --workspace and reads the address it prints.
-  // Named decision (CA2000): the host is handed to the server, which owns it for the life of
-  // the listener and disposes it when the server stops.
-#pragma warning disable CA2000 // the server owns the host it is handed
-  WorkspaceUiHost? workspaceUi = parsed.Value.WorkspaceRoot is { } workspaceRoot
-      ? new WorkspaceUiHost(workspaceRoot, new DirectoryWorkspaceUiLocator(),
-          new EsbuildWorkspaceUiBuilder(), new WorkspaceUiFiles(), resolved.Value.BearerToken)
-      : null;
-#pragma warning restore CA2000
-
   ApiServer server = await ApiServer
-      .StartAsync(composition, resolved.Value, workspaceUi).ConfigureAwait(false);
+      .StartAsync(composition, resolved.Value).ConfigureAwait(false);
   try
   {
     await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
