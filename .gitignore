@@ -288,6 +288,9 @@ obj/
 # local publish output
 dist/
 
+# The workspace UI's framework tree ships with the app, so its built dist is versioned.
+!src/eThangAgent.WorkspaceUi.ACL/web/vendor/**/dist/
+
 # isolated feature worktrees
 .worktrees/
 

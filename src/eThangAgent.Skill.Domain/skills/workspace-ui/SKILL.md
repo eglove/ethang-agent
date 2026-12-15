@@ -23,6 +23,9 @@ the page needs is reached by an import from `main.ts`.
 - The page mounts into the `<div id="app">` the shell provides.
 - Styles: import a stylesheet from `main.ts` (`import "./style.css"`) and the harness
   serves the compiled CSS beside the module.
+- The UI carries its own `.ethang/ui/tsconfig.json` beside `main.ts`, so a workspace
+  needs no TypeScript project of its own. The harness's bundler does not read it; it is
+  what editors and linters use to check the page.
 
 ## What the page is handed
 
@@ -77,6 +80,22 @@ A workspace that adds an install has stepped outside this: the bundler ignores i
 an import it cannot resolve fails the compile.
 
 ## A minimal page
+
+`.ethang/ui/tsconfig.json`:
+
+```json
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["**/*.ts"]
+}
+```
 
 `.ethang/ui/main.ts`:
 

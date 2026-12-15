@@ -357,6 +357,7 @@ public class EmbeddedSkillCatalogTests
     Assert.Contains("/ui/file", body, StringComparison.Ordinal);
     Assert.Contains("/v1/sessions", body, StringComparison.Ordinal);
     Assert.Contains("esbuild", body, StringComparison.Ordinal);
+    Assert.Contains(".ethang/ui/tsconfig.json", body, StringComparison.Ordinal);
     Assert.Contains("no restart", body, StringComparison.Ordinal);
   }
 
