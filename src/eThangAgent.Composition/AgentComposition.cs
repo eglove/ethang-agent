@@ -141,6 +141,7 @@ public static class AgentComposition
         .AddSingleton(sp => new DirectFileSystemAccess(sp.GetRequiredService<ITextConventionPolicy>()))
         .AddSingleton<IFileSystemAccess>(sp => sp.GetRequiredService<DirectFileSystemAccess>())
         .AddSingleton<IFileSearchAccess, DirectFileSearchAccess>()
+        .AddSingleton<IContentSearchAccess, DirectContentSearchAccess>()
         .AddSingleton<IFileWriteAccess>(sp => sp.GetRequiredService<DirectFileSystemAccess>())
         .AddSingleton<IFileEditAccess>(sp => sp.GetRequiredService<DirectFileSystemAccess>())
         // The session's one image store: an image any producer made - a server-side tool's

@@ -274,7 +274,8 @@ runner,
 #pragma warning disable CA2000 // Ownership is transferred to the tab, which disposes the rail.
     WorkbenchViewModel workbench = new(
         new WorkflowsViewViewModel(store, signal: null, render => render()),
-        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()));
+        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()),
+        FilesView(vm.WorkspaceRoot));
 #pragma warning restore CA2000
     return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
   }
@@ -293,7 +294,8 @@ runner,
 #pragma warning disable CA2000 // Ownership is transferred to the tab, which disposes the strip.
     WorkbenchViewModel workbench = new(
         workflows,
-        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()));
+        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()),
+        FilesView(vm.WorkspaceRoot));
 #pragma warning restore CA2000
     return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
   }
@@ -420,7 +422,18 @@ runner,
       ToolDomain.IExperimentLedgerAccess access) => new(
       WorkflowsViewViewModel.CreateUnavailable(),
       new GitViewViewModel(workspaceRoot, git: null, render => render()),
+      FilesView(workspaceRoot),
       new LedgerViewViewModel(access, signal: null, render => render()));
+#pragma warning restore CA2000
+
+  /// <summary>The Files view a headless fixture gets: the tree reads the directory directly and
+  ///     every viewer renders its unavailable state, because the fixture wires no file seams.
+  ///     </summary>
+  /// <param name="workspaceRoot">The workspace the view is bound to.</param>
+  // CA2000: the Files view owns its viewer and disposes it; the rail owns the Files view.
+#pragma warning disable CA2000 // Ownership is transferred to the Files view, which disposes the viewer.
+  internal static FilesViewViewModel FilesView(string workspaceRoot) =>
+      new(workspaceRoot, new FileViewerViewModel(workspaceRoot, files: null), marshal: render => render());
 #pragma warning restore CA2000
 
 }

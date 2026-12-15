@@ -806,6 +806,12 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
           options.WorkspaceRoot,
           options.Git,
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
+      // The files view: this path carries no file seams, so the tree reads the directory
+      // directly and each viewer renders its own unavailable state.
+      new FilesViewViewModel(
+          options.WorkspaceRoot,
+          new FileViewerViewModel(options.WorkspaceRoot, files: null),
+          marshal: render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
       // The ledger view (issue #318): the durable record, its own rail entry (Q18).
       BuildLedgerView(options));
 

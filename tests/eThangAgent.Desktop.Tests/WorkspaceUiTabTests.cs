@@ -158,6 +158,7 @@ public sealed class WorkspaceUiTabTests : IDisposable
           new WorkflowsViewViewModel(new TestFixtures.FakeWorkflowStore(), signal: null,
               render => render()),
           new GitViewViewModel(_root, git: null, render => render()),
+          TestFixtures.FilesView(_root),
           ledgers: null,
           ui: ui);
 

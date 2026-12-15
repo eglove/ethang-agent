@@ -19,11 +19,13 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   public WorkbenchViewModel(
       WorkflowsViewViewModel workflows,
       GitViewViewModel git,
+      FilesViewViewModel files,
       LedgerViewViewModel? ledgers = null,
       WorkspaceUiViewModel? ui = null)
   {
     Workflows = workflows ?? throw new ArgumentNullException(nameof(workflows));
     Git = git ?? throw new ArgumentNullException(nameof(git));
+    Files = files ?? throw new ArgumentNullException(nameof(files));
     Ledgers = ledgers ?? LedgerViewViewModel.CreateUnavailable();
     Ui = ui;
     Tabs =
@@ -32,7 +34,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       new WorkspaceTabStripItem(WorkspaceView.Workflows, "Workflows", "Workflows, their runs, and the selected run's log"),
       new WorkspaceTabStripItem(WorkspaceView.Ledger, "Ledger", "The scientific-method ledger: what this workspace has learned"),
       new WorkspaceTabStripItem(WorkspaceView.Git, "Git", "Changes, history, and the selected file's diff"),
-      new WorkspaceTabStripItem(WorkspaceView.Files, "Files", "The workspace's file tree (not yet built)"),
+      new WorkspaceTabStripItem(WorkspaceView.Files, "Files", "The workspace's file tree, search, and file viewers"),
       new WorkspaceTabStripItem(WorkspaceView.Database, "Database", "The app's own database (not yet built)"),
     ];
 
@@ -65,6 +67,10 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   ///     path's diff, refreshed by a watch over the workspace root.</summary>
   public GitViewViewModel Git { get; }
 
+  /// <summary>The Files view: the workspace's tree, its search over names and contents, and the
+  ///     selected file's viewer, refreshed by a watch over the workspace root.</summary>
+  public FilesViewViewModel Files { get; }
+
   /// <summary>This workspace's own UI, or null when it authored none.</summary>
   public WorkspaceUiViewModel? Ui { get; }
 
@@ -93,9 +99,12 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   /// <summary>True while the git view is the selected one.</summary>
   public bool IsGitSelected => SelectedView == WorkspaceView.Git;
 
+  /// <summary>True while the Files view is the selected one.</summary>
+  public bool IsFilesSelected => SelectedView == WorkspaceView.Files;
+
   /// <summary>True while a view this slice has not built is the selected one, so the strip
   ///     renders one honest sentence instead of a blank pane.</summary>
-  public bool IsUnbuiltSelected => SelectedView is WorkspaceView.Files or WorkspaceView.Database;
+  public bool IsUnbuiltSelected => SelectedView is WorkspaceView.Database;
 
   /// <summary>The sentence an unbuilt view shows: which view it is, and that it is not built.
   ///     <para>AN EMPTY PANE READS AS A FAILURE. A tab that exists and does nothing has to say
@@ -107,7 +116,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   /// <summary>The sentence each unbuilt view shows.</summary>
   private static readonly Dictionary<WorkspaceView, string> Unbuilt = new()
   {
-    [WorkspaceView.Files] = "The file tree is not built yet.",
     [WorkspaceView.Database] = "The database view is not built yet.",
   };
 
@@ -127,6 +135,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     OnPropertyChanged(nameof(IsWorkflowsSelected));
     OnPropertyChanged(nameof(IsLedgerSelected));
     OnPropertyChanged(nameof(IsGitSelected));
+    OnPropertyChanged(nameof(IsFilesSelected));
     OnPropertyChanged(nameof(IsUnbuiltSelected));
     OnPropertyChanged(nameof(UnbuiltMessage));
 
@@ -155,6 +164,12 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     {
       // Start() runs the first read; the watcher then keeps it current.
       Git.Start();
+    }
+
+    if (view == WorkspaceView.Files)
+    {
+      // Start() runs the first read; the watcher then keeps it current.
+      Files.Start();
     }
   }
 
@@ -202,5 +217,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     Workflows.Dispose();
     Ledgers.Dispose();
     Git.Dispose();
+    Files.Dispose();
   }
 }

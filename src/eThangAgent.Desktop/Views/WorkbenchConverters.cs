@@ -1,5 +1,6 @@
 using Avalonia.Data.Converters;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.ToolDomain;
 
@@ -78,5 +79,22 @@ internal static class WorkbenchConverters
   ///     held beside it - a label and a flag that can disagree is one of them lying.</summary>
   public static readonly IValueConverter ExpandLabel =
       new FuncValueConverter<bool, string>(expanded => expanded ? "Hide steps" : "Show steps");
+
+  /// <summary>The Files view's image source: PNG bytes decoded once per selection. Null bytes
+  ///     yield no image, so a viewer whose image has not loaded yet draws nothing rather than
+  ///     throwing.</summary>
+  public static readonly IValueConverter PngBytes =
+      new FuncValueConverter<byte[]?, Bitmap?>(bytes => bytes is { Length: > 0 } ? new Bitmap(new MemoryStream(bytes)) : null);
+
+  /// <summary>A Word block's weight: a title, a subtitle, and every heading are drawn bold.</summary>
+  public static readonly IValueConverter BoldWeight =
+      new FuncValueConverter<bool, FontWeight>(bold => bold ? FontWeight.SemiBold : FontWeight.Normal);
+
+  /// <summary>A Word block's face: a table row is drawn in the monospace face so its cells line
+  ///     up.</summary>
+  public static readonly IValueConverter BlockFont =
+      new FuncValueConverter<bool, FontFamily>(monospace => monospace
+          ? new FontFamily("Consolas, Courier New")
+          : FontFamily.Default);
 
 }

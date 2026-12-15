@@ -2923,6 +2923,7 @@ internal sealed partial class MainViewModel : ObservableObject
           session.WorkspaceRoot,
           session.Services.GetService<IGitRepositoryAccess>(),
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
+      BuildFilesView(session.Services, session.WorkspaceRoot),
       // The LEDGER view (issue #318): the state keys are workspace-scoped, and its primary
       // source is the StateChangedEvent the host forwards over the wire.
       BuildLedgerView(session),
@@ -2957,9 +2958,28 @@ internal sealed partial class MainViewModel : ObservableObject
             scripts: services?.GetService<WorkflowScriptLocator>(),
             liveness: services?.GetService<IWorkflowRunLiveness>()),
         new GitViewViewModel(WorkspaceRoot, services?.GetService<IGitRepositoryAccess>(), _uiMarshal),
+        BuildFilesView(services, WorkspaceRoot),
         BuildWorkspaceLedgerView(services),
         WorkspaceUi);
   }
+
+  /// <summary>The Files view over a workspace's own services: the tree, the search, and the
+  ///     file viewers. Every seam is optional, so a host missing one renders that part's
+  ///     unavailable state rather than a blank pane.</summary>
+  /// <param name="services">The workspace's container, or null when none is wired.</param>
+  /// <param name="workspaceRoot">The workspace the view is bound to.</param>
+  private FilesViewViewModel BuildFilesView(IServiceProvider? services, string workspaceRoot) =>
+      new(
+          workspaceRoot,
+          new FileViewerViewModel(
+              workspaceRoot,
+              services?.GetService<IFileSystemAccess>(),
+              services?.GetService<IDocxAccess>(),
+              services?.GetService<IPdfAccess>(),
+              services?.GetService<IPptxAccess>()),
+          services?.GetService<IFileSearchAccess>(),
+          services?.GetService<IContentSearchAccess>(),
+          _uiMarshal);
 
   /// <summary>The ledger view over the workspace's own services.</summary>
   /// <param name="services">The workspace's container, or null when none is wired.</param>

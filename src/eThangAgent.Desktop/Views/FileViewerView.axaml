@@ -1,0 +1,170 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+             xmlns:views="using:eThangAgent.Desktop.Views"
+             xmlns:edit="using:AvaloniaEdit"
+             xmlns:md="using:eThangAgent.Desktop.Markdown"
+             x:Class="eThangAgent.Desktop.Views.FileViewerView"
+             x:DataType="vm:FileViewerViewModel">
+  <!-- THE RIGHT-HAND PANEL OF THE FILES VIEW: one file, shown by whichever viewer its type
+       calls for. Every viewer is a sibling in one panel and exactly one is visible, so
+       switching files swaps which subtree draws rather than rebuilding the panel. -->
+  <UserControl.Styles>
+    <Style Selector="Button.pager">
+      <Setter Property="Padding" Value="8,2"/>
+      <Setter Property="FontSize" Value="11.5"/>
+    </Style>
+    <Style Selector="Button.slide-row">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="6,4"/>
+      <Setter Property="Margin" Value="0,0,0,2"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    </Style>
+    <Style Selector="Button.slide-row:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#1AFFFFFF"/>
+    </Style>
+    <Style Selector="Button.slide-row.selected">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel>
+    <!-- The file's own name over the panel, its size and page count beside it. -->
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,6">
+      <TextBlock DockPanel.Dock="Right" Text="{Binding Detail, Mode=OneWay}"
+                 FontFamily="Consolas, Courier New" FontSize="11" Opacity="0.7"
+                 VerticalAlignment="Center" Margin="8,0,0,0"/>
+      <TextBlock Text="{Binding Heading, Mode=OneWay}" FontWeight="SemiBold" FontSize="12"
+                 TextTrimming="CharacterEllipsis"/>
+    </DockPanel>
+
+    <!-- A read failure is named, never rendered as an empty pane. -->
+    <SelectableTextBlock DockPanel.Dock="Top" Text="{Binding Error, Mode=OneWay}"
+                         Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
+                         IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+
+    <!-- A partial view says so: what is shown, and what was left out. -->
+    <SelectableTextBlock DockPanel.Dock="Top" Text="{Binding Notice, Mode=OneWay}"
+                         Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
+                         IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+
+    <Panel>
+      <TextBlock Text="Select a file to see it here." Opacity="0.55" Margin="0,4"
+                 IsVisible="{Binding IsEmpty, Mode=OneWay}"/>
+
+      <!-- SOURCE TEXT: read-only, with the grammar for the file's extension installed by the
+           code-behind, which also scrolls to the line a search result named. -->
+      <edit:TextEditor x:Name="FileEditor" IsReadOnly="True" WordWrap="False"
+                       FontFamily="Consolas, Courier New" FontSize="11"
+                       Background="#1E1E2A" Foreground="#B9C2D4"
+                       HorizontalScrollBarVisibility="Auto"
+                       VerticalScrollBarVisibility="Auto"
+                       IsVisible="{Binding IsText, Mode=OneWay}"/>
+
+      <!-- MARKDOWN: rendered as formatted text. -->
+      <ScrollViewer IsVisible="{Binding IsMarkdown, Mode=OneWay}"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+        <md:AgentMarkdownBlock MarkdownText="{Binding Markdown, Mode=OneWay}" Margin="4,0,10,10"/>
+      </ScrollViewer>
+
+      <!-- IMAGE: shown inline, scaled to fit, never cropped. -->
+      <ScrollViewer IsVisible="{Binding IsImage, Mode=OneWay}"
+                    VerticalScrollBarVisibility="Auto">
+        <Image x:Name="ImageView" Stretch="Uniform" StretchDirection="DownOnly"
+               HorizontalAlignment="Left" VerticalAlignment="Top"
+               Source="{Binding ImageBytes, Mode=OneWay, Converter={x:Static views:WorkbenchConverters.PngBytes}}"/>
+      </ScrollViewer>
+
+      <!-- PDF: one page rendered to an image, with the page line and its pager. -->
+      <DockPanel IsVisible="{Binding IsPdf, Mode=OneWay}">
+        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,6">
+          <Button Classes="pager" Content="Previous" Click="OnPreviousPageClick"
+                  IsEnabled="{Binding CanGoPreviousPage, Mode=OneWay}"/>
+          <TextBlock Text="{Binding PdfPageLabel, Mode=OneWay}" VerticalAlignment="Center"
+                     FontSize="11.5" Opacity="0.75"/>
+          <Button Classes="pager" Content="Next" Click="OnNextPageClick"
+                  IsEnabled="{Binding CanGoNextPage, Mode=OneWay}"/>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+          <ItemsControl ItemsSource="{Binding PdfPages, Mode=OneWay}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:PdfPageViewModel">
+                <Image Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Left"
+                       Source="{Binding PngBytes, Converter={x:Static views:WorkbenchConverters.PngBytes}}"/>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </DockPanel>
+
+      <!-- WORD: the document's blocks in order, each drawn at the size and weight its style
+           calls for. A table row is one block with its cells joined. -->
+      <ScrollViewer IsVisible="{Binding IsDocx, Mode=OneWay}"
+                    HorizontalScrollBarVisibility="Disabled"
+                    VerticalScrollBarVisibility="Auto">
+        <ItemsControl ItemsSource="{Binding DocxBlocks, Mode=OneWay}" Margin="4,0,12,12">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:DocxBlockViewModel">
+              <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" Margin="0,0,0,4"
+                                   FontSize="{Binding FontSize}"
+                                   FontWeight="{Binding IsBold, Converter={x:Static views:WorkbenchConverters.BoldWeight}}"
+                                   FontFamily="{Binding IsMonospace, Converter={x:Static views:WorkbenchConverters.BlockFont}}"/>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+
+      <!-- POWERPOINT: the deck's slides on the left, the selected slide's shapes and notes on
+           the right. -->
+      <Grid ColumnDefinitions="240,Auto,*" IsVisible="{Binding IsPptx, Mode=OneWay}">
+        <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl ItemsSource="{Binding PptxSlides, Mode=OneWay}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:PptxSlideRowViewModel">
+                <Button Classes="slide-row" Classes.selected="{Binding IsSelected, Mode=OneWay}"
+                        Tag="{Binding}" Click="OnSlideClick"
+                        ToolTip.Tip="{Binding FirstLine}">
+                  <TextBlock Text="{Binding Label}" FontSize="11.5"
+                             TextTrimming="CharacterEllipsis"/>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+
+        <Border Grid.Column="1" Width="1" Background="#22FFFFFF" Margin="10,0"/>
+
+        <DockPanel Grid.Column="2">
+          <TextBlock DockPanel.Dock="Top" Text="{Binding PptxSlideLabel, Mode=OneWay}"
+                     FontWeight="SemiBold" FontSize="11.5" Opacity="0.8" Margin="0,0,0,6"/>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,12,12">
+              <ItemsControl ItemsSource="{Binding PptxShapes, Mode=OneWay}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:PptxShapeRowViewModel">
+                    <StackPanel Margin="0,0,0,8">
+                      <TextBlock Text="{Binding Kind}" FontSize="10" Opacity="0.55"/>
+                      <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="12.5"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+
+              <TextBlock Text="Speaker notes" FontSize="10" Opacity="0.55" Margin="0,4,0,2"
+                         IsVisible="{Binding PptxNotes, Mode=OneWay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+              <SelectableTextBlock Text="{Binding PptxNotes, Mode=OneWay}" TextWrapping="Wrap"
+                                   FontSize="12" Opacity="0.85"
+                                   IsVisible="{Binding PptxNotes, Mode=OneWay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </Grid>
+    </Panel>
+  </DockPanel>
+</UserControl>

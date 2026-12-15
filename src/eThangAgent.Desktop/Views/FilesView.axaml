@@ -1,0 +1,136 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+             xmlns:views="using:eThangAgent.Desktop.Views"
+             x:Class="eThangAgent.Desktop.Views.FilesView"
+             x:DataType="vm:FilesViewViewModel">
+  <!-- THE WORKSPACE'S FILES: the tree on the left, the selected file's viewer on the right,
+       and one search box that looks in file names and file contents. Read-only: nothing here
+       writes, renames, or deletes. -->
+  <UserControl.Styles>
+    <Style Selector="Button.rail-row">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="6,3"/>
+      <Setter Property="Margin" Value="0,0,0,1"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    </Style>
+    <Style Selector="Button.rail-row:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#1AFFFFFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="10,8,10,0">
+    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
+      <TextBlock Text="FILES" FontWeight="SemiBold" Opacity="0.8"/>
+      <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                 Text="{Binding StatusLine, Mode=OneWay}" Opacity="0.6"/>
+    </DockPanel>
+
+    <!-- A workspace directory that cannot be listed is named, never rendered as an empty tree. -->
+    <SelectableTextBlock DockPanel.Dock="Top" Text="{Binding EmptyReason, Mode=OneWay}"
+                         Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
+                         IsVisible="{Binding HasEmptyReason, Mode=OneWay}"/>
+
+    <Grid ColumnDefinitions="320,Auto,*">
+      <!-- LEFT: the search box and what it lists, or the tree when the box is empty. -->
+      <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
+              Padding="0,0,10,0" Margin="0,0,10,0">
+        <DockPanel>
+          <TextBox DockPanel.Dock="Top" Text="{Binding SearchQuery, Mode=TwoWay}"
+                   PlaceholderText="Search file names and contents" FontSize="12"
+                   Margin="0,0,0,6"/>
+          <TextBlock DockPanel.Dock="Top" Text="{Binding SearchStatus, Mode=OneWay}"
+                     FontSize="11" Opacity="0.65" TextWrapping="Wrap" Margin="0,0,0,6"
+                     IsVisible="{Binding HasSearchStatus, Mode=OneWay}"/>
+
+          <Panel>
+            <!-- SEARCH RESULTS: matching files, then matching lines. -->
+            <ScrollViewer IsVisible="{Binding IsSearchingText, Mode=OneWay}"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <TextBlock Text="Files" FontWeight="SemiBold" FontSize="10.5" Opacity="0.6"
+                           Margin="0,0,0,3"
+                           IsVisible="{Binding NameMatches.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
+                <ItemsControl ItemsSource="{Binding NameMatches, Mode=OneWay}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FileSearchRowViewModel">
+                      <Button Classes="rail-row" Tag="{Binding}" Click="OnResultClick"
+                              ToolTip.Tip="{Binding DisplayPath}">
+                        <TextBlock Text="{Binding DisplayPath}" FontSize="11.5"
+                                   TextTrimming="CharacterEllipsis"/>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <TextBlock Text="Contents" FontWeight="SemiBold" FontSize="10.5" Opacity="0.6"
+                           Margin="0,8,0,3"
+                           IsVisible="{Binding ContentMatches.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
+                <ItemsControl ItemsSource="{Binding ContentMatches, Mode=OneWay}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FileSearchRowViewModel">
+                      <Button Classes="rail-row" Tag="{Binding}" Click="OnResultClick"
+                              ToolTip.Tip="{Binding DisplayPath}">
+                        <StackPanel>
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding DisplayPath}" FontSize="11"
+                                       TextTrimming="CharacterEllipsis"/>
+                            <TextBlock Text="{Binding LineLabel}" FontSize="10.5" Opacity="0.55"
+                                       FontFamily="Consolas, Courier New"/>
+                          </StackPanel>
+                          <TextBlock Text="{Binding Text}" FontSize="10.5" Opacity="0.7"
+                                     FontFamily="Consolas, Courier New"
+                                     TextTrimming="CharacterEllipsis"/>
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+
+            <!-- THE TREE: one row per visible entry, indented by its depth. A directory row's
+                 click opens or closes it; a file's click shows it on the right. -->
+            <ScrollViewer IsVisible="{Binding !IsSearchingText, Mode=OneWay}"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <TextBlock Text="This workspace has no files." Opacity="0.55" Margin="0,4"
+                           IsVisible="{Binding IsTreeEmpty, Mode=OneWay}"/>
+                <ItemsControl x:Name="FileTree" ItemsSource="{Binding Rows, Mode=OneWay}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FileTreeRowViewModel">
+                      <Button Classes="rail-row"
+                              Classes.selected="{Binding IsSelected, Mode=OneWay}"
+                              Tag="{Binding}" Click="OnRowClick"
+                              ToolTip.Tip="{Binding FullPath}">
+                        <StackPanel Orientation="Horizontal">
+                          <Border Width="{Binding IndentWidth}"/>
+                          <TextBlock Text="{Binding Glyph}" Width="12" FontSize="10"
+                                     Opacity="0.7" VerticalAlignment="Center"/>
+                          <TextBlock Text="{Binding Name}" FontSize="11.5"
+                                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                        </StackPanel>
+                      </Button>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </ScrollViewer>
+          </Panel>
+        </DockPanel>
+      </Border>
+
+      <!-- RIGHT: the selected file, shown by the viewer its type calls for. -->
+      <views:FileViewerView Grid.Column="2" DataContext="{Binding Viewer}"/>
+    </Grid>
+  </DockPanel>
+</UserControl>

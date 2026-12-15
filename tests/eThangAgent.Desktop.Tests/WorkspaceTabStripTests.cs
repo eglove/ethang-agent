@@ -104,7 +104,7 @@ public class WorkspaceTabStripTests
   {
     (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
 
-    shell.Workbench!.Select(WorkspaceView.Files);
+    shell.Workbench!.Select(WorkspaceView.Database);
     Dispatcher.UIThread.RunJobs();
 
     Assert.True(shell.Workbench.IsUnbuiltSelected);
@@ -113,6 +113,30 @@ public class WorkspaceTabStripTests
         block => block.Text is not null
             && block.Text.Contains("not built", StringComparison.OrdinalIgnoreCase)
             && block.IsEffectivelyVisible);
+    window.Close();
+  }
+
+  /// <summary>The Files tab opens the workspace's tree and hides the agent grid: the pane the
+  ///     strip's Files tab opens, not a 'not built yet' sentence.</summary>
+  [AvaloniaFact]
+  public void ClickingTheFilesTab_ShowsTheFilesPane_AndHidesTheGrid()
+  {
+    (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
+
+    Button files = window.GetVisualDescendants().OfType<Button>()
+        .First(b => b.Tag is WorkspaceView.Files);
+    files.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Dispatcher.UIThread.RunJobs();
+
+    Assert.Equal(WorkspaceView.Files, shell.Workbench!.SelectedView);
+    Assert.True(shell.Workbench.IsFilesSelected);
+    Assert.False(shell.Workbench.IsUnbuiltSelected);
+    ItemsControl tree = window.GetVisualDescendants().OfType<ItemsControl>()
+        .First(c => c.Name == "FileTree");
+    Assert.True(tree.IsEffectivelyVisible, "the file tree must render when its tab is selected");
+    ScrollViewer cells = window.GetVisualDescendants().OfType<ScrollViewer>()
+        .First(s => s.Name == "CellScroll");
+    Assert.False(cells.IsEffectivelyVisible, "the agent grid must not render at the same time");
     window.Close();
   }
 

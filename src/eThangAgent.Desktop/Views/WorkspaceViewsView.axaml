@@ -51,5 +51,13 @@
       <Panel x:Name="GitPane" IsVisible="{Binding IsGitSelected, Mode=OneWay}">
         <views:GitView DataContext="{Binding Git}"/>
       </Panel>
+
+      <!-- FILES: the workspace's tree, its search over names and contents, and the selected
+           file's viewer. Its own control because the pane carries its own rendering rules (the
+           tree's indentation, the editor, and the document viewers) and those rules belong
+           beside the view-model that produces them. -->
+      <Panel x:Name="FilesPane" IsVisible="{Binding IsFilesSelected, Mode=OneWay}">
+        <views:FilesView DataContext="{Binding Files}"/>
+      </Panel>
   </Panel>
 </UserControl>
