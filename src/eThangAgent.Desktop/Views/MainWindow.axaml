@@ -146,19 +146,11 @@
         </StackPanel>
       </Border>
 
-      <!-- THE WINDOW STRIP: the '+' that starts an agent and the workspace's view tabs, on
-           ONE line. The '+' lives on the WINDOW rather than inside the grid - a window holding
-           no agent still has to offer it - and the views are workspace-scoped, so both belong
-           to the chrome above the content rather than to anything inside it. -->
+      <!-- THE WINDOW STRIP: the workspace's view tabs on ONE line. The views are
+           workspace-scoped, so they belong to the chrome above the content rather than to
+           anything inside it. -->
       <Border x:Name="WorkspaceStrip" Grid.Row="1" Background="#15000000" Padding="6,3">
         <DockPanel>
-          <Button x:Name="AddAgentButton" DockPanel.Dock="Left" Padding="8,1"
-                  VerticalAlignment="Center"
-                  IsVisible="{Binding HasWorkspace}"
-                  Command="{Binding AddAgentCommand}"
-                  ToolTip.Tip="Start another agent in this workspace">
-            <lucide:LucideIcon Kind="Plus" Size="14"/>
-          </Button>
           <!-- One tab per workspace view. A tab that is not selected is dimmed rather than
                hidden, so the strip states what the workspace offers without opening anything. -->
           <ItemsControl x:Name="WorkspaceTabStrip" DockPanel.Dock="Left" Margin="8,0,0,0"
@@ -179,10 +171,6 @@
               </DataTemplate>
             </ItemsControl.ItemTemplate>
           </ItemsControl>
-          <SelectableTextBlock x:Name="AddAgentNoticeText" Text="{Binding AddAgentNotice}"
-                               Margin="6,0,0,0" VerticalAlignment="Center"
-                               FontSize="11" Foreground="#FF8A80" TextWrapping="Wrap"
-                               IsVisible="{Binding HasAddAgentNotice}"/>
         </DockPanel>
       </Border>
 
@@ -191,7 +179,7 @@
       <Panel x:Name="AgentsSurface" Grid.Row="2"
              IsVisible="{Binding Workbench.IsAgentsSelected, Mode=OneWay, FallbackValue=True}">
         <ItemsControl x:Name="KeepAliveHost" ItemsSource="{Binding Tabs}"
-                      IsVisible="{Binding HasTabs}"
+                      IsVisible="{Binding HasAgents}"
                       Focusable="False">
           <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
@@ -211,13 +199,26 @@
           </ItemsControl.ItemTemplate>
         </ItemsControl>
 
-        <!-- Empty shell: shown while this window holds no agent. The '+' above is what starts
-             the first one, so the pane names it rather than reading as a failure. -->
+        <!-- Empty shell: shown while this window holds no agent. The start control lives here,
+             so an empty window is the one place a first agent is started from. -->
         <StackPanel x:Name="EmptyState" VerticalAlignment="Center" Spacing="10"
-                    IsVisible="{Binding !HasTabs}">
+                    IsVisible="{Binding !HasAgents}">
           <TextBlock x:Name="EmptyStateText"
               Text="{Binding EmptyStateText}"
               TextWrapping="Wrap" TextAlignment="Center" Opacity="0.65" FontSize="15"/>
+          <Button x:Name="AddAgentButton" HorizontalAlignment="Center" Padding="12,6"
+                  IsVisible="{Binding HasWorkspace}"
+                  Command="{Binding AddAgentCommand}"
+                  ToolTip.Tip="Start an agent in this workspace">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <lucide:LucideIcon Kind="Plus" Size="14"/>
+              <TextBlock Text="Start an agent" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Button>
+          <SelectableTextBlock x:Name="AddAgentNoticeText" Text="{Binding AddAgentNotice}"
+                               HorizontalAlignment="Center"
+                               FontSize="11" Foreground="#FF8A80" TextWrapping="Wrap"
+                               IsVisible="{Binding HasAddAgentNotice}"/>
           <TextBlock
               Text="No API key configured yet — open Settings to add one."
               TextWrapping="Wrap" TextAlignment="Center" Opacity="0.85" FontSize="14"

@@ -18,95 +18,91 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>The window's "+" control: one click starts one agent in the bound workspace, and
-///     the click really reaches the shell's launch.
+/// <summary>The start control: it lives in the empty Agents view, one click starts one agent in
+///     the bound workspace, and the click really reaches the shell's launch.
 ///     <para>THE VISUAL TREE IS THE ASSERTION, not the view-model. The defect this covers is a
 ///     missing SURFACE - a launch path with no control to reach it - so a view-model test alone
 ///     would be green while no button existed to click. Each test here hosts the real
 ///     <see cref="MainWindow"/> in a headless window and drives the control the way a user does.
 ///     </para>
-///     <para>THE CLICK IS A REAL POINTER CLICK where it can be: raising Button.ClickEvent
-///     directly bypasses hit-testing, so it passes even when the control is covered, clipped,
-///     or zero-sized. The control sits outside the scrolling grid precisely so it stays
-///     reachable, and only a pointer click proves that.</para></summary>
+///     <para>THE CLICK IS A REAL POINTER CLICK: raising Button.ClickEvent directly bypasses
+///     hit-testing, so it passes even when the control is covered, clipped, or zero-sized.
+///     </para></summary>
 [Trait("Category", "Process")]
 public class AddAgentControlTests
 {
-  /// <summary>The control is reachable at ANY cell count: with a grid tall enough to scroll,
-  ///     the "+" is still laid out inside the window and still answers a pointer click.
-  ///     <para>WHY THE SCROLLED CASE IS THE ONE THAT MATTERS: a control placed at the end of the
-  ///     scrolling cell row would be the first thing a full grid pushes out of reach, and a
-  ///     test that only ever shows one cell would never see it.</para></summary>
+  /// <summary>The control renders on a window holding no agent, laid out inside the window so a
+  ///     pointer click reaches it.</summary>
   [AvaloniaFact]
-  public async Task TheAddControl_IsReachable_WhenTheGridScrolls()
+  public void TheStartControl_IsReachable_WithNoAgentOpen()
   {
     Shell shell = new();
-    for (int i = 0; i < 9; i++)
-    {
-      Result<AgentCellViewModel> added = await shell.ViewModel.AddAgentInWorkspaceAsync()
-          .ConfigureAwait(true);
-      Assert.True(added.IsSuccess, added.Error?.Message);
-    }
-
     Window window = shell.Show(width: 900, height: 600);
-    ScrollViewer grid = CellScroll(window);
-    Assert.True(grid.Extent.Height > grid.Viewport.Height,
-        $"precondition: nine cells at 900x600 must overflow the grid " +
-        $"(extent {grid.Extent.Height:F0} vs viewport {grid.Viewport.Height:F0})");
 
     Button add = AddButton(window);
-    Assert.True(add.IsEffectivelyVisible, "the + control must render on a full grid");
+    Assert.True(add.IsEffectivelyVisible, "the start control must render on an empty window");
+    Assert.True(add.IsEffectivelyEnabled, "the start control must be clickable on an empty window");
     Point? center = add.TranslatePoint(new Point(add.Bounds.Width / 2, add.Bounds.Height / 2), window);
-    Assert.True(center is not null, "the + control must be laid out inside the window");
+    Assert.True(center is not null, "the start control must be laid out inside the window");
     Assert.True(window.Bounds.Contains(center.Value),
-        $"the + control at {center.Value} must sit inside the window, not off its edge");
+        $"the start control at {center.Value} must sit inside the window, not off its edge");
     window.Close();
   }
 
-  /// <summary>Clicking "+" appends EXACTLY ONE agent card, idle, after the ones already
-  ///     there - and the click path is what produced it, not a direct call.
-  ///     <para>COUNTED FROM THE VISUAL TREE: the collection can hold two cards while the grid
-  ///     renders one, which is the failure mode this file exists for.</para></summary>
+  /// <summary>Clicking the control appends EXACTLY ONE agent card, idle, and the click path is
+  ///     what produced it, not a direct call.
+  ///     <para>COUNTED FROM THE VISUAL TREE: the collection can hold a card while the grid
+  ///     renders none, which is the failure mode this file exists for.</para></summary>
   [AvaloniaFact]
-  public async Task ClickingAdd_AppendsOneIdleAgentCell()
+  public void ClickingStart_AppendsOneIdleAgentCell()
   {
     Shell shell = new();
-    _ = await shell.ViewModel.AddAgentInWorkspaceAsync().ConfigureAwait(true);
-    AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
-    AgentCellViewModel original = Assert.Single(grid.Cells);
     Window window = shell.Show(width: 1200, height: 800);
-    Assert.True(RenderedFrames(window).Count == 1, "precondition: one cell renders one frame");
+    Assert.Empty(shell.ViewModel.Tabs);
+    Assert.Empty(RenderedFrames(window));
 
     ClickAdd(window);
-    PumpUntil(() => grid.Cells.Count == 2);
+    PumpUntil(() => shell.ViewModel.Tabs.Count == 1 && shell.ViewModel.Tabs[0].Cells.Count == 1);
     Dispatcher.UIThread.RunJobs();
 
-    Assert.Equal(2, grid.Cells.Count);
-    Assert.Equal(2, RenderedFrames(window).Count);
-    AgentCellViewModel added = grid.Cells[^1];
-    // APPENDED AFTER, never in place of: the agent that was there keeps its card.
-    Assert.Same(original, grid.Cells[0]);
+    AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
+    AgentCellViewModel added = Assert.Single(grid.Cells);
+    _ = Assert.Single(RenderedFrames(window));
     Assert.False(added.IsFinished, "a hand-added agent starts live, not as a finished card");
     Assert.False(added.IsStreaming, "a hand-added agent is idle until the user types");
     Assert.Equal(grid.WorkspaceRoot, added.ViewModel.WorkspaceRoot);
     window.Close();
   }
 
-  /// <summary>The click starts nothing by itself: no prompt is submitted, so the new agent's
-  ///     transcript holds no user turn and its status shows no running turn.
-  ///     <para>THE PROMPT IS THE WHOLE DIFFERENCE between this path and every other launch -
-  ///     a "+" that fired a turn would be the harness inventing work.</para></summary>
+  /// <summary>An open agent leaves no start control on screen, and the strip carries none: with
+  ///     an agent open, another one is started from that agent's own input.</summary>
   [AvaloniaFact]
-  public async Task TheAddedAgent_StartsNoTurn()
+  public async Task TheStartControl_IsHidden_OnceAnAgentIsOpen()
   {
     Shell shell = new();
     _ = await shell.ViewModel.AddAgentInWorkspaceAsync().ConfigureAwait(true);
-    AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
+    Window window = shell.Show(width: 1200, height: 800);
+
+    Assert.False(AddButton(window).IsEffectivelyVisible,
+        "an open agent leaves no start control on screen");
+    Border strip = window.GetControl<Border>("WorkspaceStrip");
+    Assert.DoesNotContain(strip.GetVisualDescendants().OfType<Button>(),
+        button => button.Name == "AddAgentButton");
+    window.Close();
+  }
+
+  /// <summary>The click starts nothing by itself: no prompt is submitted, so the new agent's
+  ///     transcript holds no user turn and its status shows no running turn.</summary>
+  [AvaloniaFact]
+  public void TheAddedAgent_StartsNoTurn()
+  {
+    Shell shell = new();
     Window window = shell.Show(width: 1200, height: 800);
 
     ClickAdd(window);
-    PumpUntil(() => grid.Cells.Count == 2);
+    PumpUntil(() => shell.ViewModel.Tabs.Count == 1 && shell.ViewModel.Tabs[0].Cells.Count == 1);
 
+    AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
     AgentSessionViewModel added = grid.Cells[^1].ViewModel;
     Assert.Empty(added.Transcript.Entries.OfType<UserMessageEntry>());
     Assert.False(added.IsBusy, "a hand-added agent must not be running a turn");
@@ -114,58 +110,27 @@ public class AddAgentControlTests
     window.Close();
   }
 
-  /// <summary>The click never steals the view: the grid is still scrolled to where the reader
-  ///     left it and no cell's input holds focus.
-  ///     <para>THE SCROLL OFFSET IS SET DELIBERATELY FIRST. Asserting zero on a grid that was
-  ///     never scrolled proves nothing: the defect is a click that MOVES a reader, so the test
-  ///     puts the grid where a reader would be and then checks the click left it there.</para>
-  ///     </summary>
+  /// <summary>Closing the last card brings the empty view back with its start control, and the
+  ///     control starts an agent on a tab that holds NO live card: the tab still knows its
+  ///     workspace and its provider, and that is all a launch needs.</summary>
   [AvaloniaFact]
-  public async Task ClickingAdd_NeitherScrollsNorFocuses()
-  {
-    Shell shell = new();
-    for (int i = 0; i < 9; i++)
-    {
-      _ = await shell.ViewModel.AddAgentInWorkspaceAsync().ConfigureAwait(true);
-    }
-
-    AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
-    Window window = shell.Show(width: 900, height: 600);
-    ScrollViewer scroller = CellScroll(window);
-    scroller.Offset = scroller.Offset.WithY(240);
-    Dispatcher.UIThread.RunJobs();
-    double before = scroller.Offset.Y;
-    Assert.True(before > 0, "precondition: the grid must really be scrolled");
-
-    ClickAdd(window);
-    PumpUntil(() => grid.Cells.Count == 10);
-    Dispatcher.UIThread.RunJobs();
-
-    Assert.Equal(before, scroller.Offset.Y, 0.5);
-    Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBox>(), input => input.IsFocused);
-    window.Close();
-  }
-
-  /// <summary>"+" still starts an agent when the tab holds NO live card: closing the last card
-  ///     leaves a tab that knows its workspace and its provider, and that is all a launch needs.
-  ///     <para>THE DEFECT THIS PINS: the launch read the workspace and provider off the tab's
-  ///     LIVE CONTAINER, which a tab with no live card does not have - so the click threw
-  ///     <c>InvalidOperationException</c> out of an async command, and an unhandled exception on
-  ///     the UI thread terminated the process. A refused click must never cost the user the app.
-  ///     </para></summary>
-  [AvaloniaFact]
-  public async Task TheAddControl_Works_WhenTheTabHoldsNoLiveCard()
+  public async Task TheStartControl_Returns_WhenTheLastCardIsClosed()
   {
     Shell shell = new();
     _ = await shell.ViewModel.AddAgentInWorkspaceAsync().ConfigureAwait(true);
     AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
     Window window = shell.Show(width: 1200, height: 800);
+    Assert.False(AddButton(window).IsEffectivelyVisible,
+        "precondition: the start control is hidden while an agent is open");
 
-    // Close the only card: the tab survives, with nothing live in it.
     await shell.ViewModel.CloseCellAsync(grid.Cells[0]).ConfigureAwait(true);
     Dispatcher.UIThread.RunJobs();
     Assert.Empty(grid.Cells);
     Assert.Null(grid.LiveContainer);
+    Assert.True(AddButton(window).IsEffectivelyVisible,
+        "closing the last card brings the start control back");
+    Assert.True(window.GetControl<StackPanel>("EmptyState").IsEffectivelyVisible,
+        "the empty view is what the window shows once its last card is gone");
 
     ClickAdd(window);
     PumpUntil(() => grid.Cells.Count == 1);
@@ -181,20 +146,14 @@ public class AddAgentControlTests
   ///     reason.
   ///     <para>THE NOTICE MUST BE ABSENT BEFORE THE CLICK AND PRESENT AFTER IT, and that pair
   ///     is the assertion. A test that only reads the block after the failure is green through
-  ///     a block that is ALWAYS visible: the text would be there, on a window with nothing wrong
-  ///     with it, and the 'visible notice' claim would be satisfied by a permanent label.
-  ///     </para>
+  ///     a block that is ALWAYS visible.</para>
   ///     <para>THE BLOCK EXISTS IN THE TREE EVEN WHEN HIDDEN, which is why the visibility is
   ///     what is asserted rather than its presence.</para></summary>
   [AvaloniaFact]
-  public async Task AFailedAdd_RendersAVisibleNotice()
+  public void AFailedAdd_RendersAVisibleNotice()
   {
     Shell shell = new();
-    _ = await shell.ViewModel.AddAgentInWorkspaceAsync().ConfigureAwait(true);
-    AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
     Window window = shell.Show(width: 1200, height: 800);
-    Assert.True(grid.Cells.Count == 1, "precondition: the window holds its one agent");
-
     SelectableTextBlock notice = window.GetVisualDescendants().OfType<SelectableTextBlock>()
         .First(block => block.Name == "AddAgentNoticeText");
     Assert.False(notice.IsEffectivelyVisible, "a window with no refusal must render no notice");
@@ -204,20 +163,18 @@ public class AddAgentControlTests
     PumpUntil(() => shell.ViewModel.HasAddAgentNotice);
     Dispatcher.UIThread.RunJobs();
 
-    Assert.True(grid.Cells.Count == 1, "a refused click must not append a card");
+    Assert.Empty(shell.ViewModel.Tabs);
     Assert.True(notice.IsEffectivelyVisible, "the refusal must render, not merely be assigned");
     Assert.Contains("SessionLaunchFailed", notice.Text, StringComparison.Ordinal);
     window.Close();
   }
 
   /// <summary>A later successful click clears the earlier refusal: a stale reason beside the
-  ///     agent it does not describe would read as that agent's failure.</summary>
+  ///     control it does not describe would read as that click's failure.</summary>
   [AvaloniaFact]
-  public async Task ASuccessfulAdd_ClearsTheEarlierNotice()
+  public void ASuccessfulAdd_ClearsTheEarlierNotice()
   {
     Shell shell = new();
-    _ = await shell.ViewModel.AddAgentInWorkspaceAsync().ConfigureAwait(true);
-    AgentTabViewModel grid = Assert.Single(shell.ViewModel.Tabs);
     Window window = shell.Show(width: 1200, height: 800);
 
     shell.FailLaunches = true;
@@ -226,25 +183,29 @@ public class AddAgentControlTests
 
     shell.FailLaunches = false;
     ClickAdd(window);
-    PumpUntil(() => grid.Cells.Count == 2);
+    PumpUntil(() => shell.ViewModel.Tabs.Count == 1);
     Dispatcher.UIThread.RunJobs();
 
-    Assert.False(shell.ViewModel.HasAddAgentNotice, "a successful click must not leave the old refusal up");
+    Assert.False(shell.ViewModel.HasAddAgentNotice,
+        "a successful click must not leave the old refusal up");
     SelectableTextBlock notice = window.GetVisualDescendants().OfType<SelectableTextBlock>()
         .First(block => block.Name == "AddAgentNoticeText");
     Assert.False(notice.IsEffectivelyVisible, "the cleared refusal must not render");
     window.Close();
   }
 
-  /// <summary>The control carries the plus icon, so the button reads as the action it
-  ///     performs rather than as whatever character a font happens to supply.</summary>
+  /// <summary>The control carries the plus icon and names the action, so the button reads as
+  ///     what it does rather than as whatever character a font happens to supply.</summary>
   [AvaloniaFact]
-  public void TheAddControl_Renders_The_Plus_Icon()
+  public void TheStartControl_Renders_The_Plus_Icon_And_Its_Label()
   {
     MainWindow window = new Shell().Show(width: 1200, height: 800);
 
-    LucideIcon icon = Assert.IsType<LucideIcon>(AddButton(window).Content);
+    Button add = AddButton(window);
+    LucideIcon icon = Assert.Single(add.GetVisualDescendants().OfType<LucideIcon>());
     Assert.Equal(LucideIconKind.Plus, icon.Kind);
+    Assert.Contains(add.GetVisualDescendants().OfType<TextBlock>(),
+        text => text.Text is not null && text.Text.Contains("Start an agent", StringComparison.Ordinal));
     window.Close();
   }
 
@@ -255,16 +216,17 @@ public class AddAgentControlTests
   private static void ClickAdd(Window window)
   {
     Button add = AddButton(window);
-    Assert.True(add.IsEffectivelyVisible, "the + control must be on screen before it is clicked");
+    Assert.True(add.IsEffectivelyVisible, "the start control must be on screen before it is clicked");
     Point? center = add.TranslatePoint(new Point(add.Bounds.Width / 2, add.Bounds.Height / 2), window);
-    Assert.True(center is not null, "the + control must be laid out inside the window");
+    Assert.True(center is not null, "the start control must be laid out inside the window");
     window.MouseDown(center.Value, MouseButton.Left);
     window.MouseUp(center.Value, MouseButton.Left);
     Dispatcher.UIThread.RunJobs();
   }
 
-  /// <summary>The "+" control, found by its own name so a rail button cannot be mistaken
-  ///     for it.</summary>
+  /// <summary>The start control, found by its own name.
+  ///     <para>THE BUTTON EXISTS IN THE TREE WHILE HIDDEN, so a lookup that throws when it is
+  ///     absent would fail a test whose subject is its absence.</para></summary>
   /// <param name="window">The hosting window.</param>
   private static Button AddButton(Window window)
       => window.GetVisualDescendants().OfType<Button>().First(button => button.Name == "AddAgentButton");
@@ -273,11 +235,6 @@ public class AddAgentControlTests
   /// <param name="window">The hosting window.</param>
   private static List<Border> RenderedFrames(Window window)
       => [.. window.GetVisualDescendants().OfType<Border>().Where(border => border.Name == "CellFrame")];
-
-  /// <summary>The grid's scroll viewer, which is what a click could move.</summary>
-  /// <param name="window">The hosting window.</param>
-  private static ScrollViewer CellScroll(Window window)
-      => window.GetVisualDescendants().OfType<ScrollViewer>().First(view => view.Name == "CellScroll");
 
   /// <summary>Pumps the dispatcher until a click's launch has landed. The launch builds a
   ///     session off the UI thread, so a single <c>RunJobs</c> would race it.</summary>
@@ -297,8 +254,7 @@ public class AddAgentControlTests
 
   /// <summary>The shell under test: a session factory that answers every launch, so the click
   ///     path under test is the shell's own. <see cref="FailLaunches"/> turns every launch
-  ///     AFTER the window is set up into a typed refusal, which is what the notice path needs -
-  ///     refusing the first launch as well would leave no grid to click on.</summary>
+  ///     into a typed refusal, which is what the notice path needs.</summary>
   private sealed class Shell
   {
     public FakeRootTurnChannel Host { get; } = new([], holdOpen: false);
@@ -348,8 +304,9 @@ public class AddAgentControlTests
           Preferences: null);
     }
 
-    /// <summary>How many turns reached the wire: a "+" must never fire one. Counted at the
-    ///     HOST rather than at a runner, because a turn this shell starts travels there.</summary>
+    /// <summary>How many turns reached the wire: the start control must never fire one.
+    ///     Counted at the HOST rather than at a runner, because a turn this shell starts
+    ///     travels there.</summary>
     public int TurnsRun => Host.TurnsSent;
   }
 }

@@ -198,7 +198,7 @@ public class ShellUiPolishTests
     bound.Show();
     Dispatcher.UIThread.RunJobs();
     Button add = bound.GetControl<Button>("AddAgentButton");
-    Assert.Contains("Start another agent", ToolTip.GetTip(add) as string, StringComparison.Ordinal);
+    Assert.Contains("Start an agent", ToolTip.GetTip(add) as string, StringComparison.Ordinal);
     Assert.True(add.IsVisible, "the + must render in a bound window");
 
     MainWindow unbound = CreateBoundShellWindow(null);

@@ -5,8 +5,8 @@ using eThangAgent.Desktop.ViewModels;
 namespace eThangAgent.Desktop.Views;
 
 /// <summary>A workspace tab: the selected workspace view filling it.
-///     <para>THE VIEW STRIP IS THE WINDOW'S, not the tab's: it sits on the window's top strip
-///     beside the '+' that starts an agent, so the tab itself is the view and nothing else.</para>
+///     <para>THE VIEW STRIP IS THE WINDOW'S, not the tab's: it sits on the window's top strip,
+///     so the tab itself is the view and nothing else.</para>
 ///     <para>The agent grid's geometry comes from <see cref="AgentGridLayout"/> - a pure
 ///     function - and is applied on every layout pass, so the view never re-derives it and the
 ///     arithmetic is testable without a window.</para>

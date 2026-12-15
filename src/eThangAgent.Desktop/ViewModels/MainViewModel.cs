@@ -405,6 +405,10 @@ internal sealed partial class MainViewModel : ObservableObject
 
   public bool HasTabs => Tabs.Count > 0;
 
+  /// <summary>Whether any open tab holds at least one agent card. False is the window's empty
+  ///     view: the start control renders there and nowhere else.</summary>
+  public bool HasAgents => Tabs.Any(tab => !tab.IsEmpty);
+
   /// <summary>True when a tab is selected — drives the Model menu entry's visibility
   ///     (every provider has a model picker).</summary>
   public bool HasSelectedTab => SelectedTab is not null;
@@ -482,17 +486,17 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     Loaded from preferences at construction; updated when settings save.</summary>
   public CommitStyle ConfiguredCommitStyle { get; private set; }
 
-  /// <summary>The window's '+' control: starts one more agent in the bound workspace. Disabled
-  ///     while no workspace is bound, no provider is configured, or an open is in flight.</summary>
+  /// <summary>Starts one agent in the bound workspace. Disabled while no workspace is bound, no
+  ///     provider is configured, or an open is in flight.</summary>
   public IAsyncRelayCommand AddAgentCommand { get; }
 
-  /// <summary>Why the last '+' click started nothing, or null when it started an agent. A
+  /// <summary>Why the last start click opened nothing, or null when it opened an agent. A
   ///     refused click appends no card, so the reason renders beside the control rather than
   ///     in a transcript that does not exist yet.</summary>
   [ObservableProperty]
   public partial string? AddAgentNotice { get; private set; }
 
-  /// <summary>Whether the window renders the '+' refusal.</summary>
+  /// <summary>Whether the window renders the start refusal.</summary>
   public bool HasAddAgentNotice => !string.IsNullOrWhiteSpace(AddAgentNotice);
 
   /// <summary>Re-raises the derived visibility flag when the refusal moves.</summary>
@@ -733,10 +737,38 @@ internal sealed partial class MainViewModel : ObservableObject
 
   private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
   {
+    if (e.OldItems is not null)
+    {
+      foreach (AgentTabViewModel tab in e.OldItems.OfType<AgentTabViewModel>())
+      {
+        tab.PropertyChanged -= OnTabPropertyChanged;
+      }
+    }
+
+    if (e.NewItems is not null)
+    {
+      foreach (AgentTabViewModel tab in e.NewItems.OfType<AgentTabViewModel>())
+      {
+        tab.PropertyChanged += OnTabPropertyChanged;
+      }
+    }
+
     OnPropertyChanged(nameof(HasTabs));
+    OnPropertyChanged(nameof(HasAgents));
     if (SelectedTab is not null && !Tabs.Contains(SelectedTab))
     {
       SelectedTab = null;
+    }
+  }
+
+  /// <summary>Re-raises the agent-presence flag when a tab's card count moves.</summary>
+  /// <param name="sender">The tab whose property moved.</param>
+  /// <param name="e">The property that moved.</param>
+  private void OnTabPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+  {
+    if (e.PropertyName == nameof(AgentTabViewModel.IsEmpty))
+    {
+      OnPropertyChanged(nameof(HasAgents));
     }
   }
 

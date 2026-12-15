@@ -50,20 +50,7 @@
          it on every layout pass, so the view never re-derives it inline. Past what fits at
          the 480 x 360 minimum the grid scrolls; there is no cell maximum (D8). -->
     <DockPanel>
-      <!-- THE EMPTY TAB (issue #339): a tab whose last card was closed is an ordinary
-           state, so it says so and names the '+' rather than rendering a blank pane that
-           reads as a failure. -->
-      <Border x:Name="EmptyTabPane" DockPanel.Dock="Top" IsVisible="{Binding IsEmpty}"
-              Margin="16,24" Padding="16" Background="#0A000000" CornerRadius="4">
-        <StackPanel Spacing="6">
-          <SelectableTextBlock x:Name="EmptyTabTitle" Text="No agents in this workspace"
-                               FontSize="13" FontWeight="SemiBold"/>
-          <SelectableTextBlock x:Name="EmptyTabHint" Text="Press '+' above to start one."
-                               FontSize="11" Opacity="0.75" TextWrapping="Wrap"/>
-        </StackPanel>
-      </Border>
       <ScrollViewer x:Name="CellScroll"
-                  IsVisible="{Binding !IsEmpty}"
                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
         <ItemsControl x:Name="CellGrid" ItemsSource="{Binding Cells, Mode=OneWay}">
           <!-- The grid divides the space itself (AgentGridPanel): a WrapPanel would wrap on
