@@ -95,8 +95,15 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
   /// <summary>True while the panel is showing a sentence instead of a file's contents.</summary>
   public bool IsUnavailable => Kind == FileViewerKind.Unavailable;
 
-  /// <summary>True before anything has been selected.</summary>
-  public bool IsEmpty => Kind == FileViewerKind.None;
+  /// <summary>True before anything has been selected, and not while a selected file is still
+  ///     being read: the panel says it is loading rather than asking for a selection it already
+  ///     has.</summary>
+  public bool IsEmpty => Kind == FileViewerKind.None && !IsLoading;
+
+  /// <summary>True while a selected file is being read.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(IsEmpty))]
+  public partial bool IsLoading { get; private set; }
 
   /// <summary>The selected file's workspace-relative path, over the panel.</summary>
   [ObservableProperty]
@@ -195,44 +202,78 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
     long size = SizeOf(fullPath);
     Detail = DescribeSize(size);
     string extension = Path.GetExtension(fullPath);
+    IsLoading = true;
 
     try
     {
-      if (Matches(extension, ImageExtensions))
-      {
-        await ShowImageAsync(fullPath, size, token);
-      }
-      else if (extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase))
-      {
-        await ShowPdfAsync(fullPath, token);
-      }
-      else if (extension.Equals(".docx", StringComparison.OrdinalIgnoreCase))
-      {
-        await ShowDocxAsync(fullPath, token);
-      }
-      else if (extension.Equals(".pptx", StringComparison.OrdinalIgnoreCase))
-      {
-        await ShowPptxAsync(fullPath, token);
-      }
-      else
-      {
-        await ShowTextAsync(fullPath, size, Matches(extension, MarkdownExtensions), token);
-      }
-
-      if (token.IsCancellationRequested || line is not { } target)
-      {
-        return;
-      }
-
-      if (IsText)
-      {
-        Reveal = new TextReveal(target, ++_revealToken);
-      }
+      await LoadAsync(fullPath, size, extension, token);
+      RevealIfAsked(line, token);
     }
     catch (OperationCanceledException)
     {
       // A newer selection replaced this one; its own load owns the panel now.
     }
+#pragma warning disable CA1031 // Named decision: a viewer that cannot read a file says so; a fault escaping here would leave the panel blank with nothing to act on.
+    catch (Exception ex)
+    {
+      if (!token.IsCancellationRequested)
+      {
+        Fail(ex.Message);
+      }
+    }
+#pragma warning restore CA1031
+    finally
+    {
+      if (!token.IsCancellationRequested)
+      {
+        IsLoading = false;
+      }
+    }
+  }
+
+  /// <summary>Runs the viewer the file's type calls for.</summary>
+  /// <param name="fullPath">The absolute path of the file to show.</param>
+  /// <param name="size">The file's size in bytes.</param>
+  /// <param name="extension">The file's extension, with its dot.</param>
+  /// <param name="ct">Cancels the load.</param>
+  private Task LoadAsync(string fullPath, long size, string extension, CancellationToken ct) =>
+      ChoiceOf(extension) switch
+      {
+        FileViewerChoice.Image => ShowImageAsync(fullPath, size, ct),
+        FileViewerChoice.Pdf => ShowPdfAsync(fullPath, ct),
+        FileViewerChoice.Docx => ShowDocxAsync(fullPath, ct),
+        FileViewerChoice.Pptx => ShowPptxAsync(fullPath, ct),
+        FileViewerChoice.Markdown => ShowTextAsync(fullPath, size, markdown: true, ct),
+        FileViewerChoice.Text => ShowTextAsync(fullPath, size, markdown: false, ct),
+        _ => ShowTextAsync(fullPath, size, markdown: false, ct),
+      };
+
+  /// <summary>The viewer a file's extension calls for. Everything that is not an image or a
+  ///     document is read as text, and the read itself decides whether the file is text at all.
+  ///     </summary>
+  /// <param name="extension">The file's extension, with its dot.</param>
+  internal static FileViewerChoice ChoiceOf(string extension) => extension switch
+  {
+    _ when Matches(extension, ImageExtensions) => FileViewerChoice.Image,
+    _ when extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase) => FileViewerChoice.Pdf,
+    _ when extension.Equals(".docx", StringComparison.OrdinalIgnoreCase) => FileViewerChoice.Docx,
+    _ when extension.Equals(".pptx", StringComparison.OrdinalIgnoreCase) => FileViewerChoice.Pptx,
+    _ when Matches(extension, MarkdownExtensions) => FileViewerChoice.Markdown,
+    _ => FileViewerChoice.Text,
+  };
+
+  /// <summary>Scrolls the text editor to the line a search result named, once the text is in.
+  ///     A file that is not text on screen has no line to reveal.</summary>
+  /// <param name="line">The 1-based line the caller asked for, or null.</param>
+  /// <param name="token">The load's token.</param>
+  private void RevealIfAsked(int? line, CancellationToken token)
+  {
+    if (token.IsCancellationRequested || line is not { } target || !IsText)
+    {
+      return;
+    }
+
+    Reveal = new TextReveal(target, ++_revealToken);
   }
 
   /// <summary>Shows one page of the open PDF.</summary>
@@ -316,6 +357,7 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
   /// <summary>Clears every viewer's state back to what a fresh selection starts from.</summary>
   private void Reset()
   {
+    IsLoading = false;
     Kind = FileViewerKind.None;
     Notice = null;
     Error = null;

@@ -3,9 +3,14 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using eThangAgent.AgentDomain;
+using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
 using eThangAgent.SharedKernel;
+using eThangAgent.TestSupport;
+using eThangAgent.ToolDomain;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -156,6 +161,66 @@ public class WorkspaceTabStripTests
     Assert.DoesNotContain(window.GetVisualDescendants().OfType<GridSplitter>(),
         splitter => splitter.Name == "WorkbenchSplitter");
     window.Close();
+  }
+
+  /// <summary>THE FILES VIEW READS BEFORE ANY AGENT EXISTS: the workspace's own container answers
+  ///     the file seams, so a workspace with no session open shows a file's text rather than a
+  ///     sentence about unavailable services.</summary>
+  [Fact]
+  public async Task TheFilesView_ReadsAFile_WithNoAgentOpen()
+  {
+    string root = Path.Combine(TestTempRoot.Root, "ethang-noagent-" + Guid.NewGuid().ToString("N"));
+    _ = Directory.CreateDirectory(root);
+    try
+    {
+      await File.WriteAllTextAsync(
+          Path.Combine(root, "notes.txt"),
+          "hello from the workspace",
+          TestContext.Current.CancellationToken);
+      using TestAppDatabase db = TestAppDatabase.Create();
+      WorkspaceServices workspace = WorkspaceComposition.CreateWorkspace(
+          new AgentSettings(
+              new OpenRouterSettings(null, new Uri("https://openrouter.test")),
+              new AgentRunOptions(null, 2)),
+          root,
+          db.Database);
+      await using (workspace)
+      {
+        IServiceProvider services = workspace.Provider;
+        // CA2000: ownership of the viewer transfers to the Files view, which disposes it.
+#pragma warning disable CA2000 // Ownership is transferred to the Files view, which disposes the viewer.
+        FilesViewViewModel files = new(
+            root,
+            new FileViewerViewModel(root, services.GetService<IFileSystemAccess>()),
+            services.GetService<IFileSearchAccess>(),
+            services.GetService<IContentSearchAccess>(),
+            marshal: render => render());
+#pragma warning restore CA2000
+
+        await files.RefreshAsync(TestContext.Current.CancellationToken);
+        FileTreeRowViewModel row = files.Rows.Single(candidate => candidate.Name == "notes.txt");
+        await files.SelectAsync(row);
+
+        Assert.Equal(FileViewerKind.Text, files.Viewer.Kind);
+        Assert.Equal("hello from the workspace", files.Viewer.Text);
+        files.Dispose();
+      }
+    }
+    finally
+    {
+      try
+      {
+        Directory.Delete(root, true);
+      }
+      catch (IOException)
+      {
+        // best-effort temp cleanup
+      }
+      catch (UnauthorizedAccessException)
+      {
+        // best-effort temp cleanup
+      }
+    }
   }
 
   /// <summary>Shows the window over a tab built by the fixtures, so the strip's own binding is

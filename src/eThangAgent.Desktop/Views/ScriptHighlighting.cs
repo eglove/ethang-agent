@@ -46,7 +46,25 @@ internal static class ScriptHighlighting
   public static void SetGrammar(TextMate.Installation installation, string? extension)
   {
     ArgumentNullException.ThrowIfNull(installation);
-    string scope = extension is { Length: > 0 } ? Options.Value.GetScopeByExtension(extension) : string.Empty;
-    installation.SetGrammar(scope ?? string.Empty);
+    installation.SetGrammar(ScopeFor(extension));
+  }
+
+  /// <summary>The TextMate scope for a file extension, or the empty string when the grammar set
+  ///     does not know it.
+  ///     <para>THE GRAMMAR SET KEYS ON THE DOTTED EXTENSION ('.cs', not 'cs'): a bare extension
+  ///     finds nothing and leaves the editor uncoloured, which reads as a file the highlighter
+  ///     does not support.</para></summary>
+  /// <param name="extension">The file extension with or without its dot, or null.</param>
+  internal static string ScopeFor(string? extension)
+  {
+    if (extension is not { Length: > 0 })
+    {
+      return string.Empty;
+    }
+
+    string dotted = extension.StartsWith('.', StringComparison.Ordinal)
+        ? extension
+        : "." + extension;
+    return Options.Value.GetScopeByExtension(dotted) ?? string.Empty;
   }
 }

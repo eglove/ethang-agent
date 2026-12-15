@@ -1,9 +1,12 @@
 using eThangAgent.AgentDomain;
 using eThangAgent.AgentInfrastructure;
 using eThangAgent.CapabilityDomain;
+using eThangAgent.Documents.ACL;
 using eThangAgent.FileSystem.ACL;
 using eThangAgent.Mcp.ACL;
 using eThangAgent.ModelDomain;
+using eThangAgent.PDF.ACL;
+using eThangAgent.Presentation.ACL;
 using eThangAgent.Roslyn.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.StateDomain;
@@ -109,6 +112,18 @@ public static class WorkspaceComposition
         .AddSingleton<IGitQueryAccess>(sp => sp.GetRequiredService<DirectGitAccess>())
         .AddSingleton<LibGit2RepositoryAccess>()
         .AddSingleton<IGitRepositoryAccess>(sp => sp.GetRequiredService<LibGit2RepositoryAccess>())
+        // THE FILES VIEW READS BEFORE ANY AGENT EXISTS: the workspace's own services carry the
+        // file-reading, search, and document seams, so the tree, the search box, and every
+        // viewer work with no session open.
+        .AddSingleton<ITextConventionPolicy>(sp =>
+            new EditorConfigTextConventionPolicy(sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot))
+        .AddSingleton(sp => new DirectFileSystemAccess(sp.GetRequiredService<ITextConventionPolicy>()))
+        .AddSingleton<IFileSystemAccess>(sp => sp.GetRequiredService<DirectFileSystemAccess>())
+        .AddSingleton<IFileSearchAccess, DirectFileSearchAccess>()
+        .AddSingleton<IContentSearchAccess, DirectContentSearchAccess>()
+        .AddSingleton<IDocxAccess, DirectDocxAccess>()
+        .AddSingleton<IPdfAccess, DirectPdfAccess>()
+        .AddSingleton<IPptxAccess, DirectPptxAccess>()
         .AddSingleton<IMcpServerStore>(sp => new SqliteMcpServerStore(
             sp.GetRequiredService<AppDatabase>(),
             sp.GetRequiredService<IApiKeyProtector>()))

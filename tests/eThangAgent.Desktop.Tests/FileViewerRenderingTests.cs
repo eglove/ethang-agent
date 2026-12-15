@@ -1,0 +1,107 @@
+using Avalonia.Controls;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using AvaloniaEdit;
+using eThangAgent.Desktop.ViewModels;
+using eThangAgent.Desktop.Views;
+using eThangAgent.SharedKernel;
+using eThangAgent.TestSupport;
+using eThangAgent.ToolDomain;
+
+namespace eThangAgent.Desktop.Tests;
+
+/// <summary>The Files view's right-hand panel in a real window: the text a file holds reaches the
+///     editor, and the editor carries the syntax grammar for the file's extension.</summary>
+[Trait("Category", "Process")]
+public sealed class FileViewerRenderingTests : IDisposable
+{
+  private readonly string _root = Path.Combine(TestTempRoot.Root, "ethang-fvr-" + Guid.NewGuid().ToString("N"));
+
+  public FileViewerRenderingTests() => _ = Directory.CreateDirectory(_root);
+
+  public void Dispose()
+  {
+    try
+    {
+      Directory.Delete(_root, true);
+    }
+    catch (IOException)
+    {
+      // best-effort temp cleanup
+    }
+    catch (UnauthorizedAccessException)
+    {
+      // best-effort temp cleanup
+    }
+
+    GC.SuppressFinalize(this);
+  }
+
+  private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+  private sealed class DiskFiles : IFileSystemAccess
+  {
+    public Task<Result<FileRead>> ReadLinesAsync(
+        string path, int startLine, int endLine, CancellationToken ct = default)
+        => Task.FromResult(Result.Failure<FileRead>(new DomainError("Unsupported", "lines are not read here")));
+
+    public async Task<Result<byte[]>> ReadBytesAsync(string path, CancellationToken ct = default)
+        => File.Exists(path)
+            ? Result.Success(await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false))
+            : Result.Failure<byte[]>(new DomainError("FileNotFound", $"File not found: {path}"));
+  }
+
+  /// <summary>Shows one file in a real window and hands back the editor it rendered into.</summary>
+  private async Task<(TextEditor Editor, FileViewerViewModel Viewer, Window Window)> ShowAsync(string name, string content)
+  {
+    string path = Path.Combine(_root, name);
+    await File.WriteAllTextAsync(path, content, Ct).ConfigureAwait(true);
+    FileViewerViewModel viewer = new(_root, new DiskFiles());
+    await viewer.ShowAsync(path).ConfigureAwait(true);
+
+    FileViewerView view = new() { DataContext = viewer };
+    Window window = new() { Content = view, Width = 800, Height = 600 };
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+    TextEditor editor = window.GetVisualDescendants().OfType<TextEditor>().First();
+    return (editor, viewer, window);
+  }
+
+  [AvaloniaFact]
+  public async Task TextFile_RendersInTheEditor()
+  {
+    (TextEditor editor, FileViewerViewModel viewer, Window window) =
+        await ShowAsync("App.cs", "public class App { }\n").ConfigureAwait(true);
+
+    Assert.Equal("public class App { }\n", editor.Text);
+    Assert.True(editor.IsEffectivelyVisible, "the editor must render for a text file");
+    Assert.Equal(FileViewerKind.Text, viewer.Kind);
+    window.Close();
+    viewer.Dispose();
+  }
+
+  [AvaloniaFact]
+  public async Task TextFile_CarriesTheSyntaxHighlightingTransformer()
+  {
+    (TextEditor editor, FileViewerViewModel viewer, Window window) =
+        await ShowAsync("App.cs", "public class App { }\n").ConfigureAwait(true);
+
+    Assert.Contains(editor.TextArea.TextView.LineTransformers,
+        transformer => transformer.GetType().Name == "TextMateColoringTransformer");
+    window.Close();
+    viewer.Dispose();
+  }
+
+  /// <summary>The grammar set keys on the DOTTED extension: a bare extension finds no grammar,
+  ///     which is what left every code file uncoloured.</summary>
+  [Fact]
+  public void ScopeFor_ResolvesBothExtensionForms()
+  {
+    Assert.Equal("source.cs", ScriptHighlighting.ScopeFor("cs"));
+    Assert.Equal("source.cs", ScriptHighlighting.ScopeFor(".cs"));
+    Assert.Equal("source.json", ScriptHighlighting.ScopeFor("json"));
+    Assert.Equal(string.Empty, ScriptHighlighting.ScopeFor("nope"));
+    Assert.Equal(string.Empty, ScriptHighlighting.ScopeFor(null));
+  }
+}

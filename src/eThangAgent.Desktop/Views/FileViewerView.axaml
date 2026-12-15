@@ -56,6 +56,11 @@
       <TextBlock Text="Select a file to see it here." Opacity="0.55" Margin="0,4"
                  IsVisible="{Binding IsEmpty, Mode=OneWay}"/>
 
+      <!-- A selected file that is still being read says so, rather than asking for a selection
+           the reader has already made. -->
+      <TextBlock Text="Loading\u2026" Opacity="0.55" Margin="0,4"
+                 IsVisible="{Binding IsLoading, Mode=OneWay}"/>
+
       <!-- SOURCE TEXT: read-only, with the grammar for the file's extension installed by the
            code-behind, which also scrolls to the line a search result named. -->
       <edit:TextEditor x:Name="FileEditor" IsReadOnly="True" WordWrap="False"

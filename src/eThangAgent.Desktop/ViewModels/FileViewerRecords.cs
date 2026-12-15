@@ -31,6 +31,18 @@ internal enum FileViewerKind
   Unavailable,
 }
 
+/// <summary>Which viewer a file's extension selects. A closed set: every file is shown by one
+///     of these, and what a viewer then finds in the file decides whether it can show it.</summary>
+internal enum FileViewerChoice
+{
+  Text,
+  Markdown,
+  Image,
+  Pdf,
+  Docx,
+  Pptx,
+}
+
 /// <summary>The style names the Word viewer draws a block in. A heading carries its level as a
 ///     suffix (Heading1..Heading6); a table row is one block with its cells joined.</summary>
 internal static class DocxBlockStyles

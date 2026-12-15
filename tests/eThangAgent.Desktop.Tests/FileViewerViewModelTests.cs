@@ -174,6 +174,32 @@ public sealed class FileViewerViewModelTests : IDisposable
         => Task.FromResult(Result.Failure<IReadOnlyList<ToolResultImage>>(new DomainError("Unsupported", "not used")));
   }
 
+  /// <summary>A seam whose read never completes until the test completes it, so the panel's
+  ///     in-flight state is observable.</summary>
+  private sealed class SlowFiles : IFileSystemAccess
+  {
+    public TaskCompletionSource<Result<byte[]>> Pending { get; } =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task<Result<FileRead>> ReadLinesAsync(
+        string path, int startLine, int endLine, CancellationToken ct = default)
+        => Task.FromResult(Result.Failure<FileRead>(new DomainError("Unsupported", "lines are not read here")));
+
+    public Task<Result<byte[]>> ReadBytesAsync(string path, CancellationToken ct = default) => Pending.Task;
+  }
+
+  /// <summary>A seam that throws instead of returning a failure: the viewer must say so rather
+  ///     than leaving the panel blank.</summary>
+  private sealed class ThrowingFiles : IFileSystemAccess
+  {
+    public Task<Result<FileRead>> ReadLinesAsync(
+        string path, int startLine, int endLine, CancellationToken ct = default)
+        => throw new InvalidOperationException("boom");
+
+    public Task<Result<byte[]>> ReadBytesAsync(string path, CancellationToken ct = default)
+        => throw new InvalidOperationException("boom");
+  }
+
   private FileViewerViewModel Build(
       IFileSystemAccess? files = null,
       IDocxAccess? docx = null,
@@ -253,6 +279,38 @@ public sealed class FileViewerViewModelTests : IDisposable
 
     Assert.Equal(FileViewerKind.Unavailable, vm.Kind);
     Assert.Contains("unavailable", vm.Notice, StringComparison.OrdinalIgnoreCase);
+  }
+
+  [Fact]
+  public async Task WhileAFileIsLoading_ThePanelSaysSo_InsteadOfAskingForASelection()
+  {
+    string path = Write("big.txt", "hello");
+    SlowFiles files = new();
+    using FileViewerViewModel vm = Build(files);
+
+    Task showing = vm.ShowAsync(path);
+
+    Assert.True(vm.IsLoading);
+    Assert.False(vm.IsEmpty);
+    files.Pending.SetResult(Result.Success("hello"u8.ToArray()));
+    await showing.ConfigureAwait(true);
+
+    Assert.False(vm.IsLoading);
+    Assert.Equal(FileViewerKind.Text, vm.Kind);
+  }
+
+  [Fact]
+  public async Task AViewerFault_IsReported_NotLeftBlank()
+  {
+    string path = Write("notes.txt", "hello");
+    using FileViewerViewModel vm = Build(new ThrowingFiles());
+
+    await vm.ShowAsync(path);
+
+    Assert.Equal(FileViewerKind.Unavailable, vm.Kind);
+    Assert.Equal("boom", vm.Error);
+    Assert.False(vm.IsLoading);
+    Assert.False(vm.IsEmpty);
   }
 
   [Fact]

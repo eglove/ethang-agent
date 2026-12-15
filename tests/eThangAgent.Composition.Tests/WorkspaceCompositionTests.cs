@@ -3,6 +3,7 @@ using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.StateDomain;
 using eThangAgent.Storage.ACL;
+using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
 using eThangAgent.ToolDomain.Mcp;
 using eThangAgent.WorkflowDomain;
@@ -39,9 +40,62 @@ public class WorkspaceCompositionTests
       Assert.NotNull(services.GetService<IUsageQueries>());
       Assert.NotNull(services.GetService<WorkflowScriptLocator>());
       Assert.NotNull(services.GetService<IModelProviderResolver>());
+      // The Files view reads before any agent exists: the workspace's own container answers the
+      // file and document seams with no session open.
+      Assert.NotNull(services.GetService<IFileSystemAccess>());
+      Assert.NotNull(services.GetService<IFileSearchAccess>());
+      Assert.NotNull(services.GetService<IContentSearchAccess>());
+      Assert.NotNull(services.GetService<IDocxAccess>());
+      Assert.NotNull(services.GetService<IPdfAccess>());
+      Assert.NotNull(services.GetService<IPptxAccess>());
       Assert.Equal(WorkspaceIdentity.For(Root), workspace.WorkspaceId);
       Assert.Equal(WorkspaceIdentity.For(Root),
           services.GetRequiredService<IWorkspaceContext>().WorkspaceId);
+    }
+  }
+
+  /// <summary>The Files view reads before any agent exists: the workspace's container reads a
+  ///     file's bytes and searches its contents with no session open.</summary>
+  [Fact]
+  public async Task Workspace_Services_Read_A_File_With_No_Agent_Open()
+  {
+    string root = Path.Combine(TestTempRoot.Root, "ethang-ws-" + Guid.NewGuid().ToString("N"));
+    _ = Directory.CreateDirectory(root);
+    try
+    {
+      string file = Path.Combine(root, "notes.txt");
+      await File.WriteAllTextAsync(file, "hello from the workspace\n", TestContext.Current.CancellationToken);
+      using TestAppDatabase db = TestAppDatabase.Create();
+      WorkspaceServices workspace = WorkspaceComposition.CreateWorkspace(Settings(), root, db.Database);
+
+      await using (workspace)
+      {
+        IFileSystemAccess files = workspace.Provider.GetRequiredService<IFileSystemAccess>();
+        Result<byte[]> read = await files.ReadBytesAsync(file, TestContext.Current.CancellationToken);
+        Assert.True(read.IsSuccess);
+        Assert.Equal("hello from the workspace\n", System.Text.Encoding.UTF8.GetString(read.Value));
+
+        IContentSearchAccess search = workspace.Provider.GetRequiredService<IContentSearchAccess>();
+        Result<ContentSearchResult> found = await search.SearchAsync(
+            root, "workspace", ContentSearchLimits.Default, TestContext.Current.CancellationToken);
+        Assert.True(found.IsSuccess);
+        _ = Assert.Single(found.Value.Matches);
+      }
+    }
+    finally
+    {
+      try
+      {
+        Directory.Delete(root, true);
+      }
+      catch (IOException)
+      {
+        // best-effort temp cleanup
+      }
+      catch (UnauthorizedAccessException)
+      {
+        // best-effort temp cleanup
+      }
     }
   }
 

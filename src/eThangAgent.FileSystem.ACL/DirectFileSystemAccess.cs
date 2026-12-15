@@ -65,6 +65,10 @@ public sealed class DirectFileSystemAccess(ITextConventionPolicy conventions) : 
     {
       return Task.FromResult(Result.Failure<byte[]>(new DomainError("ReadFailed", ex.Message)));
     }
+    catch (UnauthorizedAccessException ex)
+    {
+      return Task.FromResult(Result.Failure<byte[]>(new DomainError("ReadFailed", ex.Message)));
+    }
   }
 
   public Task<Result<FileWriteOutcome>> WriteFileAsync(
