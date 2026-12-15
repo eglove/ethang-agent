@@ -4,399 +4,592 @@
         xmlns:lucide="using:Lucide.Avalonia"
         x:Class="eThangAgent.Desktop.Views.SettingsWindow"
         x:DataType="vm:SettingsViewModel"
-        Title="Settings" Width="760" Height="720"
-        MinWidth="560" MinHeight="420"
+        Title="Settings" Width="1040" Height="760"
+        MinWidth="860" MinHeight="560"
         CanResize="True" WindowStartupLocation="CenterOwner">
-  <DockPanel>
-    <!-- Shared footer: validation error plus Save/Cancel, outside the tabs so it
-         applies to whichever category is showing. -->
-    <StackPanel DockPanel.Dock="Bottom" Margin="24,0,24,20" Spacing="8">
-      <TextBlock x:Name="ValidationErrorText" Text="{Binding ValidationError}"
-                 Foreground="OrangeRed" TextWrapping="Wrap" FontSize="12"
-                 IsVisible="{Binding ValidationError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button x:Name="CancelButton" Content="Cancel" Click="OnCancel"/>
-        <Button x:Name="SaveButton" Content="Save" Command="{Binding SaveCommand}"/>
+  <Window.Styles>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="#0FFFFFFF"/>
+      <Setter Property="BorderBrush" Value="#26808080"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="16"/>
+    </Style>
+    <Style Selector="TextBlock.page-title">
+      <Setter Property="FontSize" Value="22"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.section-title">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.field-label">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Opacity" Value="0.8"/>
+    </Style>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Opacity" Value="0.6"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style Selector="Button.nav-item">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Padding" Value="10,8"/>
+      <Setter Property="CornerRadius" Value="6"/>
+    </Style>
+    <Style Selector="Button.nav-item:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#1FFFFFFF"/>
+    </Style>
+    <Style Selector="Button.nav-item.selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="#2E5A8FD8"/>
+    </Style>
+    <Style Selector="Button.nav-item.selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#3A5A8FD8"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,Auto" ColumnDefinitions="220,*">
+    <Border Grid.Row="0" Grid.Column="0" Background="#FF1B1B2F" Padding="12,18">
+      <StackPanel Spacing="6">
+        <TextBlock Text="Settings" FontSize="18" FontWeight="SemiBold" Margin="8,0,0,10"/>
+        <Button x:Name="ApiKeysPageButton" Classes="nav-item" Classes.selected="{Binding IsApiKeysPage}"
+                Command="{Binding ShowApiKeysPageCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="KeyRound" Size="16"/>
+            <TextBlock Text="API Keys" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="SkillsPageButton" Classes="nav-item" Classes.selected="{Binding IsSkillsPage}"
+                Command="{Binding ShowSkillsPageCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="Sparkles" Size="16"/>
+            <TextBlock Text="Skills" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="LanguageServersPageButton" Classes="nav-item" Classes.selected="{Binding IsLanguageServersPage}"
+                Command="{Binding ShowLanguageServersPageCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="CodeXml" Size="16"/>
+            <TextBlock Text="Language servers" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="ToolsPageButton" Classes="nav-item" Classes.selected="{Binding IsToolsPage}"
+                Command="{Binding ShowToolsPageCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="Wrench" Size="16"/>
+            <TextBlock Text="Tools" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="AgentsPageButton" Classes="nav-item" Classes.selected="{Binding IsAgentsPage}"
+                Command="{Binding ShowAgentsPageCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="Bot" Size="16"/>
+            <TextBlock Text="Agents" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="AdvancedPageButton" Classes="nav-item" Classes.selected="{Binding IsAdvancedPage}"
+                Command="{Binding ShowAdvancedPageCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="SlidersHorizontal" Size="16"/>
+            <TextBlock Text="Advanced" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="GitPageButton" Classes="nav-item" Classes.selected="{Binding IsGitPage}"
+                Command="{Binding ShowGitPageCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="GitBranch" Size="16"/>
+            <TextBlock Text="Git" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
       </StackPanel>
-    </StackPanel>
+    </Border>
 
-    <TabControl x:Name="SettingsTabs" Margin="24,16,24,8">
-      <TabItem Header="API Keys">
-        <StackPanel Spacing="10">
-          <TextBlock Text="OpenRouter" FontWeight="Bold"/>
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <TextBlock x:Name="SignInStatusText" Text="{Binding SignInStatus}"
-                       VerticalAlignment="Center"/>
-            <Button x:Name="SignInButton" Content="{Binding SignInLabel}"
-                    Command="{Binding SignInCommand}"
-                    IsVisible="{Binding ShowsSignInButton}"/>
-            <Button x:Name="SignOutButton" Content="Sign out"
-                    Command="{Binding SignOutCommand}"
-                    IsVisible="{Binding IsSignedIn}"/>
-            <Button x:Name="TestOpenRouterButton" Content="{Binding OpenRouterTestLabel}"
-                    Command="{Binding TestOpenRouterCommand}"
-                    IsVisible="{Binding CanTestOpenRouter}"
-                    ToolTip.Tip="Pull this provider's model list with the key above, so a wrong key is caught here rather than on the first turn. Save makes the models appear in the model search."/>
-          </StackPanel>
-          <TextBlock x:Name="OpenRouterTestResultText" Text="{Binding OpenRouterTestResult}"
-                     TextWrapping="Wrap" FontSize="12"
-                     IsVisible="{Binding HasOpenRouterTestResult}"/>
-          <TextBlock Text="{Binding SignInError}" Foreground="OrangeRed" TextWrapping="Wrap"
-                     FontSize="12"
-                     IsVisible="{Binding HasSignInError}"/>
-          <TextBox x:Name="OpenRouterKeyBox" Text="{Binding OpenRouterKey}"
-                   PasswordChar="{Binding KeyPasswordChar}"
-                   IsVisible="{Binding ShowsKeyField}"
-                   PlaceholderText="Paste an OpenRouter API key"/>
-          <TextBlock Text="Management key (optional)" FontWeight="Bold" Margin="0,6,0,0"/>
-          <TextBox x:Name="OpenRouterManagementKeyBox" Text="{Binding OpenRouterManagementKey}"
-                   PasswordChar="{Binding KeyPasswordChar}"
-                   PlaceholderText="No OpenRouter management key configured"/>
-          <CheckBox x:Name="ShowKeysCheck" Content="Show keys" IsChecked="{Binding KeysVisible}" Margin="0,4,0,0"/>
-          <TextBlock
-              Text="Sign in to create a key in your own OpenRouter account. Once a key is configured this page says so and the key field is gone; Sign out clears it, and Save removes the stored key. Keys are stored encrypted on this machine (Windows DPAPI) and apply to newly opened agents. Leave the management key field blank to remove that key. The management key (sk-or-... from openrouter.ai/settings/keys, marked as a management key) unlocks the openrouter_management tool; it never touches model calls."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
+    <Border Grid.Row="0" Grid.Column="1">
+      <Panel x:Name="PagesPanel">
+        <ScrollViewer x:Name="ApiKeysPageScroll" IsVisible="{Binding IsApiKeysPage}">
+          <StackPanel x:Name="ApiKeysPageContent" Spacing="16" Margin="24,20,24,24">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="page-title" Text="API Keys"/>
+              <TextBlock Classes="muted" Text="The model providers this app can call, and the credential each one needs. Every credential here applies to every workspace."/>
+            </StackPanel>
 
-          <Separator Margin="0,8,0,0"/>
-          <TextBlock Text="Cloudflare Workers AI" FontWeight="Bold"/>
-          <TextBlock x:Name="CloudflareStatusText" Text="{Binding CloudflareStatus}"
-                     VerticalAlignment="Center"/>
-          <TextBox x:Name="CloudflareAccountIdBox" Text="{Binding CloudflareAccountId}"
-                   PasswordChar="{Binding KeyPasswordChar}"
-                   PlaceholderText="Cloudflare account id"/>
-          <TextBox x:Name="CloudflareApiTokenBox" Text="{Binding CloudflareApiToken}"
-                   PasswordChar="{Binding KeyPasswordChar}"
-                   PlaceholderText="Cloudflare API token"/>
-          <TextBox x:Name="CloudflareGatewayIdBox" Text="{Binding CloudflareGatewayId}"
-                   PlaceholderText="AI Gateway id (optional)"
-                   ToolTip.Tip="Optional. When set, every Workers AI call is routed through this AI Gateway, which is what gives it logging, caching, and rate limiting. Leave blank to call Workers AI directly."/>
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button x:Name="TestCloudflareButton" Content="{Binding CloudflareTestLabel}"
-                    Command="{Binding TestCloudflareCommand}"
-                    IsVisible="{Binding CanTestCloudflare}"
-                    ToolTip.Tip="Pull this account's model list with the account id and token above, so a wrong credential is caught here rather than on the first turn. Save makes the models appear in the model search."/>
-          </StackPanel>
-          <TextBlock x:Name="CloudflareTestResultText" Text="{Binding CloudflareTestResult}"
-                     TextWrapping="Wrap" FontSize="12"
-                     IsVisible="{Binding HasCloudflareTestResult}"/>
-          <TextBlock
-              Text="The account id and API token are both needed: Cloudflare models appear in the model search only while both are configured. The gateway id is optional - it routes every call through that AI Gateway so its logging, caching, and rate limiting apply. Test pulls this account's models with what is in the fields, so a wrong credential is caught before it is saved. Saving then makes those models appear in the model search of the agents already open, with no restart. The credential applies to every workspace and is stored encrypted on this machine (Windows DPAPI), exactly like the OpenRouter key. Leave a field blank to remove it; clearing either removes Cloudflare from the model search. The token needs Workers AI read access on that account."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
-
-          <Separator Margin="0,8,0,0"/>
-          <TextBlock Text="Local model server" FontWeight="Bold"/>
-          <TextBox x:Name="LocalServerBaseUrlBox" Text="{Binding LocalServerBaseUrl}"
-                   PlaceholderText="http://127.0.0.1:1234"
-                   ToolTip.Tip="The address of a model server running on this machine or your network, for example http://127.0.0.1:1234. Leave it blank to leave this provider unconfigured."/>
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button x:Name="TestLocalServerButton" Content="{Binding LocalServerTestLabel}"
-                    Command="{Binding TestLocalServerCommand}"
-                    IsVisible="{Binding CanTestLocalServer}"
-                    ToolTip.Tip="Read this server's model list with the address above, so a wrong address or a server that is not running is caught here rather than on the first turn."/>
-          </StackPanel>
-          <TextBlock x:Name="LocalServerTestResultText" Text="{Binding LocalServerTestResult}"
-                     TextWrapping="Wrap" FontSize="12"
-                     IsVisible="{Binding HasLocalServerTestResult}"/>
-          <TextBlock
-              Text="Run LM Studio, llama.cpp's server, vLLM or Ollama and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. The address is the whole configuration and there is nothing else to set up: enter the URL your server listens on, for example http://127.0.0.1:1234, and Test reads its model list so a wrong address is caught before it is saved. Leave the field blank and this provider is not offered at all. A server that is configured but not running is not an error here - its models do not appear until it is, and the model search says so. The address applies to every workspace."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
-
-          <Separator Margin="0,8,0,0"/>
-        </StackPanel>
-      </TabItem>
-      <TabItem Header="Skills">
-        <StackPanel Spacing="10">
-          <TextBlock Text="Skill registry" FontWeight="Bold"/>
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Text="Default install target" VerticalAlignment="Center"/>
-            <ComboBox x:Name="SkillRegistryTargetBox" SelectedIndex="{Binding SkillRegistryTargetIndex}" MinWidth="120">
-              <ComboBoxItem Content="Unset (ask every install)"/>
-              <ComboBoxItem Content="Global directory"/>
-              <ComboBoxItem Content="Workspace directory"/>
-            </ComboBox>
-          </StackPanel>
-          <TextBlock Text="Where skill_registry installs go when the tool call names no target. Applies to newly opened agents." Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
-
-          <Separator Margin="0,4,0,0"/>
-          <TextBlock Text="Session files" FontWeight="Bold" Margin="0,4,0,0"/>
-          <TextBlock Text="Every workspace (loaded for every workspace)" Opacity="0.8" FontSize="12"/>
-          <ItemsControl x:Name="GlobalSessionFilesList" ItemsSource="{Binding GlobalSessionFiles}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:SessionFileRow">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <CheckBox IsChecked="{Binding Enabled}"/>
-                  <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
-                             TextTrimming="CharacterEllipsis" MaxWidth="380"
-                             ToolTip.Tip="{Binding Path}"/>
-                  <Button
-                          Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalFileCommand}"
-                          CommandParameter="{Binding}" Padding="2,0">
-                    <lucide:LucideIcon Kind="X" Size="12"/>
-                  </Button>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="OpenRouter"/>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock x:Name="SignInStatusText" Text="{Binding SignInStatus}"
+                             VerticalAlignment="Center"/>
+                  <Button x:Name="SignInButton" Content="{Binding SignInLabel}"
+                          Command="{Binding SignInCommand}"
+                          IsVisible="{Binding ShowsSignInButton}"/>
+                  <Button x:Name="SignOutButton" Content="Sign out"
+                          Command="{Binding SignOutCommand}"
+                          IsVisible="{Binding IsSignedIn}"/>
+                  <Button x:Name="TestOpenRouterButton" Content="{Binding OpenRouterTestLabel}"
+                          Command="{Binding TestOpenRouterCommand}"
+                          IsVisible="{Binding CanTestOpenRouter}"
+                          ToolTip.Tip="Pull this provider's model list with the key above, so a wrong key is caught here rather than on the first turn. Save makes the models appear in the model search."/>
                 </StackPanel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <Button x:Name="PickGlobalFileButton" Content="Add file…"
-                  Command="{Binding PickGlobalFileCommand}" HorizontalAlignment="Left"/>
-          <TextBlock
-              Text="Checked files are read at session start and injected verbatim into the system prompt, before this workspace's own files. Missing or unreadable files are skipped with a note."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
+                <TextBlock x:Name="OpenRouterTestResultText" Text="{Binding OpenRouterTestResult}"
+                           TextWrapping="Wrap" FontSize="12"
+                           IsVisible="{Binding HasOpenRouterTestResult}"/>
+                <TextBlock Text="{Binding SignInError}" Foreground="OrangeRed" TextWrapping="Wrap"
+                           FontSize="12"
+                           IsVisible="{Binding HasSignInError}"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Model key"/>
+                    <TextBox x:Name="OpenRouterKeyBox" Text="{Binding OpenRouterKey}"
+                             PasswordChar="{Binding KeyPasswordChar}"
+                             IsVisible="{Binding ShowsKeyField}"
+                             PlaceholderText="Paste an OpenRouter API key"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Management key (optional)"/>
+                    <TextBox x:Name="OpenRouterManagementKeyBox" Text="{Binding OpenRouterManagementKey}"
+                             PasswordChar="{Binding KeyPasswordChar}"
+                             PlaceholderText="No OpenRouter management key configured"/>
+                  </StackPanel>
+                </Grid>
+                <CheckBox x:Name="ShowKeysCheck" Content="Show keys" IsChecked="{Binding KeysVisible}"/>
+                <TextBlock Classes="muted"
+                    Text="Sign in to create a key in your own OpenRouter account. Once a key is configured this page says so and the key field is gone; Sign out clears it, and Save removes the stored key. Keys are stored encrypted on this machine (Windows DPAPI) and apply to newly opened agents. Leave the management key field blank to remove that key. The management key (sk-or-... from openrouter.ai/settings/keys, marked as a management key) unlocks the openrouter_management tool; it never touches model calls."/>
+              </StackPanel>
+            </Border>
 
-          <Separator Margin="0,4,0,0"/>
-          <TextBlock Text="Skill directories" FontWeight="Bold" Margin="0,4,0,0"/>
-          <TextBlock Text="Every workspace (scanned for every workspace)" Opacity="0.8" FontSize="12"/>
-          <ItemsControl x:Name="GlobalSkillDirectoriesList" ItemsSource="{Binding GlobalSkillDirectories}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:SessionFileRow">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <CheckBox IsChecked="{Binding Enabled}"/>
-                  <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
-                             TextTrimming="CharacterEllipsis" MaxWidth="380"
-                             ToolTip.Tip="{Binding Path}"/>
-                  <Button
-                          Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalSkillDirectoryCommand}"
-                          CommandParameter="{Binding}" Padding="2,0">
-                    <lucide:LucideIcon Kind="X" Size="12"/>
-                  </Button>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Cloudflare Workers AI"/>
+                <TextBlock x:Name="CloudflareStatusText" Text="{Binding CloudflareStatus}"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Account id"/>
+                    <TextBox x:Name="CloudflareAccountIdBox" Text="{Binding CloudflareAccountId}"
+                             PasswordChar="{Binding KeyPasswordChar}"
+                             PlaceholderText="Cloudflare account id"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Classes="field-label" Text="API token"/>
+                    <TextBox x:Name="CloudflareApiTokenBox" Text="{Binding CloudflareApiToken}"
+                             PasswordChar="{Binding KeyPasswordChar}"
+                             PlaceholderText="Cloudflare API token"/>
+                  </StackPanel>
+                </Grid>
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="field-label" Text="AI Gateway id (optional)"/>
+                  <TextBox x:Name="CloudflareGatewayIdBox" Text="{Binding CloudflareGatewayId}"
+                           PlaceholderText="AI Gateway id (optional)"
+                           ToolTip.Tip="Optional. When set, every Workers AI call is routed through this AI Gateway, which is what gives it logging, caching, and rate limiting. Leave blank to call Workers AI directly."/>
                 </StackPanel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <Button x:Name="PickGlobalSkillDirectoryButton" Content="Add directory…"
-                  Command="{Binding PickGlobalSkillDirectoryCommand}" HorizontalAlignment="Left"/>
-          <TextBlock
-              Text="Checked directories are scanned at session start for file skills (agentskills.io SKILL.md folders); a workspace directory equal to a global one is scanned once."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
-          <TextBlock x:Name="SkillsFileErrorText" Text="{Binding FileError}"
-                     Foreground="OrangeRed" TextWrapping="Wrap" FontSize="12"
-                     IsVisible="{Binding FileError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-
-          <Separator Margin="0,4,0,0"/>
-          <TextBlock Text="Workflow directories" FontWeight="Bold" Margin="0,4,0,0"/>
-          <TextBlock Text="Every workspace (scanned for every workspace)" Opacity="0.8" FontSize="12"/>
-          <ItemsControl x:Name="GlobalWorkflowDirectoriesList" ItemsSource="{Binding GlobalWorkflowDirectories}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="vm:SessionFileRow">
-                <StackPanel Orientation="Horizontal" Spacing="6">
-                  <CheckBox IsChecked="{Binding Enabled}"/>
-                  <TextBlock Text="{Binding Path}" VerticalAlignment="Center"
-                             TextTrimming="CharacterEllipsis" MaxWidth="380"
-                             ToolTip.Tip="{Binding Path}"/>
-                  <Button
-                          Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalWorkflowDirectoryCommand}"
-                          CommandParameter="{Binding}" Padding="2,0">
-                    <lucide:LucideIcon Kind="X" Size="12"/>
-                  </Button>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="TestCloudflareButton" Content="{Binding CloudflareTestLabel}"
+                          Command="{Binding TestCloudflareCommand}"
+                          IsVisible="{Binding CanTestCloudflare}"
+                          ToolTip.Tip="Pull this account's model list with the account id and token above, so a wrong credential is caught here rather than on the first turn. Save makes the models appear in the model search."/>
                 </StackPanel>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-          <Button x:Name="PickGlobalWorkflowDirectoryButton" Content="Add directory…"
-                  Command="{Binding PickGlobalWorkflowDirectoryCommand}" HorizontalAlignment="Left"/>
-          <TextBlock
-              Text="Checked directories are scanned for C# workflow scripts. A script outside the workspace runs only when it sits in one of these directories; a workspace directory shadows a global one on the same script name."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
-        </StackPanel>
-      </TabItem>
-      <TabItem Header="Language servers">
-        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
-          <TextBlock Grid.Row="0" TextWrapping="Wrap" Opacity="0.75" FontSize="12">
-            Every language this app can serve, and which of them this machine has. Nothing is
-            installed until you install it, except C#, which ships with the app. A language whose
-            toolchain this machine lacks stays listed and says what is missing. Installs land in
-            the app's own cache directory, and removing one deletes only that directory.
-          </TextBlock>
+                <TextBlock x:Name="CloudflareTestResultText" Text="{Binding CloudflareTestResult}"
+                           TextWrapping="Wrap" FontSize="12"
+                           IsVisible="{Binding HasCloudflareTestResult}"/>
+                <TextBlock Classes="muted"
+                    Text="The account id and API token are both needed: Cloudflare models appear in the model search only while both are configured. The gateway id is optional - it routes every call through that AI Gateway so its logging, caching, and rate limiting apply. Test pulls this account's models with what is in the fields, so a wrong credential is caught before it is saved. Saving then makes those models appear in the model search of the agents already open, with no restart. The credential applies to every workspace and is stored encrypted on this machine (Windows DPAPI), exactly like the OpenRouter key. Leave a field blank to remove it; clearing either removes Cloudflare from the model search. The token needs Workers AI read access on that account."/>
+              </StackPanel>
+            </Border>
 
-          <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8">
-            <TextBlock x:Name="LanguageServersLoadingText"
-                       Text="{Binding LanguageServersPage.LoadingText}"
-                       Opacity="0.7" FontSize="12" VerticalAlignment="Center"
-                       IsVisible="{Binding LanguageServersPage.IsLoading}"/>
-            <TextBlock x:Name="LanguageServersErrorText"
-                       Text="{Binding LanguageServersPage.PageError}" Foreground="OrangeRed"
-                       TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center"
-                       IsVisible="{Binding LanguageServersPage.PageError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-            <TextBlock x:Name="LanguageServersUnavailableText"
-                       Text="This host wired no language-server seams, so there is nothing to install or remove here."
-                       Opacity="0.75" FontSize="12" VerticalAlignment="Center"
-                       IsVisible="{Binding !HasLanguageServersPage}"/>
-            <Button x:Name="RefreshLanguageServersButton" Content="Refresh"
-                    Command="{Binding LanguageServersPage.RefreshCommand}"
-                    HorizontalAlignment="Right"
-                    IsVisible="{Binding HasLanguageServersPage}"/>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Local model server"/>
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="field-label" Text="Server address"/>
+                  <TextBox x:Name="LocalServerBaseUrlBox" Text="{Binding LocalServerBaseUrl}"
+                           PlaceholderText="http://127.0.0.1:1234"
+                           ToolTip.Tip="The address of a model server running on this machine or your network, for example http://127.0.0.1:1234. Leave it blank to leave this provider unconfigured."/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="TestLocalServerButton" Content="{Binding LocalServerTestLabel}"
+                          Command="{Binding TestLocalServerCommand}"
+                          IsVisible="{Binding CanTestLocalServer}"
+                          ToolTip.Tip="Read this server's model list with the address above, so a wrong address or a server that is not running is caught here rather than on the first turn."/>
+                </StackPanel>
+                <TextBlock x:Name="LocalServerTestResultText" Text="{Binding LocalServerTestResult}"
+                           TextWrapping="Wrap" FontSize="12"
+                           IsVisible="{Binding HasLocalServerTestResult}"/>
+                <TextBlock Classes="muted"
+                    Text="Run LM Studio, llama.cpp's server, vLLM or Ollama and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. The address is the whole configuration and there is nothing else to set up: enter the URL your server listens on, for example http://127.0.0.1:1234, and Test reads its model list so a wrong address is caught before it is saved. Leave the field blank and this provider is not offered at all. A server that is configured but not running is not an error here - its models do not appear until it is, and the model search says so. The address applies to every workspace."/>
+              </StackPanel>
+            </Border>
           </StackPanel>
+        </ScrollViewer>
 
-          <ScrollViewer Grid.Row="2">
-            <ItemsControl x:Name="LanguageList" ItemsSource="{Binding LanguageServersPage.Rows}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:LanguageServerRowViewModel">
-                  <Border BorderBrush="#33808080" BorderThickness="0,0,0,1" Padding="0,8">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <StackPanel Grid.Column="0" Spacing="2">
-                        <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}"/>
-                        <TextBlock FontSize="12" Opacity="0.7" Text="{Binding StatusText}"/>
-                        <TextBlock FontSize="12" Opacity="0.55" TextWrapping="Wrap"
-                                   Text="{Binding StatusDetail}"/>
-                      </StackPanel>
-                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
-                                  VerticalAlignment="Center">
-                        <Button x:Name="InstallButton" Content="Install"
-                                Command="{Binding InstallCommand}"
-                                IsVisible="{Binding CanInstall}"/>
-                        <Button x:Name="UpdateButton" Content="Update"
-                                Command="{Binding UpdateCommand}"
-                                IsVisible="{Binding CanUpdate}"/>
-                        <Button x:Name="RemoveButton" Content="Remove"
-                                Command="{Binding RemoveCommand}"
-                                IsVisible="{Binding CanRemove}"/>
-                      </StackPanel>
-                    </Grid>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
-        </Grid>
-      </TabItem>
-      <TabItem Header="Tools">
-        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
-          <TextBlock Grid.Row="0" TextWrapping="Wrap" Opacity="0.75" FontSize="12">
-            Which of this machine's console programs and scripts agents are told about. Nothing is
-            ticked until you tick it, so a fresh install tells agents about no tools at all.
-            Ticked tools are named to every agent this app opens; a ticked tool that is no longer
-            on the PATH is kept, shown as unavailable, and left out of what agents are told.
-            Changes apply from the next app launch.
-          </TextBlock>
+        <ScrollViewer x:Name="SkillsPageScroll" IsVisible="{Binding IsSkillsPage}">
+          <StackPanel x:Name="SkillsPageContent" Spacing="16" Margin="24,20,24,24">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="page-title" Text="Skills"/>
+              <TextBlock Classes="muted" Text="Where skills are installed, and the session files and directories every workspace loads."/>
+            </StackPanel>
 
-          <StackPanel Grid.Row="1" x:Name="ToolsPagePanel" Spacing="6"
-                      IsVisible="{Binding HasToolsPage}">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBox Grid.Column="0" x:Name="ToolsSearchBox"
-                       Text="{Binding ToolsPage.SearchText}"
-                       PlaceholderText="Filter by name"/>
-              <Button Grid.Column="1" x:Name="ToolsRescanButton" Content="Rescan"
-                      Command="{Binding ToolsPage.LoadCommand}"/>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Skill registry"/>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Classes="field-label" Text="Default install target" VerticalAlignment="Center"/>
+                  <ComboBox x:Name="SkillRegistryTargetBox" SelectedIndex="{Binding SkillRegistryTargetIndex}" MinWidth="220">
+                    <ComboBoxItem Content="Unset (ask every install)"/>
+                    <ComboBoxItem Content="Global directory"/>
+                    <ComboBoxItem Content="Workspace directory"/>
+                  </ComboBox>
+                </StackPanel>
+                <TextBlock Classes="muted" Text="Where skill_registry installs go when the tool call names no target. Applies to newly opened agents."/>
+              </StackPanel>
+            </Border>
+
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="16">
+              <Border Grid.Row="0" Grid.Column="0" Classes="card">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="section-title" Text="Session files"/>
+                  <TextBlock Classes="muted" Text="Every workspace (loaded for every workspace)"/>
+                  <ItemsControl x:Name="GlobalSessionFilesList" ItemsSource="{Binding GlobalSessionFiles}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SessionFileRow">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                          <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Path}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                          <Button Grid.Column="2"
+                                  Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalFileCommand}"
+                                  CommandParameter="{Binding}" Padding="2,0">
+                            <lucide:LucideIcon Kind="X" Size="12"/>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button x:Name="PickGlobalFileButton" Content="Add file…"
+                          Command="{Binding PickGlobalFileCommand}" HorizontalAlignment="Left"/>
+                  <TextBlock Classes="muted"
+                      Text="Checked files are read at session start and injected verbatim into the system prompt, before this workspace's own files. Missing or unreadable files are skipped with a note."/>
+                </StackPanel>
+              </Border>
+
+              <Border Grid.Row="0" Grid.Column="1" Classes="card">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="section-title" Text="Skill directories"/>
+                  <TextBlock Classes="muted" Text="Every workspace (scanned for every workspace)"/>
+                  <ItemsControl x:Name="GlobalSkillDirectoriesList" ItemsSource="{Binding GlobalSkillDirectories}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SessionFileRow">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                          <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Path}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                          <Button Grid.Column="2"
+                                  Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalSkillDirectoryCommand}"
+                                  CommandParameter="{Binding}" Padding="2,0">
+                            <lucide:LucideIcon Kind="X" Size="12"/>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button x:Name="PickGlobalSkillDirectoryButton" Content="Add directory…"
+                          Command="{Binding PickGlobalSkillDirectoryCommand}" HorizontalAlignment="Left"/>
+                  <TextBlock Classes="muted"
+                      Text="Checked directories are scanned at session start for file skills (agentskills.io SKILL.md folders); a workspace directory equal to a global one is scanned once."/>
+                  <TextBlock x:Name="SkillsFileErrorText" Text="{Binding FileError}"
+                             Foreground="OrangeRed" TextWrapping="Wrap" FontSize="12"
+                             IsVisible="{Binding FileError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                </StackPanel>
+              </Border>
+
+              <Border Grid.Row="1" Grid.Column="0" Classes="card">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="section-title" Text="Workflow directories"/>
+                  <TextBlock Classes="muted" Text="Every workspace (scanned for every workspace)"/>
+                  <ItemsControl x:Name="GlobalWorkflowDirectoriesList" ItemsSource="{Binding GlobalWorkflowDirectories}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SessionFileRow">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                          <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Path}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                          <Button Grid.Column="2"
+                                  Command="{Binding $parent[ItemsControl].DataContext.RemoveGlobalWorkflowDirectoryCommand}"
+                                  CommandParameter="{Binding}" Padding="2,0">
+                            <lucide:LucideIcon Kind="X" Size="12"/>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button x:Name="PickGlobalWorkflowDirectoryButton" Content="Add directory…"
+                          Command="{Binding PickGlobalWorkflowDirectoryCommand}" HorizontalAlignment="Left"/>
+                  <TextBlock Classes="muted"
+                      Text="Checked directories are scanned for C# workflow scripts. A script outside the workspace runs only when it sits in one of these directories; a workspace directory shadows a global one on the same script name."/>
+                </StackPanel>
+              </Border>
             </Grid>
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-              <TextBox Grid.Column="0" x:Name="ToolsAddNameBox"
-                       Text="{Binding ToolsPage.NameToAdd}"
-                       PlaceholderText="Add a tool name that is not on the PATH"/>
-              <Button Grid.Column="1" x:Name="ToolsAddNameButton" Content="Add"
-                      Command="{Binding ToolsPage.AddNameCommand}"/>
+          </StackPanel>
+        </ScrollViewer>
+
+        <Grid x:Name="LanguageServersPageContent" IsVisible="{Binding IsLanguageServersPage}"
+              RowDefinitions="Auto,Auto,*" RowSpacing="16" Margin="24,20,24,24">
+          <StackPanel Grid.Row="0" Spacing="4">
+            <TextBlock Classes="page-title" Text="Language servers"/>
+            <TextBlock Classes="muted"
+                Text="Every language this app can serve, and which of them this machine has. Nothing is installed until you install it, except C#, which ships with the app. A language whose toolchain this machine lacks stays listed and says what is missing. Installs land in the app's own cache directory, and removing one deletes only that directory."/>
+          </StackPanel>
+
+          <Border Grid.Row="1" Classes="card">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <StackPanel Grid.Column="0" Spacing="4">
+                <TextBlock x:Name="LanguageServersLoadingText"
+                           Text="{Binding LanguageServersPage.LoadingText}"
+                           Opacity="0.7" FontSize="12"
+                           IsVisible="{Binding LanguageServersPage.IsLoading}"/>
+                <TextBlock x:Name="LanguageServersErrorText"
+                           Text="{Binding LanguageServersPage.PageError}" Foreground="OrangeRed"
+                           TextWrapping="Wrap" FontSize="12"
+                           IsVisible="{Binding LanguageServersPage.PageError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                <TextBlock x:Name="LanguageServersUnavailableText"
+                           Text="This host wired no language-server seams, so there is nothing to install or remove here."
+                           Classes="muted"
+                           IsVisible="{Binding !HasLanguageServersPage}"/>
+              </StackPanel>
+              <Button Grid.Column="1" x:Name="RefreshLanguageServersButton" Content="Refresh"
+                      Command="{Binding LanguageServersPage.RefreshCommand}"
+                      VerticalAlignment="Top"
+                      IsVisible="{Binding HasLanguageServersPage}"/>
             </Grid>
-            <TextBlock x:Name="ToolsSummaryText" Text="{Binding ToolsPage.SummaryText}"
-                       FontWeight="SemiBold"/>
-            <TextBlock x:Name="ToolsLoadingText" Text="Reading the PATH..." Opacity="0.7"
-                       FontSize="12" IsVisible="{Binding ToolsPage.IsLoading}"/>
-            <TextBlock x:Name="ToolsStatusText" Text="{Binding ToolsPage.StatusText}" Opacity="0.7"
-                       TextWrapping="Wrap" FontSize="12"
-                       IsVisible="{Binding ToolsPage.StatusText, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-          </StackPanel>
+          </Border>
 
-          <TextBlock Grid.Row="1" x:Name="ToolsUnavailableText"
-                     Text="This host keeps no app preferences, so a tool selection could not be saved here."
-                     Opacity="0.75" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Top"
-                     IsVisible="{Binding !HasToolsPage}"/>
-
-          <ScrollViewer Grid.Row="2">
-            <ItemsControl x:Name="ToolsGroupList" ItemsSource="{Binding ToolsPage.Groups}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:ToolGroupViewModel">
-                  <Border BorderBrush="#33808080" BorderThickness="0,0,0,1" Padding="0,6">
-                    <Expander IsExpanded="{Binding IsExpanded}">
-                      <Expander.Header>
-                        <TextBlock Text="{Binding HeaderText}" FontWeight="SemiBold"
-                                   TextWrapping="Wrap"/>
-                      </Expander.Header>
-                      <ItemsControl ItemsSource="{Binding Rows}">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate x:DataType="vm:ToolRowViewModel">
-                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,2">
-                              <CheckBox Grid.Column="0" IsChecked="{Binding IsTicked}"/>
-                              <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
-                                          VerticalAlignment="Center">
-                                <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding AvailabilityText}" FontSize="12"
-                                           Opacity="0.6" VerticalAlignment="Center"
-                                           IsVisible="{Binding IsUnavailable}"/>
-                              </StackPanel>
-                            </Grid>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
-                    </Expander>
-                  </Border>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-          </ScrollViewer>
+          <Border Grid.Row="2" Classes="card" Padding="16,8">
+            <ScrollViewer>
+              <ItemsControl x:Name="LanguageList" ItemsSource="{Binding LanguageServersPage.Rows}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:LanguageServerRowViewModel">
+                    <Border BorderBrush="#33808080" BorderThickness="0,0,0,1" Padding="0,8">
+                      <Grid ColumnDefinitions="*,Auto">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                          <TextBlock FontWeight="SemiBold" Text="{Binding DisplayName}"/>
+                          <TextBlock FontSize="12" Opacity="0.7" Text="{Binding StatusText}"/>
+                          <TextBlock FontSize="12" Opacity="0.55" TextWrapping="Wrap"
+                                     Text="{Binding StatusDetail}"/>
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                    VerticalAlignment="Center">
+                          <Button x:Name="InstallButton" Content="Install"
+                                  Command="{Binding InstallCommand}"
+                                  IsVisible="{Binding CanInstall}"/>
+                          <Button x:Name="UpdateButton" Content="Update"
+                                  Command="{Binding UpdateCommand}"
+                                  IsVisible="{Binding CanUpdate}"/>
+                          <Button x:Name="RemoveButton" Content="Remove"
+                                  Command="{Binding RemoveCommand}"
+                                  IsVisible="{Binding CanRemove}"/>
+                        </StackPanel>
+                      </Grid>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Border>
         </Grid>
-      </TabItem>
-      <TabItem Header="Agents">
-        <StackPanel Spacing="10">
-          <TextBlock Text="Max concurrent agents" FontWeight="Bold"/>
-          <TextBox x:Name="MaxConcurrentAgentsBox" Text="{Binding MaxConcurrentAgentsText}"
-                   PlaceholderText="4"/>
-          <TextBlock Text="Default sub-agent model" FontWeight="Bold" Margin="0,6,0,0"/>
-          <TextBox x:Name="DefaultModelBox" Text="{Binding DefaultModelText}"
-                   PlaceholderText="No default — spawns pass a model explicitly"/>
-          <CheckBox x:Name="ComputerUseCheck" Content="Enable computer use (desktop automation tool)"
-                    IsChecked="{Binding ComputerUse}" Margin="0,4,0,0"
-                    ToolTip.Tip="Adds the 'computer' tool to newly opened agents. Applies to sessions opened from now on."/>
-          <TextBlock Text="Root turn budget" FontWeight="Bold" Margin="0,6,0,0"/>
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBox x:Name="RootTurnIdleBox" Text="{Binding RootTurnIdleText}" Width="140"
-                     PlaceholderText="blank = 00:02:00"/>
-            <TextBlock Text="Idle bound" VerticalAlignment="Center" FontSize="12"/>
+
+        <Grid x:Name="ToolsPageContent" IsVisible="{Binding IsToolsPage}"
+              RowDefinitions="Auto,Auto,*" RowSpacing="16" Margin="24,20,24,24">
+          <StackPanel Grid.Row="0" Spacing="4">
+            <TextBlock Classes="page-title" Text="Tools"/>
+            <TextBlock Classes="muted"
+                Text="Which of this machine's console programs and scripts agents are told about. Nothing is ticked until you tick it, so a fresh install tells agents about no tools at all. Ticked tools are named to every agent this app opens; a ticked tool that is no longer on the PATH is kept, shown as unavailable, and left out of what agents are told. Changes apply from the next app launch."/>
           </StackPanel>
 
-          <TextBlock Text="Watchdog" FontWeight="Bold" Margin="0,6,0,0"/>
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBox x:Name="WatchdogTickBox" Text="{Binding WatchdogTickText}" Width="140"
-                     PlaceholderText="blank = 00:01:00"/>
-            <TextBlock Text="Tick interval" VerticalAlignment="Center" FontSize="12"/>
+          <Border Grid.Row="1" Classes="card">
+            <Panel>
+              <StackPanel x:Name="ToolsPagePanel" Spacing="8"
+                          IsVisible="{Binding HasToolsPage}">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Grid.Column="0" x:Name="ToolsSearchBox"
+                           Text="{Binding ToolsPage.SearchText}"
+                           PlaceholderText="Filter by name"/>
+                  <Button Grid.Column="1" x:Name="ToolsRescanButton" Content="Rescan"
+                          Command="{Binding ToolsPage.LoadCommand}"/>
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                  <TextBox Grid.Column="0" x:Name="ToolsAddNameBox"
+                           Text="{Binding ToolsPage.NameToAdd}"
+                           PlaceholderText="Add a tool name that is not on the PATH"/>
+                  <Button Grid.Column="1" x:Name="ToolsAddNameButton" Content="Add"
+                          Command="{Binding ToolsPage.AddNameCommand}"/>
+                </Grid>
+                <TextBlock x:Name="ToolsSummaryText" Text="{Binding ToolsPage.SummaryText}"
+                           FontWeight="SemiBold"/>
+                <TextBlock x:Name="ToolsLoadingText" Text="Reading the PATH..." Opacity="0.7"
+                           FontSize="12" IsVisible="{Binding ToolsPage.IsLoading}"/>
+                <TextBlock x:Name="ToolsStatusText" Text="{Binding ToolsPage.StatusText}" Opacity="0.7"
+                           TextWrapping="Wrap" FontSize="12"
+                           IsVisible="{Binding ToolsPage.StatusText, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+              </StackPanel>
+              <TextBlock x:Name="ToolsUnavailableText"
+                         Text="This host keeps no app preferences, so a tool selection could not be saved here."
+                         Classes="muted"
+                         IsVisible="{Binding !HasToolsPage}"/>
+            </Panel>
+          </Border>
+
+          <Border Grid.Row="2" Classes="card" Padding="16,8">
+            <ScrollViewer>
+              <ItemsControl x:Name="ToolsGroupList" ItemsSource="{Binding ToolsPage.Groups}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:ToolGroupViewModel">
+                    <Border BorderBrush="#33808080" BorderThickness="0,0,0,1" Padding="0,6">
+                      <Expander IsExpanded="{Binding IsExpanded}">
+                        <Expander.Header>
+                          <TextBlock Text="{Binding HeaderText}" FontWeight="SemiBold"
+                                     TextWrapping="Wrap"/>
+                        </Expander.Header>
+                        <ItemsControl ItemsSource="{Binding Rows}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ToolRowViewModel">
+                              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,2">
+                                <CheckBox Grid.Column="0" IsChecked="{Binding IsTicked}"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                            VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                                  <TextBlock Text="{Binding AvailabilityText}" FontSize="12"
+                                             Opacity="0.6" VerticalAlignment="Center"
+                                             IsVisible="{Binding IsUnavailable}"/>
+                                </StackPanel>
+                              </Grid>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </Expander>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Border>
+        </Grid>
+
+        <ScrollViewer x:Name="AgentsPageScroll" IsVisible="{Binding IsAgentsPage}">
+          <StackPanel x:Name="AgentsPageContent" Spacing="16" Margin="24,20,24,24">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="page-title" Text="Agents"/>
+              <TextBlock Classes="muted" Text="How many agents run at once, what they spawn, and when a stalled child is restarted."/>
+            </StackPanel>
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Sub-agents"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Max concurrent agents"/>
+                    <TextBox x:Name="MaxConcurrentAgentsBox" Text="{Binding MaxConcurrentAgentsText}"
+                             PlaceholderText="4"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Default sub-agent model"/>
+                    <TextBox x:Name="DefaultModelBox" Text="{Binding DefaultModelText}"
+                             PlaceholderText="No default — spawns pass a model explicitly"/>
+                  </StackPanel>
+                </Grid>
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="field-label" Text="Root turn idle bound"/>
+                  <TextBox x:Name="RootTurnIdleBox" Text="{Binding RootTurnIdleText}"
+                           PlaceholderText="blank = 00:02:00"/>
+                </StackPanel>
+                <CheckBox x:Name="ComputerUseCheck" Content="Enable computer use (desktop automation tool)"
+                          IsChecked="{Binding ComputerUse}"
+                          ToolTip.Tip="Adds the 'computer' tool to newly opened agents. Applies to sessions opened from now on."/>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Watchdog"/>
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="20">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Tick interval"/>
+                    <TextBox x:Name="WatchdogTickBox" Text="{Binding WatchdogTickText}"
+                             PlaceholderText="blank = 00:01:00"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Idle threshold"/>
+                    <TextBox x:Name="WatchdogIdleBox" Text="{Binding WatchdogIdleText}"
+                             PlaceholderText="blank = 00:15:00"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Max wrap-up attempts"/>
+                    <TextBox x:Name="WatchdogWrapUpBox" Text="{Binding WatchdogWrapUpText}"
+                             PlaceholderText="blank = 1"/>
+                  </StackPanel>
+                </Grid>
+                <TextBlock Classes="muted"
+                    Text="The watchdog restarts a child agent that stops making progress: it samples each running child's activity every tick interval, and a child idle past the threshold is cancelled and restarted once with a wrap-up nudge (its partial work is kept); a second idle breach marks it failed. Max wrap-up attempts is how many of those nudged restarts a child may receive. Durations use constant format — '00:01:00' is one minute; a bare number is rejected (it would read as days). Blank fields keep the defaults. The child host applies changes to newly opened agents; the app-side watchdog binds them once per process — changes reach it after the app restarts."/>
+              </StackPanel>
+            </Border>
           </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBox x:Name="WatchdogIdleBox" Text="{Binding WatchdogIdleText}" Width="140"
-                     PlaceholderText="blank = 00:15:00"/>
-            <TextBlock Text="Idle threshold" VerticalAlignment="Center" FontSize="12"/>
+        </ScrollViewer>
+
+        <ScrollViewer x:Name="AdvancedPageScroll" IsVisible="{Binding IsAdvancedPage}">
+          <StackPanel x:Name="AdvancedPageContent" Spacing="16" Margin="24,20,24,24">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="page-title" Text="Advanced"/>
+              <TextBlock Classes="muted" Text="Overrides for the provider endpoints agents call."/>
+            </StackPanel>
+
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="section-title" Text="OpenRouter base URL"/>
+                <TextBox x:Name="OpenRouterBaseUrlBox" Text="{Binding OpenRouterBaseUrlText}"
+                         PlaceholderText="https://openrouter.ai (provider default)"/>
+                <TextBlock Classes="muted"
+                    Text="Overrides the provider API root — for gateways or proxies that mirror the provider's API. Leave the field blank to use the provider default. The stored address is not a secret and applies to newly opened agents."/>
+              </StackPanel>
+            </Border>
           </StackPanel>
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBox x:Name="WatchdogWrapUpBox" Text="{Binding WatchdogWrapUpText}" Width="140"
-                     PlaceholderText="blank = 1"/>
-            <TextBlock Text="Max wrap-up attempts" VerticalAlignment="Center" FontSize="12"/>
+        </ScrollViewer>
+
+        <ScrollViewer x:Name="GitPageScroll" IsVisible="{Binding IsGitPage}">
+          <StackPanel x:Name="GitPageContent" Spacing="16" Margin="24,20,24,24">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="page-title" Text="Git"/>
+              <TextBlock Classes="muted" Text="How the commits this app writes are worded."/>
+            </StackPanel>
+
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <TextBlock Classes="section-title" Text="Commit style"/>
+                <ComboBox x:Name="CommitStyleBox" ItemsSource="{Binding CommitStyles}"
+                          SelectedItem="{Binding SelectedCommitStyle}" HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                      <TextBlock Text="{Binding Display}"/>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+                <TextBlock Classes="muted"
+                    Text="Applies to newly opened agents and to the next commit in open ones. Conventional uses type/scope, Gitmoji an emoji key, Plain a bare description."/>
+              </StackPanel>
+            </Border>
           </StackPanel>
-          <TextBlock
-              Text="The watchdog restarts a child agent that stops making progress: it samples each running child's activity every tick interval, and a child idle past the threshold is cancelled and restarted once with a wrap-up nudge (its partial work is kept); a second idle breach marks it failed. Max wrap-up attempts is how many of those nudged restarts a child may receive. Durations use constant format — '00:01:00' is one minute; a bare number is rejected (it would read as days). Blank fields keep the defaults. The child host applies changes to newly opened agents; the app-side watchdog binds them once per process — changes reach it after the app restarts."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
+        </ScrollViewer>
+      </Panel>
+    </Border>
+
+    <Border Grid.Row="1" Grid.ColumnSpan="2" BorderBrush="#26808080" BorderThickness="0,1,0,0" Padding="24,12">
+      <StackPanel Spacing="8">
+        <TextBlock x:Name="ValidationErrorText" Text="{Binding ValidationError}" Foreground="OrangeRed"
+                   TextWrapping="Wrap" FontSize="12"
+                   IsVisible="{Binding ValidationError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button x:Name="CancelButton" Content="Cancel" Click="OnCancel"/>
+          <Button x:Name="SaveButton" Content="Save" Command="{Binding SaveCommand}"/>
         </StackPanel>
-      </TabItem>
-      <TabItem Header="Advanced">
-        <StackPanel Spacing="10">
-          <TextBlock Text="OpenRouter base URL" FontWeight="Bold"/>
-          <TextBox x:Name="OpenRouterBaseUrlBox" Text="{Binding OpenRouterBaseUrlText}"
-                   PlaceholderText="https://openrouter.ai (provider default)"/>
-          <TextBlock
-              Text="Overrides the provider API root — for gateways or proxies that mirror the provider's API. Leave the field blank to use the provider default. The stored address is not a secret and applies to newly opened agents."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
-        </StackPanel>
-      </TabItem>
-      <TabItem Header="Git">
-        <StackPanel Spacing="10">
-          <TextBlock Text="Commit style" FontWeight="Bold"/>
-          <ComboBox x:Name="CommitStyleBox" ItemsSource="{Binding CommitStyles}" SelectedItem="{Binding SelectedCommitStyle}">
-            <ComboBox.ItemTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding Display}"/>
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <TextBlock
-              Text="Applies to newly opened agents and to the next commit in open ones. Conventional uses type/scope, Gitmoji an emoji key, Plain a bare description."
-              Opacity="0.6" TextWrapping="Wrap" FontSize="12"/>
-        </StackPanel>
-      </TabItem>
-    </TabControl>
-  </DockPanel>
+      </StackPanel>
+    </Border>
+  </Grid>
 </Window>

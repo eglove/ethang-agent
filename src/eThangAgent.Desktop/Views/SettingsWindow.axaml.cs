@@ -5,24 +5,19 @@ using eThangAgent.Desktop.ViewModels;
 
 namespace eThangAgent.Desktop.Views;
 
-/// <summary>The settings modal: eight categorized tabs - API Keys (the sign-in state,
-///     the key field while nothing is configured, and the masked management key),
-///     Skills (registry default target plus the two lists that apply to EVERY workspace:
-///     session files and skill directories), Language servers (this machine's install state,
-///     with install / update / remove), Tools (which command-line tools agents are told
-///     about), Agents (sub-agent and watchdog knobs), Advanced
-///     (provider base URL), Git (commit style) - with a shared validation-error + Save/Cancel
-///     footer outside the tabs.
-///     <para>NO WORKSPACE-SCOPED LIST IS HERE. This dialog is reachable with no workspace open,
-///     where a list describing one workspace would have nothing to describe; the
-///     workspace-scoped lists and the trusted directories live in
+/// <summary>The app-wide settings window: a sidebar of seven pages - API Keys (the sign-in
+///     state, the key field while nothing is configured, and the masked management key), Skills
+///     (registry default target plus the global session-file, skill-directory and
+///     workflow-directory lists), Language servers (this machine's install state, with install /
+///     update / remove), Tools (which command-line tools agents are told about), Agents
+///     (sub-agent and watchdog knobs), Advanced (provider base URL) and Git (commit style) - with
+///     a shared validation-error + Save/Cancel footer outside the pages.
+///     <para>No workspace-scoped list is here: this window is reachable with no workspace open,
+///     and the workspace-scoped lists and the trusted directories live in
 ///     <see cref="SettingsHubWindow"/>.</para>
-///     <para>EVERY PAGE IS A TAB, and the footer's one Save is the only write: a page that
-///     persisted itself from its own button would leave a user who cancelled the dialog with
-///     a change they never confirmed.</para>
-///     <para>Confirming closes the dialog with the validated <see cref="SettingsUpdate"/>;
-///     cancelling closes it with null. The view only owns window mechanics - validation,
-///     machine reads, the file pickers and state live in the view-model.</para></summary>
+///     <para>Confirming closes the window with the validated <see cref="SettingsUpdate"/>;
+///     cancelling closes it with null. The view owns window mechanics - validation, machine
+///     reads, the file pickers and state live in the view-model.</para></summary>
 internal partial class SettingsWindow : Window
 {
   private readonly SettingsViewModel? _vm;

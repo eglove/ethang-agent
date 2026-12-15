@@ -35,8 +35,7 @@ public class SettingsCloudflareCredentialTests
       CloudflareApiToken = ApiToken,
     });
     window.Show();
-    TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
-    tabs.SelectedIndex = 0;
+    window.GetControl<Button>("ApiKeysPageButton").Command!.Execute(null);
     Dispatcher.UIThread.RunJobs();
 
     TextBox accountId = window.GetControl<TextBox>("CloudflareAccountIdBox");
@@ -56,8 +55,7 @@ public class SettingsCloudflareCredentialTests
   {
     SettingsWindow window = new(new SettingsValues { CloudflareAccountId = AccountId });
     window.Show();
-    TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
-    tabs.SelectedIndex = 0;
+    window.GetControl<Button>("ApiKeysPageButton").Command!.Execute(null);
     Dispatcher.UIThread.RunJobs();
 
     Assert.Equal("Cloudflare needs both an account id and an API token",
@@ -118,8 +116,7 @@ public class SettingsCloudflareCredentialTests
       CloudflareGatewayId = "my-gateway",
     });
     window.Show();
-    TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
-    tabs.SelectedIndex = 0;
+    window.GetControl<Button>("ApiKeysPageButton").Command!.Execute(null);
     Dispatcher.UIThread.RunJobs();
 
     TextBox gateway = window.GetControl<TextBox>("CloudflareGatewayIdBox");

@@ -20,11 +20,10 @@ public class SettingsManagementKeyWindowTests
       OpenRouterManagementKey = "sk-or-mng-1",
     });
     window.Show();
-    TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
-    tabs.SelectedIndex = 0;
+    window.GetControl<Button>("ApiKeysPageButton").Command!.Execute(null);
     Dispatcher.UIThread.RunJobs();
     TextBox box = window.GetControl<TextBox>("OpenRouterManagementKeyBox");
     Assert.Equal("sk-or-mng-1", box.Text);
-    Assert.Equal(0, tabs.SelectedIndex);
+    Assert.True(window.GetControl<Control>("ApiKeysPageScroll").IsVisible);
   }
 }

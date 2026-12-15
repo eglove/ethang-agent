@@ -32,12 +32,18 @@ public class ProviderDropdownRemovalTests
   {
     SettingsWindow window = new(new SettingsValues { OpenRouterKey = "sk-or-v1-abc" });
     window.Show();
-    TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
+    Dispatcher.UIThread.RunJobs();
+
+    string[] navItems =
+    [
+      "ApiKeysPageButton", "SkillsPageButton", "LanguageServersPageButton", "ToolsPageButton",
+      "AgentsPageButton", "AdvancedPageButton", "GitPageButton",
+    ];
 
     List<string> offenders = [];
-    for (int index = 0; index < tabs.Items.Count; index++)
+    foreach (string navItem in navItems)
     {
-      tabs.SelectedIndex = index;
+      window.GetControl<Button>(navItem).Command!.Execute(null);
       Dispatcher.UIThread.RunJobs();
       offenders.AddRange(window.GetVisualDescendants()
           .OfType<Control>()
@@ -46,6 +52,7 @@ public class ProviderDropdownRemovalTests
           .Select(pair => pair.control.GetType().Name));
     }
 
+    window.Close();
     Assert.Empty(offenders);
   }
 

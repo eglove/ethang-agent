@@ -173,8 +173,7 @@ public class SettingsProviderTestButtonTests
       ProviderProbe = NeverCalled,
     });
     window.Show();
-    TabControl tabs = window.GetControl<TabControl>("SettingsTabs");
-    tabs.SelectedIndex = 0;
+    window.GetControl<Button>("ApiKeysPageButton").Command!.Execute(null);
     Dispatcher.UIThread.RunJobs();
 
     Assert.True(window.GetControl<Button>("TestOpenRouterButton").IsVisible);

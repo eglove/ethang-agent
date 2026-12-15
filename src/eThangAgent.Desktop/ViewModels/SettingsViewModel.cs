@@ -10,6 +10,18 @@ using eThangAgent.ToolDomain;
 
 namespace eThangAgent.Desktop.ViewModels;
 
+/// <summary>The page the settings window's sidebar shows.</summary>
+internal enum SettingsSection
+{
+  ApiKeys,
+  Skills,
+  LanguageServers,
+  Tools,
+  Agents,
+  Advanced,
+  Git,
+}
+
 /// <summary>One selectable commit message style in the settings modal.</summary>
 internal sealed record CommitStyleOption(CommitStyle Style, string Display)
 {
@@ -138,6 +150,38 @@ internal sealed partial class SettingsViewModel : ObservableObject
   public event EventHandler<SettingsUpdate>? SaveRequested;
 
   public IRelayCommand SaveCommand { get; }
+
+  /// <summary>The page the sidebar has selected.</summary>
+  [ObservableProperty]
+  public partial SettingsSection SelectedSection { get; set; }
+
+  public bool IsApiKeysPage => SelectedSection == SettingsSection.ApiKeys;
+
+  public bool IsSkillsPage => SelectedSection == SettingsSection.Skills;
+
+  public bool IsLanguageServersPage => SelectedSection == SettingsSection.LanguageServers;
+
+  public bool IsToolsPage => SelectedSection == SettingsSection.Tools;
+
+  public bool IsAgentsPage => SelectedSection == SettingsSection.Agents;
+
+  public bool IsAdvancedPage => SelectedSection == SettingsSection.Advanced;
+
+  public bool IsGitPage => SelectedSection == SettingsSection.Git;
+
+  public IRelayCommand ShowApiKeysPageCommand { get; }
+
+  public IRelayCommand ShowSkillsPageCommand { get; }
+
+  public IRelayCommand ShowLanguageServersPageCommand { get; }
+
+  public IRelayCommand ShowToolsPageCommand { get; }
+
+  public IRelayCommand ShowAgentsPageCommand { get; }
+
+  public IRelayCommand ShowAdvancedPageCommand { get; }
+
+  public IRelayCommand ShowGitPageCommand { get; }
 
   /// <summary>Runs the provider sign-in and writes the minted key into the field. The
   ///     field stays the single source of truth for what Save persists, so a sign-in that
@@ -544,6 +588,13 @@ internal sealed partial class SettingsViewModel : ObservableObject
     TestOpenRouterCommand = new AsyncRelayCommand(TestOpenRouterAsync, () => CanTestOpenRouter);
     TestCloudflareCommand = new AsyncRelayCommand(TestCloudflareAsync, () => CanTestCloudflare);
     TestLocalServerCommand = new AsyncRelayCommand(TestLocalServerAsync, () => CanTestLocalServer);
+    ShowApiKeysPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.ApiKeys);
+    ShowSkillsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Skills);
+    ShowLanguageServersPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.LanguageServers);
+    ShowToolsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Tools);
+    ShowAgentsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Agents);
+    ShowAdvancedPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Advanced);
+    ShowGitPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Git);
     PickGlobalFileCommand = new RelayCommand(() => GlobalFilePickRequested?.Invoke(this, EventArgs.Empty));
     PickGlobalSkillDirectoryCommand = new RelayCommand(
         () => GlobalSkillDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
@@ -802,6 +853,17 @@ internal sealed partial class SettingsViewModel : ObservableObject
     CommitStyle.None => CommitStyleOption.None,
     _ => CommitStyleOption.Conventional, // unnamed enum values cannot occur across the typed boundary
   };
+
+  partial void OnSelectedSectionChanged(SettingsSection value)
+  {
+    OnPropertyChanged(nameof(IsApiKeysPage));
+    OnPropertyChanged(nameof(IsSkillsPage));
+    OnPropertyChanged(nameof(IsLanguageServersPage));
+    OnPropertyChanged(nameof(IsToolsPage));
+    OnPropertyChanged(nameof(IsAgentsPage));
+    OnPropertyChanged(nameof(IsAdvancedPage));
+    OnPropertyChanged(nameof(IsGitPage));
+  }
 
   // Validation edits must requery the Save button's CanExecute.
   partial void OnOpenRouterKeyChanged(string value)
