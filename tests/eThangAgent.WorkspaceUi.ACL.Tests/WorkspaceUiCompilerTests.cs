@@ -78,6 +78,27 @@ public sealed class WorkspaceUiCompilerTests
     Assert.True(compiled.IsSuccess, compiled.IsSuccess ? string.Empty : compiled.Error.Message);
   }
 
+  /// <summary>A native library beside the app is not a reference: offering one to the
+  ///     compiler fails the whole compile with CS0009 rather than dropping the file.</summary>
+  [Fact]
+  public void TryReference_WhenTheFileIsNative_ReturnsNothing()
+  {
+    string native = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+    Assert.True(File.Exists(native), "the test needs a native PE image to read: " + native);
+
+    Assert.Null(WorkspaceUiCompiler.TryReference(native));
+  }
+
+  /// <summary>A managed assembly beside the app is a reference the compiler can take.
+  ///     </summary>
+  [Fact]
+  public void TryReference_WhenTheFileIsManaged_ReturnsAReference()
+  {
+    string managed = typeof(WorkspaceUiCompiler).Assembly.Location;
+
+    Assert.NotNull(WorkspaceUiCompiler.TryReference(managed));
+  }
+
   /// <summary>The source a test's workspace declares.</summary>
   /// <param name="workspace">The workspace on disk.</param>
   /// <returns>The located source.</returns>

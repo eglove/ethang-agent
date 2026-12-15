@@ -8,6 +8,11 @@
     <ProjectReference Include="../eThangAgent.Model.Domain/eThangAgent.Model.Domain.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- The reference filter is exercised directly: a native library beside the app must not
+         reach the compiler. -->
+    <InternalsVisibleTo Include="eThangAgent.WorkspaceUi.ACL.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- THE UI IS AVALONIA, THE SAME AS THE DESKTOP. The contract speaks Control because
          the control the workspace builds is placed in the window's own tree - there is no
          bridge, no browser and no second toolkit to keep in step. -->

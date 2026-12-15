@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Reflection.PortableExecutable;
 using System.Text;
 using Avalonia.Controls;
 using eThangAgent.SharedKernel;
@@ -112,18 +113,36 @@ public static class WorkspaceUiCompiler
   }
 
   /// <summary>Reads one file as a metadata reference, or null when it is not a managed
-  ///     assembly.</summary>
+  ///     assembly.
+  ///     <para>THE FILE IS INSPECTED BEFORE IT IS OFFERED. A native library beside the app -
+  ///     a Skia build, a SQLite build - is a PE image with no CLI metadata, and handing one to
+  ///     the compiler fails the whole compile with CS0009 rather than dropping the file.</para>
+  ///     </summary>
   /// <param name="location">The file to read.</param>
   /// <returns>The reference, or null.</returns>
-  private static PortableExecutableReference? TryReference(string location)
+  internal static PortableExecutableReference? TryReference(string location)
   {
+    ArgumentException.ThrowIfNullOrWhiteSpace(location);
+
     try
     {
-      return MetadataReference.CreateFromFile(location);
+      using FileStream stream = File.OpenRead(location);
+      using PEReader reader = new(stream);
+      return reader.HasMetadata ? MetadataReference.CreateFromFile(location) : null;
     }
     catch (BadImageFormatException)
     {
-      // A native library sitting beside the app is not a reference the compiler can take.
+      // Not a PE image at all: nothing the compiler can reference.
+      return null;
+    }
+    catch (IOException)
+    {
+      // A file the process cannot read is not a reference it can offer.
+      return null;
+    }
+    catch (UnauthorizedAccessException)
+    {
+      // As above.
       return null;
     }
   }
