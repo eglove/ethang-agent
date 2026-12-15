@@ -43,7 +43,7 @@ public class LanguageServersPageWiringTests
         new OpenRouterSettings(null, new Uri("https://openrouter.test")),
         new AgentDomain.AgentRunOptions(null, 2));
     return new DesktopBootstrap(
-        new AgentSessionFactory(settings),
+        null!,
         settings,
         Providers.OpenRouter,
         new MemoryPreferences(),

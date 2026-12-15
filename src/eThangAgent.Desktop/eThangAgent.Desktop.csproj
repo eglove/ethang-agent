@@ -60,12 +60,14 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.1.6" />
+    <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
     <!-- The workspace's own UI is a web page, and this is the control that hosts one. It wraps
          the platform's engine - WebView2 on Windows - so the app ships no browser of its own. -->
     <PackageReference Include="Avalonia.Controls.WebView" Version="12.1.2" />
     <PackageReference Include="Avalonia.Desktop" Version="12.1.6" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.1.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="AvaloniaEdit.TextMate" Version="12.0.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Lucide.Avalonia" Version="0.2.34" />
     <PackageReference Include="MarkView.Avalonia" Version="12.4.0" />
@@ -87,10 +89,8 @@
        is why the API keeps its ASP.NET Core references private (see eThangAgent.Api.csproj).
        This guard refuses the drift instead of shipping a folder whose manifests disagree
        with its contents: the shape is only correct while the desktop needs no ASP.NET Core. -->
-  <Target Name="RefuseDeploymentFrameworkDrift" AfterTargets="Publish"
-          Condition="'$(PublishDir)' != '' And '$(SelfContained)' != 'true'">
-    <Error Condition="$([System.IO.File]::Exists('$(PublishDir)$(AssemblyName).runtimeconfig.json')) And $([System.IO.File]::ReadAllText('$(PublishDir)$(AssemblyName).runtimeconfig.json').Contains('Microsoft.AspNetCore.App'))"
-           Text="The published deployment names Microsoft.AspNetCore.App in $(AssemblyName).runtimeconfig.json. A framework reference reached this project's graph from a project it ships (most likely the HTTP service's Microsoft.AspNetCore.OpenApi package), which stops the app-local copies of the Microsoft.Extensions assemblies from being published. The sidecar processes run under their own runtimeconfigs and manifests - the conversation host requires Microsoft.Extensions.DependencyInjection app-local and cannot load it from a framework it never names - so every root turn would fail with RootTurnUnavailable. Keep the ASP.NET Core framework reference private to the project that needs it, then publish again." />
+  <Target Name="RefuseDeploymentFrameworkDrift" AfterTargets="Publish" Condition="'$(PublishDir)' != '' And '$(SelfContained)' != 'true'">
+    <Error Condition="$([System.IO.File]::Exists('$(PublishDir)$(AssemblyName).runtimeconfig.json')) And $([System.IO.File]::ReadAllText('$(PublishDir)$(AssemblyName).runtimeconfig.json').Contains('Microsoft.AspNetCore.App'))" Text="The published deployment names Microsoft.AspNetCore.App in $(AssemblyName).runtimeconfig.json. A framework reference reached this project's graph from a project it ships (most likely the HTTP service's Microsoft.AspNetCore.OpenApi package), which stops the app-local copies of the Microsoft.Extensions assemblies from being published. The sidecar processes run under their own runtimeconfigs and manifests - the conversation host requires Microsoft.Extensions.DependencyInjection app-local and cannot load it from a framework it never names - so every root turn would fail with RootTurnUnavailable. Keep the ASP.NET Core framework reference private to the project that needs it, then publish again." />
   </Target>
   <ItemGroup Condition="'$(OmniSharpPath)' != ''">
     <Content Include="$(OmniSharpPath)" Link="OmniSharp.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" Visible="false" />

@@ -1,0 +1,117 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+             xmlns:views="using:eThangAgent.Desktop.Views"
+             xmlns:lucide="using:Lucide.Avalonia"
+             x:Class="eThangAgent.Desktop.Views.LedgerView"
+             x:DataType="vm:LedgerViewViewModel">
+  <UserControl.Styles>
+    <!-- A rail row is the whole click target; the open ledger carries the selected class
+         and a ledger with open predictions carries the ledger-open class. -->
+    <Style Selector="Button.rail-row">
+      <Setter Property="Background" Value="#1AFFFFFF"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="8,6"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="Button.rail-row:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#2AFFFFFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.ledger-open">
+      <Setter Property="BorderBrush" Value="#665FD18B"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+    <!-- A refuted verdict's line carries its own background. -->
+    <Style Selector="Border.ledger-refuted">
+      <Setter Property="Background" Value="#2EFF8A65"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="10,8,10,0">
+    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
+      <TextBlock Text="LEDGER" FontWeight="SemiBold" Opacity="0.8"/>
+      <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                 Text="{Binding StatusLine, Mode=OneWay}" Opacity="0.6"/>
+    </DockPanel>
+
+    <Grid ColumnDefinitions="300,*">
+      <!-- LEFT: the workspace's ledgers, each with its open-prediction count. -->
+      <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
+              Padding="0,0,10,0" Margin="0,0,10,0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <!-- A load failure renders here, never as an empty pane. -->
+            <SelectableTextBlock Text="{Binding LoadError, Mode=OneWay}"
+                                 Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
+                                 IsVisible="{Binding LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <TextBlock Text="No ledgers yet." Opacity="0.55" Margin="0,4"
+                       IsVisible="{Binding IsEmpty, Mode=OneWay}"/>
+            <ItemsControl x:Name="LedgerCardList" ItemsSource="{Binding Ledgers, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:LedgerCardViewModel">
+                  <Button Classes="rail-row" Classes.selected="{Binding IsSelected}"
+                          Classes.ledger-open="{Binding HasOpenPredictions}"
+                          Tag="{Binding}" Click="OnLedgerOpenClick"
+                          ToolTip.Tip="Show this ledger's records">
+                    <StackPanel>
+                      <SelectableTextBlock Text="{Binding Slug}" FontWeight="SemiBold"
+                                           TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="11"
+                                 TextWrapping="Wrap"/>
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <!-- RIGHT: the open ledger's records, in stored order and verbatim. -->
+      <Grid Grid.Column="1" RowDefinitions="Auto,*">
+        <StackPanel Grid.Row="0" Margin="0,0,0,6" IsVisible="{Binding HasSelection, Mode=OneWay}">
+          <TextBlock Text="{Binding SelectedSlug, Mode=OneWay}" FontWeight="SemiBold" FontSize="13"
+                     TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding SelectedDetail, Mode=OneWay}" Opacity="0.6" FontSize="11"
+                     TextWrapping="Wrap"/>
+        </StackPanel>
+        <TextBlock Grid.Row="0" Text="Select a ledger to see its records." Opacity="0.55"
+                   Margin="0,4"
+                   IsVisible="{Binding !HasSelection, Mode=OneWay}"/>
+        <TextBlock Grid.Row="1" Text="This ledger has no records yet." Opacity="0.55"
+                   Margin="0,4"
+                   IsVisible="{Binding SelectedIsEmpty, Mode=OneWay}"/>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled">
+          <ItemsControl x:Name="LedgerRecordList" ItemsSource="{Binding Records, Mode=OneWay}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:LedgerLineViewModel">
+                <Border Padding="4,2" Margin="0,0,0,2" CornerRadius="3"
+                        Background="Transparent"
+                        Classes.ledger-refuted="{Binding IsRefuted}">
+                  <Grid ColumnDefinitions="Auto,*">
+                    <lucide:LucideIcon Grid.Column="0" Kind="{Binding Marker}" Size="12"
+                        Margin="0,0,6,0" VerticalAlignment="Center"
+                        Foreground="{Binding Converter={x:Static views:WorkbenchConverters.LedgerLineBrush}}"/>
+                    <!-- The stored line, verbatim. -->
+                    <SelectableTextBlock Grid.Column="1" Text="{Binding Text}"
+                                         TextWrapping="Wrap" FontSize="11.5"/>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</UserControl>

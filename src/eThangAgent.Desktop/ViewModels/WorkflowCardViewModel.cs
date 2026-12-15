@@ -17,6 +17,9 @@ internal sealed record WorkflowCardViewModel(int WorkflowId, string Title, strin
   ///     </summary>
   public bool IsCorrupt => CorruptReason is not null;
 
+  /// <summary>True for the card whose workflow the view has open.</summary>
+  public bool IsSelected { get; init; }
+
   /// <summary>Renders one definition.
   ///     <para>NO STEP COUNT IS SHOWN. A script declares no node list - its steps are whatever its
   ///     calls produce - so a count here would be a number nobody computed.</para></summary>
@@ -85,6 +88,9 @@ internal sealed record WorkflowScriptRowViewModel(string Path, string Name, stri
 internal sealed record WorkflowRunRowViewModel(int RunId, string Display, WorkflowRunStatus Status,
     bool IsBeingDriven)
 {
+  /// <summary>True for the run the graph is drawing.</summary>
+  public bool IsSelected { get; init; }
+
   /// <summary>True while something is advancing the run, which the view marks so a run in flight
   ///     and one nothing is driving do not read alike.
   ///     <para>IT IS LIVENESS, NOT STATUS. A run left Running by a closed app holds the same status

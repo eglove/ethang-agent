@@ -269,6 +269,30 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     Assert.True(vm.HasSelection);
   }
 
+  /// <summary>Opening a workflow marks its card and names it in the heading; opening a run marks
+  ///     that run's row, so the rail and the run list each say what is open.</summary>
+  [Fact]
+  public async Task SelectingAWorkflowAndRun_MarksTheOpenCardAndRow()
+  {
+    FakeWorkflowStore store = new();
+    int first = Value(await store.CreateAsync(Definition(TwoStepScript, "first"),
+        TestContext.Current.CancellationToken)).Id;
+    int second = Value(await store.CreateAsync(Definition(TwoStepScript, "second"),
+        TestContext.Current.CancellationToken)).Id;
+    int runId = Value(await store.CreateRunAsync(WorkflowRun.New(first, 1, "s1"),
+        TestContext.Current.CancellationToken)).Id;
+    WorkflowsViewViewModel vm = Build(store);
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    await vm.SelectAsync(first, TestContext.Current.CancellationToken);
+    await vm.SelectRunAsync(runId, TestContext.Current.CancellationToken);
+
+    Assert.Equal($"#{first} \u00B7 first", vm.SelectedTitle);
+    Assert.True(Assert.Single(vm.Workflows, card => card.WorkflowId == first).IsSelected);
+    Assert.False(Assert.Single(vm.Workflows, card => card.WorkflowId == second).IsSelected);
+    Assert.True(Assert.Single(vm.Runs).IsSelected);
+  }
+
   /// <summary>A workflow with no runs shows a graph area with a message, not an error and not a
   ///     blank canvas.</summary>
   [Fact]

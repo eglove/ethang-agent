@@ -65,18 +65,4 @@ internal partial class WorkspaceViewsView : UserControl
   private void OnCancelPullRequestClick(object? sender, RoutedEventArgs e) =>
       Vm?.PullRequests.CancelCreate();
 
-  /// <summary>Opens one ledger's records (issue #318 D2): the view has no other action, because
-  ///     the ledger is written by sessions through the experiment tool and this pane is read-only
-  ///     (D1).
-  ///     <para>Fire-and-forget by design, like the ledger view's own read: the read goes to the
-  ///     database, and blocking the click handler on it would freeze the shell for its duration.
-  ///     The view-model records its own refusal in <c>LoadError</c>, so there is no outcome here
-  ///     for a caller to act on.</para></summary>
-  private void OnLedgerOpenClick(object? sender, RoutedEventArgs e)
-  {
-    if (sender is Button { Tag: LedgerCardViewModel card } && Vm is { } vm)
-    {
-      _ = vm.Ledgers.SelectAsync(card, CancellationToken.None);
-    }
-  }
 }

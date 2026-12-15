@@ -2,22 +2,21 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:eThangAgent.Desktop.ViewModels"
              xmlns:views="using:eThangAgent.Desktop.Views"
+             xmlns:edit="using:AvaloniaEdit"
              x:Class="eThangAgent.Desktop.Views.WorkflowsView"
              x:DataType="vm:WorkflowsViewViewModel">
   <UserControl.Styles>
-    <!-- THE GRAPH IS A READ-ONLY RENDERING OF THE JOURNAL. Every status class here is a
-         difference a reader has to be able to see without reading the status word, and none of
-         them is an affordance: there is no hover, no drag handle, and no editable field anywhere
-         in the graph. -->
+    <!-- A node box is a read-only rendering of one recorded step; its class carries the
+         step's status. No hover, drag handle, or editable field anywhere in the graph. -->
     <Style Selector="Border#WorkflowNodeBox">
       <Setter Property="Background" Value="#1AFFFFFF"/>
       <Setter Property="BorderBrush" Value="#33888888"/>
       <Setter Property="BorderThickness" Value="1"/>
-      <Setter Property="Padding" Value="6,4"/>
+      <Setter Property="Padding" Value="8,6"/>
       <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Width" Value="220"/>
+      <Setter Property="Margin" Value="0,0,8,8"/>
     </Style>
-    <!-- THE RUNNING STEP IS THE ONE THING ON THIS PANE THAT MOVES, so it is the one thing that
-         gets a bright frame. -->
     <Style Selector="Border#WorkflowNodeBox.running">
       <Setter Property="BorderBrush" Value="#CC4C8CFF"/>
       <Setter Property="BorderThickness" Value="2"/>
@@ -33,194 +32,249 @@
     <Style Selector="Border#WorkflowNodeBox.skipped">
       <Setter Property="Opacity" Value="0.55"/>
     </Style>
-    <!-- A FAILED LINE IN THE LOG CARRIES ITS OWN BACKGROUND, so the one line a reader is
-         looking for is findable in a log of hundreds without reading them. -->
+    <!-- A failed log line carries its own background so it is findable in a long log. -->
     <Style Selector="Border.log-failure">
       <Setter Property="Background" Value="#2EFF6B6B"/>
     </Style>
+    <!-- A rail row is the whole click target; the open one carries the selected class. -->
+    <Style Selector="Button.rail-row">
+      <Setter Property="Background" Value="#1AFFFFFF"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="8,6"/>
+      <Setter Property="Margin" Value="0,0,0,6"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="Button.rail-row:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#2AFFFFFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+    <Style Selector="Button.run-row">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="CornerRadius" Value="3"/>
+      <Setter Property="Padding" Value="6,3"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    </Style>
+    <Style Selector="Button.run-row.selected">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
   </UserControl.Styles>
 
-  <DockPanel Margin="8,8,8,0">
-    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,6">
+  <DockPanel Margin="10,8,10,0">
+    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
       <TextBlock Text="WORKFLOWS" FontWeight="SemiBold" Opacity="0.8"/>
       <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
                  Text="{Binding StatusLine, Mode=OneWay}" Opacity="0.6"/>
     </DockPanel>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel>
-        <!-- A load failure renders HERE, never as an empty pane: 'no workflows' and 'cannot
-             read workflows' must not look the same. -->
-        <SelectableTextBlock Text="{Binding LoadError, Mode=OneWay}"
-                             Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
-                             IsVisible="{Binding LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-        <TextBlock Text="No workflows or scripts yet." Opacity="0.55" Margin="0,4"
-                   IsVisible="{Binding IsEmpty, Mode=OneWay}"/>
+    <Grid ColumnDefinitions="300,*,1.1*">
+      <!-- LEFT: the scripts the configured directories hold and the workflow definitions. -->
+      <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
+              Padding="0,0,10,0" Margin="0,0,10,0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <!-- A load failure renders here, never as an empty pane. -->
+            <SelectableTextBlock Text="{Binding LoadError, Mode=OneWay}"
+                                 Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
+                                 IsVisible="{Binding LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <TextBlock Text="No workflows or scripts yet." Opacity="0.55" Margin="0,4"
+                       IsVisible="{Binding IsEmpty, Mode=OneWay}"/>
 
-        <!-- THE SCRIPTS THE CONFIGURED DIRECTORIES HOLD. A file is what a reader starts; the
-             definitions below are the records its runs are addressed by. -->
-        <TextBlock Text="SCRIPTS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
-                   Margin="0,0,0,3"
-                   IsVisible="{Binding HasScripts, Mode=OneWay}"/>
-        <ItemsControl x:Name="WorkflowScriptList" ItemsSource="{Binding Scripts, Mode=OneWay}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:WorkflowScriptRowViewModel">
-              <Border Padding="6,4" Margin="0,0,0,6" CornerRadius="4" Background="#1AFFFFFF">
-                <StackPanel>
-                  <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold"
-                                       TextWrapping="Wrap"/>
-                  <TextBlock Text="{Binding Subtitle}" Opacity="0.6" FontSize="11"
-                             TextWrapping="Wrap"/>
-                  <!-- A SCRIPT THAT DOES NOT COMPILE SHOWS ITS FIRST ERROR, so the file that
-                       cannot run says why instead of being silently omitted. -->
-                  <SelectableTextBlock Text="{Binding CompileError}" Foreground="#FF8A80"
-                                       FontSize="11" TextWrapping="Wrap"
-                                       IsVisible="{Binding IsBroken}"/>
-                  <SelectableTextBlock Text="{Binding Path}" Opacity="0.45" FontSize="10"
-                                       TextWrapping="Wrap" Margin="0,2,0,0"/>
-                </StackPanel>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <!-- A shadowed copy, an unreadable directory and an unreadable file are NAMED rather
-             than dropped: a collision a reader cannot see is a script they cannot find. -->
-        <SelectableTextBlock Text="{Binding ScriptDiagnostics, Mode=OneWay}" Opacity="0.5"
-                             FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,6"
-                             IsVisible="{Binding ScriptDiagnostics, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            <TextBlock Text="SCRIPTS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                       Margin="0,0,0,4"
+                       IsVisible="{Binding HasScripts, Mode=OneWay}"/>
+            <ItemsControl x:Name="WorkflowScriptList" ItemsSource="{Binding Scripts, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:WorkflowScriptRowViewModel">
+                  <Border Padding="8,6" Margin="0,0,0,6" CornerRadius="4" Background="#1AFFFFFF">
+                    <StackPanel>
+                      <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold"
+                                           TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding Subtitle}" Opacity="0.6" FontSize="11"
+                                 TextWrapping="Wrap"/>
+                      <SelectableTextBlock Text="{Binding CompileError}" Foreground="#FF8A80"
+                                           FontSize="11" TextWrapping="Wrap"
+                                           IsVisible="{Binding IsBroken}"/>
+                      <SelectableTextBlock Text="{Binding Path}" Opacity="0.45" FontSize="10"
+                                           TextWrapping="Wrap" Margin="0,2,0,0"/>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <!-- A shadowed copy, an unreadable directory and an unreadable file are named. -->
+            <SelectableTextBlock Text="{Binding ScriptDiagnostics, Mode=OneWay}" Opacity="0.5"
+                                 FontSize="10.5" TextWrapping="Wrap" Margin="0,0,0,6"
+                                 IsVisible="{Binding ScriptDiagnostics, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
 
-        <TextBlock Text="DEFINITIONS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
-                   Margin="0,6,0,3"
-                   IsVisible="{Binding Workflows.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
-        <ItemsControl x:Name="WorkflowCardList" ItemsSource="{Binding Workflows, Mode=OneWay}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:WorkflowCardViewModel">
-              <Border Padding="6,4" Margin="0,0,0,6" CornerRadius="4" Background="#1AFFFFFF">
-                <StackPanel>
-                  <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-                  <TextBlock Text="{Binding Subtitle}" Opacity="0.6" FontSize="11" TextWrapping="Wrap"/>
-                  <!-- A corrupt row renders its reason on its own line, so one unreadable
-                       definition never blanks the catalog. -->
-                  <SelectableTextBlock Text="{Binding CorruptReason}" Foreground="#FF8A80"
-                                       FontSize="11" TextWrapping="Wrap"
-                                       IsVisible="{Binding IsCorrupt}"/>
-                  <Button Content="Open" Padding="6,0" FontSize="10.5" Margin="0,2,0,0"
-                          HorizontalAlignment="Left" Background="Transparent" BorderThickness="0"
+            <TextBlock Text="DEFINITIONS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                       Margin="0,6,0,4"
+                       IsVisible="{Binding Workflows.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
+            <ItemsControl x:Name="WorkflowCardList" ItemsSource="{Binding Workflows, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:WorkflowCardViewModel">
+                  <Button Classes="rail-row" Classes.selected="{Binding IsSelected}"
                           Tag="{Binding WorkflowId}" Click="OnWorkflowOpenClick"
-                          ToolTip.Tip="Show this workflow's runs and graph"/>
-                </StackPanel>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+                          ToolTip.Tip="Show this workflow's runs and graph">
+                    <StackPanel>
+                      <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold"
+                                           TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding Subtitle}" Opacity="0.6" FontSize="11"
+                                 TextWrapping="Wrap"/>
+                      <!-- A corrupt row renders its reason on its own line. -->
+                      <SelectableTextBlock Text="{Binding CorruptReason}" Foreground="#FF8A80"
+                                           FontSize="11" TextWrapping="Wrap"
+                                           IsVisible="{Binding IsCorrupt}"/>
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
 
-        <!-- THE SELECTED WORKFLOW'S RUNS, newest first. -->
-        <TextBlock Text="RUNS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
-                   Margin="0,6,0,3"
-                   IsVisible="{Binding Runs.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
-        <TextBlock Text="This workflow has no run yet." Opacity="0.55" Margin="0,4"
-                   IsVisible="{Binding HasNoRuns, Mode=OneWay}"/>
-        <!-- A RUN NOTHING IS DRIVING SAYS SO. Nothing continues a run on its own, so a run a
-             closed app left behind holds the same status as one in flight and would otherwise
-             read as work still happening. -->
-        <SelectableTextBlock Text="{Binding StalledRun, Mode=OneWay}" Foreground="#FFCC80"
-                             FontSize="11" TextWrapping="Wrap" Margin="0,2,0,4"
-                             IsVisible="{Binding StalledRun, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-        <ItemsControl x:Name="WorkflowRunList" ItemsSource="{Binding Runs, Mode=OneWay}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:WorkflowRunRowViewModel">
-              <Button Padding="2,1" Margin="0" HorizontalAlignment="Stretch"
-                      HorizontalContentAlignment="Left" Background="Transparent"
-                      Tag="{Binding RunId}" Click="OnRunOpenClick"
-                      ToolTip.Tip="Draw this run's journal">
-                <TextBlock Text="{Binding Display}" FontSize="11.5" TextWrapping="Wrap"
-                           Opacity="{Binding IsLive, Converter={x:Static views:WorkbenchConverters.LiveRunOpacity}}"/>
-              </Button>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+      <!-- MIDDLE: the open workflow's runs, and the selected run's graph. -->
+      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*" Margin="0,0,12,0">
+        <TextBlock Grid.Row="0" Text="{Binding SelectedTitle, Mode=OneWay}" FontWeight="SemiBold"
+                   TextWrapping="Wrap" Margin="0,0,0,6"
+                   IsVisible="{Binding HasSelection, Mode=OneWay}"/>
 
-        <!-- THE LOG: what the run reported as it advanced, oldest first, in the order it
-             reported it. This is the live half of the tab - a fact the run publishes wakes
-             the view, and the lines that fact produced are already stored, so a line that
-             arrived while this tab was closed is still here.
-             A MESSAGE THE SCRIPT WROTE is set apart from a step boundary, because the two
-             are different kinds of fact and a reader scanning the log has to tell them
-             apart without reading every line. -->
-        <TextBlock Text="LOG" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
-                   Margin="0,8,0,3"
-                   IsVisible="{Binding Log.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
-        <TextBlock Text="This run has written no line yet." Opacity="0.55" Margin="0,4"
-                   IsVisible="{Binding HasNoLog, Mode=OneWay}"/>
-        <ItemsControl x:Name="WorkflowLogList" ItemsSource="{Binding Log, Mode=OneWay}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:WorkflowLogRowViewModel">
-              <Border Padding="4,2" Margin="0,0,0,1" CornerRadius="3" Background="Transparent"
-                      Classes.log-failure="{Binding IsFailure}">
-                <Grid ColumnDefinitions="Auto,Auto,*">
-                  <TextBlock Grid.Column="0" Text="{Binding Time}" FontFamily="Consolas, Courier New"
-                             FontSize="10" Opacity="0.5" Margin="0,0,6,0" VerticalAlignment="Top"/>
-                  <TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="9.5" Opacity="0.45"
-                             Width="76" Margin="0,0,6,0" VerticalAlignment="Top"/>
-                  <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" FontSize="11"
-                                       TextWrapping="Wrap"
-                                       Opacity="{Binding IsMessage, Converter={x:Static views:WorkbenchConverters.MessageOpacity}}"/>
-                </Grid>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <!-- THE GRAPH: every step the run's journal recorded, in the order the script reached
-             them, with its duration and a preview of what it produced. Read-only, and it says
-             why when there is nothing to draw rather than rendering an empty canvas. -->
-        <TextBlock Text="GRAPH" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
-                   Margin="0,8,0,3"
-                   IsVisible="{Binding Graph.HasNodes, Mode=OneWay}"/>
-        <!-- A RUN BLOCKED ON A SESSION NAMES IT, so a slow session does not read as a stuck
-             run. -->
-        <SelectableTextBlock Text="{Binding Graph.Waiting, Mode=OneWay}" Foreground="#CC4C8CFF"
-                             FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"
-                             IsVisible="{Binding Graph.Waiting, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-        <SelectableTextBlock Text="{Binding Graph.Message, Mode=OneWay}" Opacity="0.55"
-                             TextWrapping="Wrap" Margin="0,4"
-                             IsVisible="{Binding Graph.IsEmpty, Mode=OneWay}"/>
-        <ItemsControl x:Name="WorkflowNodeList" ItemsSource="{Binding Graph.Nodes, Mode=OneWay}">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="vm:WorkflowNodeViewModel">
-              <Border Name="WorkflowNodeBox" Margin="0,0,0,2"
-                      Classes.running="{Binding IsRunning}"
-                      Classes.succeeded="{Binding IsSucceeded}"
-                      Classes.failed="{Binding IsFailed}"
-                      Classes.skipped="{Binding IsUnreached}">
-                <StackPanel>
-                  <DockPanel LastChildFill="False">
-                    <SelectableTextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
-                                         FontSize="11.5" TextWrapping="Wrap"/>
-                    <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
-                               Text="{Binding StatusText}" FontSize="10" Opacity="0.7"/>
-                  </DockPanel>
-                  <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Opacity="0.55"
-                             TextWrapping="Wrap"/>
-                  <!-- THE VALUE PREVIEW: what the step produced, bounded. -->
-                  <SelectableTextBlock Text="{Binding Detail}" FontSize="10.5" Opacity="0.7"
-                                       TextWrapping="Wrap"
-                                       IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-                </StackPanel>
-              </Border>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
+        <StackPanel Grid.Row="1">
+          <TextBlock Text="RUNS" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                     Margin="0,0,0,4"
+                     IsVisible="{Binding Runs.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
+          <TextBlock Text="This workflow has no run yet." Opacity="0.55" Margin="0,0,0,4"
+                     IsVisible="{Binding HasNoRuns, Mode=OneWay}"/>
+          <!-- A run nothing is driving says so rather than reading as work still happening. -->
+          <SelectableTextBlock Text="{Binding StalledRun, Mode=OneWay}" Foreground="#FFCC80"
+                               FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"
+                               IsVisible="{Binding StalledRun, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+          <ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="WorkflowRunList" ItemsSource="{Binding Runs, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:WorkflowRunRowViewModel">
+                  <Button Classes="run-row" Classes.selected="{Binding IsSelected}"
+                          Tag="{Binding RunId}" Click="OnRunOpenClick"
+                          ToolTip.Tip="Draw this run's journal">
+                    <TextBlock Text="{Binding Display}" FontSize="11.5" TextWrapping="Wrap"
+                               Opacity="{Binding IsLive, Converter={x:Static views:WorkbenchConverters.LiveRunOpacity}}"/>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </StackPanel>
 
-        <!-- THE SCRIPT, BESIDE THE GRAPH: the artifact the graph renders, selectable and
-             copyable so a reader can take it away. It is never edited here - editing happens
-             through the workflow tool, which compiles it before it is saved. -->
-        <TextBlock Text="SCRIPT" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
-                   Margin="0,8,0,3"
-                   IsVisible="{Binding Script, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-        <SelectableTextBlock x:Name="WorkflowScriptText" Text="{Binding Script, Mode=OneWay}"
-                             FontFamily="Consolas, Courier New" FontSize="10.5"
-                             TextWrapping="Wrap" Margin="0,0,0,8"/>
-      </StackPanel>
-    </ScrollViewer>
+        <Grid Grid.Row="2" RowDefinitions="Auto,*" Margin="0,8,0,0">
+          <StackPanel Grid.Row="0">
+            <TextBlock Text="GRAPH" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                       Margin="0,0,0,4"
+                       IsVisible="{Binding Graph.HasNodes, Mode=OneWay}"/>
+            <!-- A run blocked on a session names it. -->
+            <SelectableTextBlock Text="{Binding Graph.Waiting, Mode=OneWay}" Foreground="#CC4C8CFF"
+                                 FontSize="11" TextWrapping="Wrap" Margin="0,0,0,4"
+                                 IsVisible="{Binding Graph.Waiting, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+            <SelectableTextBlock Text="{Binding Graph.Message, Mode=OneWay}" Opacity="0.55"
+                                 TextWrapping="Wrap" Margin="0,0,0,4"
+                                 IsVisible="{Binding Graph.IsEmpty, Mode=OneWay}"/>
+          </StackPanel>
+          <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="WorkflowNodeList" ItemsSource="{Binding Graph.Nodes, Mode=OneWay}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal"/>
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:WorkflowNodeViewModel">
+                  <Border Name="WorkflowNodeBox"
+                          Classes.running="{Binding IsRunning}"
+                          Classes.succeeded="{Binding IsSucceeded}"
+                          Classes.failed="{Binding IsFailed}"
+                          Classes.skipped="{Binding IsUnreached}">
+                    <StackPanel>
+                      <DockPanel LastChildFill="False">
+                        <SelectableTextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
+                                             FontSize="11.5" TextWrapping="Wrap"/>
+                        <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                                   Text="{Binding StatusText}" FontSize="10" Opacity="0.7"/>
+                      </DockPanel>
+                      <TextBlock Text="{Binding Subtitle}" FontSize="10.5" Opacity="0.55"
+                                 TextWrapping="Wrap"/>
+                      <!-- The value preview: what the step produced, bounded. -->
+                      <SelectableTextBlock Text="{Binding Detail}" FontSize="10.5" Opacity="0.7"
+                                           TextWrapping="Wrap"
+                                           IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+      </Grid>
+
+      <!-- RIGHT: the selected run's log above, the workflow's script below. -->
+      <Grid Grid.Column="2" RowDefinitions="*,Auto,*">
+        <Grid Grid.Row="0" RowDefinitions="Auto,Auto,*">
+          <TextBlock Grid.Row="0" Text="LOG" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                     Margin="0,0,0,4"
+                     IsVisible="{Binding Log.Count, Converter={x:Static views:WorkbenchConverters.CountToVisibility}}"/>
+          <TextBlock Grid.Row="1" Text="This run has written no line yet." Opacity="0.55"
+                     Margin="0,0,0,4"
+                     IsVisible="{Binding HasNoLog, Mode=OneWay}"/>
+          <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto"
+                        HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="WorkflowLogList" ItemsSource="{Binding Log, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:WorkflowLogRowViewModel">
+                  <Border Padding="4,2" Margin="0,0,0,1" CornerRadius="3" Background="Transparent"
+                          Classes.log-failure="{Binding IsFailure}">
+                    <Grid ColumnDefinitions="Auto,Auto,*">
+                      <TextBlock Grid.Column="0" Text="{Binding Time}" FontFamily="Consolas, Courier New"
+                                 FontSize="10" Opacity="0.5" Margin="0,0,6,0" VerticalAlignment="Top"/>
+                      <TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="9.5" Opacity="0.45"
+                                 Width="76" Margin="0,0,6,0" VerticalAlignment="Top"/>
+                      <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" FontSize="11"
+                                           TextWrapping="Wrap"
+                                           Opacity="{Binding IsMessage, Converter={x:Static views:WorkbenchConverters.MessageOpacity}}"/>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </Grid>
+
+        <GridSplitter Grid.Row="1" Height="6" ResizeDirection="Rows"
+                      HorizontalAlignment="Stretch" Background="Transparent"/>
+
+        <Grid Grid.Row="2" RowDefinitions="Auto,*">
+          <TextBlock Grid.Row="0" Text="SCRIPT" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
+                     Margin="0,0,0,4"
+                     IsVisible="{Binding Script, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+          <!-- The script, read-only and syntax-highlighted; the document text is set by the
+               view's code-behind from the view-model's Script property. -->
+          <edit:TextEditor Grid.Row="1" x:Name="WorkflowScriptEditor"
+                           IsReadOnly="True" ShowLineNumbers="True" WordWrap="False"
+                           FontFamily="Consolas, Courier New" FontSize="11"
+                           Background="#1E1E2A" Foreground="#B9C2D4"
+                           LineNumbersForeground="#6A7385"
+                           HorizontalScrollBarVisibility="Auto"
+                           VerticalScrollBarVisibility="Auto"/>
+        </Grid>
+      </Grid>
+    </Grid>
   </DockPanel>
 </UserControl>

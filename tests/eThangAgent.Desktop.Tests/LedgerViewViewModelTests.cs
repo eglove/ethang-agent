@@ -158,6 +158,26 @@ public sealed class LedgerViewViewModelTests : IDisposable
     }
   }
 
+  /// <summary>Opening a ledger marks its card and names it with its counts in the detail header,
+  ///     so the rail and the header each say which ledger is open.</summary>
+  [Fact]
+  public async Task Select_MarksTheOpenLedgerAndNamesItInTheDetailHeader()
+  {
+    FakeLedgerAccess access = new();
+    access.Ledgers["sci.318-ledger-view/ledger"] = SampleLedger;
+    access.Ledgers["sci.other/ledger"] = "hypothesis 1: other\nobservation 1: seen";
+    LedgerViewViewModel vm = Build(access);
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    await vm.SelectAsync(Assert.Single(vm.Ledgers, card => card.Slug == "318-ledger-view"),
+        TestContext.Current.CancellationToken);
+
+    Assert.Equal("318-ledger-view", vm.SelectedSlug);
+    Assert.Contains("1 open prediction(s)", vm.SelectedDetail ?? string.Empty, StringComparison.Ordinal);
+    Assert.True(Assert.Single(vm.Ledgers, card => card.Slug == "318-ledger-view").IsSelected);
+    Assert.False(Assert.Single(vm.Ledgers, card => card.Slug == "other").IsSelected);
+  }
+
   /// <summary>D3: a REFUTED verdict is visually distinct. It is the highest-value record in a
   ///     ledger - it is what stops the next session spending budget on something already
   ///     disproved - so it carries its own marker as well as its own colour, because colour

@@ -63,6 +63,9 @@ internal sealed record LedgerLineViewModel(ExperimentRecordKind Kind, LucideIcon
 /// <param name="HasOpenPredictions">Whether anything is still waiting on a verdict.</param>
 internal sealed record LedgerCardViewModel(string Key, string Slug, string Detail, bool HasOpenPredictions)
 {
+  /// <summary>True for the ledger the view has open.</summary>
+  public bool IsSelected { get; init; }
+
   /// <summary>Renders one ledger's summary.
   ///     <para>THE COUNTS READ AS WORDS, not as two bare numbers: '3 open prediction(s) of 12
   ///     record(s)' states what is being counted, where '3 / 12' would leave the reader to
@@ -158,6 +161,10 @@ internal sealed partial class LedgerViewViewModel(
   ///     </summary>
   [ObservableProperty]
   public partial string? SelectedSlug { get; private set; }
+
+  /// <summary>The selected ledger's counts, or null when none is open.</summary>
+  [ObservableProperty]
+  public partial string? SelectedDetail { get; private set; }
 
   /// <summary>True once a ledger is open, so the detail pane replaces the 'select one' hint.
   ///     </summary>
@@ -308,7 +315,10 @@ internal sealed partial class LedgerViewViewModel(
     List<LedgerLineViewModel> lines = [.. read.Value.Lines.Select(LedgerLineViewModel.For)];
     Apply(() =>
     {
-      SelectedSlug = ExperimentLedgerKey.SlugOf(key);
+      string slug = ExperimentLedgerKey.SlugOf(key);
+      SelectedSlug = slug;
+      SelectedDetail = _rendered
+          .FirstOrDefault(card => string.Equals(card.Slug, slug, StringComparison.Ordinal))?.Detail;
       Records.Clear();
       foreach (LedgerLineViewModel line in lines)
       {
@@ -316,6 +326,7 @@ internal sealed partial class LedgerViewViewModel(
       }
 
       LoadError = null;
+      RenderLedgers();
       OnPropertyChanged(nameof(HasSelection));
       OnPropertyChanged(nameof(SelectedIsEmpty));
     });
@@ -327,7 +338,10 @@ internal sealed partial class LedgerViewViewModel(
     Ledgers.Clear();
     foreach (LedgerCardViewModel card in _rendered)
     {
-      Ledgers.Add(card);
+      Ledgers.Add(card with
+      {
+        IsSelected = string.Equals(card.Slug, SelectedSlug, StringComparison.Ordinal),
+      });
     }
 
     IsEmpty = Ledgers.Count == 0;
@@ -338,7 +352,9 @@ internal sealed partial class LedgerViewViewModel(
   private void ClearSelection()
   {
     SelectedSlug = null;
+    SelectedDetail = null;
     Records.Clear();
+    RenderLedgers();
     OnPropertyChanged(nameof(HasSelection));
     OnPropertyChanged(nameof(SelectedIsEmpty));
   }

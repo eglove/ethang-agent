@@ -49,6 +49,8 @@ internal sealed partial class WorkflowsViewViewModel(
   private bool _refreshAgain;
   private bool _started;
   private bool _disposed;
+  private List<WorkflowCardViewModel> _cards = [];
+  private List<WorkflowRunRowViewModel> _runs = [];
 
   /// <summary>A view with no seams: renders its unavailable state. The default a rail gets from
   ///     a container that wired no workflow machinery (a headless stub), so the rail stays a
@@ -126,6 +128,11 @@ internal sealed partial class WorkflowsViewViewModel(
   /// <summary>The selected run's id, or null when the workflow has no run selected.</summary>
   [ObservableProperty]
   public partial int? SelectedRunId { get; private set; }
+
+  /// <summary>The selected workflow's heading: its id and name, or null when none is open.
+  ///     </summary>
+  [ObservableProperty]
+  public partial string? SelectedTitle { get; private set; }
 
   /// <summary>The selected workflow's script, verbatim, or null when none is open.
   ///     <para>VERBATIM, NEVER RE-RENDERED (D5). The graph is a rendering of this text, so a
@@ -301,6 +308,7 @@ internal sealed partial class WorkflowsViewViewModel(
     Apply(() =>
     {
       SelectedRunId = run.Id;
+      RenderRuns();
       Graph = WorkflowGraphViewModel.For(run.Journal, WaitingOn(run));
       Script = definition.IsSuccess ? definition.Value.Script : Script;
       RenderLog(lines);
@@ -341,11 +349,8 @@ internal sealed partial class WorkflowsViewViewModel(
     int count = listed.Value.Workflows.Count;
     Apply(() =>
     {
-      Workflows.Clear();
-      foreach (WorkflowCardViewModel card in cards)
-      {
-        Workflows.Add(card);
-      }
+      _cards = cards;
+      RenderCards();
 
       Scripts.Clear();
       foreach (WorkflowScriptEntry script in scriptCatalog.Scripts)
@@ -414,33 +419,56 @@ internal sealed partial class WorkflowsViewViewModel(
       string? failure)
   {
     SelectedWorkflowId = workflow.Id;
+    SelectedTitle = string.Create(CultureInfo.InvariantCulture,
+        $"#{workflow.Id} \u00B7 {workflow.Name}");
     Script = workflow.Script;
-    Runs.Clear();
-    foreach (WorkflowRun run in runs.OrderByDescending(run => run.Id))
-    {
-      Runs.Add(WorkflowRunRowViewModel.For(run, _liveness?.IsBeingDriven(run.Id) == true));
-    }
-
+    _runs = [.. runs.OrderByDescending(run => run.Id)
+        .Select(run => WorkflowRunRowViewModel.For(run, _liveness?.IsBeingDriven(run.Id) == true))];
     LoadError = failure is null ? null : $"runs unavailable: {failure}";
     WorkflowRun? selected = runs.FirstOrDefault(run => run.Id == SelectedRunId) ?? runs
         .OrderByDescending(run => run.Id)
         .FirstOrDefault();
+    SelectedRunId = selected?.Id;
+    RenderCards();
+    RenderRuns();
     if (selected is null)
     {
       // NO RUN IS NOT A FAILURE: the workflow has simply never started, and the graph area says
       // so rather than rendering an empty canvas that reads as a broken document.
-      SelectedRunId = null;
       Graph = WorkflowGraphViewModel.Empty(
           "this workflow has no run yet; its graph appears when one starts.");
       OnPropertyChanged(nameof(StalledRun));
       return;
     }
 
-    SelectedRunId = selected.Id;
     Graph = WorkflowGraphViewModel.For(selected.Journal, WaitingOn(selected));
     // AFTER THE SELECTION IS SETTLED, so the sentence describes the run now open rather than the
     // one that was open before this render.
     OnPropertyChanged(nameof(StalledRun));
+  }
+
+  /// <summary>Renders the workflow cards, marking the open one.</summary>
+  private void RenderCards()
+  {
+    Workflows.Clear();
+    foreach (WorkflowCardViewModel card in _cards)
+    {
+      Workflows.Add(card with { IsSelected = card.WorkflowId == SelectedWorkflowId });
+    }
+
+    OnPropertyChanged(nameof(HasSelection));
+  }
+
+  /// <summary>Renders the selected workflow's runs, marking the run the graph draws.</summary>
+  private void RenderRuns()
+  {
+    Runs.Clear();
+    foreach (WorkflowRunRowViewModel row in _runs)
+    {
+      Runs.Add(row with { IsSelected = row.RunId == SelectedRunId });
+    }
+
+    OnPropertyChanged(nameof(HasNoRuns));
   }
 
   /// <summary>The session the run's in-flight step is waiting for, or null when nothing is in
