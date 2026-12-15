@@ -30,6 +30,7 @@ namespace eThangAgent.FileSystem.ACL.Tests;
 ///     database that has not been stripped carries its base64 in meta_json, so reading it costs
 ///     the image's size. That is what V43 removes, and the last test below pins it so the
 ///     contrast is a fact in the suite rather than a claim in a report.</para></summary>
+[Collection("ProcessWideAllocation")]
 public sealed class TranscriptPollAllocationTests : IDisposable
 {
   /// <summary>The size the plan measured on real sessions: the heaviest recent one carried

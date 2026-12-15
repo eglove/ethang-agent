@@ -13,6 +13,7 @@ namespace eThangAgent.Storage.ACL.Tests;
 ///     <para>Allocation is measured rather than bytes-on-the-wire because it is the same
 ///     quantity the poll actually costs: every message the read materializes becomes managed
 ///     garbage whether or not the caller renders it.</para></summary>
+[Collection("ProcessWideAllocation")]
 public sealed class TranscriptTailReadTests : IDisposable
 {
   /// <summary>The size of the transcript that made the defect visible: 1,735 messages over a
