@@ -97,45 +97,87 @@ internal partial class MainWindow : Window
     }
   }
 
-  /// <summary>Shows the workspace settings window over the bound workspace's three stored
-  ///     lists and persists what it confirms. A cancelled window is a no-op; a refused save is
-  ///     a named failure surfaced in a dialog, never an escaping exception.
-  ///     <para>Nothing is shown on a shell with no bound workspace: every list the window edits
-  ///     is scoped to one, and the window refuses to be built without it.</para></summary>
-  private async Task ShowWorkspaceSettingsDialogAsync()
+  /// <summary>Shows the settings window on the workspace page over the bound workspace's stored
+  ///     lists and persists what it confirms. A cancelled window is a no-op; a refused save is a
+  ///     named failure surfaced in a dialog, never an escaping exception.</summary>
+  private async Task ShowWorkspaceSettingsDialogAsync() => await ShowSettingsHubDialogAsync(SettingsPage.Workspace);
+
+  /// <summary>Shows the settings window on the model page for the selected agent's live session,
+  ///     or the workspace's stored preferences when no agent is open. A cancelled window is a
+  ///     no-op; the model snapshot persists through the shell's sampling apply.</summary>
+  private async Task ShowModelSettingsDialogAsync() => await ShowSettingsHubDialogAsync(SettingsPage.Model);
+
+  /// <summary>Shows the settings window on <paramref name="page"/>. Both pages are built when the
+  ///     host can supply them; a request for a page the host cannot build shows nothing. The
+  ///     workspace save is applied after the window confirms; the model save applies through the
+  ///     view-model's persist callback.</summary>
+  private async Task ShowSettingsHubDialogAsync(SettingsPage page)
   {
-    if (_vm?.WorkspaceRoot is not { } root)
+    if (_vm is not { } shell)
     {
       return;
     }
 
     try
     {
-      WorkspaceSettingsViewModel vm = new(root,
-          await _vm.GetWorkspaceSessionFilesAsync(root),
-          await _vm.GetWorkspaceSkillDirectoriesAsync(root),
-          await _vm.GetTrustedDirectoriesAsync(root),
-          await _vm.GetWorkspaceWorkflowDirectoriesAsync(root));
-      WorkspaceSettingsWindow dialog = new(vm);
-      WorkspaceSettingsSave? save = await dialog.ShowDialog<WorkspaceSettingsSave?>(this);
-      if (save is null)
+      ModelSettingsViewModel? modelVm = await BuildModelSettingsAsync(shell);
+      if (page == SettingsPage.Model && modelVm is null)
       {
-        return; // user cancelled — no-op
+        return;
       }
 
-      Result<bool> applied = await _vm.ApplyWorkspaceSettingsAsync(save);
-      if (!applied.IsSuccess)
+      WorkspaceSettingsViewModel? workspaceVm = await BuildWorkspaceSettingsAsync(shell);
+      if (page == SettingsPage.Workspace && workspaceVm is null)
       {
-        await ShowOpenFailedAsync(applied.Error.Message);
+        return;
+      }
+
+      SettingsHubWindow dialog = new(new SettingsHubViewModel(modelVm, workspaceVm, page));
+      SettingsHubResult? result = await dialog.ShowDialog<SettingsHubResult?>(this);
+      if (result?.Workspace is { } save)
+      {
+        await ApplyWorkspaceSaveAsync(shell, save);
       }
     }
-    // Named decision (CA1031): an async-void dispatcher handler that faults tears the whole
-    // process down, so a failed save is a DIALOG rather than a fault.
+    // An async-void handler that faults tears the process down, so a failed save surfaces as a
+    // dialog instead of an exception.
 #pragma warning disable CA1031, S2486 // Do not catch general exception types
     catch (Exception ex)
 #pragma warning restore CA1031, S2486
     {
-      await ShowOpenFailedAsync("The workspace settings could not be saved: " + ex.Message);
+      await ShowOpenFailedAsync("The settings could not be saved: " + ex.Message);
+    }
+  }
+
+  /// <summary>The model page over the shell's resolved target, or null when the host composed the
+  ///     session without model preferences.</summary>
+  private static async Task<ModelSettingsViewModel?> BuildModelSettingsAsync(MainViewModel shell)
+      => await shell.PrepareModelSettingsAsync() is not { } target
+          ? null
+          : new ModelSettingsViewModel(
+              target.Preferences,
+              target.ProviderName,
+              persist: snapshot => _ = shell.ApplySamplingSettingsAsync(snapshot),
+              target.StoredKnobs,
+              target.ModelSection);
+
+  /// <summary>The workspace page over the bound workspace's stored lists, or null when the shell
+  ///     has no bound workspace.</summary>
+  private static async Task<WorkspaceSettingsViewModel?> BuildWorkspaceSettingsAsync(MainViewModel shell)
+      => shell.WorkspaceRoot is not { } root
+          ? null
+          : new WorkspaceSettingsViewModel(root,
+              await shell.GetWorkspaceSessionFilesAsync(root),
+              await shell.GetWorkspaceSkillDirectoriesAsync(root),
+              await shell.GetTrustedDirectoriesAsync(root),
+              await shell.GetWorkspaceWorkflowDirectoriesAsync(root));
+
+  private async Task ApplyWorkspaceSaveAsync(MainViewModel shell, WorkspaceSettingsSave save)
+  {
+    Result<bool> applied = await shell.ApplyWorkspaceSettingsAsync(save);
+    if (!applied.IsSuccess)
+    {
+      await ShowOpenFailedAsync(applied.Error.Message);
     }
   }
 
@@ -225,35 +267,7 @@ internal partial class MainWindow : Window
     return preferences is null ? null : () => new ToolsSettingsViewModel(preferences);
   }
 
-  /// <summary>Shows the Model Settings window: the model choice (searchable catalog, auto row
-  ///     where the provider offers one), effort, the twelve sampling knobs, and the OpenRouter
-  ///     section (hidden elsewhere). A cancelled dialog is a no-op; a confirmed one applies the
-  ///     snapshot on the shell (session + per-workspace preferences, the model choice included).
-  ///     The window's persistence seam delegates here — nothing persists unless save succeeds.
-  ///     <para>THE TARGET IS THE SHELL'S TO RESOLVE: an open agent's live session when one is
-  ///     selected, else the workspace's stored preferences, so the dialog opens before any agent
-  ///     does.</para></summary>
-  private async Task ShowModelSettingsDialogAsync()
-  {
-    if (_vm is not { } shell)
-    {
-      return; // design-time / headless shell without a view-model
-    }
 
-    if (await shell.PrepareModelSettingsAsync() is not { } target)
-    {
-      return; // host composed the session without model preferences — nothing to edit
-    }
-
-    ModelSettingsViewModel vm = new(
-        target.Preferences,
-        target.ProviderName,
-        persist: snapshot => _ = shell.ApplySamplingSettingsAsync(snapshot),
-        target.StoredKnobs,
-        target.ModelSection);
-    ModelSettingsWindow dialog = new(vm);
-    _ = await dialog.ShowDialog<ModelSettingsSnapshot?>(this);
-  }
 
   /// <summary>Shows the MCP servers dialog (issue #106) over the shell's seams: the store the
   ///     form writes through, the SHARED pooled access the status view reads (the same object

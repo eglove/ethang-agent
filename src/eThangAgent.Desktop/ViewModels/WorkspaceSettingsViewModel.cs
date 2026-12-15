@@ -163,14 +163,15 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
   [RelayCommand]
   private void RemoveTrustedDirectory(TrustedDirectoryRow row) => _ = TrustedDirectories.Remove(row);
 
-  /// <summary>Raises the confirmed lists. The rows are converted to their persisted shapes
-  ///     HERE, so the shell receives exactly the three lists the user saw.</summary>
-  private void Save() => SaveRequested?.Invoke(this, new WorkspaceSettingsSave(
+  /// <summary>Builds the save payload from the current rows.</summary>
+  internal WorkspaceSettingsSave BuildSave() => new(
       WorkspaceRoot,
       [.. SessionFiles.Select(row => new SessionFileEntry(row.Path, row.Enabled))],
       [.. SkillDirectories.Select(row => new SessionFileEntry(row.Path, row.Enabled))],
       [.. TrustedDirectories.Select(row => new TrustedDirectoryEntry(row.Path, row.Enabled, row.Editable))],
-      [.. WorkflowDirectories.Select(row => new SessionFileEntry(row.Path, row.Enabled))]));
+      [.. WorkflowDirectories.Select(row => new SessionFileEntry(row.Path, row.Enabled))]);
+
+  private void Save() => SaveRequested?.Invoke(this, BuildSave());
 
   /// <summary>Duplicates are refused case-insensitively on the FULL path: two rows naming one
   ///     root would persist two approvals with different permissions and the resolver would

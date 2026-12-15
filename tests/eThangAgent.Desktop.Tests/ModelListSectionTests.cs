@@ -37,9 +37,9 @@ public class ModelListSectionTests
 
   /// <summary>Shows the window and pumps until the catalog load has landed, so every assertion
   ///     reads a settled render rather than a race.</summary>
-  private static async Task<Views.ModelSettingsWindow> ShowAsync(ModelSettingsViewModel vm)
+  private static async Task<Views.SettingsHubWindow> ShowAsync(ModelSettingsViewModel vm)
   {
-    Views.ModelSettingsWindow window = new(vm);
+    Views.SettingsHubWindow window = new(new SettingsHubViewModel(vm, null, SettingsPage.Model));
     window.Show();
     DateTimeOffset deadline = DateTimeOffset.UtcNow + TestCeiling.Value;
     while (DateTimeOffset.UtcNow < deadline && vm.ModelSection!.IsLoading)
@@ -54,7 +54,7 @@ public class ModelListSectionTests
   public async Task TheNumberedList_RendersOneRowPerSelectionEntry()
   {
     ModelSettingsViewModel vm = Settings(Alpha, Beta);
-    Views.ModelSettingsWindow window = await ShowAsync(vm).ConfigureAwait(true);
+    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
     ListBox list = window.FindControl<ListBox>("SelectedModelList")!;
     int rows = list.ItemCount;
     window.Close();
@@ -69,7 +69,7 @@ public class ModelListSectionTests
     // The section opens with a saved model the catalog does not list, so the catalog list has
     // nothing selected - the state the add button has to be disabled in.
     ModelSettingsViewModel vm = Settings("gone/model");
-    Views.ModelSettingsWindow window = await ShowAsync(vm).ConfigureAwait(true);
+    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
     Button add = window.FindControl<Button>("AddModelButton")!;
     bool beforeSelection = add.IsEffectivelyEnabled;
     vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(row => row.ModelId == Beta);
@@ -87,7 +87,7 @@ public class ModelListSectionTests
     // The four commands the section's buttons bind are declared on the view-model and MUST reach the
     // controls: a command the window cannot find is a button that does nothing, silently.
     ModelSettingsViewModel vm = Settings(Alpha, Beta);
-    Views.ModelSettingsWindow window = await ShowAsync(vm).ConfigureAwait(true);
+    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
     vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(row => row.ModelId == Beta);
     vm.ModelSection.SelectedModel = vm.ModelSection.SelectedModels[1];
     await Dispatcher.UIThread.InvokeAsync(() => { });
@@ -109,7 +109,7 @@ public class ModelListSectionTests
     // The rendered list is where the user reads the order, so the row count and the numbering are
     // asserted on the control, not only on the view-model.
     ModelSettingsViewModel vm = Settings(Alpha);
-    Views.ModelSettingsWindow window = await ShowAsync(vm).ConfigureAwait(true);
+    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
     vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(row => row.ModelId == Beta);
     await Dispatcher.UIThread.InvokeAsync(() => { });
     window.FindControl<Button>("AddModelButton")!.Command!.Execute(null);
@@ -127,7 +127,7 @@ public class ModelListSectionTests
   public async Task RemovingEveryRowButOne_LeavesTheRemoveButtonRefusingAndTheReasonShown()
   {
     ModelSettingsViewModel vm = Settings(Alpha, Beta);
-    Views.ModelSettingsWindow window = await ShowAsync(vm).ConfigureAwait(true);
+    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
     vm.ModelSection!.SelectedModel = vm.ModelSection.SelectedModels[1];
     await Dispatcher.UIThread.InvokeAsync(() => { });
     window.FindControl<Button>("RemoveModelButton")!.Command!.Execute(null);
@@ -149,7 +149,7 @@ public class ModelListSectionTests
     // catalog list, the numbered list, both dropdowns with their captions, and the load-error line all
     // stay, and the whole form is inside the window's scroll viewer so no fixed height can hide them.
     ModelSettingsViewModel vm = Settings(Alpha);
-    Views.ModelSettingsWindow window = await ShowAsync(vm).ConfigureAwait(true);
+    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
     string[] required =
     [
       "SelectedModelList", "ModelSearchBox", "ModelList", "AddModelButton",

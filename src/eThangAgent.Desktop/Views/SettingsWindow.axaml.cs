@@ -16,7 +16,7 @@ namespace eThangAgent.Desktop.Views;
 ///     <para>NO WORKSPACE-SCOPED LIST IS HERE. This dialog is reachable with no workspace open,
 ///     where a list describing one workspace would have nothing to describe; the
 ///     workspace-scoped lists and the trusted directories live in
-///     <see cref="WorkspaceSettingsWindow"/>.</para>
+///     <see cref="SettingsHubWindow"/>.</para>
 ///     <para>EVERY PAGE IS A TAB, and the footer's one Save is the only write: a page that
 ///     persisted itself from its own button would leave a user who cancelled the dialog with
 ///     a change they never confirmed.</para>

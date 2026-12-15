@@ -174,7 +174,7 @@ public class WorkspaceSettingsViewModelTests
   public void The_Window_Cannot_Be_Built_Without_A_Workspace_Root()
   {
     _ = Assert.Throws<ArgumentException>(() => new WorkspaceSettingsViewModel("", [], [], []));
-    _ = Assert.Throws<ArgumentNullException>(() => new WorkspaceSettingsWindow(null!));
+    _ = Assert.Throws<ArgumentNullException>(() => new SettingsHubWindow(null!));
   }
 
   [AvaloniaFact]
@@ -184,7 +184,7 @@ public class WorkspaceSettingsViewModelTests
         [new SessionFileEntry("AGENTS.md", true)],
         [new SessionFileEntry(@"C:\skills", true)],
         [new TrustedDirectoryEntry(@"D:\shared", true, false)]);
-    WorkspaceSettingsWindow window = new(vm);
+    SettingsHubWindow window = new(new SettingsHubViewModel(null, vm, SettingsPage.Workspace));
     window.Show();
     Dispatcher.UIThread.RunJobs();
 
@@ -203,7 +203,7 @@ public class WorkspaceSettingsViewModelTests
   public void The_Window_Picker_Seam_Feeds_Each_List()
   {
     WorkspaceSettingsViewModel vm = new(Root, [], [], []);
-    WorkspaceSettingsWindow window = new(vm);
+    SettingsHubWindow window = new(new SettingsHubViewModel(null, vm, SettingsPage.Workspace));
     window.Show();
     Dispatcher.UIThread.RunJobs();
 
@@ -221,7 +221,7 @@ public class WorkspaceSettingsViewModelTests
   public void The_Window_Shows_The_Duplicate_Error()
   {
     WorkspaceSettingsViewModel vm = new(Root, [], [], []);
-    WorkspaceSettingsWindow window = new(vm);
+    SettingsHubWindow window = new(new SettingsHubViewModel(null, vm, SettingsPage.Workspace));
     window.Show();
     Dispatcher.UIThread.RunJobs();
 

@@ -1,0 +1,399 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+        xmlns:lucide="using:Lucide.Avalonia"
+        xmlns:primitives="using:Avalonia.Controls.Primitives"
+        x:Class="eThangAgent.Desktop.Views.SettingsHubWindow"
+        x:DataType="vm:SettingsHubViewModel"
+        Title="Settings" Width="1040" Height="760"
+        MinWidth="860" MinHeight="560"
+        CanResize="True" WindowStartupLocation="CenterOwner">
+  <Window.Styles>
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="#0FFFFFFF"/>
+      <Setter Property="BorderBrush" Value="#26808080"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/>
+      <Setter Property="Padding" Value="16"/>
+    </Style>
+    <Style Selector="TextBlock.page-title">
+      <Setter Property="FontSize" Value="22"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.section-title">
+      <Setter Property="FontSize" Value="14"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style Selector="TextBlock.field-label">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Opacity" Value="0.8"/>
+    </Style>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Opacity" Value="0.6"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
+    </Style>
+    <Style Selector="Button.nav-item">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Left"/>
+      <Setter Property="Padding" Value="10,8"/>
+      <Setter Property="CornerRadius" Value="6"/>
+    </Style>
+    <Style Selector="Button.nav-item:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#1FFFFFFF"/>
+    </Style>
+    <Style Selector="Button.nav-item.selected /template/ ContentPresenter">
+      <Setter Property="Background" Value="#2E5A8FD8"/>
+    </Style>
+    <Style Selector="Button.nav-item.selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#3A5A8FD8"/>
+    </Style>
+  </Window.Styles>
+  <Grid RowDefinitions="*,Auto" ColumnDefinitions="220,*">
+    <Border Grid.Row="0" Grid.Column="0" Background="#FF1B1B2F" Padding="12,18">
+      <StackPanel Spacing="6">
+        <TextBlock Text="Settings" FontSize="18" FontWeight="SemiBold" Margin="8,0,0,10"/>
+        <Button x:Name="ModelPageButton" Classes="nav-item" Classes.selected="{Binding IsModelPage}"
+                Command="{Binding ShowModelPageCommand}" IsVisible="{Binding HasModel}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="SlidersHorizontal" Size="16"/>
+            <TextBlock Text="Model" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Button x:Name="WorkspacePageButton" Classes="nav-item" Classes.selected="{Binding IsWorkspacePage}"
+                Command="{Binding ShowWorkspacePageCommand}" IsVisible="{Binding HasWorkspace}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <lucide:LucideIcon Kind="FolderCog" Size="16"/>
+            <TextBlock Text="Workspace" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Button>
+        <Border Height="1" Background="#26808080" Margin="0,8"/>
+        <TextBlock Text="{Binding Workspace.WorkspaceRoot}" Classes="muted" Margin="8,0,0,0"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Workspace.WorkspaceRoot}"/>
+      </StackPanel>
+    </Border>
+
+    <Border Grid.Row="0" Grid.Column="1">
+      <Panel>
+        <ScrollViewer x:Name="ModelPageScroll" IsVisible="{Binding IsModelPage}">
+          <StackPanel x:Name="ModelPageContent" Spacing="16" Margin="24,20,24,24">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="page-title" Text="Model"/>
+              <TextBlock Classes="muted" Text="What runs for this agent, how it is routed, and how it reasons."/>
+            </StackPanel>
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Model selection"/>
+                <TextBlock Classes="muted" Text="Entry 1 runs; the rest are ordered backups, tried in this order. Each row names the vendor that serves it."/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                  <StackPanel Grid.Column="0" Spacing="6">
+                    <TextBlock Classes="field-label" Text="Your models"/>
+                    <ListBox x:Name="SelectedModelList" ItemsSource="{Binding Model.ModelSection.SelectedModels}"
+                             SelectedItem="{Binding Model.ModelSection.SelectedModel}" MinHeight="150" MaxHeight="240">
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:SelectedModelRow">
+                          <StackPanel Margin="2,4">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                              <TextBlock Text="{Binding Position}" FontWeight="SemiBold" MinWidth="16"/>
+                              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="12"/>
+                            <TextBlock Text="{Binding Warning}" Foreground="OrangeRed" FontSize="12" TextWrapping="Wrap"
+                                       IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                          </StackPanel>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button x:Name="MoveUpButton" Content="Move up" Command="{Binding Model.ModelSection.MoveUpCommand}"/>
+                      <Button x:Name="MoveDownButton" Content="Move down" Command="{Binding Model.ModelSection.MoveDownCommand}"/>
+                      <Button x:Name="RemoveModelButton" Content="Remove" Command="{Binding Model.ModelSection.RemoveModelCommand}"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding Model.ModelSection.SelectionError}" Foreground="OrangeRed" TextWrapping="Wrap" FontSize="12"
+                               IsVisible="{Binding Model.ModelSection.SelectionError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="6">
+                    <TextBlock Classes="field-label" Text="Add a model"/>
+                    <TextBox x:Name="ModelSearchBox" PlaceholderText="Search models…" Text="{Binding Model.ModelSection.SearchText}"/>
+                    <Panel MinHeight="120">
+                      <ListBox x:Name="ModelList" ItemsSource="{Binding Model.ModelSection.FilteredRows}"
+                               SelectedItem="{Binding Model.ModelSection.SelectedRow}" MinHeight="120" MaxHeight="190">
+                        <ListBox.ItemTemplate>
+                          <DataTemplate x:DataType="vm:ModelPickerRow">
+                            <StackPanel Margin="2,4">
+                              <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="PaidPlanMarker" Text="{Binding PaidPlanMarker}" FontSize="11"
+                                           Opacity="0.8" VerticalAlignment="Center"
+                                           IsVisible="{Binding ShowsPaidPlanMarker}"/>
+                              </StackPanel>
+                              <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="12"/>
+                              <TextBlock x:Name="RowRefusal" Text="{Binding Refusal}" Foreground="OrangeRed"
+                                         FontSize="11" TextWrapping="Wrap"
+                                         IsVisible="{Binding Refusal, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                            </StackPanel>
+                          </DataTemplate>
+                        </ListBox.ItemTemplate>
+                      </ListBox>
+                      <TextBlock Text="Loading model catalog…" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                 Opacity="0.7" IsVisible="{Binding Model.ModelSection.IsLoading}"/>
+                    </Panel>
+                    <Button x:Name="AddModelButton" Content="Add to list" HorizontalAlignment="Left"
+                            Command="{Binding Model.ModelSection.AddModelCommand}"/>
+                    <TextBlock x:Name="LoadErrorLine" Text="{Binding Model.ModelSection.LoadError}" Foreground="OrangeRed"
+                               TextWrapping="Wrap" FontSize="12"
+                               IsVisible="{Binding Model.ModelSection.LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Routing and retention"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Routing"/>
+                    <ComboBox x:Name="VariantBox" ItemsSource="{Binding Model.ModelSection.VariantOptions}"
+                              SelectedItem="{Binding Model.ModelSection.SelectedVariantOption}"
+                              DisplayMemberBinding="{Binding DisplayName}" HorizontalAlignment="Stretch"/>
+                    <TextBlock x:Name="VariantCaptionLine" Text="{Binding Model.ModelSection.VariantCaption}" FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="CheapestSentenceLine" Text="{Binding Model.ModelSection.CheapestSentence}" FontSize="11" Opacity="0.8" TextWrapping="Wrap"
+                               IsVisible="{Binding Model.ModelSection.CheapestSentence, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Retention"/>
+                    <ComboBox x:Name="RetentionBox" ItemsSource="{Binding Model.ModelSection.RetentionOptions}"
+                              SelectedItem="{Binding Model.ModelSection.SelectedRetentionOption}"
+                              DisplayMemberBinding="{Binding DisplayName}" HorizontalAlignment="Stretch"/>
+                    <TextBlock x:Name="RetentionCaptionLine" Text="{x:Static vm:ModelPickerViewModel.RetentionCaption}"
+                               FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Reasoning"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                  <StackPanel Grid.Column="0" Spacing="4">
+                    <TextBlock Classes="field-label" Text="Reasoning effort"/>
+                    <ComboBox x:Name="EffortBox" ItemsSource="{Binding Model.EffortOptions}"
+                              SelectedItem="{Binding Model.SelectedEffortOption}"
+                              DisplayMemberBinding="{Binding DisplayName}" HorizontalAlignment="Stretch"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="4" IsVisible="{Binding Model.ShowOpenRouterSection}">
+                    <TextBlock Classes="field-label" Text="Reasoning summary (display)"/>
+                    <ComboBox x:Name="SummaryBox" ItemsSource="{Binding Model.SummaryOptions}"
+                              SelectedItem="{Binding Model.SelectedSummaryOption}"
+                              DisplayMemberBinding="{Binding DisplayName}" HorizontalAlignment="Stretch"/>
+                    <TextBlock Classes="muted" Text="What the provider streams into the transcript. Never enters the request's context."/>
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card" IsVisible="{Binding Model.ShowOpenRouterSection}">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Server-side tools and plugins"/>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+                  <StackPanel Grid.Column="0" Spacing="6">
+                    <TextBlock Classes="field-label" Text="Server-side tools"/>
+                    <ItemsControl ItemsSource="{Binding Model.ToolToggles}">
+                      <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                          <primitives:UniformGrid Columns="2" RowSpacing="2" ColumnSpacing="12"/>
+                        </ItemsPanelTemplate>
+                      </ItemsControl.ItemsPanel>
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:ToolToggleRow">
+                          <CheckBox Content="{Binding Label}" IsChecked="{Binding IsChecked}" Margin="0,2"/>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Spacing="4">
+                      <TextBlock Classes="field-label" Text="Max tool calls (empty = unbounded)"/>
+                      <TextBox Text="{Binding Model.ServerTools.MaxToolCallsText}"/>
+                      <TextBlock Classes="field-label" Text="Stop server tools when (comma-separated)"/>
+                      <TextBox Text="{Binding Model.ServerTools.StopServerToolsWhenText}"/>
+                    </StackPanel>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="6">
+                    <TextBlock Classes="field-label" Text="Plugins"/>
+                    <CheckBox Content="Web grounding" IsChecked="{Binding Model.Plugins.WebGrounding}"/>
+                    <TextBlock Classes="field-label" Text="Search engine"/>
+                    <ComboBox ItemsSource="{Binding Model.Plugins.EngineChoices}" SelectedItem="{Binding Model.Plugins.SelectedEngine}"
+                              DisplayMemberBinding="{Binding Display}" HorizontalAlignment="Stretch"/>
+                    <CheckBox Content="Response healing" IsChecked="{Binding Model.Plugins.ResponseHealing}"/>
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <Border x:Name="SamplingCard" Classes="card" Opacity="0.85">
+              <StackPanel Spacing="10">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Classes="section-title" Text="Sampling"/>
+                  <TextBlock Classes="muted" Text="Advanced · leave blank for the model default" VerticalAlignment="Center"/>
+                </StackPanel>
+                <ItemsControl x:Name="KnobList" ItemsSource="{Binding Model.KnobRows}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <primitives:UniformGrid Columns="2" RowSpacing="10" ColumnSpacing="20"/>
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:KnobRow">
+                      <StackPanel Spacing="2">
+                        <TextBlock Text="{Binding Label}" FontSize="12" Opacity="0.75"/>
+                        <Panel>
+                          <TextBox Text="{Binding Text}" IsEnabled="{Binding IsEnabled}" IsVisible="{Binding !HasChoices}"/>
+                          <ComboBox ItemsSource="{Binding Choices}" SelectedItem="{Binding SelectedChoice}"
+                                    DisplayMemberBinding="{Binding Display}" HorizontalAlignment="Stretch"
+                                    IsEnabled="{Binding IsEnabled}" IsVisible="{Binding HasChoices}"/>
+                        </Panel>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+
+        <ScrollViewer x:Name="WorkspacePageScroll" IsVisible="{Binding IsWorkspacePage}">
+          <StackPanel x:Name="WorkspacePageContent" Spacing="16" Margin="24,20,24,24">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="page-title" Text="Workspace"/>
+              <TextBlock x:Name="WorkspaceRootText" Text="{Binding Workspace.WorkspaceRoot}" Classes="muted"
+                         TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Workspace.WorkspaceRoot}"/>
+            </StackPanel>
+
+            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="16">
+              <Border Grid.Row="0" Grid.Column="0" Classes="card">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="section-title" Text="Session files"/>
+                  <TextBlock Classes="muted" Text="Loaded for this workspace only. Checked files are read at session start and injected verbatim into the system prompt after the global ones. Missing or unreadable files are skipped with a note."/>
+                  <ItemsControl x:Name="SessionFilesList" ItemsSource="{Binding Workspace.SessionFiles}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SessionFileRow">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                          <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Path}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                          <Button Grid.Column="2"
+                                  Command="{Binding $parent[ItemsControl].DataContext.Workspace.RemoveSessionFileCommand}"
+                                  CommandParameter="{Binding}" Padding="2,0">
+                            <lucide:LucideIcon Kind="X" Size="12"/>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button x:Name="PickSessionFileButton" Content="Add file…"
+                          Command="{Binding Workspace.PickSessionFileCommand}" HorizontalAlignment="Left"/>
+                </StackPanel>
+              </Border>
+
+              <Border Grid.Row="0" Grid.Column="1" Classes="card">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="section-title" Text="Skill directories"/>
+                  <TextBlock Classes="muted" Text="Scanned for this workspace only. Checked directories are scanned at session start for file skills (agentskills.io SKILL.md folders); a workspace directory equal to a global one is scanned once."/>
+                  <ItemsControl x:Name="SkillDirectoriesList" ItemsSource="{Binding Workspace.SkillDirectories}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SessionFileRow">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                          <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Path}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                          <Button Grid.Column="2"
+                                  Command="{Binding $parent[ItemsControl].DataContext.Workspace.RemoveSkillDirectoryCommand}"
+                                  CommandParameter="{Binding}" Padding="2,0">
+                            <lucide:LucideIcon Kind="X" Size="12"/>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button x:Name="PickSkillDirectoryButton" Content="Add directory…"
+                          Command="{Binding Workspace.PickSkillDirectoryCommand}" HorizontalAlignment="Left"/>
+                </StackPanel>
+              </Border>
+
+              <Border Grid.Row="1" Grid.Column="0" Classes="card">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="section-title" Text="Workflow directories"/>
+                  <TextBlock Classes="muted" Text="Scanned for this workspace only. Checked directories are scanned for C# workflow scripts. A script outside the workspace runs only when it sits in one of these directories; this workspace's entry shadows a global one on the same script name."/>
+                  <ItemsControl x:Name="WorkflowDirectoriesList" ItemsSource="{Binding Workspace.WorkflowDirectories}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SessionFileRow">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                          <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}"/>
+                          <TextBlock Grid.Column="1" Text="{Binding Path}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                          <Button Grid.Column="2"
+                                  Command="{Binding $parent[ItemsControl].DataContext.Workspace.RemoveWorkflowDirectoryCommand}"
+                                  CommandParameter="{Binding}" Padding="2,0">
+                            <lucide:LucideIcon Kind="X" Size="12"/>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button x:Name="PickWorkflowDirectoryButton" Content="Add directory…"
+                          Command="{Binding Workspace.PickWorkflowDirectoryCommand}" HorizontalAlignment="Left"/>
+                </StackPanel>
+              </Border>
+
+              <Border Grid.Row="1" Grid.Column="1" Classes="card">
+                <StackPanel Spacing="8">
+                  <TextBlock Classes="section-title" Text="Trusted directories"/>
+                  <TextBlock Classes="muted" Text="Approved external roots the file tools may reach directly. A checked row is readable; 'write' also allows edits. Nothing outside the workspace and these roots is reachable."/>
+                  <ItemsControl x:Name="TrustedDirectoriesList" ItemsSource="{Binding Workspace.TrustedDirectories}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:TrustedDirectoryRow">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                          <CheckBox Grid.Column="0" IsChecked="{Binding Enabled}" ToolTip.Tip="Enabled"/>
+                          <CheckBox Grid.Column="1" IsChecked="{Binding Editable}" Content="write"
+                                    ToolTip.Tip="Allow the edit/write tools inside this root"/>
+                          <TextBlock Grid.Column="2" Text="{Binding Path}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Path}"/>
+                          <Button Grid.Column="3"
+                                  Command="{Binding $parent[ItemsControl].DataContext.Workspace.RemoveTrustedDirectoryCommand}"
+                                  CommandParameter="{Binding}" Padding="2,0">
+                            <lucide:LucideIcon Kind="X" Size="12"/>
+                          </Button>
+                        </Grid>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <Button x:Name="PickTrustedDirectoryButton" Content="Add directory…"
+                          Command="{Binding Workspace.PickTrustedDirectoryCommand}" HorizontalAlignment="Left"/>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </StackPanel>
+        </ScrollViewer>
+      </Panel>
+    </Border>
+
+    <Border Grid.Row="1" Grid.ColumnSpan="2" BorderBrush="#26808080" BorderThickness="0,1,0,0" Padding="24,12">
+      <StackPanel Spacing="8">
+        <TextBlock x:Name="ValidationErrorText" Text="{Binding ValidationError}" Foreground="OrangeRed"
+                   TextWrapping="Wrap" FontSize="12"
+                   IsVisible="{Binding ValidationError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+        <TextBlock x:Name="FileErrorText" Text="{Binding Workspace.FileError}" Foreground="OrangeRed"
+                   TextWrapping="Wrap" FontSize="12"
+                   IsVisible="{Binding Workspace.FileError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+          <Button x:Name="CancelButton" Content="Cancel" Click="OnCancel"/>
+          <Button x:Name="SaveButton" Content="Save" Command="{Binding SaveCommand}"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </Grid>
+</Window>

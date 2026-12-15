@@ -30,7 +30,7 @@ public class ModelSettingsWindowTests
         persist: _ => { },
         modelSection: new ModelSectionSeams((_, _) => Task.FromResult(
             Result.Success<IReadOnlyList<ModelProviderEntry>>([Entry("alpha/model")]))));
-    Views.ModelSettingsWindow window = new(vm);
+    Views.SettingsHubWindow window = new(new SettingsHubViewModel(vm, null, SettingsPage.Model));
 
     window.Show();
     // The load is fire-and-forget from the Opened handler, so the pump waits for the ROWS
@@ -65,7 +65,7 @@ public class ModelSettingsWindowTests
             (_, _) => Task.FromResult(Result.Success<IReadOnlyList<ModelProviderEntry>>(
                 [Entry("alpha/model")])),
             CurrentRetention: tier));
-    Views.ModelSettingsWindow window = new(vm);
+    Views.SettingsHubWindow window = new(new SettingsHubViewModel(vm, null, SettingsPage.Model));
 
     window.Show();
     DateTimeOffset deadline = DateTimeOffset.UtcNow + TestCeiling.Value;
@@ -98,7 +98,7 @@ public class ModelSettingsWindowTests
             ])),
             CurrentEntries: [new ModelSelectionEntry("zeta/model")],
             CurrentVariant: ModelVariant.Nitro));
-    Views.ModelSettingsWindow window = new(vm);
+    Views.SettingsHubWindow window = new(new SettingsHubViewModel(vm, null, SettingsPage.Model));
 
     window.Show();
     // Pump until the WHOLE load has landed: the catalog, then the rebuild that re-renders the
