@@ -254,6 +254,75 @@ public sealed class DatabaseViewViewModelTests : IDisposable
     Assert.Equal("text", row[2]);
   }
 
+  [Fact]
+  public async Task ACellLongerThanTheLimit_RendersABoundedTextThatNamesItsLength()
+  {
+    const int length = 4_000_000;
+    string huge = new('x', length);
+    FakeSelfDatabaseAccess fake = new()
+    {
+      Schema = TestSchema(),
+      TablePage = new SelfQueryResult(["content"],
+          [[new SelfQueryCell(huge, null)]], Truncated: false),
+    };
+    DatabaseViewViewModel vm = View(fake);
+    await vm.RefreshAsync(Ct);
+
+    await vm.SelectAsync(vm.Objects[0], Ct);
+
+    string shown = Assert.Single(vm.Rows)[0];
+    Assert.True(shown.Length < 400,
+        $"a cell must render bounded text, got {shown.Length} characters");
+    Assert.StartsWith(new string('x', 100), shown, StringComparison.Ordinal);
+    Assert.Contains(
+        length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        shown,
+        StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task AQueryCellLongerThanTheLimit_IsBoundedTheSameWay()
+  {
+    string huge = new('y', 50_000);
+    FakeSelfDatabaseAccess fake = new()
+    {
+      Schema = TestSchema(),
+      QueryResult = new SelfQueryResult(["content"],
+          [[new SelfQueryCell(huge, null)]], Truncated: false),
+    };
+    DatabaseViewViewModel vm = View(fake);
+    await vm.RefreshAsync(Ct);
+
+    await vm.RunQueryAsync("SELECT content FROM agent_messages", Ct);
+
+    string shown = Assert.Single(vm.Rows)[0];
+    Assert.True(shown.Length < 400,
+        $"a cell must render bounded text, got {shown.Length} characters");
+  }
+
+  [Fact]
+  public async Task LoadingAnotherPage_KeepsTheGridsColumnsUntouched()
+  {
+    FakeSelfDatabaseAccess fake = new()
+    {
+      Schema = TestSchema(),
+      TablePage = new SelfQueryResult(["id"],
+          [[new SelfQueryCell("a1", null)]], Truncated: true),
+    };
+    DatabaseViewViewModel vm = View(fake);
+    await vm.RefreshAsync(Ct);
+    await vm.SelectAsync(vm.Objects[0], Ct);
+    List<string?> changed = [];
+    vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+    fake.TablePage = new SelfQueryResult(["id"],
+        [[new SelfQueryCell("a2", null)]], Truncated: false);
+    await vm.LoadMoreAsync(Ct);
+
+    Assert.Equal(2, vm.Rows.Count);
+    Assert.DoesNotContain(nameof(DatabaseViewViewModel.Columns), changed);
+  }
+
   /// <summary>The read-only seam, scripted: every call is recorded so a test can assert what
   ///     was asked and that a refused statement never reached the database.</summary>
   private sealed class FakeSelfDatabaseAccess : ISelfDatabaseAccess

@@ -68,6 +68,11 @@ internal partial class DatabaseView : UserControl
     }
   }
 
+  /// <summary>The widest one column grows, in device-independent pixels. A column sizes to
+  ///     its cells, and a cell's text is bounded by
+  ///     <see cref="DatabaseViewViewModel.CellTextLimit"/>.</summary>
+  private const double MaxColumnWidth = 360;
+
   /// <summary>Gives the grid one text column per result column, each bound to that column's
   ///     position in the row.</summary>
   private void RebuildColumns()
@@ -87,6 +92,7 @@ internal partial class DatabaseView : UserControl
         Binding = new Binding($"[{i}]"),
         IsReadOnly = true,
         Width = new DataGridLength(1, DataGridLengthUnitType.Auto),
+        MaxWidth = MaxColumnWidth,
       });
     }
   }

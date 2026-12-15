@@ -169,6 +169,47 @@ public sealed class DatabaseViewRenderingTests
     }
   }
 
+  [AvaloniaFact]
+  public void AHugeCell_RendersBoundedTextInABoundedColumn()
+  {
+    string huge = new('x', 50_000);
+    FakeSelfDatabaseAccess access = new()
+    {
+      Schema = new SelfDatabaseSchema("none",
+      [
+        new SchemaObject("agent_messages", false, 500_000,
+            [new SchemaColumn("content", "TEXT", true, false, null)], []),
+      ]),
+      TablePage = new SelfQueryResult(["content"],
+          [[new SelfQueryCell(huge, null)]], Truncated: true),
+    };
+    AgentTabViewModel tab = TestFixtures.CreateTabWithDatabase(access);
+    Window window = Show(tab);
+    try
+    {
+      tab.Workbench.Database.RefreshAsync(Ct).GetAwaiter().GetResult();
+      Dispatcher.UIThread.RunJobs();
+
+      Button row = window.GetVisualDescendants().OfType<Button>()
+          .First(button => button.Tag is DatabaseObjectRowViewModel);
+      row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+      Dispatcher.UIThread.RunJobs();
+
+      DataGrid grid = window.GetVisualDescendants().OfType<DataGrid>()
+          .First(control => control.Name == "ResultGrid");
+      Assert.True(grid.Columns[0].ActualWidth <= 400,
+          $"a column must not grow past its bound, got {grid.Columns[0].ActualWidth}");
+      Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+          block => block.Text is { } text
+              && text.Length < 400
+              && text.StartsWith("xxx", StringComparison.Ordinal));
+    }
+    finally
+    {
+      window.Close();
+    }
+  }
+
   /// <summary>The read-only seam, scripted: every call is recorded so a test can assert what
   ///     was asked and that a refused statement never reached the database.</summary>
   private sealed class FakeSelfDatabaseAccess : ISelfDatabaseAccess

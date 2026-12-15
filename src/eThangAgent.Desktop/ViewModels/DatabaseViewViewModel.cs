@@ -65,6 +65,10 @@ internal sealed partial class DatabaseViewViewModel(ISelfDatabaseAccess? databas
   /// <summary>The row cap one query result is read with.</summary>
   public const int QueryRowLimit = 500;
 
+  /// <summary>The most characters one cell shows. A longer value is cut and the text says how
+  ///     many characters the value really holds.</summary>
+  public const int CellTextLimit = 200;
+
   private readonly ISelfDatabaseAccess? _database = database;
   private readonly Action<Action> _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
 
@@ -269,7 +273,7 @@ internal sealed partial class DatabaseViewViewModel(ISelfDatabaseAccess? databas
         item.IsSelected = false;
       }
 
-      Columns = result.Columns;
+      PublishColumns(result.Columns);
       HasResult = result.Columns.Count > 0;
       Rows.Clear();
       foreach (IReadOnlyList<SelfQueryCell> row in result.Rows)
@@ -307,7 +311,7 @@ internal sealed partial class DatabaseViewViewModel(ISelfDatabaseAccess? databas
     Apply(() =>
     {
       QueryError = null;
-      Columns = result.Columns;
+      PublishColumns(result.Columns);
       HasResult = result.Columns.Count > 0;
       if (offset == 0)
       {
@@ -327,11 +331,32 @@ internal sealed partial class DatabaseViewViewModel(ISelfDatabaseAccess? databas
   }
 
   /// <summary>The text one cell shows: NULL and BLOB render the way the query tool renders
-  ///     them, so the grid and the tool never disagree about what a cell holds.</summary>
-  private static string CellText(SelfQueryCell cell) =>
-      cell.BlobByteCount is { } bytes
-          ? string.Create(CultureInfo.InvariantCulture, $"<blob {bytes} bytes>")
-          : cell.Text ?? "<null>";
+  ///     them, so the grid and the tool never disagree about what a cell holds. Text longer
+  ///     than <see cref="CellTextLimit"/> characters is cut and the cut names the length of
+  ///     the value it was cut from.</summary>
+  private static string CellText(SelfQueryCell cell)
+  {
+    if (cell.BlobByteCount is { } bytes)
+    {
+      return string.Create(CultureInfo.InvariantCulture, $"<blob {bytes} bytes>");
+    }
+
+    string text = cell.Text ?? "<null>";
+    return text.Length <= CellTextLimit
+        ? text
+        : string.Create(CultureInfo.InvariantCulture,
+            $"{text[..CellTextLimit]}\u2026 ({text.Length} chars)");
+  }
+
+  /// <summary>Publishes a result's column names, raising the change only when the shape
+  ///     differs from the one the grid already holds.</summary>
+  private void PublishColumns(IReadOnlyList<string> columns)
+  {
+    if (!Columns.SequenceEqual(columns, StringComparer.Ordinal))
+    {
+      Columns = columns;
+    }
+  }
 
   /// <summary>Applies a render on the UI thread the view was given.</summary>
   private void Apply(Action render)
