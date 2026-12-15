@@ -48,7 +48,7 @@ public class EmbeddedSkillCatalogTests
     Assert.False(body.StartsWith("---", StringComparison.Ordinal), "frontmatter fence leaked into the body");
     Assert.DoesNotContain("description:", body, StringComparison.Ordinal);
     Assert.DoesNotContain("name: plan", body, StringComparison.Ordinal);
-    Assert.Contains("Before starting work, present the user with what you will do. Then do it.", body, StringComparison.Ordinal);
+    Assert.Contains("Before starting work, present the user with what you will do. Then stop.", body, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -274,6 +274,22 @@ public class EmbeddedSkillCatalogTests
       Assert.True(anchorIndex >= 0, $"{skill}: missing anchor '{anchor}'");
       Assert.True(anchorIndex > legIndex, $"{skill}: leg header must precede '{anchor}'");
     }
+  }
+
+  [Fact]
+  public async Task PlanSkill_Forbids_Starting_Work_Before_The_User_Approves()
+  {
+    // The plan skill is the gate that keeps implementation behind the user's approval: a
+    // plan presented and then acted on in the same turn is not a plan, and the gate has to
+    // follow the instruction to present one or it reads as an aside.
+    Result<SkillDefinition> r = await _catalog.GetAsync("plan", ct: TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess);
+    string body = r.Value.Body;
+    Assert.Contains("Then stop.", body, StringComparison.Ordinal);
+    Assert.Contains("Implementation does not begin until the user approves the plan", body, StringComparison.Ordinal);
+    int presentIndex = body.IndexOf("Before starting work, present the user with what you will do", StringComparison.Ordinal);
+    int gateIndex = body.IndexOf("Implementation does not begin until the user approves the plan", StringComparison.Ordinal);
+    Assert.True(gateIndex > presentIndex, "the approval gate must follow the instruction to present the plan");
   }
 
   [Fact]
