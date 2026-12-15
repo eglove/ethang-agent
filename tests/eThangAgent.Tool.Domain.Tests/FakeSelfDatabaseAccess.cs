@@ -17,6 +17,10 @@ internal sealed class FakeSelfDatabaseAccess : ISelfDatabaseAccess
         ?? Result.Failure<SelfDatabaseSchema>(new DomainError("Unused", "not exercised")));
   }
 
+  public Task<Result<SelfQueryResult>> ReadTablePageAsync(string table, int limit, int offset,
+      CancellationToken ct = default) =>
+      Task.FromResult(Result.Failure<SelfQueryResult>(new DomainError("Unused", "not exercised")));
+
   public Task<Result<SelfQueryResult>> QueryAsync(string sql, int maxRows, CancellationToken ct = default)
   {
     QueriedSql = sql;

@@ -21,13 +21,15 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       GitViewViewModel git,
       FilesViewViewModel files,
       LedgerViewViewModel? ledgers = null,
-      WorkspaceUiViewModel? ui = null)
+      WorkspaceUiViewModel? ui = null,
+      DatabaseViewViewModel? database = null)
   {
     Workflows = workflows ?? throw new ArgumentNullException(nameof(workflows));
     Git = git ?? throw new ArgumentNullException(nameof(git));
     Files = files ?? throw new ArgumentNullException(nameof(files));
     Ledgers = ledgers ?? LedgerViewViewModel.CreateUnavailable();
     Ui = ui;
+    Database = database ?? DatabaseViewViewModel.CreateUnavailable();
     Tabs =
     [
       new WorkspaceTabStripItem(WorkspaceView.Agents, "Agents", "The agents running in this workspace"),
@@ -35,7 +37,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       new WorkspaceTabStripItem(WorkspaceView.Ledger, "Ledger", "The scientific-method ledger: what this workspace has learned"),
       new WorkspaceTabStripItem(WorkspaceView.Git, "Git", "Changes, history, and the selected file's diff"),
       new WorkspaceTabStripItem(WorkspaceView.Files, "Files", "The workspace's file tree, search, and file viewers"),
-      new WorkspaceTabStripItem(WorkspaceView.Database, "Database", "The app's own database (not yet built)"),
+      new WorkspaceTabStripItem(WorkspaceView.Database, "Database", "The app's own database: tables, rows, and read-only queries"),
     ];
 
     // THE WORKSPACE'S OWN UI COMES FIRST, and only when the workspace authored one: a tab that
@@ -74,6 +76,10 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   /// <summary>This workspace's own UI, or null when it authored none.</summary>
   public WorkspaceUiViewModel? Ui { get; }
 
+  /// <summary>The app's own database: the object list, the selected object's rows, and the
+  ///     read-only query box. Read-only by construction - it has no writer to offer.</summary>
+  public DatabaseViewViewModel Database { get; }
+
   /// <summary>Every tab the strip shows, in the order it shows them. Observable, because
   ///     the workspace's own UI tab appears and disappears with the entry file.</summary>
   public ObservableCollection<WorkspaceTabStripItem> Tabs { get; }
@@ -102,22 +108,8 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   /// <summary>True while the Files view is the selected one.</summary>
   public bool IsFilesSelected => SelectedView == WorkspaceView.Files;
 
-  /// <summary>True while a view this slice has not built is the selected one, so the strip
-  ///     renders one honest sentence instead of a blank pane.</summary>
-  public bool IsUnbuiltSelected => SelectedView is WorkspaceView.Database;
-
-  /// <summary>The sentence an unbuilt view shows: which view it is, and that it is not built.
-  ///     <para>AN EMPTY PANE READS AS A FAILURE. A tab that exists and does nothing has to say
-  ///     so, or a reader concludes the workspace is broken rather than the feature absent.
-  ///     </para></summary>
-  public string UnbuiltMessage =>
-      Unbuilt.TryGetValue(SelectedView, out string? message) ? message : string.Empty;
-
-  /// <summary>The sentence each unbuilt view shows.</summary>
-  private static readonly Dictionary<WorkspaceView, string> Unbuilt = new()
-  {
-    [WorkspaceView.Database] = "The database view is not built yet.",
-  };
+  /// <summary>True while the Database view is the selected one.</summary>
+  public bool IsDatabaseSelected => SelectedView == WorkspaceView.Database;
 
   /// <summary>Selects a view. Selecting a view starts its realtime source; a view nobody is
   ///     looking at has no reason to watch or poll.</summary>
@@ -136,8 +128,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     OnPropertyChanged(nameof(IsLedgerSelected));
     OnPropertyChanged(nameof(IsGitSelected));
     OnPropertyChanged(nameof(IsFilesSelected));
-    OnPropertyChanged(nameof(IsUnbuiltSelected));
-    OnPropertyChanged(nameof(UnbuiltMessage));
+    OnPropertyChanged(nameof(IsDatabaseSelected));
 
     // THE UI STARTS ON FIRST SELECTION AND NEVER AGAIN. Opening it costs a browser engine, a
     // compiler and a listener, so a workspace whose UI nobody opened pays for none of them.
@@ -170,6 +161,12 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     {
       // Start() runs the first read; the watcher then keeps it current.
       Files.Start();
+    }
+
+    if (view == WorkspaceView.Database)
+    {
+      Database.Start();
+      _ = Database.RefreshAsync(CancellationToken.None);
     }
   }
 
@@ -218,5 +215,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     Ledgers.Dispose();
     Git.Dispose();
     Files.Dispose();
+    Database.Dispose();
   }
 }

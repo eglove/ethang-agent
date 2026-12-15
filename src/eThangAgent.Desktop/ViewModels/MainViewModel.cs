@@ -2928,7 +2928,11 @@ internal sealed partial class MainViewModel : ObservableObject
       // source is the StateChangedEvent the host forwards over the wire.
       BuildLedgerView(session),
       // The workspace's own UI: present only when the workspace authored one.
-      WorkspaceUi);
+      WorkspaceUi,
+      // The app's own database: read-only, over the same seam the db_query tool uses.
+      new DatabaseViewViewModel(
+          session.Services.GetService<ISelfDatabaseAccess>(),
+          render => Avalonia.Threading.Dispatcher.UIThread.Post(render)));
 
   /// <summary>Builds the bound workspace's own services from the current settings, or null when
   ///     the shell is unbound or the host wired no workspace composition.</summary>
@@ -2960,7 +2964,8 @@ internal sealed partial class MainViewModel : ObservableObject
         new GitViewViewModel(WorkspaceRoot, services?.GetService<IGitRepositoryAccess>(), _uiMarshal),
         BuildFilesView(services, WorkspaceRoot),
         BuildWorkspaceLedgerView(services),
-        WorkspaceUi);
+        WorkspaceUi,
+        new DatabaseViewViewModel(services?.GetService<ISelfDatabaseAccess>(), _uiMarshal));
   }
 
   /// <summary>The Files view over a workspace's own services: the tree, the search, and the

@@ -412,6 +412,27 @@ runner,
           : ToolDomain.ExperimentLedgerSnapshot.Empty));
   }
 
+  /// <summary>Builds a workspace tab whose Database view reads a seam the caller supplies, so a
+  ///     render test asserts what the pane draws rather than trusting a view-model flag.
+  ///     <para>The rail is built HERE rather than by the tab: the tab's rail comes from the
+  ///     session's container, and a headless fixture has none.</para></summary>
+  /// <param name="access">The read-only database seam the view reads.</param>
+  internal static AgentTabViewModel CreateTabWithDatabase(ToolDomain.ISelfDatabaseAccess access)
+  {
+    ArgumentNullException.ThrowIfNull(access);
+    AgentSessionViewModel vm = CreateViewModel();
+    // OWNERSHIP TRANSFERS TO THE TAB, which is what CA2000 cannot see: the rail owns its views,
+    // the tab owns the rail, and the tab disposes it - the MainViewModel.BuildWorkbench shape.
+#pragma warning disable CA2000 // Ownership is transferred to the tab, which disposes the rail.
+    WorkbenchViewModel workbench = new(
+        WorkflowsViewViewModel.CreateUnavailable(),
+        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()),
+        FilesView(vm.WorkspaceRoot),
+        database: new DatabaseViewViewModel(access, render => render()));
+#pragma warning restore CA2000
+    return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
+  }
+
   /// <summary>The rail for a ledger fixture. The rail OWNS its views and the tab owns the rail, so
   ///     ownership transfers here and nothing is leaked un-disposed.</summary>
   /// <param name="workspaceRoot">The workspace the views read.</param>

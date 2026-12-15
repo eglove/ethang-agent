@@ -201,7 +201,96 @@ public sealed class SqliteSelfDatabaseAccessTests : IDisposable
     Assert.Contains("no such table", result.Error.Message, StringComparison.Ordinal);
   }
 
+  // ---- ReadTablePage (the Database view) ----
+
+  [Fact]
+  public async Task ReadTablePage_ReturnsTheObjectsColumnsAndRows()
+  {
+    await InsertPreferencesAsync(3);
+
+    Result<SelfQueryResult> page = await _access.ReadTablePageAsync(
+        "app_preferences", 10, 0, TestContext.Current.CancellationToken);
+
+    Assert.True(page.IsSuccess);
+    Assert.Equal(["key", "value", "updated_at"], page.Value.Columns);
+    Assert.Equal(3, page.Value.Rows.Count);
+    Assert.False(page.Value.Truncated);
+  }
+
+  [Fact]
+  public async Task ReadTablePage_HonoursLimitAndOffset_AndReportsMoreRows()
+  {
+    await InsertPreferencesAsync(5);
+
+    Result<SelfQueryResult> page = await _access.ReadTablePageAsync(
+        "app_preferences", 2, 2, TestContext.Current.CancellationToken);
+
+    Assert.True(page.IsSuccess);
+    Assert.Equal(2, page.Value.Rows.Count);
+    Assert.Equal("key_2", page.Value.Rows[0][0].Text);
+    Assert.Equal("key_3", page.Value.Rows[1][0].Text);
+    Assert.True(page.Value.Truncated);
+  }
+
+  [Fact]
+  public async Task ReadTablePage_QuotesNamesThatNeedQuoting()
+  {
+    await ExecuteAsync("CREATE TABLE \"odd\"\"name\" (id INTEGER, \"select\" TEXT);");
+    await ExecuteAsync("INSERT INTO \"odd\"\"name\" (id, \"select\") VALUES (7, 'x');");
+
+    Result<SelfQueryResult> page = await _access.ReadTablePageAsync(
+        "odd\"name", 10, 0, TestContext.Current.CancellationToken);
+
+    Assert.True(page.IsSuccess);
+    Assert.Equal(["id", "select"], page.Value.Columns);
+    IReadOnlyList<SelfQueryCell> row = Assert.Single(page.Value.Rows);
+    Assert.Equal("7", row[0].Text);
+    Assert.Equal("x", row[1].Text);
+  }
+
+  [Fact]
+  public async Task ReadTablePage_UnknownTable_FailsWithQueryFailed()
+  {
+    Result<SelfQueryResult> page = await _access.ReadTablePageAsync(
+        "nope", 10, 0, TestContext.Current.CancellationToken);
+
+    Assert.False(page.IsSuccess);
+    Assert.Equal("QueryFailed", page.Error.Code);
+    Assert.Contains("no such table", page.Error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ReadTablePage_RefusesAnEmptyNameAndBadBounds()
+  {
+    CancellationToken ct = TestContext.Current.CancellationToken;
+
+    Result<SelfQueryResult> noName = await _access.ReadTablePageAsync("  ", 10, 0, ct);
+    Result<SelfQueryResult> noLimit = await _access.ReadTablePageAsync("app_preferences", 0, 0, ct);
+    Result<SelfQueryResult> badOffset = await _access.ReadTablePageAsync("app_preferences", 10, -1, ct);
+
+    Assert.False(noName.IsSuccess);
+    Assert.Equal("InvalidParameterValue", noName.Error.Code);
+    Assert.False(noLimit.IsSuccess);
+    Assert.Equal("InvalidParameterValue", noLimit.Error.Code);
+    Assert.False(badOffset.IsSuccess);
+    Assert.Equal("InvalidParameterValue", badOffset.Error.Code);
+  }
+
   // ---- helpers ----
+
+  private async Task ExecuteAsync(string sql)
+  {
+    // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
+#pragma warning disable CA2007
+    await using SqliteConnection connection = _database.Open();
+    await using SqliteCommand command = connection.CreateCommand();
+#pragma warning restore CA2007
+    // Named decision (CA2100): the fixture composes its own DDL from constants.
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+    command.CommandText = sql;
+#pragma warning restore CA2100
+    _ = await command.ExecuteNonQueryAsync().ConfigureAwait(false);
+  }
 
   private async Task InsertPreferencesAsync(int count)
   {

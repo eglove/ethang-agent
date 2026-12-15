@@ -7,10 +7,7 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     chat; these are tabs across the top of the workspace, so the agent grid keeps the full
 ///     width it had before the rail existed and a workspace view is one click away rather than
 ///     a column the reader has to keep or collapse.</para>
-///     <para>EVERY MEMBER IS A VIEW A READER CAN OPEN. <see cref="Database"/> is named because
-///     the rail named it and the strip's shape is settled, but it renders its own 'not built
-///     yet' state rather than a blank pane - the same rule the rail followed for an icon it
-///     could not honour.</para></summary>
+///     <para>EVERY MEMBER IS A VIEW A READER CAN OPEN.</para></summary>
 internal enum WorkspaceView
 {
   /// <summary>The workspace's own interface, when it authored one. It is the FIRST tab because
@@ -33,7 +30,7 @@ internal enum WorkspaceView
   /// <summary>The workspace's file tree, its search, and the selected file's viewer.</summary>
   Files,
 
-  /// <summary>The app's own database. Not built yet.</summary>
+  /// <summary>The app's own database: tables, rows, and read-only queries.</summary>
   Database,
 }
 

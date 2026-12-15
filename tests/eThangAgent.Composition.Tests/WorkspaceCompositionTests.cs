@@ -48,6 +48,9 @@ public class WorkspaceCompositionTests
       Assert.NotNull(services.GetService<IDocxAccess>());
       Assert.NotNull(services.GetService<IPdfAccess>());
       Assert.NotNull(services.GetService<IPptxAccess>());
+      // The Database view reads before any agent exists, over the same read-only seam the
+      // db_query tool uses.
+      Assert.NotNull(services.GetService<ISelfDatabaseAccess>());
       Assert.Equal(WorkspaceIdentity.For(Root), workspace.WorkspaceId);
       Assert.Equal(WorkspaceIdentity.For(Root),
           services.GetRequiredService<IWorkspaceContext>().WorkspaceId);
@@ -96,6 +99,25 @@ public class WorkspaceCompositionTests
       {
         // best-effort temp cleanup
       }
+    }
+  }
+
+  /// <summary>The Database view reads before any agent exists: the workspace's container
+  ///     answers the schema over the app database with no session open.</summary>
+  [Fact]
+  public async Task Workspace_Services_Describe_The_App_Database_With_No_Agent_Open()
+  {
+    using TestAppDatabase db = TestAppDatabase.Create();
+    WorkspaceServices workspace = WorkspaceComposition.CreateWorkspace(Settings(), Root, db.Database);
+
+    await using (workspace)
+    {
+      ISelfDatabaseAccess database = workspace.Provider.GetRequiredService<ISelfDatabaseAccess>();
+      Result<SelfDatabaseSchema> schema = await database.DescribeAsync(
+          includeCounts: true, TestContext.Current.CancellationToken);
+
+      Assert.True(schema.IsSuccess);
+      Assert.Contains(schema.Value.Objects, o => o.Name == "state_keys");
     }
   }
 

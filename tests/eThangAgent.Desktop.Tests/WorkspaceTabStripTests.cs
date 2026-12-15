@@ -101,23 +101,26 @@ public class WorkspaceTabStripTests
     window.Close();
   }
 
-  /// <summary>A view this slice has not built says so rather than rendering a blank pane: an
-  ///     empty pane reads as a failure, and a tab that exists and does nothing has to name
-  ///     itself.</summary>
+  /// <summary>The Database tab opens the database pane and hides the agent grid: the pane the
+  ///     strip's Database tab opens, never a blank one.</summary>
   [AvaloniaFact]
-  public void AnUnbuiltView_NamesItselfInsteadOfRenderingBlank()
+  public void ClickingTheDatabaseTab_ShowsTheDatabasePane_AndHidesTheGrid()
   {
     (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
 
-    shell.Workbench!.Select(WorkspaceView.Database);
+    Button database = window.GetVisualDescendants().OfType<Button>()
+        .First(b => b.Tag is WorkspaceView.Database);
+    database.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
     Dispatcher.UIThread.RunJobs();
 
-    Assert.True(shell.Workbench.IsUnbuiltSelected);
-    Assert.Contains("not built", shell.Workbench.UnbuiltMessage, StringComparison.OrdinalIgnoreCase);
-    Assert.Contains(window.GetVisualDescendants().OfType<SelectableTextBlock>(),
-        block => block.Text is not null
-            && block.Text.Contains("not built", StringComparison.OrdinalIgnoreCase)
-            && block.IsEffectivelyVisible);
+    Assert.Equal(WorkspaceView.Database, shell.Workbench!.SelectedView);
+    Assert.True(shell.Workbench.IsDatabaseSelected);
+    ItemsControl objects = window.GetVisualDescendants().OfType<ItemsControl>()
+        .First(c => c.Name == "ObjectList");
+    Assert.True(objects.IsEffectivelyVisible, "the object list must render when its tab is selected");
+    ScrollViewer cells = window.GetVisualDescendants().OfType<ScrollViewer>()
+        .First(s => s.Name == "CellScroll");
+    Assert.False(cells.IsEffectivelyVisible, "the agent grid must not render at the same time");
     window.Close();
   }
 
@@ -135,7 +138,6 @@ public class WorkspaceTabStripTests
 
     Assert.Equal(WorkspaceView.Files, shell.Workbench!.SelectedView);
     Assert.True(shell.Workbench.IsFilesSelected);
-    Assert.False(shell.Workbench.IsUnbuiltSelected);
     ItemsControl tree = window.GetVisualDescendants().OfType<ItemsControl>()
         .First(c => c.Name == "FileTree");
     Assert.True(tree.IsEffectivelyVisible, "the file tree must render when its tab is selected");

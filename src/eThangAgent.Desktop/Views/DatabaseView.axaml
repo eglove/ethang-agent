@@ -1,0 +1,129 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+             xmlns:edit="using:AvaloniaEdit"
+             x:Class="eThangAgent.Desktop.Views.DatabaseView"
+             x:DataType="vm:DatabaseViewViewModel">
+  <!-- THE DATABASE VIEW: a read-only viewer over the app's own SQLite database. The object
+       list is on the left, the selected object's rows or a query's result on the right, and a
+       read-only SQL box across the top. The box's highlighting, completion, and Enter-to-run
+       live in the code-behind because each is a renderer over the editor rather than a control
+       in the tree. -->
+  <UserControl.Styles>
+    <!-- A rail row is the whole click target; the open object carries the selected class. -->
+    <Style Selector="Button.rail-row">
+      <Setter Property="Background" Value="#1AFFFFFF"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="8,6"/>
+      <Setter Property="Margin" Value="0,0,0,4"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="Button.rail-row:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#2AFFFFFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="10,8,10,0">
+    <!-- The header: the view's name, its status, and the refresh action. -->
+    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
+      <TextBlock Text="DATABASE" FontWeight="SemiBold" Opacity="0.8"/>
+      <Button x:Name="RefreshButton" DockPanel.Dock="Right" Content="Refresh"
+              Padding="8,2" FontSize="11" Click="OnRefreshClick"
+              ToolTip.Tip="Re-read the schema and row counts"/>
+      <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right" Margin="0,0,8,0"
+                 Text="{Binding StatusLine, Mode=OneWay}" Opacity="0.6"
+                 VerticalAlignment="Center"/>
+    </DockPanel>
+
+    <!-- THE QUERY BOX: read-only SQL, highlighted and completed in the code-behind. Enter runs
+         the statement; Shift+Enter adds a line. -->
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <Button x:Name="RunQueryButton" DockPanel.Dock="Right" Content="Run"
+              Padding="14,4" VerticalAlignment="Top" Margin="6,0,0,0"
+              Click="OnRunQueryClick"
+              ToolTip.Tip="Run the statement (Enter)"/>
+      <Border BorderBrush="#22FFFFFF" BorderThickness="1" CornerRadius="4"
+              Background="#1E1E2A">
+        <edit:TextEditor x:Name="QueryEditor" Height="62" WordWrap="False"
+                         ShowLineNumbers="False"
+                         FontFamily="Consolas, Courier New" FontSize="12"
+                         Background="Transparent" Foreground="#B9C2D4"
+                         HorizontalScrollBarVisibility="Auto"
+                         VerticalScrollBarVisibility="Auto"/>
+      </Border>
+    </DockPanel>
+
+    <Grid ColumnDefinitions="260,*">
+      <!-- LEFT: every table and view, with its row count. -->
+      <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
+              Padding="0,0,10,0" Margin="0,0,10,0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
+            <!-- A load failure renders here, never as an empty pane. -->
+            <SelectableTextBlock Text="{Binding LoadError, Mode=OneWay}"
+                                 Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
+                                 IsVisible="{Binding LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <TextBlock Text="No tables." Opacity="0.55" Margin="0,4"
+                       IsVisible="{Binding IsEmpty, Mode=OneWay}"/>
+            <ItemsControl x:Name="ObjectList" ItemsSource="{Binding Objects, Mode=OneWay}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:DatabaseObjectRowViewModel">
+                  <Button Classes="rail-row" Classes.selected="{Binding IsSelected}"
+                          Tag="{Binding}" Click="OnObjectClick"
+                          ToolTip.Tip="Show this object's rows">
+                    <StackPanel>
+                      <SelectableTextBlock Text="{Binding Name}" FontWeight="SemiBold"
+                                           TextWrapping="Wrap"/>
+                      <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="11"
+                                 TextWrapping="Wrap"/>
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+
+      <!-- RIGHT: what the grid is showing, the last query's error, and the rows. -->
+      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
+        <DockPanel Grid.Row="0" Margin="0,0,0,4">
+          <Button x:Name="LoadMoreButton" DockPanel.Dock="Right" Content="Load more"
+                  Padding="8,2" FontSize="11" Click="OnLoadMoreClick"
+                  IsVisible="{Binding CanLoadMore, Mode=OneWay}"
+                  ToolTip.Tip="Append the next page of rows"/>
+          <TextBlock Text="{Binding Heading, Mode=OneWay}" FontWeight="SemiBold"
+                     FontSize="12" TextTrimming="CharacterEllipsis"
+                     VerticalAlignment="Center"/>
+        </DockPanel>
+
+        <!-- A SQL error is shown as the engine wrote it, so the reader can correct the query. -->
+        <SelectableTextBlock Grid.Row="1" Text="{Binding QueryError, Mode=OneWay}"
+                             Foreground="#FF8A80" TextWrapping="Wrap" Margin="0,0,0,6"
+                             IsVisible="{Binding QueryError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+
+        <Panel Grid.Row="2">
+          <TextBlock Text="Select a table to see its rows, or run a query." Opacity="0.55"
+                     Margin="0,4" IsVisible="{Binding !HasResult, Mode=OneWay}"/>
+          <!-- The columns are built in the code-behind from the result's column names, one
+               text column per result column. -->
+          <DataGrid x:Name="ResultGrid" ItemsSource="{Binding Rows, Mode=OneWay}"
+                    IsReadOnly="True" AutoGenerateColumns="False"
+                    HeadersVisibility="Column" GridLinesVisibility="All"
+                    CanUserReorderColumns="False" CanUserSortColumns="True"
+                    CanUserResizeColumns="True" IsVisible="{Binding HasResult, Mode=OneWay}"
+                    FontFamily="Consolas, Courier New" FontSize="11.5"/>
+        </Panel>
+      </Grid>
+    </Grid>
+  </DockPanel>
+</UserControl>

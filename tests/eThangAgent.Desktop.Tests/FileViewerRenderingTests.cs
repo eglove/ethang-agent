@@ -128,6 +128,7 @@ public sealed class FileViewerRenderingTests : IDisposable
     Assert.Equal("source.cs", ScriptHighlighting.ScopeFor("cs"));
     Assert.Equal("source.cs", ScriptHighlighting.ScopeFor(".cs"));
     Assert.Equal("source.json", ScriptHighlighting.ScopeFor("json"));
+    Assert.Equal("source.sql", ScriptHighlighting.ScopeFor("sql"));
     Assert.Equal(string.Empty, ScriptHighlighting.ScopeFor("nope"));
     Assert.Equal(string.Empty, ScriptHighlighting.ScopeFor(null));
   }

@@ -69,7 +69,41 @@ public sealed class SqliteSelfDatabaseAccess(AppDatabase database) : ISelfDataba
     }
   }
 
-  public async Task<Result<SelfQueryResult>> QueryAsync(string sql, int maxRows, CancellationToken ct = default)
+  public Task<Result<SelfQueryResult>> QueryAsync(string sql, int maxRows, CancellationToken ct = default) =>
+      RunAsync(sql, [], maxRows, ct);
+
+  public Task<Result<SelfQueryResult>> ReadTablePageAsync(string table, int limit, int offset,
+      CancellationToken ct = default)
+  {
+    if (string.IsNullOrWhiteSpace(table))
+    {
+      return Task.FromResult(Refused("A table name is required."));
+    }
+
+    if (limit < 1)
+    {
+      return Task.FromResult(Refused("limit must be at least 1."));
+    }
+
+    if (offset < 0)
+    {
+      return Task.FromResult(Refused("offset must not be negative."));
+    }
+
+    // One row past the page tells the caller more rows exist without a second query.
+    int probe = limit == int.MaxValue ? limit : limit + 1;
+    // The identifier is quoted by Quote; the bounds are bound parameters.
+    string sql = $"SELECT * FROM {Quote(table)} LIMIT @limit OFFSET @offset;";
+    return RunAsync(sql, [("@limit", probe), ("@offset", offset)], limit, ct);
+  }
+
+  private static Result<SelfQueryResult> Refused(string message) =>
+      Result.Failure<SelfQueryResult>(new DomainError(ToolErrorCodes.InvalidParameterValue, message));
+
+  /// <summary>Runs one statement on the read-only connection and collects up to
+  ///     <paramref name="maxRows"/> rows, reporting whether more existed beyond the cap.</summary>
+  private async Task<Result<SelfQueryResult>> RunAsync(string sql,
+      IReadOnlyList<(string Name, object Value)> parameters, int maxRows, CancellationToken ct)
   {
     try
     {
@@ -78,13 +112,19 @@ public sealed class SqliteSelfDatabaseAccess(AppDatabase database) : ISelfDataba
       await using SqliteConnection connection = await OpenReadOnlyAsync(ct);
 #pragma warning restore CA2007
       // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
-      // Named decision (CA2100): running the model-supplied read-only query IS the
-      // tool's purpose. Enforcement is the read-only connection and the domain's
-      // lexical gate, never the command text.
+      // Named decision (CA2100): running the caller-supplied read-only query IS the
+      // purpose. Enforcement is the read-only connection and the domain's lexical gate,
+      // never the command text.
 #pragma warning disable CA2007, CA2100 // Review SQL query for security vulnerabilities
       await using SqliteCommand command = connection.CreateCommand();
-      command.CommandText = sql;
 #pragma warning restore CA2007, CA2100
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+      command.CommandText = sql;
+#pragma warning restore CA2100
+      foreach ((string name, object value) in parameters)
+      {
+        _ = command.Parameters.AddWithValue(name, value);
+      }
       using SqliteDataReader reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
       List<string> columns = [.. Enumerable.Range(0, reader.FieldCount).Select(reader.GetName)];
       List<IReadOnlyList<SelfQueryCell>> rows = [];
