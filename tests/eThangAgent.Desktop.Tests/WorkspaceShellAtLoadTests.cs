@@ -160,8 +160,11 @@ public class WorkspaceShellAtLoadTests
 
     await shell.CloseTabAsync(tab);
 
+    // THE WORKSPACE'S OWN VIEWS COME BACK, on the view the reader was looking at. The
+    // instance is the same one the window started with: a workbench is not rebuilt to be
+    // returned to, and the one a closed tab owned is gone with that tab.
     Assert.NotNull(shell.Workbench);
-    Assert.NotSame(workspaceWorkbench, shell.Workbench);
+    Assert.Same(workspaceWorkbench, shell.Workbench);
     Assert.Equal(WorkspaceView.Git, shell.Workbench.SelectedView);
   }
 

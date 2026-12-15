@@ -405,4 +405,21 @@ public sealed class LibGit2RepositoryAccessTests : IDisposable
     Assert.True(r.IsSuccess);
     Assert.Equal("(detached)", r.Value);
   }
+
+  /// <summary>The library refuses a repository whose directory another account owns - a
+  ///     Windows directory owned by BUILTIN\Administrators is the ordinary case - and that
+  ///     refusal is what the open path retries past. Every other library failure keeps its
+  ///     error.</summary>
+  /// <param name="message">The library's failure text.</param>
+  /// <param name="expected">Whether it is the ownership refusal.</param>
+  [Theory]
+  [InlineData("repository path 'C:/work/repo' is not owned by current user", true)]
+  [InlineData("repository path 'C:/work/repo' is not a git repository", false)]
+  [InlineData("object not found - no match for id", false)]
+  public void Ownership_Refusal_Is_Classified_By_The_Librarys_Message(string message, bool expected)
+  {
+    LibGit2SharpException exception = new(message);
+
+    Assert.Equal(expected, LibGit2RepositoryAccess.IsOwnershipRefusal(exception));
+  }
 }

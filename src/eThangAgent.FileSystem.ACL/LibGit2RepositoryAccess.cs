@@ -20,6 +20,9 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
   ///     view can name the cut rather than silently showing part of a file.</para></summary>
   internal const int MaxPatchLines = 4000;
 
+  /// <summary>Serialises the ownership-check switch, which is process-wide.</summary>
+  private static readonly Lock OwnershipGate = new();
+
   private readonly ConcurrentDictionary<string, Slot> _slots = new(StringComparer.OrdinalIgnoreCase);
   private bool _disposed;
 
@@ -113,13 +116,54 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
   }
 
   /// <summary>Opens the repository containing <paramref name="path"/>. Throws
-  ///     <see cref="RepositoryNotFoundException"/> when there is none.</summary>
+  ///     <see cref="RepositoryNotFoundException"/> when there is none.
+  ///     <para>A REPOSITORY THE LIBRARY REFUSES ON OWNERSHIP IS OPENED ONCE MORE with that check
+  ///     off. libgit2 refuses a repository whose directory is owned by another account - a
+  ///     Windows directory owned by BUILTIN\Administrators, which is what an elevated tool
+  ///     leaves behind, is the ordinary case - and the workspace is the directory the user
+  ///     opened. The check guards against running a stranger's hooks and config; nothing here
+  ///     runs anything, and every call on this type only reads.</para>
+  ///     <para>The switch is process-wide, so the retry holds a gate and restores the previous
+  ///     setting before releasing it.</para></summary>
   private static Repository Open(string path)
+  {
+    try
+    {
+      return OpenDiscovered(path);
+    }
+    catch (LibGit2SharpException ex) when (IsOwnershipRefusal(ex))
+    {
+      lock (OwnershipGate)
+      {
+        bool previous = GlobalSettings.GetOwnerValidation();
+        GlobalSettings.SetOwnerValidation(false);
+        try
+        {
+          return OpenDiscovered(path);
+        }
+        finally
+        {
+          GlobalSettings.SetOwnerValidation(previous);
+        }
+      }
+    }
+  }
+
+  private static Repository OpenDiscovered(string path)
   {
     string? discovered = Repository.Discover(path);
     return string.IsNullOrEmpty(discovered)
         ? throw new RepositoryNotFoundException(path)
         : new Repository(discovered);
+  }
+
+  /// <summary>True for libgit2's refusal of a repository directory owned by another account.
+  ///     </summary>
+  /// <param name="exception">The library failure to classify.</param>
+  internal static bool IsOwnershipRefusal(LibGit2SharpException exception)
+  {
+    ArgumentNullException.ThrowIfNull(exception);
+    return exception.Message.Contains("is not owned by current user", StringComparison.OrdinalIgnoreCase);
   }
 
   /// <summary>The checked-out branch, or '(detached)' on a detached HEAD. An unborn HEAD

@@ -239,6 +239,13 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     when the host wired no workspace composition.</summary>
   private Func<AgentSettings?, WorkspaceServices>? _workspaceServicesFactory;
 
+  /// <summary>The window's own views, over the workspace's services rather than any agent's.
+  ///     <para>IT IS NOT THE TAB'S: an agent tab owns its own workbench, and the window shows
+  ///     whichever one belongs to the selected tab. This one is what the window falls back to
+  ///     with no tab open, and it outlives every tab so a closed tab can never leave the
+  ///     window holding a disposed workbench.</para></summary>
+  private WorkbenchViewModel? _workspaceWorkbench;
+
   /// <summary>The bound workspace's own services, alive for the window's life and rebuilt when
   ///     the settings change. Null when unbound or when the host wired none.</summary>
   private WorkspaceServices? _workspaceServices;
@@ -734,6 +741,11 @@ internal sealed partial class MainViewModel : ObservableObject
     {
       tab.IsSelected = ReferenceEquals(tab, value);
     }
+
+    // THE WINDOW SHOWS THE SELECTED TAB'S VIEWS. Each tab owns its workbench and keeps it
+    // alive for as long as the tab is open, so switching tabs swaps which one is on screen
+    // rather than rebuilding it; with no tab open the window falls back to its own.
+    Workbench = value?.Workbench ?? _workspaceWorkbench;
   }
 
   private void OnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -1094,7 +1106,8 @@ internal sealed partial class MainViewModel : ObservableObject
   {
     _workspaceServicesFactory = options?.WorkspaceServicesFactory;
     _workspaceServices = BuildWorkspaceServices(_settings);
-    Workbench = BuildWorkspaceWorkbench();
+    _workspaceWorkbench = BuildWorkspaceWorkbench();
+    Workbench = _workspaceWorkbench;
   }
 
   /// <summary>The workspace + provider a Model Settings save addresses: the selected agent's
@@ -1267,12 +1280,10 @@ internal sealed partial class MainViewModel : ObservableObject
     {
       WorkspaceServices? previous = _workspaceServices;
       _workspaceServices = BuildWorkspaceServices(_settings);
-      if (Tabs.Count == 0)
-      {
-        WorkspaceView selected = Workbench?.SelectedView ?? WorkspaceView.Agents;
-        Workbench?.Dispose();
-        RestoreWorkspaceWorkbench(selected);
-      }
+      // REBUILT WHETHER OR NOT A TAB IS OPEN: the window's own views hold the services that
+      // are about to be disposed, so a workbench left over them would render nothing the
+      // moment the last tab closed and handed the window back to it.
+      RebuildWorkspaceWorkbench(_workspaceWorkbench?.SelectedView ?? WorkspaceView.Agents);
 
       if (previous is not null)
       {
@@ -2860,7 +2871,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // Issue #307 D6: the rail is the TAB's, so the shell builds ONE per tab and hands it to
     // every session view-model in it. A cell swap (a chain advance, /new) then rebuilds the
     // session without rebuilding a pane the user is reading.
-    WorkbenchViewModel workbench = AdoptSessionWorkbench(session);
+    WorkbenchViewModel workbench = BuildTabWorkbench(session);
     AgentSessionViewModel sessionVm = BuildSessionViewModel(session, workbench,
         () => sessionVmRef ??
             throw new InvalidOperationException("session view-model not initialized"),
@@ -2912,7 +2923,7 @@ internal sealed partial class MainViewModel : ObservableObject
       new WorkflowsViewViewModel(
           session.Services.GetService<IWorkflowStore>(),
           session.Services.GetService<IChangeSignal>(),
-          render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
+          _uiMarshal,
           events: session.Services.GetService<IAgentEvents>(),
           scripts: session.Services.GetService<WorkflowScriptLocator>(),
           // A run's status is a record, not a liveness signal: a run left Running by a closed
@@ -2923,7 +2934,7 @@ internal sealed partial class MainViewModel : ObservableObject
       new GitViewViewModel(
           session.WorkspaceRoot,
           session.Services.GetService<IGitRepositoryAccess>(),
-          render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
+          _uiMarshal),
       BuildFilesView(session.Services, session.WorkspaceRoot),
       // The LEDGER view (issue #318): the state keys are workspace-scoped, and its primary
       // source is the StateChangedEvent the host forwards over the wire.
@@ -2933,7 +2944,7 @@ internal sealed partial class MainViewModel : ObservableObject
       // The app's own database: read-only, over the same seam the db_query tool uses.
       new DatabaseViewViewModel(
           session.Services.GetService<ISelfDatabaseAccess>(),
-          render => Avalonia.Threading.Dispatcher.UIThread.Post(render)));
+          _uiMarshal));
 
   /// <summary>Builds the bound workspace's own services from the current settings, or null when
   ///     the shell is unbound or the host wired no workspace composition.</summary>
@@ -3001,35 +3012,47 @@ internal sealed partial class MainViewModel : ObservableObject
     return view;
   }
 
-  /// <summary>Rebuilds the window's workbench over the workspace's own services, keeping the
-  ///     view the user was looking at.</summary>
+  /// <summary>Puts the window's own workbench on the view a closed tab was showing, so
+  ///     closing the last agent leaves the reader where they were rather than on the agents.
+  ///     </summary>
+  /// <param name="view">The view the closed tab had selected.</param>
+  private void RestoreWorkspaceView(WorkspaceView view) => _workspaceWorkbench?.Select(view);
+
+  /// <summary>Rebuilds the window's own workbench over the workspace's current services,
+  ///     keeping the view it was showing. The window is left on the selected tab's workbench
+  ///     while a tab is open; this one is what it falls back to.</summary>
   /// <param name="selected">The view that was selected before the swap.</param>
-  private void RestoreWorkspaceWorkbench(WorkspaceView selected)
+  private void RebuildWorkspaceWorkbench(WorkspaceView selected)
   {
-    Workbench = BuildWorkspaceWorkbench();
-    if (Workbench is not null && selected != WorkspaceView.Agents)
+    _workspaceWorkbench?.Dispose();
+    _workspaceWorkbench = BuildWorkspaceWorkbench();
+    if (SelectedTab is not null)
     {
-      Workbench.Select(selected);
+      return;
+    }
+
+    Workbench = _workspaceWorkbench;
+    if (selected != WorkspaceView.Agents)
+    {
+      _workspaceWorkbench?.Select(selected);
     }
   }
 
-  /// <summary>Adopts the workbench built over an agent's session as the window's, keeping the
-  ///     view the user was looking at and releasing the one it replaces.</summary>
+  /// <summary>Builds the workbench an agent tab owns, over that session's container.
+  ///     <para>NOTHING IS DISPOSED HERE: the workbench the window was showing belongs either to
+  ///     the workspace or to another tab that is still open, and disposing it would leave that
+  ///     tab's views dead. The tab that owns this one disposes it when it closes.</para></summary>
   /// <param name="session">The session whose container answers the views' seams.</param>
-  private WorkbenchViewModel AdoptSessionWorkbench(AgentSession session)
+  private WorkbenchViewModel BuildTabWorkbench(AgentSession session)
   {
     WorkbenchViewModel built = BuildWorkbench(session);
-    WorkbenchViewModel? previous = Workbench;
-    WorkspaceView selected = previous?.SelectedView ?? WorkspaceView.Agents;
-    Workbench = built;
-    if (previous is not null && !ReferenceEquals(previous, built))
+    // THE VIEW THE READER WAS LOOKING AT CARRIES OVER, so opening an agent does not move
+    // them off the tab they were reading. A workbench that has already been shown keeps its
+    // own view instead.
+    WorkspaceView view = Workbench?.SelectedView ?? WorkspaceView.Agents;
+    if (view != WorkspaceView.Agents)
     {
-      previous.Dispose();
-    }
-
-    if (selected != WorkspaceView.Agents)
-    {
-      built.Select(selected);
+      built.Select(view);
     }
 
     return built;
@@ -3040,12 +3063,12 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     <para>EVERY SEAM IS OPTIONAL, so a container that wired no state machinery renders the
   ///     view's unavailable state rather than a blank pane - the shape every other rail view
   ///     follows.</para></summary>
-  private static LedgerViewViewModel BuildLedgerView(AgentSession session)
+  private LedgerViewViewModel BuildLedgerView(AgentSession session)
   {
     LedgerViewViewModel view = new(
         session.Services.GetService<IExperimentLedgerAccess>(),
         session.Services.GetService<IChangeSignal>(),
-        render => Avalonia.Threading.Dispatcher.UIThread.Post(render),
+        _uiMarshal,
         events: session.Services.GetService<IAgentEvents>());
     view.Start();
     return view;
@@ -4254,14 +4277,16 @@ internal sealed partial class MainViewModel : ObservableObject
     tab.DetachAgentCells();
     // Issue #307 D6: the rail belongs to the tab, so the tab's close is what stops its
     // pollers. A cell's shutdown deliberately leaves a SHARED rail running.
+    WorkspaceView view = tab.Workbench.SelectedView;
     tab.Workbench.Dispose();
     _ = Tabs.Remove(tab);
     SelectedTab = Tabs.LastOrDefault();
     // THE WORKSPACE'S VIEWS OUTLIVE ITS AGENTS: with the last tab gone the window goes back to
-    // the workspace's own services rather than holding a disposed workbench.
+    // the workspace's own services rather than holding a disposed workbench, on the view the
+    // closed tab was showing.
     if (Tabs.Count == 0 && !_shuttingDown)
     {
-      RestoreWorkspaceWorkbench(tab.Workbench.SelectedView);
+      RestoreWorkspaceView(view);
     }
 
     foreach (AgentCellViewModel cell in cells)
@@ -4431,6 +4456,12 @@ internal sealed partial class MainViewModel : ObservableObject
     // the MCP pool belong to this window, and a shutdown that left them running would outlive
     // the window that started them.
     Workbench?.Dispose();
+    if (!ReferenceEquals(_workspaceWorkbench, Workbench))
+    {
+      _workspaceWorkbench?.Dispose();
+    }
+
+    _workspaceWorkbench = null;
     Workbench = null;
     if (_workspaceServices is { } workspaceServices)
     {
