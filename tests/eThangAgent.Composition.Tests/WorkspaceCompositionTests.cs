@@ -33,7 +33,6 @@ public class WorkspaceCompositionTests
       Assert.NotNull(services.GetService<IWorkflowStore>());
       Assert.NotNull(services.GetService<IChangeSignal>());
       Assert.NotNull(services.GetService<IGitQueryAccess>());
-      Assert.NotNull(services.GetService<IGitHubAccess>());
       Assert.NotNull(services.GetService<IExperimentLedgerAccess>());
       Assert.NotNull(services.GetService<IMcpServerStore>());
       Assert.NotNull(services.GetService<IMcpServerAccess>());

@@ -156,10 +156,6 @@ public static class AgentComposition
         // The git view's engine: libgit2 in-process, so a refresh costs no process spawn.
         .AddSingleton<LibGit2RepositoryAccess>()
         .AddSingleton<IGitRepositoryAccess>(sp => sp.GetRequiredService<LibGit2RepositoryAccess>())
-        // Issue #10 (design D6): GitHub access drives the gh CLI as a subprocess, so the
-        // harness stores no GitHub credentials of its own. The exe resolvers are
-        // process-cached lazily, so an uninstalled CLI costs one PATH probe, not one per poll.
-        .AddSingleton<IGitHubAccess>(_ => GhCliAccess.CreateForProcess())
         .AddSingleton<GitWorktreeAccess>()
         .AddSingleton<IGitWorktreeAccess>(sp => sp.GetRequiredService<GitWorktreeAccess>())
         .AddSingleton<IWorktreeProvisioner>(sp => new GitWorktreeProvisioner(sp.GetRequiredService<GitWorktreeAccess>()))

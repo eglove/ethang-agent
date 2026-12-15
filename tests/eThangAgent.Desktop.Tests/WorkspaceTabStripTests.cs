@@ -96,22 +96,6 @@ public class WorkspaceTabStripTests
     window.Close();
   }
 
-  /// <summary>Selecting a view other than the agents stops the GitHub poll, which is the one
-  ///     realtime source with a cost outside the process. A view nobody is looking at has no
-  ///     reason to spawn a subprocess per tick.</summary>
-  [AvaloniaFact]
-  public void SelectingAnotherView_StopsTheGitHubPoll()
-  {
-    (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
-
-    shell.Workbench!.Select(WorkspaceView.GitHub);
-    shell.Workbench.Select(WorkspaceView.Workflows);
-
-    Assert.False(shell.Workbench.IsGitHubSelected);
-    Assert.True(shell.Workbench.IsWorkflowsSelected);
-    window.Close();
-  }
-
   /// <summary>A view this slice has not built says so rather than rendering a blank pane: an
   ///     empty pane reads as a failure, and a tab that exists and does nothing has to name
   ///     itself.</summary>

@@ -18,7 +18,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace eThangAgent.Composition;
 
 /// <summary>One workspace's own services, alive before any agent exists: the seams the shell's
-///     workspace views and dialogs read (git, GitHub, workflows, the ledger, MCP servers, usage,
+///     workspace views and dialogs read (git, workflows, the ledger, MCP servers, usage,
 ///     model catalogs, preferences) over the shared app database and the workspace root.
 ///     <para>Nothing here belongs to an agent: no conversation, no host process, no tool
 ///     surface. Disposing it releases every singleton it built, the change signal's connection
@@ -109,7 +109,6 @@ public static class WorkspaceComposition
         .AddSingleton<IGitQueryAccess>(sp => sp.GetRequiredService<DirectGitAccess>())
         .AddSingleton<LibGit2RepositoryAccess>()
         .AddSingleton<IGitRepositoryAccess>(sp => sp.GetRequiredService<LibGit2RepositoryAccess>())
-        .AddSingleton<IGitHubAccess>(_ => GhCliAccess.CreateForProcess())
         .AddSingleton<IMcpServerStore>(sp => new SqliteMcpServerStore(
             sp.GetRequiredService<AppDatabase>(),
             sp.GetRequiredService<IApiKeyProtector>()))

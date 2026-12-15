@@ -2923,12 +2923,6 @@ internal sealed partial class MainViewModel : ObservableObject
           session.WorkspaceRoot,
           session.Services.GetService<IGitRepositoryAccess>(),
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
-      // The GitHub view (issue #10) polls the gh CLI on a long interval and ONLY while
-      // visible: each read is a subprocess, and no push channel exists (design D6).
-      new PullRequestPaneViewModel(
-          session.WorkspaceRoot,
-          session.Services.GetService<IGitHubAccess>(),
-          render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
       // The LEDGER view (issue #318): the state keys are workspace-scoped, and its primary
       // source is the StateChangedEvent the host forwards over the wire.
       BuildLedgerView(session),
@@ -2963,7 +2957,6 @@ internal sealed partial class MainViewModel : ObservableObject
             scripts: services?.GetService<WorkflowScriptLocator>(),
             liveness: services?.GetService<IWorkflowRunLiveness>()),
         new GitViewViewModel(WorkspaceRoot, services?.GetService<IGitRepositoryAccess>(), _uiMarshal),
-        new PullRequestPaneViewModel(WorkspaceRoot, services?.GetService<IGitHubAccess>(), _uiMarshal),
         BuildWorkspaceLedgerView(services),
         WorkspaceUi);
   }
@@ -3148,10 +3141,6 @@ internal sealed partial class MainViewModel : ObservableObject
           // Issue #9: the workbench's Git view reads through the same read-only git
           // seam the statusline's branch watcher uses.
           Git = session.Services.GetService<IGitRepositoryAccess>(),
-          // Issue #10: the GitHub view drives the gh CLI (design D6) - no API client and no
-          // token storage, so a container without the seam renders the view's own unavailable
-          // state instead of a blank pane.
-          GitHub = session.Services.GetService<IGitHubAccess>(),
           // Issue #318: the ledger view's read-only seam, so a session that builds its OWN
           // rail (a headless host) renders ledgers rather than the unavailable state.
           Ledgers = session.Services.GetService<IExperimentLedgerAccess>(),

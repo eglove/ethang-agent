@@ -274,8 +274,7 @@ runner,
 #pragma warning disable CA2000 // Ownership is transferred to the tab, which disposes the rail.
     WorkbenchViewModel workbench = new(
         new WorkflowsViewViewModel(store, signal: null, render => render()),
-        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()),
-        new PullRequestPaneViewModel(vm.WorkspaceRoot, github: null, render => render()));
+        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()));
 #pragma warning restore CA2000
     return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
   }
@@ -294,8 +293,7 @@ runner,
 #pragma warning disable CA2000 // Ownership is transferred to the tab, which disposes the strip.
     WorkbenchViewModel workbench = new(
         workflows,
-        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()),
-        new PullRequestPaneViewModel(vm.WorkspaceRoot, github: null, render => render()));
+        new GitViewViewModel(vm.WorkspaceRoot, git: null, render => render()));
 #pragma warning restore CA2000
     return new AgentTabViewModel(FakeSessionFor(vm), vm, workbench);
   }
@@ -422,7 +420,6 @@ runner,
       ToolDomain.IExperimentLedgerAccess access) => new(
       WorkflowsViewViewModel.CreateUnavailable(),
       new GitViewViewModel(workspaceRoot, git: null, render => render()),
-      new PullRequestPaneViewModel(workspaceRoot, github: null, render => render()),
       new LedgerViewViewModel(access, signal: null, render => render()));
 #pragma warning restore CA2000
 

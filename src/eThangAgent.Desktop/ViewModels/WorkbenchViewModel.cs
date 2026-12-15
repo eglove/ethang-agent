@@ -10,9 +10,8 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     workspace and gives the grid the full width back, so a view is one click away instead of
 ///     a column the reader has to keep open or collapse.</para>
 ///     <para>ONE VIEW AT A TIME, AND ONLY THE SELECTED ONE RUNS ITS REALTIME SOURCE. A view
-///     nobody is looking at has no reason to watch or poll, and the GitHub view spawns a
-///     subprocess per tick - so selecting a view starts its source and deselecting stops it.
-///     </para>
+///     nobody is looking at has no reason to watch or poll, so selecting a view starts its
+///     source and deselecting stops it.</para>
 ///     <para>Per-tab: each workspace tab owns one of these, so each remembers its own view.
 ///     </para></summary>
 internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
@@ -20,13 +19,11 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   public WorkbenchViewModel(
       WorkflowsViewViewModel workflows,
       GitViewViewModel git,
-      PullRequestPaneViewModel pullRequests,
       LedgerViewViewModel? ledgers = null,
       WorkspaceUiViewModel? ui = null)
   {
     Workflows = workflows ?? throw new ArgumentNullException(nameof(workflows));
     Git = git ?? throw new ArgumentNullException(nameof(git));
-    PullRequests = pullRequests ?? throw new ArgumentNullException(nameof(pullRequests));
     Ledgers = ledgers ?? LedgerViewViewModel.CreateUnavailable();
     Ui = ui;
     Tabs =
@@ -35,7 +32,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       new WorkspaceTabStripItem(WorkspaceView.Workflows, "Workflows", "Workflows, their runs, and the selected run's log"),
       new WorkspaceTabStripItem(WorkspaceView.Ledger, "Ledger", "The scientific-method ledger: what this workspace has learned"),
       new WorkspaceTabStripItem(WorkspaceView.Git, "Git", "Changes, history, and the selected file's diff"),
-      new WorkspaceTabStripItem(WorkspaceView.GitHub, "GitHub", "Open pull requests and their checks"),
       new WorkspaceTabStripItem(WorkspaceView.Files, "Files", "The workspace's file tree (not yet built)"),
       new WorkspaceTabStripItem(WorkspaceView.Database, "Database", "The app's own database (not yet built)"),
     ];
@@ -69,11 +65,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   ///     path's diff, refreshed by a watch over the workspace root.</summary>
   public GitViewViewModel Git { get; }
 
-  /// <summary>The GitHub view: the repository's open pull requests, one PR's detail, and a
-  ///     create form. Slower realtime than the other views by design - every read spawns the gh
-  ///     CLI, so it polls on a long interval and only while visible.</summary>
-  public PullRequestPaneViewModel PullRequests { get; }
-
   /// <summary>This workspace's own UI, or null when it authored none.</summary>
   public WorkspaceUiViewModel? Ui { get; }
 
@@ -101,9 +92,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
 
   /// <summary>True while the git view is the selected one.</summary>
   public bool IsGitSelected => SelectedView == WorkspaceView.Git;
-
-  /// <summary>True while the GitHub view is the selected one.</summary>
-  public bool IsGitHubSelected => SelectedView == WorkspaceView.GitHub;
 
   /// <summary>True while a view this slice has not built is the selected one, so the strip
   ///     renders one honest sentence instead of a blank pane.</summary>
@@ -139,7 +127,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     OnPropertyChanged(nameof(IsWorkflowsSelected));
     OnPropertyChanged(nameof(IsLedgerSelected));
     OnPropertyChanged(nameof(IsGitSelected));
-    OnPropertyChanged(nameof(IsGitHubSelected));
     OnPropertyChanged(nameof(IsUnbuiltSelected));
     OnPropertyChanged(nameof(UnbuiltMessage));
 
@@ -150,14 +137,8 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       _ = Ui.ActivateAsync();
     }
 
-    // Only the SELECTED view runs its realtime source. The GitHub view spawns a subprocess
-    // per tick, so leaving it started while another view is on screen would cost real work
-    // for nothing - the pane stops the moment it stops being looked at.
-    if (view != WorkspaceView.GitHub)
-    {
-      PullRequests.Stop();
-    }
-
+    // Only the SELECTED view runs its realtime source: a view nobody is looking at has no
+    // reason to watch or poll.
     if (view == WorkspaceView.Workflows)
     {
       Workflows.Start();
@@ -174,13 +155,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     {
       // Start() runs the first read; the watcher then keeps it current.
       Git.Start();
-    }
-
-    if (view == WorkspaceView.GitHub)
-    {
-      // Start() runs the first read AND starts the slow poll; it stops when the view is
-      // deselected or when the tab closes.
-      PullRequests.Start();
     }
   }
 
@@ -228,6 +202,5 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     Workflows.Dispose();
     Ledgers.Dispose();
     Git.Dispose();
-    PullRequests.Dispose();
   }
 }

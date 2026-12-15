@@ -70,13 +70,8 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   /// <summary>The diff pane's state.</summary>
   public GitDiffViewModel Diff { get; } = new();
 
-  /// <summary>The checked-out branch's bare name, as the repository reported it — what a pull
-  ///     request's head branch is seeded from.</summary>
+  /// <summary>The checked-out branch's bare name, as the repository reported it.</summary>
   public string Branch { get; private set; } = "";
-
-  /// <summary>The base branch a pull request would target, derived from the tracking branch
-  ///     ('origin/master' -> 'master'). Empty when the branch tracks nothing.</summary>
-  public string SuggestedBaseBranch { get; private set; } = "";
 
   /// <summary>The branch line: 'master' or 'master \u2192 origin/master' when a tracking branch
   ///     is configured.</summary>
@@ -315,7 +310,6 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   private void RenderSnapshot(GitRepositorySnapshot snapshot)
   {
     Branch = snapshot.Branch;
-    SuggestedBaseBranch = BaseBranchFrom(snapshot.Upstream);
     BranchDisplay = snapshot.Upstream is { Length: > 0 } upstream
         ? $"{snapshot.Branch} \u2192 {upstream}"
         : snapshot.Branch;
@@ -377,7 +371,6 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     ClearCommitSelection();
     Diff.Clear("DIFF");
     Branch = string.Empty;
-    SuggestedBaseBranch = string.Empty;
     BranchDisplay = string.Empty;
     AheadBehindDisplay = string.Empty;
     DirtyDisplay = string.Empty;
@@ -548,21 +541,6 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     CommitHeading = string.Empty;
     CommitDetail = string.Empty;
     HasCommitSelection = false;
-  }
-
-  /// <summary>Strips the remote name from a tracking branch, so a pull request's base is the
-  ///     branch name the provider knows ('origin/master' -> 'master').</summary>
-  /// <param name="upstream">The tracking branch, or null.</param>
-  internal static string BaseBranchFrom(string? upstream)
-  {
-    if (string.IsNullOrWhiteSpace(upstream))
-    {
-      return string.Empty;
-    }
-
-    string trimmed = upstream.Trim();
-    int slash = trimmed.IndexOf('/', StringComparison.Ordinal);
-    return slash < 0 ? trimmed : trimmed[(slash + 1)..];
   }
 
   /// <summary>How the branch stands against its upstream, in words.</summary>

@@ -30,9 +30,6 @@ internal enum WorkspaceView
   /// <summary>The working tree's branch, changes and diff.</summary>
   Git,
 
-  /// <summary>The repository's pull requests and their checks.</summary>
-  GitHub,
-
   /// <summary>The workspace's file tree. Not built yet.</summary>
   Files,
 
