@@ -5,63 +5,88 @@ using eThangAgent.ToolDomain;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>Issue #9: the workbench's Git view must show branch, status, and the
-///     selected path's diff, and must never confuse 'not a repository' with 'a clean
-///     repository'. The marshal callback runs inline here: these tests assert view-model
+/// <summary>The workbench's Git view: branch, working-tree changes, history, and the selected
+///     file's patch. The marshal callback runs inline here: these tests assert view-model
 ///     state, and Avalonia's dispatcher is not running in a unit test.</summary>
 public sealed class GitViewViewModelTests
 {
   private const string Workspace = @"C:\work\demo";
 
-  /// <summary>A git seam the test drives directly, so a read is indistinguishable from
-  ///     the repository changing underneath the view.</summary>
-  private sealed class FakeGit : IGitQueryAccess
+  private static readonly GitRepositorySnapshot Clean = new(
+      "master", false, null, 0, 0, new GitHeadCommit("10bde14", "init"), [], [], [], []);
+
+  /// <summary>A git seam the test drives directly, so a read is indistinguishable from the
+  ///     repository changing underneath the view.</summary>
+  private sealed class FakeGit : IGitRepositoryAccess
   {
-    public Result<GitStatus> Status { get; set; } = Result.Success(
-        new GitStatus("master", [], [], []));
+    public Result<GitRepositorySnapshot> Snapshot { get; set; } = Result.Success(Clean);
 
-    public Result<GitDiff> Diff { get; set; } = Result.Success(
-        new GitDiff(new GitDiffStats(0, 0, 0), string.Empty));
+    public Result<GitHistoryPage> History { get; set; } = Result.Success(new GitHistoryPage([], false));
 
-    public List<string> DiffScopes { get; } = [];
+    public Result<GitCommitDetail> Commit { get; set; } = Result.Success(
+        new GitCommitDetail("sha1", "sha1", "subject", "subject", "Author", DateTimeOffset.Now, []));
 
-    public List<string?> DiffPaths { get; } = [];
+    public Result<GitFilePatch> Patch { get; set; } = Result.Success(
+        new GitFilePatch("a.cs", GitFileState.Modified, false, false, 0, 0, []));
 
-    public Task<Result<GitStatus>> GetStatusAsync(string repoPath, CancellationToken ct = default)
-        => Task.FromResult(Status);
+    public List<(GitPatchScope Scope, string Path)> WorkingPatchRequests { get; } = [];
 
-    public Task<Result<GitDiff>> GetDiffAsync(string repoPath, string scope, string? path, CancellationToken ct = default)
-    {
-      DiffScopes.Add(scope);
-      DiffPaths.Add(path);
-      return Task.FromResult(Diff);
-    }
+    public List<string> CommitPatchRequests { get; } = [];
+
+    public List<string?> HistoryPages { get; } = [];
+
+    public Task<Result<GitRepositorySnapshot>> GetSnapshotAsync(string repoPath, CancellationToken ct = default)
+        => Task.FromResult(Snapshot);
 
     public Task<Result<string>> GetBranchAsync(string repoPath, CancellationToken ct = default)
         => Task.FromResult(Result.Success("master"));
+
+    public Task<Result<GitHistoryPage>> GetHistoryAsync(
+        string repoPath, string? fromSha, int take, CancellationToken ct = default)
+    {
+      HistoryPages.Add(fromSha);
+      return Task.FromResult(History);
+    }
+
+    public Task<Result<GitCommitDetail>> GetCommitAsync(
+        string repoPath, string sha, CancellationToken ct = default)
+        => Task.FromResult(Commit);
+
+    public Task<Result<GitFilePatch>> GetWorkingFilePatchAsync(
+        string repoPath, GitPatchScope scope, string path, CancellationToken ct = default)
+    {
+      WorkingPatchRequests.Add((scope, path));
+      return Task.FromResult(Patch);
+    }
+
+    public Task<Result<GitFilePatch>> GetCommitFilePatchAsync(
+        string repoPath, string sha, string path, CancellationToken ct = default)
+    {
+      CommitPatchRequests.Add($"{sha}:{path}");
+      return Task.FromResult(Patch);
+    }
   }
 
-  private static GitViewViewModel Build(FakeGit? git) =>
-      new(Workspace, git, render => render());
+  private static GitViewViewModel Build(FakeGit? git) => new(Workspace, git, render => render());
+
+  private static GitWorkingFile File(string path, GitFileState state = GitFileState.Modified, int add = 1, int del = 0)
+      => new(path, state, add, del);
 
   [Fact]
   public async Task Refresh_RendersBranchDirtyAndHead()
   {
     FakeGit git = new()
     {
-      Status = Result.Success(new GitStatus(
-          "master",
-          [new GitStatusEntry("M ", "staged.cs")],
-          [new GitStatusEntry(" M", "unstaged.cs")],
-          ["docs/new.md"],
-          new GitHeadCommit("10bde14", "fix(exec): keep errors in-band"),
-          "origin/master")),
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, "origin/master", 2, 1, new GitHeadCommit("10bde14", "fix(exec): keep errors in-band"),
+          [File("staged.cs")], [File("unstaged.cs")], [File("docs/new.md", GitFileState.Untracked, 3, 0)], [])),
     };
     using GitViewViewModel vm = Build(git);
 
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
 
     Assert.Equal("master \u2192 origin/master", vm.BranchDisplay);
+    Assert.Equal("2 ahead, 1 behind", vm.AheadBehindDisplay);
     Assert.Equal("2 changed, 1 untracked", vm.DirtyDisplay);
     Assert.Equal("10bde14 fix(exec): keep errors in-band", vm.HeadDisplay);
     Assert.False(vm.IsClean);
@@ -70,23 +95,40 @@ public sealed class GitViewViewModelTests
   }
 
   [Fact]
-  public async Task Refresh_ListsUntrackedThenUnstagedThenStaged()
+  public async Task Refresh_GroupsChangesByWhereTheySit()
   {
     FakeGit git = new()
     {
-      Status = Result.Success(new GitStatus(
-          "master",
-          [new GitStatusEntry("M ", "staged.cs")],
-          [new GitStatusEntry(" M", "unstaged.cs")],
-          ["docs/new.md"])),
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null,
+          [File("staged.cs")], [File("unstaged.cs")], [File("docs/new.md", GitFileState.Untracked, 3, 0)],
+          [File("conflict.cs", GitFileState.Conflicted)])),
     };
     using GitViewViewModel vm = Build(git);
 
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
 
-    Assert.Equal(["docs/new.md", "unstaged.cs", "staged.cs"],
-        vm.Changes.Select(c => c.Path));
-    Assert.Equal(["new", "modified", "staged"], vm.Changes.Select(c => c.Label));
+    Assert.Equal(["Conflicted", "Staged", "Unstaged", "Untracked"], vm.ChangeGroups.Select(g => g.Title));
+    Assert.Equal(["staged.cs"], vm.ChangeGroups[1].Files.Select(f => f.Path));
+    Assert.Equal(["unstaged.cs"], vm.ChangeGroups[2].Files.Select(f => f.Path));
+    Assert.Equal(["docs/new.md"], vm.ChangeGroups[3].Files.Select(f => f.Path));
+    Assert.Equal("U", vm.ChangeGroups[3].Files[0].Glyph);
+    Assert.Equal("+3 \u22120", vm.ChangeGroups[3].Files[0].Counts);
+  }
+
+  [Fact]
+  public async Task Refresh_EmptyGroupsAreOmitted()
+  {
+    FakeGit git = new()
+    {
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [], [File("unstaged.cs")], [], [])),
+    };
+    using GitViewViewModel vm = Build(git);
+
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(["Unstaged"], vm.ChangeGroups.Select(g => g.Title));
   }
 
   [Fact]
@@ -98,13 +140,17 @@ public sealed class GitViewViewModelTests
 
     Assert.True(vm.IsClean);
     Assert.Equal("clean", vm.DirtyDisplay);
-    Assert.Empty(vm.Changes);
+    Assert.Empty(vm.ChangeGroups);
   }
 
   [Fact]
   public async Task Refresh_NoCommitsYet_NamesTheAbsence()
   {
-    using GitViewViewModel vm = Build(new FakeGit());
+    FakeGit git = new()
+    {
+      Snapshot = Result.Success(new GitRepositorySnapshot("master", false, null, 0, 0, null, [], [], [], [])),
+    };
+    using GitViewViewModel vm = Build(git);
 
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
 
@@ -116,7 +162,7 @@ public sealed class GitViewViewModelTests
   {
     FakeGit git = new()
     {
-      Status = Result.Failure<GitStatus>(new DomainError("NotAGitRepository", "Not a git repository: x")),
+      Snapshot = Result.Failure<GitRepositorySnapshot>(new DomainError("NotAGitRepository", "Not a git repository: x")),
     };
     using GitViewViewModel vm = Build(git);
 
@@ -124,7 +170,7 @@ public sealed class GitViewViewModelTests
 
     Assert.Equal("This workspace is not a git repository.", vm.EmptyReason);
     Assert.Equal("no repository", vm.StatusLine);
-    Assert.Empty(vm.Changes);
+    Assert.Empty(vm.ChangeGroups);
   }
 
   [Fact]
@@ -139,61 +185,157 @@ public sealed class GitViewViewModelTests
   }
 
   [Fact]
-  public async Task SelectAsync_RendersTheDiffWithKinds()
+  public async Task SelectChangeAsync_RendersThePatchAsLines()
   {
+    GitFilePatch patch = new("docs/new.md", GitFileState.Untracked, false, false, 2, 0,
+    [
+      new GitPatchLine(GitPatchLineKind.Hunk, 0, 0, "@@ -0,0 +1,2 @@"),
+      new GitPatchLine(GitPatchLineKind.Added, 0, 1, "line one"),
+      new GitPatchLine(GitPatchLineKind.Added, 0, 2, "line two"),
+    ]);
     FakeGit git = new()
     {
-      Status = Result.Success(new GitStatus("master", [], [], ["docs/new.md"])),
-      Diff = Result.Success(new GitDiff(new GitDiffStats(1, 2, 0),
-          "diff --git a/docs/new.md b/docs/new.md\n" +
-          "--- /dev/null\n" +
-          "+++ b/docs/new.md\n" +
-          "@@ -0,0 +1,2 @@\n" +
-          "+line one\n" +
-          "+line two\n")),
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [], [], [File("docs/new.md", GitFileState.Untracked, 2, 0)], [])),
+      Patch = Result.Success(patch),
     };
     using GitViewViewModel vm = Build(git);
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
 
-    await vm.SelectAsync("docs/new.md", TestContext.Current.CancellationToken);
+    await vm.SelectChangeAsync(vm.ChangeGroups[0].Files[0], TestContext.Current.CancellationToken);
 
-    Assert.Equal("docs/new.md", vm.SelectedPath);
-    Assert.Equal("DIFF \u00B7 docs/new.md", vm.DiffHeading);
-    Assert.Null(vm.DiffError);
-    Assert.Equal(2, vm.DiffLines.Count(l => l.IsAdded));
-    Assert.Equal(1, vm.DiffLines.Count(l => l.IsHunk));
-    // '---'/'+++' are file HEADERS, not a removal and an addition.
-    Assert.DoesNotContain(vm.DiffLines, l => l.IsRemoved);
-    Assert.Equal("All", Assert.Single(git.DiffScopes));
+    Assert.Equal("docs/new.md", vm.Diff.Heading);
+    Assert.Equal("+2 \u22120", vm.Diff.Summary);
+    Assert.Null(vm.Diff.Error);
+    Assert.Equal("md", vm.Diff.LanguageExtension);
+    Assert.Equal(3, vm.Diff.Lines.Count);
+    Assert.Equal("@@ -0,0 +1,2 @@\nline one\nline two", vm.Diff.Text);
+    Assert.True(vm.ChangeGroups[0].Files[0].IsSelected);
   }
 
   [Fact]
-  public async Task SelectAsync_SamePathTwice_DoesNotReReadTheDiff()
-  {
-    FakeGit git = new();
-    using GitViewViewModel vm = Build(git);
-    await vm.RefreshAsync(TestContext.Current.CancellationToken);
-
-    await vm.SelectAsync("a.cs", TestContext.Current.CancellationToken);
-    await vm.SelectAsync("a.cs", TestContext.Current.CancellationToken);
-
-    _ = Assert.Single(git.DiffPaths);
-  }
-
-  [Fact]
-  public async Task SelectAsync_DiffFailure_RendersTheReason()
+  public async Task SelectChangeAsync_StagedRow_AsksForTheStagedScope()
   {
     FakeGit git = new()
     {
-      Diff = Result.Failure<GitDiff>(new DomainError("GitError", "bad revision")),
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [File("staged.cs")], [File("unstaged.cs")], [], [])),
     };
     using GitViewViewModel vm = Build(git);
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
 
-    await vm.SelectAsync("a.cs", TestContext.Current.CancellationToken);
+    await vm.SelectChangeAsync(vm.ChangeGroups[0].Files[0], TestContext.Current.CancellationToken);
+    await vm.SelectChangeAsync(vm.ChangeGroups[1].Files[0], TestContext.Current.CancellationToken);
 
-    Assert.Equal("diff unavailable: bad revision", vm.DiffError);
-    Assert.Empty(vm.DiffLines);
+    Assert.Equal([(GitPatchScope.Staged, "staged.cs"), (GitPatchScope.Unstaged, "unstaged.cs")], git.WorkingPatchRequests);
+  }
+
+  [Fact]
+  public async Task SelectChangeAsync_Failure_RendersTheReason()
+  {
+    FakeGit git = new()
+    {
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [], [File("a.cs")], [], [])),
+      Patch = Result.Failure<GitFilePatch>(new DomainError("GitError", "bad revision")),
+    };
+    using GitViewViewModel vm = Build(git);
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    await vm.SelectChangeAsync(vm.ChangeGroups[0].Files[0], TestContext.Current.CancellationToken);
+
+    Assert.Equal("diff unavailable: bad revision", vm.Diff.Error);
+    Assert.Empty(vm.Diff.Lines);
+  }
+
+  [Fact]
+  public async Task Refresh_KeepsTheSelectionOnTheSameFile()
+  {
+    FakeGit git = new()
+    {
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [], [File("a.cs")], [], [])),
+    };
+    using GitViewViewModel vm = Build(git);
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+    await vm.SelectChangeAsync(vm.ChangeGroups[0].Files[0], TestContext.Current.CancellationToken);
+
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    Assert.NotNull(vm.SelectedChange);
+    Assert.Equal("a.cs", vm.SelectedChange.Path);
+    Assert.True(vm.ChangeGroups[0].Files[0].IsSelected);
+  }
+
+  [Fact]
+  public async Task ShowHistoryAsync_ListsCommitsNewestFirst_AndShowsTheNewest()
+  {
+    FakeGit git = new()
+    {
+      History = Result.Success(new GitHistoryPage(
+      [
+        new GitHistoryEntry("sha2", "sha2", "second", "Ada", DateTimeOffset.Now, false),
+        new GitHistoryEntry("sha1", "sha1", "first", "Ada", DateTimeOffset.Now, false),
+      ], false)),
+      Commit = Result.Success(new GitCommitDetail(
+          "sha2", "sha2", "second", "second", "Ada", DateTimeOffset.Now, [File("a.cs")])),
+    };
+    using GitViewViewModel vm = Build(git);
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    await vm.ShowHistoryAsync(TestContext.Current.CancellationToken);
+
+    Assert.True(vm.IsHistoryMode);
+    Assert.Equal(["second", "first"], vm.Commits.Select(c => c.Subject));
+    Assert.Equal("sha2", vm.SelectedCommit?.Sha);
+    Assert.Equal("second", vm.CommitHeading);
+    Assert.Equal(["a.cs"], vm.CommitFiles.Select(f => f.Path));
+    Assert.Equal(["sha2:a.cs"], git.CommitPatchRequests);
+  }
+
+  [Fact]
+  public async Task ShowHistoryAsync_EmptyRepository_SaysNoCommits()
+  {
+    using GitViewViewModel vm = Build(new FakeGit());
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    await vm.ShowHistoryAsync(TestContext.Current.CancellationToken);
+
+    Assert.True(vm.IsHistoryEmpty);
+    Assert.Empty(vm.Commits);
+    Assert.Null(vm.SelectedCommit);
+  }
+
+  [Fact]
+  public async Task LoadMoreHistoryAsync_AsksFromTheLastCommit()
+  {
+    FakeGit git = new()
+    {
+      History = Result.Success(new GitHistoryPage(
+      [
+        new GitHistoryEntry("sha2", "sha2", "second", "Ada", DateTimeOffset.Now, false),
+      ], true)),
+    };
+    using GitViewViewModel vm = Build(git);
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+    await vm.ShowHistoryAsync(TestContext.Current.CancellationToken);
+
+    await vm.LoadMoreHistoryAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal([null, "sha2"], git.HistoryPages);
+  }
+
+  [Fact]
+  public async Task ShowChanges_ClearsTheHistoryMode()
+  {
+    using GitViewViewModel vm = Build(new FakeGit());
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+    await vm.ShowHistoryAsync(TestContext.Current.CancellationToken);
+
+    vm.ShowChanges();
+
+    Assert.True(vm.IsChangesMode);
+    Assert.False(vm.IsHistoryMode);
   }
 
   [Theory]
@@ -224,22 +366,23 @@ public sealed class GitViewViewModelTests
   {
     FakeGit git = new()
     {
-      Status = Result.Success(new GitStatus("master", [], [], ["a.cs"])),
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [], [File("a.cs")], [], [])),
     };
     using GitViewViewModel vm = Build(git);
 
     vm.Start();
     vm.Start();
 
-    // The watcher's debounce means the read lands asynchronously; poll briefly rather
-    // than sleeping a fixed interval, so a fast machine is not slowed down.
-    await WaitForAsync(() => vm.Changes.Count == 1);
-    _ = Assert.Single(vm.Changes);
+    await WaitForAsync(() => vm.ChangeGroups.Count == 1);
+    _ = Assert.Single(vm.ChangeGroups);
   }
 
-  private static async Task WaitForAsync(Func<bool> condition)
+  private static Task WaitForAsync(Func<bool> condition) => WaitForAsync(condition, TestCeiling.Value);
+
+  private static async Task WaitForAsync(Func<bool> condition, TimeSpan timeout)
   {
-    DateTimeOffset deadline = DateTimeOffset.UtcNow + TestCeiling.Value;
+    DateTimeOffset deadline = DateTimeOffset.UtcNow + timeout;
     while (DateTimeOffset.UtcNow < deadline)
     {
       if (condition())
@@ -247,9 +390,9 @@ public sealed class GitViewViewModelTests
         return;
       }
 
-      await Task.Delay(25, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      await Task.Delay(20, TestContext.Current.CancellationToken).ConfigureAwait(true);
     }
 
-    Assert.Fail("the view never reached the expected state within the test ceiling.");
+    Assert.Fail("the condition never became true within the ceiling.");
   }
 }

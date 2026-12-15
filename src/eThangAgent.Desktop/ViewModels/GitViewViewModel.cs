@@ -6,221 +6,153 @@ using eThangAgent.ToolDomain;
 
 namespace eThangAgent.Desktop.ViewModels;
 
-/// <summary>One line of a rendered diff, split so the view can colour it without
-///     re-parsing: the text, and which of the four kinds of line it is.
-///     <para>The kinds are the ones a unified diff actually has - a hunk header, an
-///     added line, a removed line, and everything else (context, file headers, index
-///     lines). Anything else would be a guess about content git never promised.</para></summary>
-internal enum DiffLineKind
-{
-  Context,
-  Hunk,
-  Added,
-  Removed,
-}
+/// <summary>One group of the change list: its heading and the files in it.</summary>
+/// <param name="Title">The heading the group renders under.</param>
+/// <param name="Files">The rows the group holds.</param>
+internal sealed record GitChangeGroupViewModel(string Title, IReadOnlyList<GitChangeRowViewModel> Files);
 
-/// <summary>One rendered diff line.</summary>
-internal sealed record DiffLineViewModel(string Text, DiffLineKind Kind)
-{
-  public bool IsAdded => Kind == DiffLineKind.Added;
-
-  public bool IsRemoved => Kind == DiffLineKind.Removed;
-
-  public bool IsHunk => Kind == DiffLineKind.Hunk;
-
-  /// <summary>Classifies one raw patch line. Order matters: '+++' and '---' are file
-  ///     HEADERS, not an addition and a removal, so they are checked before the
-  ///     single-character prefixes they start with.</summary>
-  public static DiffLineViewModel For(string line)
-  {
-    ArgumentNullException.ThrowIfNull(line);
-    if (line.StartsWith("@@", StringComparison.Ordinal))
-    {
-      return new DiffLineViewModel(line, DiffLineKind.Hunk);
-    }
-
-    if (line.StartsWith("+++", StringComparison.Ordinal) || line.StartsWith("---", StringComparison.Ordinal))
-    {
-      return new DiffLineViewModel(line, DiffLineKind.Context);
-    }
-
-    DiffLineKind kind = line.Length == 0
-        ? DiffLineKind.Context
-        : line[0] switch
-        {
-          '+' => DiffLineKind.Added,
-          '-' => DiffLineKind.Removed,
-          _ => DiffLineKind.Context,
-        };
-    return new DiffLineViewModel(line, kind);
-  }
-}
-
-/// <summary>One row of the CHANGES list: the porcelain status code and the path, with
-///     the code spelled out the way a person reads it.</summary>
-internal sealed record GitChangeRowViewModel(string Code, string Path, string Label)
-{
-  /// <summary>Builds a row from a porcelain entry. The label is derived from the code
-  ///     rather than invented: '??' is new, a rename is a rename, anything else is
-  ///     'modified' - the three things a working tree can be.
-  ///     <para>A rename's porcelain path is 'old -> new'; the row keeps the whole string
-  ///     (that is what git reported) while <see cref="SelectablePath"/> names the path a
-  ///     diff can actually be asked for.</para></summary>
-  public static GitChangeRowViewModel For(GitStatusEntry entry, bool staged)
-  {
-    ArgumentNullException.ThrowIfNull(entry);
-    return new GitChangeRowViewModel(entry.Code, entry.Path, LabelFor(entry.Code, staged));
-  }
-
-  /// <summary>Spells a porcelain code out. The check is per CHARACTER, not per code
-  ///     pair: porcelain's two columns are independent (index and worktree), so 'RM' and
-  ///     'MR' are both renames and enumerating pairs would silently miss one.</summary>
-  private static string LabelFor(string code, bool staged) => code.Trim() switch
-  {
-    "??" => "new",
-    var c when c.Contains('R', StringComparison.Ordinal) => "renamed",
-    var c when c.Contains('A', StringComparison.Ordinal) => "added",
-    var c when c.Contains('D', StringComparison.Ordinal) => "deleted",
-    _ => staged ? "staged" : "modified",
-  };
-
-  /// <summary>Builds a row for an untracked path (porcelain lists those without a code).</summary>
-  public static GitChangeRowViewModel Untracked(string path)
-  {
-    ArgumentNullException.ThrowIfNull(path);
-    return new GitChangeRowViewModel("??", path, "new");
-  }
-
-  /// <summary>The path a diff request can name: a rename's 'old -> new' collapses to the
-  ///     NEW path, because that is the file that exists in the worktree.</summary>
-  public string SelectablePath
-  {
-    get
-    {
-      int arrow = Path.IndexOf(" -> ", StringComparison.Ordinal);
-      return arrow < 0 ? Path : Path[(arrow + 4)..];
-    }
-  }
-}
-
-/// <summary>The workbench's Git view (issue #9): branch, working-tree status, and the
-///     diff for a selected path, updating as files change.
-///     <para>REALTIME SOURCE: a <see cref="FileSystemWatcher"/> over the WORKSPACE ROOT,
-///     not over <c>.git</c>. <see cref="GitBranchWatcher"/> watches <c>.git</c> because it
-///     only tracks branch changes, and working-tree edits never touch <c>.git</c> - a
-///     <c>.git</c>-only watch would miss every file edit, which is the exact thing this
-///     view exists to show.</para>
-///     <para>EXCLUSIONS are load-bearing, not an optimisation: <c>bin</c>, <c>obj</c>,
-///     <c>node_modules</c>, and <c>.git</c> are skipped, because a build writes thousands
-///     of files and would otherwise turn one compile into a watcher storm. A change
-///     anywhere else coalesces into ONE refresh after <see cref="Debounce"/>, so a
-///     multi-file save is one git query, not one per file.</para>
-///     <para>READ-ONLY (design D4): nothing here stages, commits, or checks anything out.
-///     A non-git workspace renders an empty state naming why, never an error - the
-///     absence of a repository is a fact about the workspace, not a failure.</para></summary>
+/// <summary>The workbench's Git view: the branch and its standing against its upstream, the
+///     working tree's changed files, the repository's history, and the selected file's patch.
+///     <para>REALTIME SOURCE: a <see cref="FileSystemWatcher"/> over the workspace root (working-tree
+///     edits) and a second over <c>.git</c> (staging, commits, branch switches). A change
+///     anywhere else coalesces into one refresh after <see cref="Debounce"/>.</para>
+///     <para>READ-ONLY: nothing here stages, commits, or checks anything out. A workspace that
+///     is not a repository renders an empty state naming why, never an error.</para></summary>
 internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
 {
-  /// <summary>Coalescing delay between a filesystem change and the refresh. Short enough
-  ///     that an edit in another editor lands well inside a quarter second, long enough
-  ///     that one save's burst of writes is a single query.</summary>
+  /// <summary>Coalescing delay between a filesystem change and the refresh.</summary>
   internal static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(200);
 
   /// <summary>Directories under the workspace root that never trigger a refresh. A build
-  ///     writes thousands of files under bin/obj; watching those turns a compile into a
-  ///     storm of git invocations.
-  ///     <para>Matched case-insensitively as whole path SEGMENTS, so 'obj' never excludes
-  ///     a directory called 'objects'.</para></summary>
+  ///     writes thousands of files under bin/obj, and a compile must not become a storm of
+  ///     refreshes.
+  ///     <para>Matched case-insensitively as whole path SEGMENTS, so 'obj' never excludes a
+  ///     directory called 'objects'.</para></summary>
   internal static readonly IReadOnlyList<string> ExcludedDirectories = [".git", "bin", "obj", "node_modules"];
 
-  /// <summary>Both separator forms, so a watcher path and a relative path are split the
-  ///     same way on Windows and elsewhere.</summary>
+  /// <summary>How many commits one history page carries.</summary>
+  internal const int HistoryPageSize = 50;
+
+  /// <summary>Both separator forms, so a watcher path and a relative path are split the same
+  ///     way on Windows and elsewhere.</summary>
   private static readonly char[] PathSeparators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
 
   private readonly string _workspaceRoot;
-  private readonly IGitQueryAccess? _git;
+  private readonly IGitRepositoryAccess? _git;
   private readonly Action<Action> _marshal;
-  private readonly FileSystemWatcher? _watcher;
+  private readonly FileSystemWatcher? _worktreeWatcher;
+  private readonly FileSystemWatcher? _gitWatcher;
   private readonly CancellationTokenSource _cancelled = new();
   private readonly Lock _gate = new();
   private Task _refresh = Task.CompletedTask;
   private bool _started;
   private bool _disposed;
 
-  public GitViewViewModel(string workspaceRoot, IGitQueryAccess? git, Action<Action> marshal)
+  public GitViewViewModel(string workspaceRoot, IGitRepositoryAccess? git, Action<Action> marshal)
   {
     ArgumentNullException.ThrowIfNull(workspaceRoot);
     _workspaceRoot = workspaceRoot;
     _git = git;
     _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
-    _watcher = TryCreateWatcher(workspaceRoot);
+    _worktreeWatcher = TryCreateWatcher(workspaceRoot, OnWorktreeChanged);
+    _gitWatcher = TryCreateGitWatcher(workspaceRoot);
   }
 
-  /// <summary>The CHANGES list: untracked first (they are the ones a person forgets),
-  ///     then unstaged, then staged - each group in git's own order.</summary>
-  public ObservableCollection<GitChangeRowViewModel> Changes { get; } = [];
+  /// <summary>The working tree's changed files, grouped by where each change sits.</summary>
+  public ObservableCollection<GitChangeGroupViewModel> ChangeGroups { get; } = [];
 
-  /// <summary>The selected path's diff, one entry per line. Empty when nothing is
-  ///     selected or the selection has no differences to show.</summary>
-  public ObservableCollection<DiffLineViewModel> DiffLines { get; } = [];
+  /// <summary>The commits the history list holds, newest first.</summary>
+  public ObservableCollection<GitHistoryRowViewModel> Commits { get; } = [];
+
+  /// <summary>The selected commit's changed files.</summary>
+  public ObservableCollection<GitChangeRowViewModel> CommitFiles { get; } = [];
+
+  /// <summary>The diff pane's state.</summary>
+  public GitDiffViewModel Diff { get; } = new();
+
+  /// <summary>The checked-out branch's bare name, as the repository reported it — what a pull
+  ///     request's head branch is seeded from.</summary>
+  public string Branch { get; private set; } = "";
 
   /// <summary>The base branch a pull request would target, derived from the tracking branch
-  ///     ('origin/master' -> 'master'). Empty when the branch tracks nothing, in which case
-  ///     the user names a base in the create form rather than being handed a guess.</summary>
+  ///     ('origin/master' -> 'master'). Empty when the branch tracks nothing.</summary>
   public string SuggestedBaseBranch { get; private set; } = "";
 
-  /// <summary>The branch line: 'master' or 'master → origin/master' when a tracking
-  ///     branch is configured.</summary>
+  /// <summary>The branch line: 'master' or 'master \u2192 origin/master' when a tracking branch
+  ///     is configured.</summary>
   [ObservableProperty]
   public partial string BranchDisplay { get; private set; } = "";
 
-  /// <summary>The checked-out branch's bare name, as git reported it — what a pull request's
-  ///     head branch is seeded from.</summary>
-  public string Branch { get; private set; } = "";
+  /// <summary>How the branch stands against its upstream: '2 ahead', '1 behind', or empty when
+  ///     the branch tracks nothing or is level with it.</summary>
+  [ObservableProperty]
+  public partial string AheadBehindDisplay { get; private set; } = "";
 
   /// <summary>The dirty summary: 'clean', '2 untracked', '3 changed'.
   ///     A view that says nothing about dirtiness is indistinguishable from a clean tree.</summary>
   [ObservableProperty]
   public partial string DirtyDisplay { get; private set; } = "";
 
-  /// <summary>True when the tree has no changes at all.</summary>
-  [ObservableProperty]
-  public partial bool IsClean { get; private set; }
-
   /// <summary>The HEAD line: the abbreviated hash and the commit subject. Empty for a
   ///     repository with no commits yet.</summary>
   [ObservableProperty]
   public partial string HeadDisplay { get; private set; } = "";
 
-  /// <summary>The header's right-hand status: 'watched · workspace', or the reason the
-  ///     view has nothing to show.
-  ///     <para>It names the WATCH ROOT deliberately: the design's header said
-  ///     'watched · .git', which is the wrong surface for a view whose whole point is
-  ///     working-tree edits.</para></summary>
+  /// <summary>The header's right-hand status: 'watched \u00b7 workspace', or the reason the view
+  ///     has nothing to show.</summary>
   [ObservableProperty]
   public partial string StatusLine { get; private set; } = "";
 
-  /// <summary>Non-null when the workspace is not a git repository (or git could not be
-  ///     asked). Renders INSTEAD of the status list - 'not a repo' and 'a clean repo'
-  ///     must never look the same.</summary>
+  /// <summary>Non-null when the workspace is not a git repository (or git could not be asked).
+  ///     Renders INSTEAD of the lists - 'not a repo' and 'a clean repo' must never look the
+  ///     same.</summary>
   [ObservableProperty]
   public partial string? EmptyReason { get; private set; }
 
-  /// <summary>The selected path, or null when nothing is selected.</summary>
+  /// <summary>True when the tree has no changes at all.</summary>
   [ObservableProperty]
-  public partial string? SelectedPath { get; private set; }
+  public partial bool IsClean { get; private set; }
 
-  /// <summary>The DIFF heading: 'DIFF · &lt;path&gt;', or a hint when nothing is selected.</summary>
+  /// <summary>True while the left column lists history rather than the working tree.</summary>
   [ObservableProperty]
-  public partial string DiffHeading { get; private set; } = "DIFF";
+  [NotifyPropertyChangedFor(nameof(IsChangesMode))]
+  public partial bool IsHistoryMode { get; private set; }
 
-  /// <summary>Non-null when the selected path's diff could not be read.</summary>
+  /// <summary>True while the left column lists the working tree's changes.</summary>
+  public bool IsChangesMode => !IsHistoryMode;
+
+  /// <summary>True while the repository holds commits older than the loaded page.</summary>
   [ObservableProperty]
-  public partial string? DiffError { get; private set; }
+  public partial bool HasMoreCommits { get; private set; }
 
-  /// <summary>Starts the watch and runs the first read. Idempotent, and never starts for
-  ///     a view nobody is looking at: a collapsed workbench costs nothing.
-  ///     <para>The initial read runs even when the live watch could not start, so a
-  ///     workspace on a network drive still shows its status once.</para></summary>
+  /// <summary>True when the history list has nothing in it.</summary>
+  [ObservableProperty]
+  public partial bool IsHistoryEmpty { get; private set; }
+
+  /// <summary>The selected commit's subject, over the file list.</summary>
+  [ObservableProperty]
+  public partial string CommitHeading { get; private set; } = "";
+
+  /// <summary>The selected commit's author and age, under the subject.</summary>
+  [ObservableProperty]
+  public partial string CommitDetail { get; private set; } = "";
+
+  /// <summary>True while a commit is selected, so the middle column has a heading to show.</summary>
+  [ObservableProperty]
+  public partial bool HasCommitSelection { get; private set; }
+
+  /// <summary>The working-tree change the diff pane is showing, or null when none is selected.</summary>
+  [ObservableProperty]
+  public partial GitChangeRowViewModel? SelectedChange { get; private set; }
+
+  /// <summary>The commit the middle column is showing, or null when none is selected.</summary>
+  [ObservableProperty]
+  public partial GitHistoryRowViewModel? SelectedCommit { get; private set; }
+
+  /// <summary>Starts the watch and runs the first read. Idempotent, and never starts for a
+  ///     view nobody is looking at: a collapsed workbench costs nothing.
+  ///     <para>The initial read runs even when the live watch could not start, so a workspace
+  ///     on a network drive still shows its status once.</para></summary>
   public void Start()
   {
     if (_disposed || _started)
@@ -229,28 +161,15 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     }
 
     _started = true;
-    _watcher?.EnableRaisingEvents = true;
+    _worktreeWatcher?.EnableRaisingEvents = true;
+    _gitWatcher?.EnableRaisingEvents = true;
+
     RequestRefresh();
   }
 
-  /// <summary>Selects a path and renders its diff. Selecting the same path again is a
-  ///     no-op, so a refresh loop cannot re-read what it already shows.
-  ///     <para>Read-only: the selection never mutates the repository.</para></summary>
-  public async Task SelectAsync(string? path, CancellationToken ct)
-  {
-    if (string.Equals(SelectedPath, path, StringComparison.Ordinal))
-    {
-      return;
-    }
-
-    SelectedPath = path;
-    DiffHeading = path is null ? "DIFF" : $"DIFF \u00B7 {path}";
-    await LoadDiffAsync(ct).ConfigureAwait(false);
-  }
-
-  /// <summary>Re-reads status and the selected diff and re-renders. Concurrent calls
-  ///     collapse into one: a refresh already in flight would read the same state, and
-  ///     the watcher will fire again for anything newer.</summary>
+  /// <summary>Re-reads the snapshot and re-renders. Concurrent calls collapse into one: a
+  ///     refresh already in flight would read the same state, and the watcher fires again for
+  ///     anything newer.</summary>
   public async Task RefreshAsync(CancellationToken ct)
   {
     if (_disposed)
@@ -260,69 +179,380 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
 
     if (_git is null)
     {
-      Apply(() =>
+      await ApplyAsync(() =>
       {
         EmptyReason = "git is unavailable in this session.";
         StatusLine = "unavailable";
-      });
+      }).ConfigureAwait(false);
       return;
     }
 
-    Result<GitStatus> status = await _git.GetStatusAsync(_workspaceRoot, ct).ConfigureAwait(false);
-    if (!status.IsSuccess)
+    Result<GitRepositorySnapshot> snapshot = await _git.GetSnapshotAsync(_workspaceRoot, ct).ConfigureAwait(false);
+    if (!snapshot.IsSuccess)
     {
-      Apply(() => RenderUnavailable(status.Error));
+      await ApplyAsync(() => RenderUnavailable(snapshot.Error)).ConfigureAwait(false);
       return;
     }
 
-    GitStatus snapshot = status.Value;
-    Apply(() => RenderStatus(snapshot));
-    await LoadDiffAsync(ct).ConfigureAwait(false);
+    await ApplyAsync(() => RenderSnapshot(snapshot.Value)).ConfigureAwait(false);
+    await RefreshSelectionAsync(ct).ConfigureAwait(false);
   }
 
-  /// <summary>Renders the status snapshot. Kept separate from the read so the whole
-  ///     render happens in ONE marshalled block - a partially applied snapshot is a
-  ///     view that disagrees with itself.
-  ///     <para>Declared after the collections it fills, so no observable property is
-  ///     assigned before the collection it describes.</para></summary>
-  private void RenderStatus(GitStatus status)
+  /// <summary>Shows the working tree's changes in the left column.</summary>
+  public void ShowChanges()
   {
-    Branch = status.Branch;
-    BranchDisplay = status.Upstream is { Length: > 0 } upstream
-        ? $"{status.Branch} \u2192 {upstream}"
-        : status.Branch;
-    SuggestedBaseBranch = BaseBranchFrom(status.Upstream);
-    HeadDisplay = status.HeadCommit is { } head
+    if (_disposed)
+    {
+      return;
+    }
+
+    IsHistoryMode = false;
+  }
+
+  /// <summary>Shows the repository's history in the left column, loading its first page when
+  ///     the list is empty.</summary>
+  /// <param name="ct">Cancels the read.</param>
+  public Task ShowHistoryAsync(CancellationToken ct)
+  {
+    if (_disposed)
+    {
+      return Task.CompletedTask;
+    }
+
+    IsHistoryMode = true;
+    return ReloadHistoryAsync(ct);
+  }
+
+  /// <summary>Appends the next page of history to the list.</summary>
+  /// <param name="ct">Cancels the read.</param>
+  public async Task LoadMoreHistoryAsync(CancellationToken ct)
+  {
+    if (_disposed || _git is null || !HasMoreCommits || Commits.Count == 0)
+    {
+      return;
+    }
+
+    string from = Commits[^1].Sha;
+    Result<GitHistoryPage> page = await _git.GetHistoryAsync(_workspaceRoot, from, HistoryPageSize, ct).ConfigureAwait(false);
+    if (!page.IsSuccess)
+    {
+      return;
+    }
+
+    await ApplyAsync(() =>
+    {
+      foreach (GitHistoryEntry entry in page.Value.Entries)
+      {
+        Commits.Add(new GitHistoryRowViewModel(entry, DateTimeOffset.Now));
+      }
+
+      HasMoreCommits = page.Value.HasMore;
+      IsHistoryEmpty = Commits.Count == 0;
+    }).ConfigureAwait(false);
+  }
+
+  /// <summary>Selects one changed file and renders its patch.</summary>
+  /// <param name="row">The row that was clicked.</param>
+  /// <param name="ct">Cancels the read.</param>
+  public async Task SelectChangeAsync(GitChangeRowViewModel row, CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(row);
+    await ApplyAsync(() =>
+    {
+      foreach (GitChangeGroupViewModel group in ChangeGroups)
+      {
+        foreach (GitChangeRowViewModel file in group.Files)
+        {
+          file.IsSelected = ReferenceEquals(file, row);
+        }
+      }
+
+      foreach (GitChangeRowViewModel file in CommitFiles)
+      {
+        file.IsSelected = ReferenceEquals(file, row);
+      }
+
+      SelectedChange = row;
+      if (row.CommitSha is null)
+      {
+        ClearCommitSelection();
+      }
+    }).ConfigureAwait(false);
+
+    await LoadChangeDiffAsync(row, ct).ConfigureAwait(false);
+  }
+
+  /// <summary>Selects one commit, loads the files it changed, and shows the first of them.</summary>
+  /// <param name="row">The commit row that was clicked.</param>
+  /// <param name="ct">Cancels the read.</param>
+  public async Task SelectCommitAsync(GitHistoryRowViewModel row, CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(row);
+    await ApplyAsync(() =>
+    {
+      foreach (GitHistoryRowViewModel commit in Commits)
+      {
+        commit.IsSelected = ReferenceEquals(commit, row);
+      }
+
+      foreach (GitChangeGroupViewModel group in ChangeGroups)
+      {
+        foreach (GitChangeRowViewModel file in group.Files)
+        {
+          file.IsSelected = false;
+        }
+      }
+
+      SelectedCommit = row;
+      SelectedChange = null;
+    }).ConfigureAwait(false);
+
+    await LoadCommitAsync(row, ct).ConfigureAwait(false);
+  }
+
+  /// <summary>Renders the snapshot. One marshalled block, so a partially applied snapshot is
+  ///     never on screen.</summary>
+  private void RenderSnapshot(GitRepositorySnapshot snapshot)
+  {
+    Branch = snapshot.Branch;
+    SuggestedBaseBranch = BaseBranchFrom(snapshot.Upstream);
+    BranchDisplay = snapshot.Upstream is { Length: > 0 } upstream
+        ? $"{snapshot.Branch} \u2192 {upstream}"
+        : snapshot.Branch;
+    AheadBehindDisplay = DescribeAheadBehind(snapshot.AheadBy, snapshot.BehindBy);
+    HeadDisplay = snapshot.HeadCommit is { } head
         ? $"{head.Hash} {head.Subject}".TrimEnd()
         : "(no commits yet)";
 
-    int changed = status.Staged.Count + status.Unstaged.Count;
-    int untracked = status.Untracked.Count;
+    int changed = snapshot.Staged.Count + snapshot.Unstaged.Count + snapshot.Conflicted.Count;
+    int untracked = snapshot.Untracked.Count;
     DirtyDisplay = DescribeDirty(changed, untracked);
     IsClean = changed == 0 && untracked == 0;
     EmptyReason = null;
     StatusLine = "watched \u00B7 workspace";
 
-    Changes.Clear();
-    foreach (string path in status.Untracked)
+    string? selectedKey = SelectedChange is { } selected ? KeyOf(selected) : null;
+    ChangeGroups.Clear();
+    AddGroup("Conflicted", snapshot.Conflicted, GitPatchScope.Unstaged);
+    AddGroup("Staged", snapshot.Staged, GitPatchScope.Staged);
+    AddGroup("Unstaged", snapshot.Unstaged, GitPatchScope.Unstaged);
+    AddGroup("Untracked", snapshot.Untracked, GitPatchScope.Unstaged);
+
+    SelectedChange = selectedKey is null ? null : FindRow(selectedKey);
+    SelectedChange?.IsSelected = true;
+  }
+
+  /// <summary>Adds one change group when it has files. An empty group is omitted rather than
+  ///     rendered as a heading over nothing.</summary>
+  private void AddGroup(string title, IReadOnlyList<GitWorkingFile> files, GitPatchScope scope)
+  {
+    if (files.Count == 0)
     {
-      Changes.Add(GitChangeRowViewModel.Untracked(path));
+      return;
     }
 
-    foreach (GitStatusEntry entry in status.Unstaged)
+    ChangeGroups.Add(new GitChangeGroupViewModel(
+        title,
+        [.. files.Select(file => new GitChangeRowViewModel(file, scope))]));
+  }
+
+  /// <summary>Finds the row for a path and scope, so a refresh can keep the selection on the
+  ///     file the reader was looking at.</summary>
+  private GitChangeRowViewModel? FindRow(string key)
+      => ChangeGroups
+          .SelectMany(group => group.Files)
+          .FirstOrDefault(row => string.Equals(KeyOf(row), key, StringComparison.Ordinal));
+
+  private static string KeyOf(GitChangeRowViewModel row) => $"{row.Scope}|{row.Path}";
+
+  /// <summary>Renders a workspace that cannot be read as a git repository. The reason is
+  ///     NAMED: 'not a git repository' is an empty state a person can act on, while a blank
+  ///     pane is indistinguishable from a broken view.</summary>
+  private void RenderUnavailable(DomainError error)
+  {
+    ChangeGroups.Clear();
+    Commits.Clear();
+    CommitFiles.Clear();
+    SelectedChange = null;
+    ClearCommitSelection();
+    Diff.Clear("DIFF");
+    Branch = string.Empty;
+    SuggestedBaseBranch = string.Empty;
+    BranchDisplay = string.Empty;
+    AheadBehindDisplay = string.Empty;
+    DirtyDisplay = string.Empty;
+    HeadDisplay = string.Empty;
+    IsClean = false;
+    EmptyReason = error.Code == "NotAGitRepository"
+        ? "This workspace is not a git repository."
+        : $"git status unavailable: {error.Message}";
+    StatusLine = error.Code == "NotAGitRepository" ? "no repository" : "error";
+  }
+
+  /// <summary>Re-reads whatever the diff pane is showing after a refresh.</summary>
+  private async Task RefreshSelectionAsync(CancellationToken ct)
+  {
+    if (SelectedChange is { } row)
     {
-      Changes.Add(GitChangeRowViewModel.For(entry, staged: false));
+      await LoadChangeDiffAsync(row, ct).ConfigureAwait(false);
+      return;
     }
 
-    foreach (GitStatusEntry entry in status.Staged)
+    if (IsHistoryMode)
     {
-      Changes.Add(GitChangeRowViewModel.For(entry, staged: true));
+      await ReloadHistoryAsync(ct).ConfigureAwait(false);
+      return;
+    }
+
+    await ApplyAsync(() => Diff.Clear("DIFF")).ConfigureAwait(false);
+  }
+
+  /// <summary>Reads the patch for one row and renders it.</summary>
+  private async Task LoadChangeDiffAsync(GitChangeRowViewModel row, CancellationToken ct)
+  {
+    if (_git is null)
+    {
+      return;
+    }
+
+    Result<GitFilePatch> patch = row.CommitSha is { Length: > 0 } sha
+        ? await _git.GetCommitFilePatchAsync(_workspaceRoot, sha, row.Path, ct).ConfigureAwait(false)
+        : await _git.GetWorkingFilePatchAsync(
+            _workspaceRoot, row.Scope ?? GitPatchScope.Unstaged, row.Path, ct).ConfigureAwait(false);
+    await ApplyAsync(() =>
+    {
+      if (!ReferenceEquals(SelectedChange, row))
+      {
+        return;
+      }
+
+      if (patch.IsSuccess)
+      {
+        Diff.Show(patch.Value);
+      }
+      else
+      {
+        Diff.Fail(row.Path, patch.Error.Message);
+      }
+    }).ConfigureAwait(false);
+  }
+
+  /// <summary>Reads the first page of history and keeps the selection when the commit is still
+  ///     there.</summary>
+  private async Task ReloadHistoryAsync(CancellationToken ct)
+  {
+    if (_git is null)
+    {
+      return;
+    }
+
+    Result<GitHistoryPage> page = await _git.GetHistoryAsync(_workspaceRoot, null, HistoryPageSize, ct).ConfigureAwait(false);
+    if (!page.IsSuccess)
+    {
+      await ApplyAsync(() =>
+      {
+        Commits.Clear();
+        HasMoreCommits = false;
+        IsHistoryEmpty = true;
+      }).ConfigureAwait(false);
+      return;
+    }
+
+    string? selectedSha = SelectedCommit?.Sha;
+    await ApplyAsync(() =>
+    {
+      Commits.Clear();
+      foreach (GitHistoryEntry entry in page.Value.Entries)
+      {
+        Commits.Add(new GitHistoryRowViewModel(entry, DateTimeOffset.Now));
+      }
+
+      HasMoreCommits = page.Value.HasMore;
+      IsHistoryEmpty = Commits.Count == 0;
+      SelectedCommit = selectedSha is null
+          ? null
+          : Commits.FirstOrDefault(row => string.Equals(row.Sha, selectedSha, StringComparison.Ordinal));
+      SelectedCommit?.IsSelected = true;
+    }).ConfigureAwait(false);
+
+    if (SelectedCommit is { } commit)
+    {
+      await LoadCommitAsync(commit, ct).ConfigureAwait(false);
+    }
+    else if (Commits.Count > 0)
+    {
+      await SelectCommitAsync(Commits[0], ct).ConfigureAwait(false);
     }
   }
 
-  /// <summary>Strips the remote name from a tracking branch, so a PR's base is the branch
-  ///     name the provider knows ('origin/master' -> 'master'). A remote-less or detached
-  ///     entry yields empty rather than a fabricated name.</summary>
+  /// <summary>Reads one commit's changed files and shows the first of them.</summary>
+  private async Task LoadCommitAsync(GitHistoryRowViewModel row, CancellationToken ct)
+  {
+    if (_git is null)
+    {
+      return;
+    }
+
+    Result<GitCommitDetail> detail = await _git.GetCommitAsync(_workspaceRoot, row.Sha, ct).ConfigureAwait(false);
+    if (!detail.IsSuccess)
+    {
+      await ApplyAsync(() =>
+      {
+        CommitFiles.Clear();
+        CommitHeading = row.Subject;
+        CommitDetail = $"commit unavailable: {detail.Error.Message}";
+        HasCommitSelection = true;
+        Diff.Fail(row.ShortSha, detail.Error.Message);
+      }).ConfigureAwait(false);
+      return;
+    }
+
+    GitCommitDetail commit = detail.Value;
+    await ApplyAsync(() =>
+    {
+      if (!ReferenceEquals(SelectedCommit, row))
+      {
+        return;
+      }
+
+      CommitHeading = commit.Subject;
+      CommitDetail = $"{commit.Author} \u00B7 {GitHistoryRowViewModel.RelativeTime(commit.When, DateTimeOffset.Now)}";
+      HasCommitSelection = true;
+      CommitFiles.Clear();
+      foreach (GitWorkingFile file in commit.Files)
+      {
+        CommitFiles.Add(new GitChangeRowViewModel(file, scope: null, commitSha: commit.Sha));
+      }
+    }).ConfigureAwait(false);
+
+    if (CommitFiles.Count > 0)
+    {
+      await SelectChangeAsync(CommitFiles[0], ct).ConfigureAwait(false);
+    }
+    else
+    {
+      await ApplyAsync(() => Diff.Clear(commit.Subject)).ConfigureAwait(false);
+    }
+  }
+
+  /// <summary>Clears the commit selection and the middle column's files.</summary>
+  private void ClearCommitSelection()
+  {
+    foreach (GitHistoryRowViewModel commit in Commits)
+    {
+      commit.IsSelected = false;
+    }
+
+    SelectedCommit = null;
+    CommitFiles.Clear();
+    CommitHeading = string.Empty;
+    CommitDetail = string.Empty;
+    HasCommitSelection = false;
+  }
+
+  /// <summary>Strips the remote name from a tracking branch, so a pull request's base is the
+  ///     branch name the provider knows ('origin/master' -> 'master').</summary>
+  /// <param name="upstream">The tracking branch, or null.</param>
   internal static string BaseBranchFrom(string? upstream)
   {
     if (string.IsNullOrWhiteSpace(upstream))
@@ -335,9 +565,17 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     return slash < 0 ? trimmed : trimmed[(slash + 1)..];
   }
 
-  /// <summary>The dirty summary for a change count and an untracked count. Both counts
-  ///     are reported when both are non-zero: '2 changed' alone would hide untracked
-  ///     work, which is usually the thing a person has forgotten about.</summary>
+  /// <summary>How the branch stands against its upstream, in words.</summary>
+  private static string DescribeAheadBehind(int ahead, int behind) => (ahead, behind) switch
+  {
+    (0, 0) => string.Empty,
+    (_, 0) => string.Create(CultureInfo.InvariantCulture, $"{ahead} ahead"),
+    (0, _) => string.Create(CultureInfo.InvariantCulture, $"{behind} behind"),
+    _ => string.Create(CultureInfo.InvariantCulture, $"{ahead} ahead, {behind} behind"),
+  };
+
+  /// <summary>The dirty summary for a change count and an untracked count. Both counts are
+  ///     reported when both are non-zero: '2 changed' alone would hide untracked work.</summary>
   private static string DescribeDirty(int changed, int untracked) => (changed, untracked) switch
   {
     (0, 0) => "clean",
@@ -346,87 +584,36 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     _ => string.Create(CultureInfo.InvariantCulture, $"{changed} changed, {untracked} untracked"),
   };
 
-  /// <summary>Renders a workspace that cannot be read as a git repository. The reason is
-  ///     NAMED: 'not a git repository' is an empty state a person can act on, while a
-  ///     blank pane is indistinguishable from a broken view.</summary>
-  private void RenderUnavailable(DomainError error)
-  {
-    SuggestedBaseBranch = string.Empty;
-    Changes.Clear();
-    DiffLines.Clear();
-    SelectedPath = null;
-    DiffHeading = "DIFF";
-    DiffError = null;
-    BranchDisplay = "";
-    DirtyDisplay = "";
-    HeadDisplay = "";
-    IsClean = false;
-    EmptyReason = error.Code == "NotAGitRepository"
-        ? "This workspace is not a git repository."
-        : $"git status unavailable: {error.Message}";
-    StatusLine = error.Code == "NotAGitRepository" ? "no repository" : "error";
-  }
-
-  private async Task LoadDiffAsync(CancellationToken ct)
-  {
-    string? path = SelectedPath;
-    if (_git is null || path is null)
-    {
-      Apply(() =>
-      {
-        DiffLines.Clear();
-        DiffError = null;
-      });
-      return;
-    }
-
-    // 'All' rather than 'Unstaged': a path can be dirty in the index, in the worktree,
-    // or both, and the view answers 'what changed in this file', not 'what changed in
-    // this file that is not staged'.
-    Result<GitDiff> diff = await _git.GetDiffAsync(_workspaceRoot, "All", path, ct).ConfigureAwait(false);
-    if (!diff.IsSuccess)
-    {
-      Apply(() =>
-      {
-        DiffLines.Clear();
-        DiffError = $"diff unavailable: {diff.Error.Message}";
-      });
-      return;
-    }
-
-    List<DiffLineViewModel> rendered = [.. SplitLines(diff.Value.Patch).Select(DiffLineViewModel.For)];
-    Apply(() =>
-    {
-      DiffLines.Clear();
-      foreach (DiffLineViewModel line in rendered)
-      {
-        DiffLines.Add(line);
-      }
-
-      DiffError = null;
-    });
-  }
-
-  /// <summary>Splits a patch into lines, dropping the empty entries a trailing newline
-  ///     produces. A diff line is never legitimately empty: an empty CONTEXT line is a
-  ///     single space, and an empty added line is a single '+'.</summary>
-  private static string[] SplitLines(string patch)
-      => patch.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
-
-  /// <summary>Applies a render on the UI thread. Every mutation of the observable
-  ///     collections goes through here: refreshes complete on pool threads.</summary>
-  private void Apply(Action render)
+  /// <summary>Applies a render on the UI thread and completes once it has run. Every mutation of
+  ///     the observable collections goes through here: refreshes complete on pool threads, so a
+  ///     read that follows a render must wait for it rather than assume it landed.</summary>
+  private Task ApplyAsync(Action render)
   {
     if (_disposed)
     {
-      return;
+      return Task.CompletedTask;
     }
 
-    _marshal(render);
+    TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    _marshal(() =>
+    {
+      try
+      {
+        if (!_disposed)
+        {
+          render();
+        }
+      }
+      finally
+      {
+        _ = completion.TrySetResult();
+      }
+    });
+    return completion.Task;
   }
 
-  /// <summary>Schedules one debounced refresh; overlapping schedules coalesce, so a
-  ///     burst of writes costs one git query.</summary>
+  /// <summary>Schedules one debounced refresh; overlapping schedules coalesce, so a burst of
+  ///     writes costs one read.</summary>
   private void RequestRefresh()
   {
     lock (_gate)
@@ -454,33 +641,52 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     await RefreshAsync(ct).ConfigureAwait(false);
   }
 
-  /// <summary>Creates the watch over the workspace root, or null when the root cannot be
-  ///     watched. Named decision (CA1031): a workspace on a network drive or one the
-  ///     process cannot watch degrades to the one-shot read <see cref="Start"/> still
-  ///     performs, instead of crashing the tab open.</summary>
-  private FileSystemWatcher? TryCreateWatcher(string workspaceRoot)
+  /// <summary>Creates a watch over a directory, or null when it cannot be watched. Named
+  ///     decision (CA1031): a workspace on a network drive or one the process cannot watch
+  ///     degrades to the one-shot read <see cref="Start"/> still performs, instead of crashing
+  ///     the tab open.</summary>
+  private static FileSystemWatcher? TryCreateWatcher(string path, FileSystemEventHandler onChanged)
   {
-    if (!Directory.Exists(workspaceRoot))
+    if (!Directory.Exists(path))
     {
       return null;
     }
 
-    FileSystemWatcher watcher = new()
+    try
     {
-      Path = workspaceRoot,
-      NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName,
-      IncludeSubdirectories = true,
-      InternalBufferSize = 32 * 1024,
-    };
-    watcher.Changed += OnChanged;
-    watcher.Created += OnChanged;
-    watcher.Deleted += OnChanged;
-    watcher.Renamed += OnRenamed;
-    watcher.Error += OnWatcherError;
-    return watcher;
+      FileSystemWatcher watcher = new()
+      {
+        Path = path,
+        NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.DirectoryName,
+        IncludeSubdirectories = true,
+        InternalBufferSize = 32 * 1024,
+      };
+      watcher.Changed += onChanged;
+      watcher.Created += onChanged;
+      watcher.Deleted += onChanged;
+      watcher.Renamed += (sender, e) => onChanged(sender, e);
+      watcher.Error += (_, _) => onChanged(watcher, new FileSystemEventArgs(WatcherChangeTypes.All, path, string.Empty));
+      return watcher;
+    }
+    catch (IOException)
+    {
+      return null;
+    }
+    catch (UnauthorizedAccessException)
+    {
+      return null;
+    }
   }
 
-  private void OnChanged(object sender, FileSystemEventArgs e)
+  /// <summary>Creates the watch over the repository's own directory, or null when the
+  ///     workspace has no <c>.git</c> directory.</summary>
+  private FileSystemWatcher? TryCreateGitWatcher(string workspaceRoot)
+  {
+    string gitDir = Path.Combine(workspaceRoot, ".git");
+    return Directory.Exists(gitDir) ? TryCreateWatcher(gitDir, OnGitChanged) : null;
+  }
+
+  private void OnWorktreeChanged(object sender, FileSystemEventArgs e)
   {
     if (!IsExcluded(e.FullPath))
     {
@@ -488,22 +694,14 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     }
   }
 
-  private void OnRenamed(object sender, RenamedEventArgs e)
-  {
-    if (!IsExcluded(e.FullPath) || !IsExcluded(e.OldFullPath))
-    {
-      RequestRefresh();
-    }
-  }
+  /// <summary>A write under <c>.git</c> is a staging, a commit, or a branch switch: the
+  ///     working tree may not have changed at all, so it refreshes on its own signal.</summary>
+  private void OnGitChanged(object sender, FileSystemEventArgs e) => RequestRefresh();
 
-  /// <summary>A watcher whose buffer overflowed has MISSED events, so the view is stale
-  ///     with no way to know how. One refresh resynchronises it; the watcher itself
-  ///     keeps running (a rebuild is exactly when this fires).</summary>
-  private void OnWatcherError(object sender, ErrorEventArgs e) => RequestRefresh();
-
-  /// <summary>True when any path SEGMENT below the workspace root is an excluded
-  ///     directory name. Segment matching is what keeps 'obj' from excluding a folder
-  ///     called 'objects' - a prefix comparison would silently hide real work.</summary>
+  /// <summary>True when any path SEGMENT below the workspace root is an excluded directory
+  ///     name. Segment matching is what keeps 'obj' from excluding a folder called 'objects'.
+  ///     </summary>
+  /// <param name="fullPath">The path the watcher reported.</param>
   internal bool IsExcluded(string fullPath)
   {
     if (string.IsNullOrEmpty(fullPath))
@@ -527,7 +725,8 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
 
     _disposed = true;
     _cancelled.Cancel();
-    _watcher?.Dispose();
+    _worktreeWatcher?.Dispose();
+    _gitWatcher?.Dispose();
     _cancelled.Dispose();
   }
 }

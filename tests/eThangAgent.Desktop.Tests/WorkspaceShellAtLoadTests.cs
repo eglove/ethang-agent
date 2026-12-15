@@ -79,7 +79,7 @@ public class WorkspaceShellAtLoadTests
 
     Assert.Equal(WorkspaceView.Git, shell.Workbench?.SelectedView);
     ItemsControl changes = window.GetVisualDescendants().OfType<ItemsControl>()
-        .First(c => c.Name == "GitChangeList");
+        .First(c => c.Name == "GitChangeGroups");
     Assert.True(changes.IsEffectivelyVisible, "the git pane must render before any agent is open");
     StackPanel empty = window.GetVisualDescendants().OfType<StackPanel>()
         .First(p => p.Name == "EmptyState");

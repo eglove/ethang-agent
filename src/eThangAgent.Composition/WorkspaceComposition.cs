@@ -107,6 +107,8 @@ public static class WorkspaceComposition
             sp.GetRequiredService<IWorkspaceContext>()))
         .AddSingleton<DirectGitAccess>()
         .AddSingleton<IGitQueryAccess>(sp => sp.GetRequiredService<DirectGitAccess>())
+        .AddSingleton<LibGit2RepositoryAccess>()
+        .AddSingleton<IGitRepositoryAccess>(sp => sp.GetRequiredService<LibGit2RepositoryAccess>())
         .AddSingleton<IGitHubAccess>(_ => GhCliAccess.CreateForProcess())
         .AddSingleton<IMcpServerStore>(sp => new SqliteMcpServerStore(
             sp.GetRequiredService<AppDatabase>(),

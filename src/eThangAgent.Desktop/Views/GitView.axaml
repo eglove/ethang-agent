@@ -1,0 +1,183 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+             xmlns:views="using:eThangAgent.Desktop.Views"
+             x:Class="eThangAgent.Desktop.Views.GitView"
+             x:DataType="vm:GitViewViewModel">
+  <UserControl.Resources>
+    <!-- One changed file as a row: the status glyph, the path, and the line totals. Shared by
+         the working-tree list and a commit's file list, which show the same facts. -->
+    <DataTemplate x:Key="ChangeRowTemplate" x:DataType="vm:GitChangeRowViewModel">
+      <Button Classes="rail-row" Classes.selected="{Binding IsSelected}"
+              Tag="{Binding}" Click="OnChangeClick"
+              HorizontalContentAlignment="Stretch"
+              ToolTip.Tip="Show this file's diff">
+        <Grid ColumnDefinitions="Auto,*,Auto">
+          <TextBlock Grid.Column="0" Text="{Binding Glyph}" Width="14"
+                     FontFamily="Consolas, Courier New" FontSize="11" FontWeight="SemiBold"
+                     Opacity="0.8" Margin="0,0,6,0"/>
+          <TextBlock Grid.Column="1" Text="{Binding DisplayPath}" FontSize="11.5"
+                     TextTrimming="CharacterEllipsis"/>
+          <TextBlock Grid.Column="2" Text="{Binding Counts}" Margin="6,0,0,0"
+                     FontFamily="Consolas, Courier New" FontSize="10.5" Opacity="0.6"
+                     IsVisible="{Binding HasCounts}"/>
+        </Grid>
+      </Button>
+    </DataTemplate>
+  </UserControl.Resources>
+
+  <UserControl.Styles>
+    <Style Selector="Button.rail-row">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+      <Setter Property="Padding" Value="6,4"/>
+      <Setter Property="Margin" Value="0,0,0,2"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="Button.rail-row:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#1AFFFFFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+    <Style Selector="Button.rail-row.selected:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="#334C8CFF"/>
+    </Style>
+    <Style Selector="Button.mode-tab">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderBrush" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0,0,0,2"/>
+      <Setter Property="CornerRadius" Value="0"/>
+      <Setter Property="Padding" Value="8,4"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Opacity" Value="0.6"/>
+    </Style>
+    <Style Selector="Button.mode-tab.selected">
+      <Setter Property="BorderBrush" Value="#4C8CFF"/>
+      <Setter Property="Opacity" Value="1"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="10,8,10,0">
+    <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,0,8">
+      <TextBlock Text="GIT" FontWeight="SemiBold" Opacity="0.8"/>
+      <TextBlock DockPanel.Dock="Right" HorizontalAlignment="Right"
+                 Text="{Binding StatusLine, Mode=OneWay}" Opacity="0.6"/>
+    </DockPanel>
+
+    <!-- THE BRANCH LINE: what branch this is, how it stands against its upstream, what the
+         working tree holds, and the commit HEAD points at. -->
+    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+      <StackPanel Orientation="Horizontal" Spacing="10">
+        <TextBlock Text="{Binding BranchDisplay, Mode=OneWay}" FontWeight="SemiBold" FontSize="13"/>
+        <TextBlock Text="{Binding AheadBehindDisplay, Mode=OneWay}" Opacity="0.7"
+                   VerticalAlignment="Center" FontSize="11.5"/>
+        <TextBlock Text="{Binding DirtyDisplay, Mode=OneWay}" Opacity="0.7"
+                   VerticalAlignment="Center" FontSize="11.5"/>
+      </StackPanel>
+      <TextBlock Text="{Binding HeadDisplay, Mode=OneWay}" Opacity="0.6" FontSize="11"
+                 Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+
+    <!-- A workspace that is not a repository renders HERE, never as an empty change list:
+         'not a repo' and 'a clean repo' must not look alike. -->
+    <SelectableTextBlock DockPanel.Dock="Top" Text="{Binding EmptyReason, Mode=OneWay}"
+                         Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
+                         IsVisible="{Binding EmptyReason, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+
+    <Grid ColumnDefinitions="320,Auto,*">
+      <!-- LEFT: the changes / history switch and the list it selects. -->
+      <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
+              Padding="0,0,10,0" Margin="0,0,10,0">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+            <Button Classes="mode-tab" Classes.selected="{Binding IsChangesMode, Mode=OneWay}"
+                    Content="Changes" Click="OnChangesClick"/>
+            <Button Classes="mode-tab" Classes.selected="{Binding IsHistoryMode, Mode=OneWay}"
+                    Content="History" Click="OnHistoryClick"/>
+          </StackPanel>
+
+          <ScrollViewer IsVisible="{Binding IsChangesMode, Mode=OneWay}"
+                        VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <TextBlock Text="Nothing changed." Opacity="0.55" Margin="0,4"
+                         IsVisible="{Binding IsClean, Mode=OneWay}"/>
+              <ItemsControl x:Name="GitChangeGroups" ItemsSource="{Binding ChangeGroups, Mode=OneWay}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:GitChangeGroupViewModel">
+                    <StackPanel Margin="0,0,0,8">
+                      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Opacity="0.7"
+                                 FontSize="10.5" Margin="0,0,0,3"/>
+                      <ItemsControl ItemsSource="{Binding Files}"
+                                    ItemTemplate="{StaticResource ChangeRowTemplate}"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+          </ScrollViewer>
+
+          <ScrollViewer IsVisible="{Binding IsHistoryMode, Mode=OneWay}"
+                        VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <TextBlock Text="No commits yet." Opacity="0.55" Margin="0,4"
+                         IsVisible="{Binding IsHistoryEmpty, Mode=OneWay}"/>
+              <ItemsControl x:Name="GitCommitList" ItemsSource="{Binding Commits, Mode=OneWay}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:GitHistoryRowViewModel">
+                    <Button Classes="rail-row" Classes.selected="{Binding IsSelected}"
+                            Tag="{Binding}" Click="OnCommitClick"
+                            HorizontalContentAlignment="Stretch"
+                            ToolTip.Tip="Show this commit's files">
+                      <StackPanel>
+                        <TextBlock Text="{Binding Subject}" FontSize="11.5"
+                                   TextTrimming="CharacterEllipsis"/>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Text="{Binding Author}" Opacity="0.6" FontSize="10.5"/>
+                          <TextBlock Text="{Binding WhenDisplay}" Opacity="0.5" FontSize="10.5"/>
+                          <TextBlock Text="{Binding ShortSha}" Opacity="0.5" FontSize="10.5"
+                                     FontFamily="Consolas, Courier New"/>
+                        </StackPanel>
+                      </StackPanel>
+                    </Button>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <Button Content="Load more" Click="OnLoadMoreClick"
+                      IsVisible="{Binding HasMoreCommits, Mode=OneWay}"
+                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      Background="#1AFFFFFF" BorderThickness="0" CornerRadius="4"
+                      Padding="8,4" Margin="0,4,0,0" FontSize="11"/>
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+
+      <!-- MIDDLE: the selected commit's changed files. Collapsed in the changes mode, where
+           the left column already lists files. -->
+      <Border Grid.Column="1" Width="260" IsVisible="{Binding IsHistoryMode, Mode=OneWay}"
+              BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
+              Padding="0,0,10,0" Margin="0,0,10,0">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6"
+                      IsVisible="{Binding HasCommitSelection, Mode=OneWay}">
+            <TextBlock Text="{Binding CommitHeading, Mode=OneWay}" FontWeight="SemiBold"
+                       FontSize="12" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding CommitDetail, Mode=OneWay}" Opacity="0.6"
+                       FontSize="10.5" TextWrapping="Wrap"/>
+          </StackPanel>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="GitCommitFileList" ItemsSource="{Binding CommitFiles, Mode=OneWay}"
+                          ItemTemplate="{StaticResource ChangeRowTemplate}"/>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+
+      <!-- RIGHT: the selected file's diff. -->
+      <views:GitDiffView Grid.Column="2" DataContext="{Binding Diff}"/>
+    </Grid>
+  </DockPanel>
+</UserControl>

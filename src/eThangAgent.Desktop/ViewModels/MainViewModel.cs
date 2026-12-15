@@ -2921,7 +2921,7 @@ internal sealed partial class MainViewModel : ObservableObject
       // it exists to show, and they never touch .git.
       new GitViewViewModel(
           session.WorkspaceRoot,
-          session.Services.GetService<IGitQueryAccess>(),
+          session.Services.GetService<IGitRepositoryAccess>(),
           render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
       // The GitHub view (issue #10) polls the gh CLI on a long interval and ONLY while
       // visible: each read is a subprocess, and no push channel exists (design D6).
@@ -2962,7 +2962,7 @@ internal sealed partial class MainViewModel : ObservableObject
             events: services?.GetService<IAgentEvents>(),
             scripts: services?.GetService<WorkflowScriptLocator>(),
             liveness: services?.GetService<IWorkflowRunLiveness>()),
-        new GitViewViewModel(WorkspaceRoot, services?.GetService<IGitQueryAccess>(), _uiMarshal),
+        new GitViewViewModel(WorkspaceRoot, services?.GetService<IGitRepositoryAccess>(), _uiMarshal),
         new PullRequestPaneViewModel(WorkspaceRoot, services?.GetService<IGitHubAccess>(), _uiMarshal),
         BuildWorkspaceLedgerView(services),
         WorkspaceUi);
@@ -3147,7 +3147,7 @@ internal sealed partial class MainViewModel : ObservableObject
           Events = session.Services.GetService<IAgentEvents>(),
           // Issue #9: the workbench's Git view reads through the same read-only git
           // seam the statusline's branch watcher uses.
-          Git = session.Services.GetService<IGitQueryAccess>(),
+          Git = session.Services.GetService<IGitRepositoryAccess>(),
           // Issue #10: the GitHub view drives the gh CLI (design D6) - no API client and no
           // token storage, so a container without the seam renders the view's own unavailable
           // state instead of a blank pane.
@@ -3310,7 +3310,7 @@ internal sealed partial class MainViewModel : ObservableObject
     ArgumentNullException.ThrowIfNull(sessionVm);
     AttachAgentCells(session, tab);
     AttachWorkflowRunner(session, tab);
-    tab.AttachBranchWatcher(session.Services.GetService<IGitQueryAccess>());
+    tab.AttachBranchWatcher(session.Services.GetService<IGitRepositoryAccess>());
     tab.AttachCloseCell(CloseCellAsync);
   }
 

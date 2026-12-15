@@ -585,7 +585,7 @@ internal sealed partial class AgentTabViewModel : ObservableObject
 
   /// <summary>Attaches the statusline branch watcher over the tab's workspace.
   ///     Calling again disposes the prior watcher first.</summary>
-  public void AttachBranchWatcher(IGitQueryAccess? git)
+  public void AttachBranchWatcher(IGitRepositoryAccess? git)
   {
     _branchWatcher?.Dispose();
     _branchWatcher = git is null || LiveViewModel is not { } vm

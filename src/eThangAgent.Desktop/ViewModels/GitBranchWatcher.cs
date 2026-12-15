@@ -6,7 +6,7 @@ namespace eThangAgent.Desktop.ViewModels;
 /// <summary>Keeps the status bar's branch display current: watches the workspace's
 ///     <c>.git</c> directory (branch switches, checkouts, and commits that move
 ///     HEAD all write there) and re-resolves the branch through
-///     <see cref="IGitQueryAccess.GetBranchAsync"/> on every change. Event-driven —
+///     <see cref="IGitRepositoryAccess.GetBranchAsync"/> on every change. Event-driven —
 ///     no polling loop; the watcher sleeps until git writes. A workspace that is
 ///     not a git repository leaves the display empty, and a watcher whose git
 ///     query fails stays silent (a failed probe is not a user-facing event).
@@ -19,14 +19,14 @@ internal sealed class GitBranchWatcher : IDisposable
   internal static readonly TimeSpan Debounce = TimeSpan.FromMilliseconds(200);
 
   private readonly string _workspaceRoot;
-  private readonly IGitQueryAccess _git;
+  private readonly IGitRepositoryAccess _git;
   private readonly StatusViewModel _status;
   private readonly FileSystemWatcher? _watcher;
   private readonly CancellationTokenSource _cancelled = new();
   private readonly Lock _gate = new();
   private Task _refresh = Task.CompletedTask;
 
-  public GitBranchWatcher(string workspaceRoot, IGitQueryAccess git, StatusViewModel status)
+  public GitBranchWatcher(string workspaceRoot, IGitRepositoryAccess git, StatusViewModel status)
   {
     ArgumentNullException.ThrowIfNull(git);
     ArgumentNullException.ThrowIfNull(status);

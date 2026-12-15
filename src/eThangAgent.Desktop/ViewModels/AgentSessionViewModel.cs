@@ -187,7 +187,7 @@ internal sealed record AgentSessionViewModelOptions
   /// <summary>The workbench's Git view seam (issue #9): the read-only git queries behind
   ///     branch, status, and diff. Null = the view renders its unavailable state
   ///     (headless stubs), never a blank pane.</summary>
-  public IGitQueryAccess? Git { get; init; }
+  public IGitRepositoryAccess? Git { get; init; }
 
   /// <summary>The workbench's GitHub view seam (issue #10): pull-request reads and the one
   ///     create-PR write, driven by the <c>gh</c> CLI (design D6). Null = the view renders

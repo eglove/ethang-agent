@@ -34,7 +34,7 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       new WorkspaceTabStripItem(WorkspaceView.Agents, "Agents", "The agents running in this workspace"),
       new WorkspaceTabStripItem(WorkspaceView.Workflows, "Workflows", "Workflows, their runs, and the selected run's log"),
       new WorkspaceTabStripItem(WorkspaceView.Ledger, "Ledger", "The scientific-method ledger: what this workspace has learned"),
-      new WorkspaceTabStripItem(WorkspaceView.Git, "Git", "Branch, working-tree changes, and the selected path's diff"),
+      new WorkspaceTabStripItem(WorkspaceView.Git, "Git", "Changes, history, and the selected file's diff"),
       new WorkspaceTabStripItem(WorkspaceView.GitHub, "GitHub", "Open pull requests and their checks"),
       new WorkspaceTabStripItem(WorkspaceView.Files, "Files", "The workspace's file tree (not yet built)"),
       new WorkspaceTabStripItem(WorkspaceView.Database, "Database", "The app's own database (not yet built)"),

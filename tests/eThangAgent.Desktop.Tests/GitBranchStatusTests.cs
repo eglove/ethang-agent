@@ -93,7 +93,7 @@ public sealed class GitBranchStatusTests : IDisposable
   {
     RunGit("checkout", "-b", "feature/demo");
     StatusViewModel status = new("test/model", "Model default");
-    DirectGitAccess git = new();
+    using LibGit2RepositoryAccess git = new();
 
     using GitBranchWatcher watcher = new(_repoDir, git, status);
     bool settled = await WaitAsync(() => status.Branch == "feature/demo").ConfigureAwait(true);
@@ -105,7 +105,7 @@ public sealed class GitBranchStatusTests : IDisposable
   public async Task Watcher_UpdatesOnBranchChange()
   {
     StatusViewModel status = new("test/model", "Model default");
-    DirectGitAccess git = new();
+    using LibGit2RepositoryAccess git = new();
 
     using GitBranchWatcher watcher = new(_repoDir, git, status);
     _ = await WaitAsync(() => status.Branch.Length > 0).ConfigureAwait(true);
@@ -124,7 +124,7 @@ public sealed class GitBranchStatusTests : IDisposable
     try
     {
       StatusViewModel status = new("test/model", "Model default");
-      DirectGitAccess git = new();
+      using LibGit2RepositoryAccess git = new();
 
       using GitBranchWatcher watcher = new(plain, git, status);
       // THE SETTLE IS THE WAIT, not a fixed delay. The watcher's initial resolve shells out to

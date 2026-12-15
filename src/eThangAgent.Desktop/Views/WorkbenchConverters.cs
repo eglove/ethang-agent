@@ -79,17 +79,4 @@ internal static class WorkbenchConverters
   public static readonly IValueConverter ExpandLabel =
       new FuncValueConverter<bool, string>(expanded => expanded ? "Hide steps" : "Show steps");
 
-  /// <summary>A diff line's colour by kind: added green, removed red, hunk header the
-  ///     muted blue the mockup uses, context the ordinary foreground.
-  ///     <para>Colour is the ONLY cue a unified diff has, so the mapping lives in one
-  ///     place rather than being re-derived per template.</para></summary>
-  public static readonly IValueConverter DiffLineBrush =
-      new FuncValueConverter<DiffLineKind, IBrush>(kind => kind switch
-      {
-        DiffLineKind.Added => new SolidColorBrush(Color.Parse("#5FD18B")),
-        DiffLineKind.Removed => new SolidColorBrush(Color.Parse("#FF6B6B")),
-        DiffLineKind.Hunk => new SolidColorBrush(Color.Parse("#6F8FC9")),
-        DiffLineKind.Context => new SolidColorBrush(Color.Parse("#B9C2D4")),
-        _ => Brushes.Transparent,
-      });
 }

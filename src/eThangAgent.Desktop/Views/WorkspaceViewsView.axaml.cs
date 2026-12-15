@@ -13,19 +13,6 @@ internal partial class WorkspaceViewsView : UserControl
 
   public WorkspaceViewsView() => InitializeComponent();
 
-  /// <summary>Git view change-row click (issue #9): renders that path's diff. The row's Tag
-  ///     carries the path a diff can be asked for (a rename's NEW path), so the view never has
-  ///     to parse porcelain text.
-  ///     <para>Fire-and-forget by design: the read is a git invocation, and blocking the click
-  ///     handler on it would freeze the shell for the query's duration.</para></summary>
-  private void OnGitChangeClick(object? sender, RoutedEventArgs e)
-  {
-    if (sender is Button { Tag: string path } && Vm is { } vm)
-    {
-      _ = vm.Git.SelectAsync(path, CancellationToken.None);
-    }
-  }
-
   /// <summary>GitHub view PR-row click (issue #10): loads that PR's body into the detail
   ///     area. The row's Tag carries the NUMBER, so the view never parses the display line.
   ///     <para>Fire-and-forget by design: the read is a gh subprocess, and blocking the click
