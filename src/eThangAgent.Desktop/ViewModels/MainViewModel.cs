@@ -2976,7 +2976,8 @@ internal sealed partial class MainViewModel : ObservableObject
               services?.GetService<IFileSystemAccess>(),
               services?.GetService<IDocxAccess>(),
               services?.GetService<IPdfAccess>(),
-              services?.GetService<IPptxAccess>()),
+              services?.GetService<IPptxAccess>(),
+              _uiMarshal),
           services?.GetService<IFileSearchAccess>(),
           services?.GetService<IContentSearchAccess>(),
           _uiMarshal);

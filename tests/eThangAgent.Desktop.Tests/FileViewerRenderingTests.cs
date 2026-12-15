@@ -93,6 +93,33 @@ public sealed class FileViewerRenderingTests : IDisposable
     viewer.Dispose();
   }
 
+  /// <summary>THE VIEWER'S PROPERTIES ARE BOUND TO CONTROLS, so a load started from a background
+  ///     thread must still land on the UI thread: the panel shows the file rather than the
+  ///     calling-thread error.</summary>
+  [AvaloniaFact]
+  public async Task ShowingAFileFromABackgroundThread_ReachesTheEditor()
+  {
+    string path = Path.Combine(_root, "Bg.cs");
+    await File.WriteAllTextAsync(path, "public class Bg { }\n", Ct).ConfigureAwait(true);
+    using FileViewerViewModel viewer = new(
+        _root,
+        new DiskFiles(),
+        marshal: render => Dispatcher.UIThread.Post(render));
+    FileViewerView view = new() { DataContext = viewer };
+    Window window = new() { Content = view, Width = 800, Height = 600 };
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+
+    await Task.Run(async () => await viewer.ShowAsync(path).ConfigureAwait(false), Ct).ConfigureAwait(true);
+    Dispatcher.UIThread.RunJobs();
+
+    TextEditor editor = window.GetVisualDescendants().OfType<TextEditor>().First();
+    Assert.Null(viewer.Error);
+    Assert.Equal(FileViewerKind.Text, viewer.Kind);
+    Assert.Equal("public class Bg { }\n", editor.Text);
+    window.Close();
+  }
+
   /// <summary>The grammar set keys on the DOTTED extension: a bare extension finds no grammar,
   ///     which is what left every code file uncoloured.</summary>
   [Fact]

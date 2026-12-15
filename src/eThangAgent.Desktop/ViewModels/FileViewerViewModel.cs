@@ -36,18 +36,29 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
   private readonly IDocxAccess? _docx;
   private readonly IPdfAccess? _pdf;
   private readonly IPptxAccess? _pptx;
+  private readonly Action<Action> _marshal;
   private CancellationTokenSource? _inFlight;
   private int _pdfPageCount;
   private int _pptxSlideCount;
   private int _revealToken;
   private bool _disposed;
 
+  /// <summary>Builds the panel over a workspace root and the seams it reads through. Every seam
+  ///     is optional: a missing one renders its unavailable state rather than a blank pane.
+  ///     </summary>
+  /// <param name="workspaceRoot">The workspace the panel is bound to.</param>
+  /// <param name="files">The file-reading seam.</param>
+  /// <param name="docx">The Word document seam.</param>
+  /// <param name="pdf">The PDF seam.</param>
+  /// <param name="pptx">The PowerPoint seam.</param>
+  /// <param name="marshal">Runs a load on the UI thread; inline when omitted.</param>
   public FileViewerViewModel(
       string workspaceRoot,
       IFileSystemAccess? files,
       IDocxAccess? docx = null,
       IPdfAccess? pdf = null,
-      IPptxAccess? pptx = null)
+      IPptxAccess? pptx = null,
+      Action<Action>? marshal = null)
   {
     ArgumentNullException.ThrowIfNull(workspaceRoot);
     _root = workspaceRoot;
@@ -55,6 +66,7 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
     _docx = docx;
     _pdf = pdf;
     _pptx = pptx;
+    _marshal = marshal ?? (render => render());
   }
 
   /// <summary>The absolute path of the file on screen, or null when nothing is.</summary>
@@ -184,17 +196,55 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
   public partial TextReveal? Reveal { get; private set; }
 
   /// <summary>Shows one file, by the viewer its type calls for. A line number scrolls the
-  ///     text editor to that line once the text is in.</summary>
+  ///     text editor to that line once the text is in.
+  ///     <para>THE LOAD RUNS ON THE UI THREAD: the properties it writes are bound to controls, so
+  ///     a load started from a background thread would fail on the first one it set.</para>
+  ///     </summary>
   /// <param name="fullPath">The absolute path of the file to show.</param>
   /// <param name="line">The 1-based line to reveal, or null to show the top.</param>
-  public async Task ShowAsync(string fullPath, int? line = null)
+  public Task ShowAsync(string fullPath, int? line = null)
   {
     ArgumentException.ThrowIfNullOrEmpty(fullPath);
-    if (_disposed)
-    {
-      return;
-    }
+    return _disposed ? Task.CompletedTask : Marshal(() => ShowCoreAsync(fullPath, line));
+  }
 
+  /// <summary>Runs a load on the UI thread and completes when it has finished.</summary>
+  /// <param name="load">The load to run.</param>
+  private Task Marshal(Func<Task> load)
+  {
+    TaskCompletionSource completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    _marshal(() => _ = RunAsync(load, completion));
+    return completion.Task;
+  }
+
+  /// <summary>Awaits a marshalled load and completes the caller's task whatever happens: a load
+  ///     reports its own failures, and nothing may escape a callback the dispatcher posted.
+  ///     </summary>
+  /// <param name="load">The load to run.</param>
+  /// <param name="completion">The task the caller awaits.</param>
+  private static async Task RunAsync(Func<Task> load, TaskCompletionSource completion)
+  {
+    try
+    {
+      await load().ConfigureAwait(true);
+    }
+#pragma warning disable CA1031 // Named decision: the load reports its own failures; this only guarantees the caller's task completes.
+    catch (Exception)
+    {
+      // A load that threw has already rendered its own error.
+    }
+#pragma warning restore CA1031
+    finally
+    {
+      _ = completion.TrySetResult();
+    }
+  }
+
+  /// <summary>Runs one file's load on the UI thread.</summary>
+  /// <param name="fullPath">The absolute path of the file to show.</param>
+  /// <param name="line">The 1-based line to reveal, or null to show the top.</param>
+  private async Task ShowCoreAsync(string fullPath, int? line)
+  {
     CancellationToken token = BeginLoad();
     CurrentPath = fullPath;
     Reset();
@@ -278,18 +328,17 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
 
   /// <summary>Shows one page of the open PDF.</summary>
   /// <param name="page">The 1-based page number.</param>
-  public async Task ShowPdfPageAsync(int page)
+  public Task ShowPdfPageAsync(int page) =>
+      _disposed || _pdf is null || CurrentPath is not { } path
+          || _pdfPageCount < 1 || page < 1 || page > _pdfPageCount
+          ? Task.CompletedTask
+          : Marshal(() => ShowPdfPageCoreAsync(path, page));
+
+  /// <summary>Renders one page of the open PDF on the UI thread.</summary>
+  /// <param name="path">The open PDF's path.</param>
+  /// <param name="page">The 1-based page number.</param>
+  private async Task ShowPdfPageCoreAsync(string path, int page)
   {
-    if (_disposed || _pdf is null || CurrentPath is not { } path || _pdfPageCount < 1)
-    {
-      return;
-    }
-
-    if (page < 1 || page > _pdfPageCount)
-    {
-      return;
-    }
-
     CancellationToken token = BeginLoad();
     try
     {
@@ -303,18 +352,17 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
 
   /// <summary>Shows one slide of the open deck.</summary>
   /// <param name="slide">The 1-based slide number.</param>
-  public async Task ShowSlideAsync(int slide)
+  public Task ShowSlideAsync(int slide) =>
+      _disposed || _pptx is null || CurrentPath is not { } path
+          || _pptxSlideCount < 1 || slide < 1 || slide > _pptxSlideCount
+          ? Task.CompletedTask
+          : Marshal(() => ShowSlideCoreAsync(path, slide));
+
+  /// <summary>Reads one slide of the open deck on the UI thread.</summary>
+  /// <param name="path">The open deck's path.</param>
+  /// <param name="slide">The 1-based slide number.</param>
+  private async Task ShowSlideCoreAsync(string path, int slide)
   {
-    if (_disposed || _pptx is null || CurrentPath is not { } path || _pptxSlideCount < 1)
-    {
-      return;
-    }
-
-    if (slide < 1 || slide > _pptxSlideCount)
-    {
-      return;
-    }
-
     CancellationToken token = BeginLoad();
     try
     {

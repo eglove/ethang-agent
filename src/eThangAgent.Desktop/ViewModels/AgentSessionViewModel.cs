@@ -810,7 +810,10 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       // directly and each viewer renders its own unavailable state.
       new FilesViewViewModel(
           options.WorkspaceRoot,
-          new FileViewerViewModel(options.WorkspaceRoot, files: null),
+          new FileViewerViewModel(
+              options.WorkspaceRoot,
+              files: null,
+              marshal: render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
           marshal: render => Avalonia.Threading.Dispatcher.UIThread.Post(render)),
       // The ledger view (issue #318): the durable record, its own rail entry (Q18).
       BuildLedgerView(options));
