@@ -290,11 +290,15 @@ internal sealed partial class MainViewModel
   }
 
   /// <summary>Stops one background session's turn, completes its root row and disposes its
-  ///     container. Best effort: teardown never throws.</summary>
+  ///     container. Best effort: teardown never throws.
+  ///     <para>THE CLOSE HOOK FIRES BEFORE THE CONTAINER GOES, as it does for a closed tab: the
+  ///     host that attached a watchdog when the session opened detaches it here, so a retired
+  ///     background session leaves nothing attached to the window.</para></summary>
   /// <param name="entry">The session to release.</param>
-  private static async Task ReleaseBackgroundSessionAsync(BackgroundSession entry)
+  private async Task ReleaseBackgroundSessionAsync(BackgroundSession entry)
   {
     ArgumentNullException.ThrowIfNull(entry);
+    _sessionClosed?.Invoke(entry.Session.RootId);
 #pragma warning disable CA1031 // Named decision: teardown is best effort, like CloseTabAsync.
     try
     {
