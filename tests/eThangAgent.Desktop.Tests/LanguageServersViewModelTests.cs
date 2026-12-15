@@ -227,6 +227,50 @@ public class LanguageServersViewModelTests
   }
 
   [Fact]
+  public async Task AnInstalledRowOffersRemoveOnly_AndRefusesASecondInstall()
+  {
+    MemoryPreferences preferences = new();
+    string root = NewRoot();
+    LanguageServerInstaller installer = Installer(preferences, root, LspInstallOutcome.Installed, out ScriptedStrategy strategy);
+    LanguageServersViewModel page = new(LanguageServerCatalog.Default, installer, WorkspaceLanguageDetector.Default);
+    await page.RefreshAsync();
+    LanguageServerRowViewModel rust = page.Rows.Single(row => row.LanguageId == "rust");
+    Assert.True(rust.CanInstall);
+
+    await rust.InstallCommand.ExecuteAsync(null);
+
+    Assert.Equal(LanguageServerStatus.Installed, rust.Status);
+    Assert.False(rust.CanInstall);
+    Assert.False(rust.InstallCommand.CanExecute(null));
+    Assert.True(rust.CanRemove);
+    Assert.True(rust.RemoveCommand.CanExecute(null));
+    int runs = strategy.Runs;
+    await page.InstallAsync(rust);
+    Assert.Equal(runs, strategy.Runs);
+  }
+
+  [Fact]
+  public async Task AnOutdatedRowOffersUpdate_AndNoInstall()
+  {
+    MemoryPreferences preferences = new();
+    string root = NewRoot();
+    _ = await preferences.SetAsync(LanguageServerPreferences.InstalledKey,
+        LanguageServerPreferences.Serialize([new InstalledLanguageServer("lua", "0.0.1")]),
+        TestContext.Current.CancellationToken);
+    LanguageServerInstaller installer = Installer(preferences, root, LspInstallOutcome.Installed, out _);
+    LanguageServersViewModel page = new(LanguageServerCatalog.Default, installer, WorkspaceLanguageDetector.Default);
+    await page.RefreshAsync();
+
+    LanguageServerRowViewModel lua = page.Rows.Single(row => row.LanguageId == "lua");
+
+    Assert.Equal(LanguageServerStatus.UpdateAvailable, lua.Status);
+    Assert.False(lua.CanInstall);
+    Assert.False(lua.InstallCommand.CanExecute(null));
+    Assert.True(lua.CanUpdate);
+    Assert.True(lua.UpdateCommand.CanExecute(null));
+  }
+
+  [Fact]
   public async Task TheWorkspacePromptReportsOnlyLanguagesThisWorkspaceHoldsAndThisMachineLacks()
   {
     MemoryPreferences preferences = new();

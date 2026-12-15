@@ -400,6 +400,7 @@ internal static class DesktopHost
       GlobalSkillDirectories = boot.GlobalSkillDirectories,
       GlobalWorkflowDirectories = boot.GlobalWorkflowDirectories,
       ToolsPage = () => new ToolsSettingsViewModel(boot.Preferences),
+      LanguageServersPage = LanguageServersPageFactory.Create(boot.Preferences, workspaceRoot: null),
       ProviderSignInFactory = boot.OpenRouterSignIn,
       ProviderProbe = ProbeFrom(boot),
     };

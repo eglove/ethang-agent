@@ -3,12 +3,10 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using eThangAgent.Agent.Application.Sessions;
 using eThangAgent.AgentDomain;
-using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.ToolDomain.Mcp;
-using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Desktop.Views;
 
@@ -227,24 +225,12 @@ internal partial class MainWindow : Window
     LanguageServersWindow dialog = new(page);
     await dialog.ShowDialog(this);
   }
-  /// <summary>The language-servers page over the selected tab's own composition seams, or
-  ///     null when this host wired none (the page is then not offered). The page is built per
-  ///     open so its rows reflect the stored state at that moment.</summary>
-  private Func<LanguageServersViewModel>? LanguageServersPage()
-  {
-    if (_vm?.SelectedTab is not { } tab)
-    {
-      return null;
-    }
-
-    ServiceProvider services = tab.Container.Services;
-    ILanguageServerCatalog? catalog = services.GetService<ILanguageServerCatalog>();
-    ILanguageServerInstaller? installer = services.GetService<ILanguageServerInstaller>();
-    IWorkspaceLanguageDetector? detector = services.GetService<IWorkspaceLanguageDetector>();
-    return catalog is null || installer is null || detector is null
-        ? null
-        : () => new LanguageServersViewModel(catalog, installer, detector, tab.Container.WorkspaceRoot);
-  }
+  /// <summary>The language-servers page over the app's own seams, or null when this host wired
+  ///     no preference store (the page is then not offered). The page is built per open so its
+  ///     rows reflect the stored state at that moment, and it needs no agent: the selected tab's
+  ///     workspace root is carried only for the missing-language answer.</summary>
+  private Func<LanguageServersViewModel>? LanguageServersPage() =>
+      LanguageServersPageFactory.Create(_vm?.AppPreferences, _vm?.SelectedTab?.Container.WorkspaceRoot);
 
   /// <summary>The tools tab's page over this shell's app-scoped preference store, or null when
   ///     the host wired none (the tab then says a selection could not be saved). The page is

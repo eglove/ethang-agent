@@ -36,9 +36,13 @@ internal sealed record LanguageServerRow(
   public string StatusDetail { get; init; } = string.Empty;
 
   /// <summary>True when the install command can run: everything but C#, which this app
-  ///     installs without being asked, and nothing while an install is already running.</summary>
+  ///     installs without being asked, and only while nothing is installed - an installed
+  ///     language offers Remove, an outdated one offers Update, and a running install offers
+  ///     neither.</summary>
   public bool CanInstall => LanguageId != LanguageServerCatalogBootstrap.CSharpLanguageId
-      && Status != LanguageServerStatus.Installing;
+      && Status is LanguageServerStatus.NotInstalled
+          or LanguageServerStatus.NeedsPrerequisite
+          or LanguageServerStatus.Failed;
 
   /// <summary>True when a remove command can run: only an installed non-C# language has
   ///     anything to remove.</summary>

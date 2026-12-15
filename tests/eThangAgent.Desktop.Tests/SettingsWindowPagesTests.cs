@@ -320,6 +320,39 @@ public class SettingsWindowPagesTests
     window.Close();
   }
 
+  /// <summary>An installed language offers Remove and no Install: the button is bound to the
+  ///     row's own install availability, so the window must not show it beside Remove.</summary>
+  [AvaloniaFact]
+  public void The_Language_Servers_Page_Hides_Install_For_An_Installed_Language()
+  {
+    LanguageServersViewModel page = new(new StubCatalog(), new InstalledOnlyInstaller("typescript"),
+        new StubDetector());
+    SettingsWindow window = new(new SettingsValues { LanguageServersPage = () => page });
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+
+    ShowPage(window, "LanguageServersPageButton");
+
+    LanguageServerRowViewModel installed = page.Rows.Single(row => row.LanguageId == "typescript");
+    LanguageServerRowViewModel absent = page.Rows.Single(row => row.LanguageId == "rust");
+    Assert.Equal(LanguageServerStatus.Installed, installed.Status);
+    Assert.Equal(LanguageServerStatus.NotInstalled, absent.Status);
+
+    Button installForInstalled = InstallButtonFor(window, installed);
+    Button installForAbsent = InstallButtonFor(window, absent);
+    bool installedVisible = installForInstalled.IsVisible;
+    bool absentVisible = installForAbsent.IsVisible;
+    window.Close();
+
+    Assert.False(installedVisible, "an installed language must not offer Install");
+    Assert.True(absentVisible, "a language that is not installed must offer Install");
+  }
+
+  /// <summary>The Install button one row's template realized, found by the row it is bound to.</summary>
+  private static Button InstallButtonFor(SettingsWindow window, LanguageServerRowViewModel row) =>
+      window.GetVisualDescendants().OfType<Button>()
+          .Single(button => button.Name == "InstallButton" && ReferenceEquals(button.DataContext, row));
+
   /// <summary>Switches the window to one page through its sidebar entry, the way a click does.
   ///     </summary>
   private static void ShowPage(SettingsWindow window, string buttonName)
@@ -377,6 +410,26 @@ public class SettingsWindowPagesTests
 
     public Task<InstalledLanguageServers> ReadAsync(CancellationToken ct) =>
         Task.FromResult(InstalledLanguageServers.None);
+
+    public string? MissingPrerequisiteExecutable(string languageId) => null;
+  }
+
+  /// <summary>An installer whose store names one language installed at its pinned version and
+  ///     nothing else: the page's rows then resolve to Installed and NotInstalled without a
+  ///     machine's toolchain or a download.</summary>
+  private sealed class InstalledOnlyInstaller(string languageId) : ILanguageServerInstaller
+  {
+    public string InstallRoot => @"C:\cache";
+
+    public Task<LspInstallResult> InstallAsync(string languageId, CancellationToken ct) =>
+        throw new NotSupportedException("InstallAsync is outside this test.");
+
+    public Task RemoveAsync(string languageId, CancellationToken ct) =>
+        throw new NotSupportedException("RemoveAsync is outside this test.");
+
+    public Task<InstalledLanguageServers> ReadAsync(CancellationToken ct) =>
+        Task.FromResult(InstalledLanguageServers.From(
+            [new InstalledLanguageServer(languageId, LspServerCatalog.ForLanguage(languageId)!.Version)]));
 
     public string? MissingPrerequisiteExecutable(string languageId) => null;
   }
