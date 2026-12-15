@@ -134,8 +134,7 @@ runner,
         new RootSessionLifecycle(new StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        provider: "OpenRouter",
-        modelId: "test/model",
+                "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",

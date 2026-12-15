@@ -225,7 +225,7 @@ public class ModelChoicePersistenceTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "alpha/model",
+        "alpha/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = live });
 
     vm.ApplyModelChoice(Array.Empty<ModelSelectionEntry>());

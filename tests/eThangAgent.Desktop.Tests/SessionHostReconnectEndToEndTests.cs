@@ -120,7 +120,6 @@ public sealed class SessionHostReconnectEndToEndTests
         new RootSessionLifecycle(services.GetRequiredService<IAgentStore>()),
         rootId,
         new Conversation(),
-        provider: Providers.OpenRouter,
         modelId: Model,
         new AgentSessionViewModelOptions
         {

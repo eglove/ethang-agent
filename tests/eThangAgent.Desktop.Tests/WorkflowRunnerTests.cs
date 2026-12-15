@@ -602,7 +602,6 @@ public class WorkflowRunnerTests
         new RootSessionLifecycle(new TestFixtures.StubStore()),
         live.RootId,
         new Conversation(),
-        provider: Providers.OpenRouter,
         modelId: "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = live.WorkspaceRoot }));
     shell.AttachWorkflowRunner(live, tab);

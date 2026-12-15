@@ -198,7 +198,6 @@ public sealed class ModelDropThroughHostTests
         new RootSessionLifecycle(services.GetRequiredService<IAgentStore>()),
         rootId,
         new Conversation(),
-        provider: Providers.OpenRouter,
         modelId: Head,
         new AgentSessionViewModelOptions
         {

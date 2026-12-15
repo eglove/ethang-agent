@@ -163,14 +163,14 @@ internal sealed record ToolResultEntry(string Name, string Summary, string FullC
 internal sealed record NoticeEntry(string Text) : TranscriptEntry;
 
 /// <summary>The one context entry every session opens with (transient, like a
-///     notice — it never enters the conversation): workspace, provider, model,
-///     and the short session id, shown before any content including on resume.
+///     notice — it never enters the conversation): workspace and the short
+///     session id, shown before any content including on resume.
 ///     Carries the session's verbatim system prompt (empty when nothing is wired)
 ///     so the user can expand exactly what the agent receives - nothing hidden.</summary>
-internal sealed record BootstrapEntry(string WorkspaceRoot, string Provider, string ModelId, string SessionId8,
+internal sealed record BootstrapEntry(string WorkspaceRoot, string SessionId8,
     string SystemPrompt) : TranscriptEntry
 {
-  public string Summary => $"{WorkspaceRoot} — {Provider} · {ModelId} · session {SessionId8}";
+  public string Summary => $"{WorkspaceRoot} — session {SessionId8}";
 
   /// <summary>Whether an expander is worth rendering: false keeps the plain
   ///     one-line form (headless stubs, prompts that render empty).</summary>

@@ -51,8 +51,7 @@ public class ReferenceComposerViewTests
         new RecordingLifecycle(new StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        provider: "OpenRouter",
-        modelId: "test/model",
+                "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = Root,

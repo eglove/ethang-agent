@@ -87,7 +87,7 @@ public class AgentViewTests
     rootId = AgentId.NewId();
     AgentSessionViewModel vm = new(
         park.RunAsync, lifecycle, rootId, new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -136,7 +136,7 @@ public class AgentViewTests
         new RecordingLifecycle(new TestFixtures.StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", UiStreamSink = Sink });
     vmRef = vm;
 

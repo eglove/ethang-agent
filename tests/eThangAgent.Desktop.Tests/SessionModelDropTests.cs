@@ -354,8 +354,7 @@ public class SessionModelDropTests
           new RootSessionLifecycle(new TestFixtures.StubStore()),
           AgentId.NewId(),
           new Conversation(),
-          provider: "OpenRouter",
-          modelId: "test/model",
+                    "test/model",
           new AgentSessionViewModelOptions
           {
             WorkspaceRoot = @"C:\work\model-drop",

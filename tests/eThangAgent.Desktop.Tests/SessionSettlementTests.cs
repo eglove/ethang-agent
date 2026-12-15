@@ -75,8 +75,7 @@ public class SessionSettlementTests
         new RootSessionLifecycle(store),
         id,
         new Conversation(),
-        provider: "OpenRouter",
-        modelId: "test/model",
+                "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",

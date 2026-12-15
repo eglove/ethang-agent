@@ -29,7 +29,7 @@ public class EffortSettingsPersistenceTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentDomain.AgentId.NewId(), new ConversationDomain.Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
     Assert.Equal("High", vm.Status.Effort); // seeded preference drives the initial status
 
@@ -48,7 +48,7 @@ public class EffortSettingsPersistenceTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentDomain.AgentId.NewId(), new ConversationDomain.Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
 
     vm.ApplySamplingSettings(new SessionModelPreferences { ReasoningEffort = ReasoningEffort.Low });

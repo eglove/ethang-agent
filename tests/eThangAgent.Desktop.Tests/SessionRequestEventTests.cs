@@ -43,7 +43,7 @@ public class SessionRequestEventTests
     AgentSessionViewModel vm = new(
         (cmd, _, _, _) => Task.FromResult(Result.Success("ok")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -95,7 +95,7 @@ public class SessionRequestEventTests
     AgentSessionViewModel vm = new(
         (cmd, _, _, _) => Task.FromResult(Result.Success("ok")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -117,7 +117,7 @@ public class SessionRequestEventTests
     AgentSessionViewModel vm = new(
         (cmd, _, _, _) => Task.FromResult(Result.Success("ok")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",

@@ -338,8 +338,7 @@ public sealed class ThinClientTurnTests
         new RootSessionLifecycle(new TestFixtures.StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        provider: "OpenRouter",
-        modelId: "test/model",
+                "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -382,8 +381,7 @@ public sealed class ThinClientTurnTests
         new RootSessionLifecycle(new TestFixtures.StubStore()),
         rootId,
         new Conversation(),
-        provider: "OpenRouter",
-        modelId: "test/model",
+                "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -455,8 +453,7 @@ internal sealed class FakeHostSession
         new RootSessionLifecycle(new TestFixtures.StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        provider: "OpenRouter",
-        modelId: "test/model",
+                "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",

@@ -233,7 +233,6 @@ public class StatusModelTests
           new RootSessionLifecycle(new StubStore()),
           AgentId.NewId(),
           new Conversation(),
-          provider: "OpenRouter",
           modelId: preferences.ModelIds![0],
           new AgentSessionViewModelOptions
           {

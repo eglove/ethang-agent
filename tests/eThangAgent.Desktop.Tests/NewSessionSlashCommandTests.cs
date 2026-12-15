@@ -57,7 +57,7 @@ public class NewSessionSlashCommandTests
           return Task.FromResult(Result.Success("ok"));
         },
         lifecycle, AgentId.NewId(), conversation,
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -97,7 +97,7 @@ public class NewSessionSlashCommandTests
     List<string> turns = [];
     AgentSessionViewModel vm = new(
         park.RunAsync, new RecordingLifecycle(new StubStore()), AgentId.NewId(), conversation,
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -167,7 +167,7 @@ public class NewSessionSlashCommandTests
           return Task.FromResult(Result.Success("ok"));
         },
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), conversation,
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -198,7 +198,7 @@ public class NewSessionSlashCommandTests
           return Task.FromResult(Result.Success("ok"));
         },
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), conversation,
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",

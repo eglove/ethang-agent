@@ -302,7 +302,7 @@ public class RetentionSettingsTests
   private static AgentSessionViewModel Session(SessionModelPreferences preferences) => new(
       (_, _, _, _) => Task.FromResult(Result.Success("")),
       new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-      "OpenRouter", "openrouter/auto",
+      "openrouter/auto",
       new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
   private static MainViewModel CreateShell(IAppPreferenceStore preferences, SessionModelPreferences sessionPreferences)

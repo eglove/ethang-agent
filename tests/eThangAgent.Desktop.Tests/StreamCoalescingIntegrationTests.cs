@@ -37,7 +37,6 @@ public class StreamCoalescingIntegrationTests
         new RootSessionLifecycle(new TestFixtures.StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        provider: "OpenRouter",
         modelId: "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", UiStreamSink = sink.DeliverAsync });
   }

@@ -56,7 +56,6 @@ public class BootstrapRenderingTests
         new RootSessionLifecycle(new TestFixtures.StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        provider: "OpenRouter",
         modelId: "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", SystemPrompt = systemPrompt });
 

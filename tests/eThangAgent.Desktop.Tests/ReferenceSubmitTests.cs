@@ -97,7 +97,7 @@ public class ReferenceSubmitTests
           return Task.FromResult(Result.Success("ok"));
         },
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = root,

@@ -20,7 +20,7 @@ public class AgentSteeringDesktopTests
     AgentId rootId = AgentId.NewId();
     AgentSessionViewModel vm = new(
         runner, lifecycle, rootId, new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -105,7 +105,7 @@ public class AgentSteeringDesktopTests
     RecordingLifecycle lifecycle = new(new StubStore());
     AgentSessionViewModel vm = new(
         park.RunAsync, lifecycle, AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
 
     Task turnTask = vm.SubmitAsync("work");
@@ -223,7 +223,7 @@ public class AgentSteeringDesktopTests
     InProcessAgentEvents events = new();
     AgentSessionViewModel vm = new(
         park.RunAsync, lifecycle, rootId, new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",

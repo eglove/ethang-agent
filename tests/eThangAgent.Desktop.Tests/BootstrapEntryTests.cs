@@ -9,9 +9,8 @@ namespace eThangAgent.Desktop.Tests;
 
 /// <summary>
 /// The session bootstrap entry: every open (fresh or resumed) appends one
-/// context entry as the transcript's first line - workspace, provider, model,
-/// session id - so the chat surface shows what the session runs under before
-/// any content. The entry also carries the session's rendered system prompt
+/// context entry as the transcript's first line - workspace and session id -
+/// so the chat surface shows which session it is before any content. The entry also carries the session's rendered system prompt
 /// (collapsed by default in the UI - nothing the agent receives is hidden).
 /// Names the production change that would fail each test: removing the
 /// constructor append empties the entry list; dropping the prompt
@@ -35,9 +34,16 @@ public class BootstrapEntryTests
 
     BootstrapEntry entry = Assert.IsType<BootstrapEntry>(vm.Transcript.Entries[0]);
     Assert.Equal(@"C:\work\demo", entry.WorkspaceRoot);
-    Assert.Equal("OpenRouter", entry.Provider);
-    Assert.Equal("test/model", entry.ModelId);
     Assert.Equal(vm.SessionIdShort, entry.SessionId8);
+  }
+
+  [Fact]
+  public void Bootstrap_Entry_Summary_Names_The_Workspace_And_The_Session_Id()
+  {
+    AgentSessionViewModel vm = Build();
+
+    BootstrapEntry entry = Assert.IsType<BootstrapEntry>(vm.Transcript.Entries[0]);
+    Assert.Equal($@"C:\work\demo — session {vm.SessionIdShort}", entry.Summary);
   }
 
   [Fact]
@@ -81,7 +87,6 @@ public class BootstrapEntryTests
         new RootSessionLifecycle(new TestFixtures.StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        provider: "OpenRouter",
         modelId: "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", SystemPrompt = systemPrompt ?? string.Empty });
 

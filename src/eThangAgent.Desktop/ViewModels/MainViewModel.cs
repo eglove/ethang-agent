@@ -2845,7 +2845,6 @@ internal sealed partial class MainViewModel : ObservableObject
         session.Lifecycle,
         session.RootId,
         session.Conversation,
-        Providers.DisplayName(session.ProviderName),
         session.ModelId,
         new AgentSessionViewModelOptions
         {
@@ -3328,7 +3327,6 @@ internal sealed partial class MainViewModel : ObservableObject
         new RootSessionLifecycle(store),
         agentId,
         new Conversation(),
-        provider: tab.ProviderName,
         modelId: string.Empty,
         new AgentSessionViewModelOptions
         {

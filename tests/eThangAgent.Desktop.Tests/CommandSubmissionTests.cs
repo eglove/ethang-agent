@@ -32,7 +32,7 @@ public class CommandSubmissionTests
     AgentSessionViewModel vm = new(
         runner ?? ((_, _, _, _) => Task.FromResult(Result.Success("ok"))),
         lifecycle, AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
@@ -123,7 +123,7 @@ public class CommandSubmissionTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("ok")),
         lifecycle, AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
 
     await vm.SubmitAsync("! echo hi");

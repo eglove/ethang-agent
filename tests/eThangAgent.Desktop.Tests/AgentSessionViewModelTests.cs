@@ -65,7 +65,7 @@ public class AgentSessionViewModelTests
     List<string> errors = [];
     AgentSessionViewModel vm = new(
         runner, lifecycle, AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
     return (vm, errors, lifecycle);
   }
@@ -175,7 +175,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) =>
             Task.FromResult(Result.Success("answer")),
-        lifecycle, AgentId.NewId(), new Conversation(), "OpenRouter", "test/model",
+        lifecycle, AgentId.NewId(), new Conversation(), "test/model",
         new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
 
     await vm.SubmitAsync("hi");
@@ -209,7 +209,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     vm.ApplyModelChoice(["anthropic/claude"]);
 
@@ -231,7 +231,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     vm.ApplyModelChoice(["openrouter/auto"]);
 
@@ -251,7 +251,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     Assert.Equal(["openrouter/auto"], preferences.ModelIds);
     Assert.Equal("openrouter/auto", vm.Status.ModelId);
@@ -272,7 +272,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     vm.ApplyModelChoice(["alpha/model", "beta/other"]);
 
@@ -291,7 +291,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     vm.ApplyModelChoice(["alpha/model"], ModelVariant.Cheapest);
 
@@ -310,7 +310,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     vm.ApplyModelChoice(Array.Empty<ModelSelectionEntry>());
 
@@ -329,7 +329,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     vm.ApplyModelChoice(["alpha/model", "beta/other", "gamma/third", "delta/fourth"]);
 
@@ -347,7 +347,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     Assert.Equal(["minimax/minimax-m3.1-flash:free"], preferences.ModelIds);
     Assert.Equal("minimax/minimax-m3.1-flash:free", vm.Status.ModelId);
@@ -359,7 +359,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
+        "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
 
     vm.ApplyModelChoice(["anthropic/claude"]);
 
@@ -378,7 +378,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     vm.ApplyEffortChoice(ReasoningEffort.ExtraHigh);
 
@@ -396,7 +396,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+        "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
 
     Assert.Equal("High", vm.Status.Effort); // the seeded preference drives the initial status
 
@@ -414,7 +414,7 @@ public class AgentSessionViewModelTests
     AgentSessionViewModel vm = new(
         (_, _, _, _) => Task.FromResult(Result.Success("")),
         new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
-        "OpenRouter", "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
+        "test/model", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo" });
 
     vm.ApplyEffortChoice(ReasoningEffort.High);
 

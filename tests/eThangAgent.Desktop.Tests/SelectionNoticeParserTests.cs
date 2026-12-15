@@ -70,7 +70,6 @@ public class SelectionNoticeParserTests
         new RecordingLifecycle(new TestFixtures.StubStore()),
         AgentId.NewId(),
         new Conversation(),
-        "OpenRouter",
         "test/model",
         new AgentSessionViewModelOptions
         {

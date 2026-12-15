@@ -47,7 +47,7 @@ public class SkillSlashSubmitTests
           return Task.FromResult(Result.Success("ok"));
         },
         lifecycle, AgentId.NewId(), conversation,
-        "OpenRouter", "test/model",
+        "test/model",
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",

@@ -592,7 +592,6 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       RootSessionLifecycle lifecycle,
       AgentId rootId,
       Conversation conversation,
-      string provider,
       string modelId,
       AgentSessionViewModelOptions options)
   {
@@ -674,7 +673,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     // transcript line states what the session runs under (transient, never a
     // conversation message). Resume replays persisted history after it.
     Transcript.AddBootstrap(new BootstrapEntry(
-        WorkspaceRoot, provider, modelId, SessionIdShort, options.SystemPrompt));
+        WorkspaceRoot, SessionIdShort, options.SystemPrompt));
     // After the UI marshal is in place: the first detection pass applies its answer through it.
     StartLanguagePrompt(options.WorkspaceWatcher);
   }
