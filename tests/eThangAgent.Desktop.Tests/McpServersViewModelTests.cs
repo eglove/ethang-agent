@@ -4,21 +4,19 @@ using eThangAgent.ToolDomain.Mcp;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>The MCP servers dialog's view-model (issue #106): the config form
-///     (name, transport, command or URL, args/env/headers JSON, scope, pinned
-///     version) writing through the V15 store, the approval controls (approve /
-///     revoke - the trust event), removal (tokens deleted with the row), and the
-///     per-server status view fed by the session's SHARED pooled access. Guards
-///     fail with structured error text, never exceptions - the dialog stays open.
-///     The store and access are real domain objects over fakes; nothing here knows
-///     Avalonia exists.</summary>
+/// <summary>The MCP servers dialog's view-model (issue #106): the JSON config form
+///     writing through the V15 store, the approval controls (approve / revoke - the
+///     trust event), removal (tokens deleted with the row), and the per-server status
+///     view fed by the session's SHARED pooled access. Guards fail with structured
+///     error text, never exceptions - the dialog stays open. The store and access are
+///     real domain objects over fakes; nothing here knows Avalonia exists.</summary>
 public class McpServersViewModelTests
 {
   // JSON002 fires only in the format/IDE host; the pragma pair is the repo's
   // named decision for hand-written JSON test shapes.
 #pragma warning disable JSON002 // Probable JSON string detected
-  private const string ArgsJson = "[\"--flag\"]";
-  private const string EnvJson = "{\"K\":\"V\"}";
+  private const string ValidConfig =
+      "{\"server\":\"x\",\"command\":\"npx x\",\"args\":[\"--flag\"],\"env\":{\"K\":\"V\"}}";
 #pragma warning restore JSON002 // Probable JSON string detected
   private sealed class FakeStore : IMcpServerStore
   {
@@ -188,146 +186,199 @@ public class McpServersViewModelTests
         throw new InvalidOperationException("db gone");
   }
 
-  // ---- form validation ----
+  // ---- the JSON config form ----
 
-  [Fact]
-  public void Empty_Name_Fails_Validation()
+  /// <summary>Opens the add form on the given config text.</summary>
+  private static (McpServersViewModel Vm, FakeStore Store) Adding(string json)
   {
-    (McpServersViewModel vm, _, _) = Make();
+    (McpServersViewModel vm, FakeStore store, _) = Make();
     vm.BeginAdd();
-    vm.FormName = "  ";
-    vm.FormCommandOrUrl = "npx x";
+    vm.FormJson = json;
+    return (vm, store);
+  }
+
+  /// <summary>Opens the edit form on a stored row and replaces its config text.</summary>
+  private static async Task<(McpServersViewModel Vm, FakeStore Store)> EditingAsync(
+      McpServerConfig row, string json)
+  {
+    (McpServersViewModel vm, FakeStore store, _) = Make(row);
+    await vm.LoadAsync().ConfigureAwait(true);
+    vm.BeginEdit(vm.Servers[0]);
+    vm.FormJson = json;
+    return (vm, store);
+  }
+
+#pragma warning disable JSON002 // Probable JSON string detected
+  [Fact]
+  public void Blank_Config_Fails_Validation()
+  {
+    (McpServersViewModel vm, _) = Adding("");
     Assert.NotNull(vm.FormErrorText);
     Assert.False(vm.SaveCommand.CanExecute(null));
   }
 
   [Fact]
-  public void Stdio_Requires_A_Command()
+  public void Malformed_Json_Fails_Validation()
   {
-    (McpServersViewModel vm, _, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = "x";
-    vm.FormTransportIndex = 0; // stdio
-    vm.FormCommandOrUrl = "";
+    (McpServersViewModel vm, _) = Adding("{not json");
     Assert.NotNull(vm.FormErrorText);
   }
 
   [Fact]
-  public void Http_Requires_A_Valid_Absolute_Url()
+  public void Config_Must_Be_A_Json_Object()
   {
-    (McpServersViewModel vm, _, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = "x";
-    vm.FormTransportIndex = 1; // http
-    vm.FormCommandOrUrl = "not a url";
+    (McpServersViewModel vm, _) = Adding("[]");
     Assert.NotNull(vm.FormErrorText);
   }
 
   [Fact]
-  public void Malformed_Args_Json_Fails_Validation()
+  public void Missing_Server_Name_Fails_Validation()
   {
-    (McpServersViewModel vm, _, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = "x";
-    vm.FormCommandOrUrl = "npx x";
-    vm.FormArgsJson = "[not json";
+    (McpServersViewModel vm, _) = Adding("{\"command\":\"npx x\"}");
     Assert.NotNull(vm.FormErrorText);
   }
 
   [Fact]
-  public void Malformed_Env_Json_Fails_Validation()
+  public void Missing_Command_Fails_Validation()
   {
-    (McpServersViewModel vm, _, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = "x";
-    vm.FormCommandOrUrl = "npx x";
-    vm.FormEnvJson = "{broken";
+    (McpServersViewModel vm, _) = Adding("{\"server\":\"x\"}");
     Assert.NotNull(vm.FormErrorText);
   }
 
   [Fact]
-  public void Malformed_Headers_Json_Fails_Validation()
+  public void Http_Transport_Requires_A_Valid_Absolute_Url()
   {
-    (McpServersViewModel vm, _, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = "x";
-    vm.FormCommandOrUrl = "npx x";
-    vm.FormHeadersJson = "{broken";
+    (McpServersViewModel vm, _) = Adding(
+        "{\"server\":\"x\",\"transport\":\"http\",\"command\":\"not a url\"}");
+    Assert.NotNull(vm.FormErrorText);
+  }
+
+  [Fact]
+  public void Unknown_Key_Fails_Validation()
+  {
+    (McpServersViewModel vm, _) = Adding("{\"server\":\"x\",\"command\":\"npx x\",\"bogus\":1}");
     Assert.NotNull(vm.FormErrorText);
   }
 
   [Fact]
   public void Args_Must_Be_A_Json_Array()
   {
-    (McpServersViewModel vm, _, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = "x";
-    vm.FormCommandOrUrl = "npx x";
-    vm.FormArgsJson = "{}";
+    (McpServersViewModel vm, _) = Adding("{\"server\":\"x\",\"command\":\"npx x\",\"args\":{}}");
     Assert.NotNull(vm.FormErrorText);
   }
 
   [Fact]
   public void Env_And_Headers_Must_Be_Json_Objects()
   {
-    (McpServersViewModel vm, _, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = "x";
-    vm.FormCommandOrUrl = "npx x";
-    vm.FormEnvJson = "[]";
+    (McpServersViewModel vm, _) = Adding("{\"server\":\"x\",\"command\":\"npx x\",\"env\":[]}");
     Assert.NotNull(vm.FormErrorText);
 
-    vm.FormEnvJson = "{}";
-    vm.FormHeadersJson = "[]";
+    vm.FormJson = "{\"server\":\"x\",\"command\":\"npx x\",\"headers\":[]}";
     Assert.NotNull(vm.FormErrorText);
   }
 
   [Fact]
-  public void Valid_Form_Passes_Validation()
+  public void Valid_Config_Passes_Validation()
   {
-    (McpServersViewModel vm, _, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = "x";
-    vm.FormCommandOrUrl = "npx x";
-    vm.FormArgsJson = ArgsJson;
-    vm.FormEnvJson = EnvJson;
-    vm.FormHeadersJson = "{}";
+    (McpServersViewModel vm, _) = Adding(ValidConfig);
     Assert.Null(vm.FormErrorText);
     Assert.True(vm.SaveCommand.CanExecute(null));
   }
+
+  [Fact]
+  public void FormMessage_States_The_Problem_Before_Save()
+  {
+    (McpServersViewModel vm, _) = Adding("{\"command\":\"npx x\"}");
+    Assert.Equal(vm.FormErrorText, vm.FormMessage);
+  }
+
+  [Fact]
+  public void Action_Is_Implied_And_A_Foreign_Action_Is_Refused()
+  {
+    (McpServersViewModel vm, _) = Adding(ValidConfig);
+    Assert.Null(vm.FormErrorText);
+
+    vm.FormJson = "{\"action\":\"list\",\"server\":\"x\",\"command\":\"npx x\"}";
+    Assert.NotNull(vm.FormErrorText);
+  }
+
+  [Fact]
+  public void McpServers_Snippet_Is_Accepted()
+  {
+    (McpServersViewModel vm, _) = Adding(
+        "{\"mcpServers\":{\"fs\":{\"command\":\"npx\",\"args\":[\"-y\",\"fs\"]}}}");
+    Assert.Null(vm.FormErrorText);
+    Assert.True(vm.SaveCommand.CanExecute(null));
+  }
+
+  [Fact]
+  public void McpServers_Snippet_With_Several_Servers_Is_Refused()
+  {
+    (McpServersViewModel vm, _) = Adding(
+        "{\"mcpServers\":{\"a\":{\"command\":\"npx a\"},\"b\":{\"command\":\"npx b\"}}}");
+    Assert.NotNull(vm.FormErrorText);
+    Assert.Contains("one server at a time", vm.FormErrorText, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void McpServers_Snippet_Reads_Type_As_Transport_And_Url_As_The_Endpoint()
+  {
+    (McpServersViewModel vm, FakeStore store) = Adding(
+        "{\"mcpServers\":{\"remote\":{\"type\":\"http\",\"url\":\"https://x.test/mcp\"}}}");
+    Assert.Null(vm.FormErrorText);
+
+    vm.SaveCommand.Execute(null);
+
+    McpServerConfig added = Assert.Single(store.Rows);
+    Assert.Equal("remote", added.Name);
+    Assert.Equal(McpTransport.Http, added.Transport);
+    Assert.Equal("https://x.test/mcp", added.CommandOrUrl);
+  }
+#pragma warning restore JSON002 // Probable JSON string detected
 
   // ---- save: add and edit ----
 
   [Fact]
   public async Task Save_Adds_A_Pending_Server_And_Reloads()
   {
-    (McpServersViewModel vm, FakeStore store, _) = Make();
+    (McpServersViewModel vm, FakeStore store) = Adding(
+                             /*lang=json,strict*/
+                             "{\"server\":\"fresh\",\"command\":\"npx fresh\",\"args\":[\"--flag\"]}");
     await vm.LoadAsync().ConfigureAwait(true);
-    vm.BeginAdd();
-    vm.FormName = "fresh";
-    vm.FormCommandOrUrl = "npx fresh";
-    vm.FormArgsJson = ArgsJson;
 
     vm.SaveCommand.Execute(null);
 
     McpServerConfig added = Assert.Single(store.Rows);
     Assert.Equal("fresh", added.Name);
-    Assert.Equal(McpApprovalState.Pending, added.ApprovalState); // the trust event is a separate click
+    Assert.Equal(McpApprovalState.Pending, added.ApprovalState);
     Assert.Equal(McpTransport.Stdio, added.Transport);
-    Assert.Equal(ArgsJson, added.ArgsJson);
-    Assert.Equal("ws", added.WorkspaceId); // default scope: this workspace
+    Assert.Equal("[\"--flag\"]", added.ArgsJson);
+    Assert.Equal("ws", added.WorkspaceId);
     Assert.False(vm.IsFormOpen);
-    await Task.Delay(50, TestContext.Current.CancellationToken).ConfigureAwait(true); // reload lands
+    await Task.Delay(50, TestContext.Current.CancellationToken).ConfigureAwait(true);
     _ = Assert.Single(vm.Servers);
+  }
+
+  [Fact]
+  public void Scope_Global_Adds_A_Global_Row()
+  {
+    (McpServersViewModel vm, FakeStore store) = Adding(
+                             /*lang=json,strict*/
+                             "{\"server\":\"g\",\"command\":\"npx g\",\"scope\":\"global\"}");
+
+    vm.SaveCommand.Execute(null);
+
+    McpServerConfig added = Assert.Single(store.Rows);
+    Assert.Null(added.WorkspaceId);
   }
 
   [Fact]
   public async Task Save_Editing_Identity_Reopens_Approval()
   {
-    (McpServersViewModel vm, FakeStore store, _) = Make(Row(approval: McpApprovalState.Approved));
-    await vm.LoadAsync().ConfigureAwait(true);
-    vm.BeginEdit(vm.Servers[0]);
-    vm.FormCommandOrUrl = "npx DIFFERENT"; // the command changed - trust must not carry over
+    (McpServersViewModel vm, FakeStore store) = await EditingAsync(
+        Row(approval: McpApprovalState.Approved),
+                             /*lang=json,strict*/
+                             "{\"server\":\"demo\",\"command\":\"npx DIFFERENT\"}").ConfigureAwait(true);
 
     vm.SaveCommand.Execute(null);
 
@@ -339,28 +390,25 @@ public class McpServersViewModelTests
   [Fact]
   public async Task Save_Editing_Env_Reopens_Approval()
   {
-    // Issue #107: the trust decision was about THAT environment - an env change
-    // on an approved server flips it back to pending.
-    (McpServersViewModel vm, FakeStore store, _) = Make(Row(approval: McpApprovalState.Approved));
-    await vm.LoadAsync().ConfigureAwait(true);
-    vm.BeginEdit(vm.Servers[0]);
-    vm.FormEnvJson = EnvJson;
+    (McpServersViewModel vm, FakeStore store) = await EditingAsync(
+        Row(approval: McpApprovalState.Approved),
+                             /*lang=json,strict*/
+                             "{\"server\":\"demo\",\"command\":\"npx demo\",\"env\":{\"K\":\"V\"}}").ConfigureAwait(true);
 
     vm.SaveCommand.Execute(null);
 
     McpServerConfig updated = Assert.Single(store.Updates);
     Assert.Equal(McpApprovalState.Pending, updated.ApprovalState);
-    Assert.Equal(EnvJson, updated.EnvJson);
+    Assert.Equal(/*lang=json,strict*/ "{\"K\":\"V\"}", updated.EnvJson);
   }
 
   [Fact]
   public async Task Save_Editing_Args_Reopens_Approval()
   {
-    // Issue #107: args are the command line's tail - the launch the user trusted.
-    (McpServersViewModel vm, FakeStore store, _) = Make(Row(approval: McpApprovalState.Approved));
-    await vm.LoadAsync().ConfigureAwait(true);
-    vm.BeginEdit(vm.Servers[0]);
-    vm.FormArgsJson = ArgsJson;
+    (McpServersViewModel vm, FakeStore store) = await EditingAsync(
+        Row(approval: McpApprovalState.Approved),
+                             /*lang=json,strict*/
+                             "{\"server\":\"demo\",\"command\":\"npx demo\",\"args\":[\"--flag\"]}").ConfigureAwait(true);
 
     vm.SaveCommand.Execute(null);
 
@@ -371,12 +419,10 @@ public class McpServersViewModelTests
   [Fact]
   public async Task Save_Editing_Headers_Reopens_Approval()
   {
-    // Issue #107: headers carry the HTTP auth material - a credential change is
-    // a trust change.
-    (McpServersViewModel vm, FakeStore store, _) = Make(Row(approval: McpApprovalState.Approved));
-    await vm.LoadAsync().ConfigureAwait(true);
-    vm.BeginEdit(vm.Servers[0]);
-    vm.FormHeadersJson = EnvJson;
+    (McpServersViewModel vm, FakeStore store) = await EditingAsync(
+        Row(approval: McpApprovalState.Approved),
+                             /*lang=json,strict*/
+                             "{\"server\":\"demo\",\"command\":\"npx demo\",\"headers\":{\"K\":\"V\"}}").ConfigureAwait(true);
 
     vm.SaveCommand.Execute(null);
 
@@ -387,12 +433,10 @@ public class McpServersViewModelTests
   [Fact]
   public async Task Save_Editing_PinnedVersion_Reopens_Approval()
   {
-    // Issue #107: the rug-pull attack re-defines tools after approval - a version
-    // change is never trusted silently.
-    (McpServersViewModel vm, FakeStore store, _) = Make(Row(approval: McpApprovalState.Approved));
-    await vm.LoadAsync().ConfigureAwait(true);
-    vm.BeginEdit(vm.Servers[0]);
-    vm.FormPinnedVersion = "2.0.0";
+    (McpServersViewModel vm, FakeStore store) = await EditingAsync(
+        Row(approval: McpApprovalState.Approved),
+                             /*lang=json,strict*/
+                             "{\"server\":\"demo\",\"command\":\"npx demo\",\"pinnedVersion\":\"2.0.0\"}").ConfigureAwait(true);
 
     vm.SaveCommand.Execute(null);
 
@@ -402,10 +446,23 @@ public class McpServersViewModelTests
   }
 
   [Fact]
+  public async Task Save_Editing_Gate_Keeps_Approval()
+  {
+    (McpServersViewModel vm, FakeStore store) = await EditingAsync(
+        Row(approval: McpApprovalState.Approved),
+                             /*lang=json,strict*/
+                             "{\"server\":\"demo\",\"command\":\"npx demo\",\"gate\":\"mutating\"}").ConfigureAwait(true);
+
+    vm.SaveCommand.Execute(null);
+
+    McpServerConfig updated = Assert.Single(store.Updates);
+    Assert.Equal(McpApprovalState.Approved, updated.ApprovalState);
+    Assert.Equal(McpGateMode.Mutating, updated.GateMode);
+  }
+
+  [Fact]
   public async Task Save_Editing_Nothing_Trustworthy_Keeps_Approval()
   {
-    // Issue #107: scope is not part of the trust decision's object - a save that
-    // changes none of command/args/env/headers/version keeps the approval.
     (McpServersViewModel vm, FakeStore store, _) = Make(Row(approval: McpApprovalState.Approved));
     await vm.LoadAsync().ConfigureAwait(true);
     vm.BeginEdit(vm.Servers[0]);
@@ -414,16 +471,51 @@ public class McpServersViewModelTests
 
     McpServerConfig updated = Assert.Single(store.Updates);
     Assert.Equal(McpApprovalState.Approved, updated.ApprovalState);
+    Assert.Equal("demo", updated.Name);
+    Assert.Equal("npx demo", updated.CommandOrUrl);
+  }
+
+  [Fact]
+  public async Task Save_Editing_Refuses_A_Scope()
+  {
+    (McpServersViewModel vm, FakeStore store) = await EditingAsync(
+        Row(approval: McpApprovalState.Approved),
+                             /*lang=json,strict*/
+                             "{\"server\":\"demo\",\"command\":\"npx demo\",\"scope\":\"global\"}").ConfigureAwait(true);
+
+    Assert.NotNull(vm.FormErrorText);
+    vm.SaveCommand.Execute(null);
+    Assert.Empty(store.Updates);
+  }
+
+  [Fact]
+  public async Task BeginEdit_Prefills_The_Stored_Config_As_Json()
+  {
+    McpServerConfig stored = new(1, "demo", McpTransport.Stdio, "npx demo",
+        "[\"--flag\"]", /*lang=json,strict*/ "{\"K\":\"V\"}", /*lang=json,strict*/ "{\"H\":\"1\"}",
+        "ws", McpApprovalState.Approved, "1.2.3", DateTimeOffset.UtcNow, McpGateMode.Mutating);
+    (McpServersViewModel vm, _, _) = Make(stored);
+    await vm.LoadAsync().ConfigureAwait(true);
+
+    vm.BeginEdit(vm.Servers[0]);
+
+    Assert.Null(vm.FormErrorText);
+    Assert.Contains("\"server\": \"demo\"", vm.FormJson, StringComparison.Ordinal);
+    Assert.Contains("\"command\": \"npx demo\"", vm.FormJson, StringComparison.Ordinal);
+    Assert.Contains("\"--flag\"", vm.FormJson, StringComparison.Ordinal);
+    Assert.Contains("\"K\": \"V\"", vm.FormJson, StringComparison.Ordinal);
+    Assert.Contains("\"H\": \"1\"", vm.FormJson, StringComparison.Ordinal);
+    Assert.Contains("\"pinnedVersion\": \"1.2.3\"", vm.FormJson, StringComparison.Ordinal);
+    Assert.Contains("\"gate\": \"mutating\"", vm.FormJson, StringComparison.Ordinal);
+    Assert.DoesNotContain("\"scope\"", vm.FormJson, StringComparison.Ordinal);
   }
 
   [Fact]
   public void Save_With_Invalid_Form_Does_Not_Touch_The_Store()
   {
-    (McpServersViewModel vm, FakeStore store, _) = Make();
-    vm.BeginAdd();
-    vm.FormName = ""; // invalid
+    (McpServersViewModel vm, FakeStore store) = Adding(/*lang=json,strict*/ "{\"command\":\"npx x\"}");
 
-    vm.SaveCommand.Execute(null); // the guard is load-bearing: Execute does not consult CanExecute
+    vm.SaveCommand.Execute(null);
 
     Assert.Empty(store.Rows);
     Assert.NotNull(vm.FormError);

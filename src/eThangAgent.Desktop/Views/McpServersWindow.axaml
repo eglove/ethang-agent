@@ -3,8 +3,8 @@
         xmlns:vm="using:eThangAgent.Desktop.ViewModels"
         x:Class="eThangAgent.Desktop.Views.McpServersWindow"
         x:DataType="vm:McpServersViewModel"
-        Title="MCP Servers - configured servers and their live state" Width="760" Height="560"
-        MinWidth="560" MinHeight="380" CanResize="True" WindowStartupLocation="CenterOwner">
+        Title="MCP Servers - configured servers and their live state" Width="760" Height="640"
+        MinWidth="560" MinHeight="440" CanResize="True" WindowStartupLocation="CenterOwner">
   <Grid RowDefinitions="Auto,*,Auto,Auto,Auto" Margin="16">
 
     <TextBlock Grid.Row="0" TextWrapping="Wrap" Opacity="0.75" Margin="0,0,0,8">
@@ -48,42 +48,17 @@
       </ItemsControl>
     </StackPanel>
 
-    <!-- The config form (add / edit) -->
+    <!-- The config form (add / edit): one JSON box carrying the same contract the mcp tool's
+         add action takes. -->
     <StackPanel Grid.Row="2" Spacing="6" Margin="0,8,0,0" IsVisible="{Binding IsFormOpen}">
-      <StackPanel Orientation="Horizontal" Spacing="6">
-        <TextBlock Text="Name:" VerticalAlignment="Center"/>
-        <TextBox x:Name="FormNameBox" Width="180" Text="{Binding FormName}"/>
-        <TextBlock Text="Transport:" VerticalAlignment="Center" Margin="8,0,0,0"/>
-        <ComboBox x:Name="FormTransportBox" SelectedIndex="{Binding FormTransportIndex}" MinWidth="110">
-          <ComboBoxItem Content="stdio (command)"/>
-          <ComboBoxItem Content="http (URL)"/>
-        </ComboBox>
-        <TextBlock Text="Command or URL:" VerticalAlignment="Center" Margin="8,0,0,0"/>
-        <TextBox x:Name="FormCommandOrUrlBox" Width="240" Text="{Binding FormCommandOrUrl}"/>
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6">
-        <TextBlock Text="Args JSON:" VerticalAlignment="Center"/>
-        <TextBox x:Name="FormArgsBox" Width="220" Text="{Binding FormArgsJson}"/>
-        <TextBlock Text="Env JSON:" VerticalAlignment="Center" Margin="8,0,0,0"/>
-        <TextBox x:Name="FormEnvBox" Width="180" Text="{Binding FormEnvJson}"/>
-        <TextBlock Text="Headers JSON:" VerticalAlignment="Center" Margin="8,0,0,0"/>
-        <TextBox x:Name="FormHeadersBox" Width="180" Text="{Binding FormHeadersJson}"/>
-      </StackPanel>
-      <StackPanel Orientation="Horizontal" Spacing="6">
-        <TextBlock Text="Scope:" VerticalAlignment="Center"/>
-        <ComboBox x:Name="FormScopeBox" SelectedIndex="{Binding FormScopeIndex}" MinWidth="140">
-          <ComboBoxItem Content="This workspace"/>
-          <ComboBoxItem Content="Global"/>
-        </ComboBox>
-        <TextBlock Text="Pinned version:" VerticalAlignment="Center" Margin="8,0,0,0"/>
-        <TextBox x:Name="FormPinnedBox" Width="140" Text="{Binding FormPinnedVersion}"
-                 PlaceholderText="none"/>
-        <CheckBox x:Name="FormGateBox" Content="Gate mutating calls" IsChecked="{Binding FormGateMutating}"
-                  VerticalAlignment="Center" Margin="8,0,0,0"
-                  ToolTip.Tip="Refuse calls the server does not declare read-only (logged); the toggle is the approval path." />
-      </StackPanel>
-      <TextBlock Text="{Binding FormError}" Foreground="OrangeRed" TextWrapping="Wrap"
-                 IsVisible="{Binding FormError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+      <TextBlock TextWrapping="Wrap" FontSize="11" Opacity="0.75"
+                 Text="JSON config: server, command, transport (stdio or http), args, env, headers, scope (workspace or global; default workspace), pinnedVersion, gate (none or mutating). 'action' is implied, and a server's scope is chosen when it is added - an edit keeps it. A standard mcpServers snippet holding one server is accepted too."/>
+      <TextBox x:Name="FormJsonBox" Text="{Binding FormJson}" AcceptsReturn="True" TextWrapping="Wrap"
+               MinHeight="150" MaxHeight="220"
+               FontFamily="Cascadia Mono, Consolas, Courier New"/>
+      <TextBlock x:Name="FormMessageText" Text="{Binding FormMessage}" Foreground="OrangeRed"
+                 TextWrapping="Wrap"
+                 IsVisible="{Binding FormMessage, Converter={x:Static ObjectConverters.IsNotNull}}"/>
     </StackPanel>
 
     <!-- Action row: form open/save, or the list controls -->

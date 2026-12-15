@@ -118,7 +118,7 @@ public class McpServersDialogGateTests
     (McpServersViewModel vm, LoggingStore store) = MakeWithApproved();
     vm.BeginEdit(vm.Servers[0]);
 
-    vm.FormGateMutating = true;
+    vm.FormJson = /*lang=json,strict*/ "{\"server\":\"demo\",\"command\":\"npx demo\",\"gate\":\"mutating\"}";
     vm.SaveCommand.Execute(null);
 
     McpServerConfig updated = store.Rows[0];

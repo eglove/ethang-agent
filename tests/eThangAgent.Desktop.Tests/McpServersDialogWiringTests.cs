@@ -48,8 +48,7 @@ public class McpServersDialogWiringTests
     (IMcpServerStore dialogStore, IMcpServerAccess dialogAccess, string WorkspaceId) = shell.SelectedMcpServersLoader();
     McpServersViewModel dialog = new(dialogStore, dialogAccess, WorkspaceId);
     dialog.BeginAdd();
-    dialog.FormName = "saved";
-    dialog.FormCommandOrUrl = "npx saved";
+    dialog.FormJson = /*lang=json,strict*/ "{\"server\":\"saved\",\"command\":\"npx saved\"}";
     dialog.SaveCommand.Execute(null);
 
     // The row is in the SAME store the session's mcp tool reads.

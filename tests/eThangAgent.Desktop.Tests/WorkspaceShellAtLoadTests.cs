@@ -140,8 +140,7 @@ public class WorkspaceShellAtLoadTests
 
     McpServersViewModel dialog = new(Store, Access, WorkspaceId);
     dialog.BeginAdd();
-    dialog.FormName = "saved";
-    dialog.FormCommandOrUrl = "npx saved";
+    dialog.FormJson = /*lang=json,strict*/ "{\"server\":\"saved\",\"command\":\"npx saved\"}";
     dialog.SaveCommand.Execute(null);
     Assert.Equal("saved", Assert.Single(store.Rows).Name);
   }
