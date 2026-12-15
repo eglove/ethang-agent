@@ -357,6 +357,15 @@ public class EmbeddedSkillCatalogTests
     Assert.Contains("Lucide.Avalonia", body, StringComparison.Ordinal);
     Assert.Contains("no restart", body, StringComparison.Ordinal);
     Assert.Contains("no port", body, StringComparison.Ordinal);
+    // The acting seams: a UI writes files, launches background agents and drives workflow runs
+    // in the desktop's own process, so the skill names them and never calls the UI read-only.
+    Assert.Contains("IFileWriteAccess", body, StringComparison.Ordinal);
+    Assert.Contains("IAgentLaunchCommand", body, StringComparison.Ordinal);
+    Assert.Contains("IWorkspaceUiAgentTurns", body, StringComparison.Ordinal);
+    Assert.Contains("IWorkflowGraphRunner", body, StringComparison.Ordinal);
+    Assert.Contains("--ui-check", body, StringComparison.Ordinal);
+    Assert.DoesNotContain("not a writer", body, StringComparison.Ordinal);
+    Assert.DoesNotContain("read-mostly", body, StringComparison.Ordinal);
   }
 
   [Fact]

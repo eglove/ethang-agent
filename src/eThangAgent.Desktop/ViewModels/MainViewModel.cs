@@ -574,6 +574,7 @@ internal sealed partial class MainViewModel : ObservableObject
     _createSession = CreateSessionDelegate(createSession);
     _createSeededSession = SeededDelegate(options, createSession);
     _resumeSession = ResolveResumeDelegate(options);
+    UiHost = BuildUiHost();
 
     // Commands exist before the observable properties: setting those raises the
     // changed hooks, which requery command availability.
@@ -1968,7 +1969,7 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="tab">The tab the request landed in.</param>
   /// <param name="sessionId">The session the request names, or null for the tab's live one.</param>
   private static AgentSessionViewModel SessionViewModelOf(AgentTabViewModel tab, AgentId? sessionId)
-    => (sessionId is { } id ? tab.FindCell(id)?.ViewModel : null)
+    => (sessionId is { } id ? tab.FindCellViewModel(id) : null)
         ?? tab.LiveViewModel
         ?? tab.Snapshot()[0].ViewModel;
 
@@ -3072,7 +3073,8 @@ internal sealed partial class MainViewModel : ObservableObject
   private AgentSessionViewModel BuildSessionViewModel(AgentSession session,
       WorkbenchViewModel workbench, Func<AgentSessionViewModel> currentViewModel,
       Action<string> updateStatusModel,
-      Func<AgentTabViewModel?> currentTab)
+      Func<AgentTabViewModel?> currentTab,
+      Func<SessionRequestPayload, Task>? sessionRequest = null)
   {
     // The popup's workspace file cache: one enumeration per session, ranked on demand.
     // A container without file search (a bare test stub) offers no files at all.
@@ -3124,9 +3126,9 @@ internal sealed partial class MainViewModel : ObservableObject
           // THE REQUESTING SESSION TRAVELS WITH THE REQUEST (issue #329): a chain launch retires
           // the cell of the step that just completed, which is this session - not the tab's
           // primary, which is the agent that started the chain and keeps its own cell.
-          SessionRequestHandler = request => currentTab() is { } requestTab
+          SessionRequestHandler = sessionRequest ?? (request => currentTab() is { } requestTab
               ? HandleSessionRequestAsync(requestTab, request, session.RootId)
-              : Task.CompletedTask,
+              : Task.CompletedTask),
           AgentEvents = session.Services.GetService<IAgentEvents>(),
           // The per-workspace language-server prompt: the catalog names a language, the
           // installer serves and installs it, the preference store holds the opt-out, and
@@ -4419,6 +4421,11 @@ internal sealed partial class MainViewModel : ObservableObject
       // Reusing it means app shutdown and tab close can never drift apart.
       await CloseTabAsync(tab).ConfigureAwait(true);
     }
+
+    // THE WORKSPACE UI'S BACKGROUND AGENTS AND WORKFLOW HOST DIE WITH THE WINDOW: each is a
+    // host process this shell started, and a shutdown that left them running would outlive the
+    // window that opened them.
+    await ShutdownWorkspaceUiHostAsync().ConfigureAwait(true);
 
     // THE WORKSPACE'S OWN SERVICES DIE WITH THE WORKSPACE: the change signal's connection and
     // the MCP pool belong to this window, and a shutdown that left them running would outlive

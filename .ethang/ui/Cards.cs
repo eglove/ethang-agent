@@ -190,11 +190,43 @@ internal sealed class Dashboard : UserControl
       string latest = runs.IsSuccess && runs.Value!.Count > 0
           ? runs.Value!.OrderByDescending(run => run.Id).First().Status.ToString()
           : "never run";
-      body.Add(Line(workflow.Name + "  v" + workflow.Version.ToString(CultureInfo.InvariantCulture)
-          + "  -  " + latest, 0.85));
+      body.Add(WorkflowRow(workflow, latest));
     }
 
     return Card(LucideIconKind.Workflow, "Workflows", [.. body]);
+  }
+
+  /// <summary>One workflow's row: what it is, what it last did, and the button that starts a
+  ///     run of it through the workspace's own graph runner.</summary>
+  private Control WorkflowRow(WorkflowDefinition workflow, string latest)
+  {
+    Button run = new() { Content = "Run", Padding = new Thickness(8, 2, 8, 2), FontSize = 11 };
+    run.Click += async (_, _) => await StartRunAsync(workflow);
+
+    DockPanel row = new();
+    DockPanel.SetDock(run, Dock.Right);
+    row.Children.Add(run);
+    row.Children.Add(Line(workflow.Name + "  v" + workflow.Version.ToString(CultureInfo.InvariantCulture)
+        + "  -  " + latest, 0.85));
+    return row;
+  }
+
+  /// <summary>Creates a run of one workflow and hands it to the graph runner.</summary>
+  private async Task StartRunAsync(WorkflowDefinition workflow)
+  {
+    CancellationToken ct = CancellationToken.None;
+    Result<WorkflowRun> created = await _context.Workflows.CreateRunAsync(
+        WorkflowRun.New(workflow.Id, workflow.Version, null), ct);
+    if (!created.IsSuccess)
+    {
+      _status.Text = "workflow: " + created.Error!.Message;
+      return;
+    }
+
+    Result<bool> started = await _context.WorkflowRuns.StartAsync(created.Value.Id, ct);
+    _status.Text = started.IsSuccess
+        ? "started run #" + created.Value.Id.ToString(CultureInfo.InvariantCulture)
+        : "workflow: " + started.Error!.Message;
   }
 
   private async Task<Control> DatabaseCardAsync(CancellationToken ct, List<string> failures)

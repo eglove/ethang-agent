@@ -1,7 +1,9 @@
+using eThangAgent.AgentDomain;
 using eThangAgent.ModelDomain;
 using eThangAgent.StateDomain;
 using eThangAgent.ToolDomain;
 using eThangAgent.WorkflowDomain;
+using eThangAgent.WorkspaceUiDomain;
 
 namespace eThangAgent.WorkspaceUi.ACL;
 
@@ -27,6 +29,9 @@ public sealed class WorkspaceUiContext : IWorkspaceUiContext, IAsyncDisposable
   public required IWorkflowStore Workflows { get; init; }
 
   /// <inheritdoc />
+  public required IWorkflowGraphRunner WorkflowRuns { get; init; }
+
+  /// <inheritdoc />
   public required ISelfDatabaseAccess Database { get; init; }
 
   /// <inheritdoc />
@@ -34,6 +39,21 @@ public sealed class WorkspaceUiContext : IWorkspaceUiContext, IAsyncDisposable
 
   /// <inheritdoc />
   public required IUsageQueries Usage { get; init; }
+
+  /// <inheritdoc />
+  public required IFileSystemAccess Files { get; init; }
+
+  /// <inheritdoc />
+  public required IFileWriteAccess FileWrites { get; init; }
+
+  /// <inheritdoc />
+  public required IFileEditAccess FileEdits { get; init; }
+
+  /// <inheritdoc />
+  public required IAgentLaunchCommand Agents { get; init; }
+
+  /// <inheritdoc />
+  public required IWorkspaceUiAgentTurns AgentTurns { get; init; }
 
   /// <summary>What disposing this context releases, or null when it owns nothing.
   ///     </summary>

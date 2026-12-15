@@ -126,8 +126,14 @@ public sealed class WorkspaceUiLoaderTests
     Git = null!,
     Ledger = null!,
     Workflows = null!,
+    WorkflowRuns = null!,
     Database = null!,
     State = null!,
     Usage = null!,
+    Files = null!,
+    FileWrites = null!,
+    FileEdits = null!,
+    Agents = null!,
+    AgentTurns = null!,
   };
 }

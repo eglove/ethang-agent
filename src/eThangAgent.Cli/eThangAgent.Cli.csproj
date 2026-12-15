@@ -16,6 +16,23 @@
          rather than the other way round, so the launcher ships inside the app's own folder,
          where every dependency it starts the app with is already present. -->
     <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
+    <!-- The ui-check command compiles a workspace's UI with the desktop's own compiler, so the
+         launcher carries the compiler and the assemblies it compiles against. -->
+    <ProjectReference Include="../eThangAgent.WorkspaceUi.ACL/eThangAgent.WorkspaceUi.ACL.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- THE UI SURFACE A WORKSPACE UI COMPILES AGAINST. The ui-check command compiles a
+         workspace's .ethang/ui source with the desktop's own compiler, so the launcher carries
+         the same UI packages the desktop ships: in the deployment they are one folder already,
+         and a launcher run from its own build output compiles the same source the same way. -->
+    <PackageReference Include="Avalonia.AvaloniaEdit" Version="12.0.0" />
+    <PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.1.6" />
+    <PackageReference Include="AvaloniaEdit.TextMate" Version="12.0.0" />
+    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageReference Include="Lucide.Avalonia" Version="0.2.34" />
+    <PackageReference Include="MarkView.Avalonia" Version="12.4.0" />
+    <PackageReference Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.4.0" />
   </ItemGroup>
   <ItemGroup>
     <!-- The command line, the path resolution and the printed instructions are exercised

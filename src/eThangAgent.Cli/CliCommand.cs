@@ -11,6 +11,9 @@ internal enum CliVerb
   /// <summary>Print how another agent starts the HTTP API and reads its OpenAPI document.</summary>
   ApiInstructions,
 
+  /// <summary>Compile a workspace's UI and print the compiler's answer.</summary>
+  UiCheck,
+
   /// <summary>Print the usage.</summary>
   Help,
 }
@@ -24,6 +27,10 @@ internal sealed record CliCommand(CliVerb Verb, string? Workspace)
   /// <summary>The switch that prints the HTTP API instructions.</summary>
   internal const string ApiSwitch = "--api";
 
+  /// <summary>The switch that compiles a workspace's UI and prints the compiler's answer.
+  ///     </summary>
+  internal const string UiCheckSwitch = "--ui-check";
+
   /// <summary>The switch that prints the usage.</summary>
   internal const string HelpSwitch = "--help";
 
@@ -31,27 +38,30 @@ internal sealed record CliCommand(CliVerb Verb, string? Workspace)
   internal const string ShortHelpSwitch = "-h";
 
   /// <summary>Parses one command line.
-  ///     <para>AT MOST ONE ARGUMENT: a workspace path or one switch. A second argument is a
-  ///     named refusal rather than a silently ignored token, because a caller that typed
-  ///     something the launcher did not honour must learn that it was not honoured.</para>
+  ///     <para>AT MOST ONE ARGUMENT, except for the ui-check switch, which takes the workspace
+  ///     it compiles. A second argument anywhere else is a named refusal rather than a silently
+  ///     ignored token, because a caller that typed something the launcher did not honour must
+  ///     learn that it was not honoured.</para>
   ///     </summary>
   /// <param name="args">The process arguments.</param>
   internal static Result<CliCommand> Parse(string[] args)
   {
     ArgumentNullException.ThrowIfNull(args);
 
-    if (args.Length == 0)
+    return args.Length switch
     {
-      return Result.Success(new CliCommand(CliVerb.Launch, null));
-    }
+      0 => Result.Success(new CliCommand(CliVerb.Launch, null)),
+      2 when string.Equals(args[0], UiCheckSwitch, StringComparison.Ordinal) => UiCheck(args[1]),
+      1 => ParseOne(args[0]),
+      _ => Result.Failure<CliCommand>(new DomainError("TooManyArguments",
+          $"expected one workspace path or one switch; got {args.Length} arguments.")),
+    };
+  }
 
-    if (args.Length > 1)
-    {
-      return Result.Failure<CliCommand>(new DomainError("TooManyArguments",
-          $"expected one workspace path or one switch; got {args.Length} arguments."));
-    }
-
-    string argument = args[0];
+  /// <summary>One-argument command lines: a workspace path or a switch.</summary>
+  /// <param name="argument">The single argument.</param>
+  private static Result<CliCommand> ParseOne(string argument)
+  {
     if (IsHelp(argument))
     {
       return Result.Success(new CliCommand(CliVerb.Help, null));
@@ -62,17 +72,38 @@ internal sealed record CliCommand(CliVerb Verb, string? Workspace)
       return Result.Success(new CliCommand(CliVerb.ApiInstructions, null));
     }
 
+    if (argument.StartsWith(UiCheckSwitch + "=", StringComparison.Ordinal))
+    {
+      return UiCheck(argument[(UiCheckSwitch.Length + 1)..]);
+    }
+
+    if (string.Equals(argument, UiCheckSwitch, StringComparison.Ordinal))
+    {
+      return Result.Failure<CliCommand>(new DomainError("MissingArgument",
+          $"'{UiCheckSwitch}' needs the workspace whose UI to compile."));
+    }
+
     if (argument.StartsWith('-', StringComparison.Ordinal))
     {
       return Result.Failure<CliCommand>(new DomainError("UnknownArgument",
           $"unknown argument '{argument}'; the launcher accepts a workspace path, "
-          + $"'{ApiSwitch}' or '{HelpSwitch}'."));
+          + $"'{ApiSwitch}', '{UiCheckSwitch}' or '{HelpSwitch}'."));
     }
 
     Result<string> workspace = WorkspaceArgument.Resolve(argument);
     return workspace.IsSuccess
         ? Result.Success(new CliCommand(CliVerb.Launch, workspace.Value))
         : Result.Failure<CliCommand>(workspace.Error);
+  }
+
+  /// <summary>One ui-check command: the workspace whose UI is compiled.</summary>
+  /// <param name="workspace">The workspace argument as the caller typed it.</param>
+  private static Result<CliCommand> UiCheck(string workspace)
+  {
+    Result<string> resolved = WorkspaceArgument.Resolve(workspace);
+    return resolved.IsSuccess
+        ? Result.Success(new CliCommand(CliVerb.UiCheck, resolved.Value))
+        : Result.Failure<CliCommand>(resolved.Error);
   }
 
   private static bool IsHelp(string argument)

@@ -119,6 +119,8 @@ public static class WorkspaceComposition
             new EditorConfigTextConventionPolicy(sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot))
         .AddSingleton(sp => new DirectFileSystemAccess(sp.GetRequiredService<ITextConventionPolicy>()))
         .AddSingleton<IFileSystemAccess>(sp => sp.GetRequiredService<DirectFileSystemAccess>())
+        .AddSingleton<IFileWriteAccess>(sp => sp.GetRequiredService<DirectFileSystemAccess>())
+        .AddSingleton<IFileEditAccess>(sp => sp.GetRequiredService<DirectFileSystemAccess>())
         .AddSingleton<IFileSearchAccess, DirectFileSearchAccess>()
         .AddSingleton<IContentSearchAccess, DirectContentSearchAccess>()
         .AddSingleton<IDocxAccess, DirectDocxAccess>()

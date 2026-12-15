@@ -76,6 +76,47 @@ public sealed class CliCommandTests
     Assert.Equal("TooManyArguments", parsed.Error.Code);
   }
 
+  /// <summary>The ui-check switch takes the workspace it compiles, in either spelling.
+  ///     </summary>
+  [Theory]
+  [InlineData(true)]
+  [InlineData(false)]
+  public void Parse_WithTheUiCheckSwitch_ChecksThatWorkspace(bool separate)
+  {
+    DirectoryInfo workspace = TestTempRoot.CreateDirectory("ethang-cli-ui-check");
+    string[] args = separate
+        ? [CliCommand.UiCheckSwitch, workspace.FullName]
+        : [CliCommand.UiCheckSwitch + "=" + workspace.FullName];
+
+    Result<CliCommand> parsed = CliCommand.Parse(args);
+
+    Assert.True(parsed.IsSuccess, parsed.Error?.Message);
+    Assert.Equal(CliVerb.UiCheck, parsed.Value.Verb);
+    Assert.Equal(Path.GetFullPath(workspace.FullName), parsed.Value.Workspace);
+  }
+
+  /// <summary>The ui-check switch with no workspace is refused by name.</summary>
+  [Fact]
+  public void Parse_WithTheUiCheckSwitchAlone_Refuses()
+  {
+    Result<CliCommand> parsed = CliCommand.Parse([CliCommand.UiCheckSwitch]);
+
+    Assert.False(parsed.IsSuccess);
+    Assert.Equal("MissingArgument", parsed.Error.Code);
+  }
+
+  /// <summary>A ui-check switch naming no directory is refused rather than checked.</summary>
+  [Fact]
+  public void Parse_WithAUiCheckPathThatIsNotADirectory_Refuses()
+  {
+    string missing = Path.Combine(TestTempRoot.Root, "ethang-cli-ui-absent-" + Guid.NewGuid().ToString("N"));
+
+    Result<CliCommand> parsed = CliCommand.Parse([CliCommand.UiCheckSwitch, missing]);
+
+    Assert.False(parsed.IsSuccess);
+    Assert.Equal("WorkspaceNotFound", parsed.Error.Code);
+  }
+
   /// <summary>A switch the launcher does not implement is named, not ignored.</summary>
   [Fact]
   public void Parse_WithAnUnknownSwitch_Refuses()

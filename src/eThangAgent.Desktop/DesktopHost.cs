@@ -280,9 +280,12 @@ internal static class DesktopHost
     // THE WORKSPACE'S OWN UI, WHEN IT AUTHORED ONE. The view-model watches the entry file and
     // compiles nothing until the UI tab is opened, so a workspace without a UI pays one shallow
     // directory watch and its strip carries no UI tab at all.
+    // THE SHELL'S ACTING SEAMS ARE INSTALLED AFTER THE SHELL EXISTS: the UI's context is
+    // resolved only when its tab is first opened, so the carrier is filled in between.
+    WorkspaceUiHostCarrier uiHost = new();
     WorkspaceUiViewModel workspaceUi = boot.Database is { } appDatabase
         ? new(workspaceRoot, () => WorkspaceUiContextFactory.Create(boot.Settings, workspaceRoot,
-            appDatabase))
+            appDatabase, uiHost.Host))
         : new(workspaceRoot);
 
     MainViewModel vm = new(
@@ -310,6 +313,7 @@ internal static class DesktopHost
               : null,
         });
     vmRef = vm;
+    uiHost.Install(vm.UiHost);
     // Spec D4/D14: the resource governor runs on its OWN fast clock, independent of
     // the one-minute agent-idle watchdog: the watchdog asks 'is a sub-agent stuck?',
     // the governor asks 'is the machine filling up?' every couple of seconds. It is

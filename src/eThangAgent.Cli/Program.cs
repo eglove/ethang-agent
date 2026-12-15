@@ -23,6 +23,9 @@ internal static class Program
   /// <summary>The exit code of a command line that was refused.</summary>
   internal const int RefusedExitCode = 2;
 
+  /// <summary>The exit code of a workspace UI that does not compile.</summary>
+  internal const int CheckFailedExitCode = 1;
+
   /// <summary>The usage, printed by <c>--help</c> and after a refusal.</summary>
   internal const string Usage = """
     ethang-agent - open eThang Agent on a workspace, or describe its HTTP API
@@ -34,6 +37,10 @@ internal static class Program
 
       ethang-agent --api           Print how another agent starts the HTTP API and
                                    reads its OpenAPI document.
+
+      ethang-agent --ui-check <workspace>
+                                   Compile the workspace's .ethang/ui source and print
+                                   the compiler's answer.
 
       ethang-agent --help          Print this.
 
@@ -83,6 +90,11 @@ internal static class Program
       case CliVerb.ApiInstructions:
         output.Write(ApiInstructions.Compose(layout));
         return SuccessExitCode;
+
+      case CliVerb.UiCheck:
+        return WorkspaceUiCheck.Run(parsed.Value.Workspace!, output)
+            ? SuccessExitCode
+            : CheckFailedExitCode;
 
       case CliVerb.Launch:
         return Launch(parsed.Value.Workspace, layout, launcher, error);

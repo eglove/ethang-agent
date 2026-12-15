@@ -78,6 +78,21 @@ public sealed class WorkspaceUiCompilerTests
     Assert.True(compiled.IsSuccess, compiled.IsSuccess ? string.Empty : compiled.Error.Message);
   }
 
+  /// <summary>A build output directory under the UI's source is not the UI's source: a copy
+  ///     of a file there would put every type in the UI twice.</summary>
+  [Fact]
+  public void Compile_WhenABuildOutputDirectoryHoldsSource_IgnoresIt()
+  {
+    using TempWorkspace workspace = new();
+    _ = workspace.WriteUi(ValidUi);
+    _ = workspace.Write(".ethang/ui/bin/Debug/Copy.cs", "public sealed class WorkspaceUi { this is not C# }");
+    _ = workspace.Write(".ethang/ui/obj/Copy.cs", "public sealed class WorkspaceUi { this is not C# }");
+
+    Result<byte[]> compiled = WorkspaceUiCompiler.Compile(Source(workspace), TestContext.Current.CancellationToken);
+
+    Assert.True(compiled.IsSuccess, compiled.IsSuccess ? string.Empty : compiled.Error.Message);
+  }
+
   /// <summary>A native library beside the app is not a reference: offering one to the
   ///     compiler fails the whole compile with CS0009 rather than dropping the file.</summary>
   [Fact]

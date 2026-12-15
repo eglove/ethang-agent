@@ -32,6 +32,7 @@ public static class WorkspaceUiCompiler
 
     string[] files = Directory.Exists(source.Directory)
         ? [.. Directory.EnumerateFiles(source.Directory, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !IsBuildOutput(source.Directory, file))
             .OrderBy(static file => file, StringComparer.OrdinalIgnoreCase)]
         : [];
     if (files.Length == 0)
@@ -60,6 +61,24 @@ public static class WorkspaceUiCompiler
     }
 
     return Result.Success(assembly.ToArray());
+  }
+
+  /// <summary>True when <paramref name="file"/> sits under a <c>bin</c> or <c>obj</c>
+  ///     directory of the UI's source directory.
+  ///     <para>A BUILD OUTPUT IS NOT THE UI'S SOURCE. A project a UI's author keeps beside it
+  ///     writes its own copies of the UI's files into <c>bin</c> and <c>obj</c>, and compiling
+  ///     those would put every type in the UI twice.</para></summary>
+  /// <param name="directory">The UI's source directory.</param>
+  /// <param name="file">One source file found under it.</param>
+  /// <returns>True when the file is build output.</returns>
+  internal static bool IsBuildOutput(string directory, string file)
+  {
+    string relative = Path.GetRelativePath(directory, file);
+    char[] separators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
+    return relative.Split(separators)
+        .SkipLast(1)
+        .Any(static segment => string.Equals(segment, "bin", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(segment, "obj", StringComparison.OrdinalIgnoreCase));
   }
 
   /// <summary>Every assembly the process can offer the compiler, each path once.</summary>

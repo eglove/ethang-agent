@@ -7,14 +7,15 @@ description: Build a custom workspace interface under .ethang/ui: C# compiled ag
 A workspace can carry its own interface: C# source the harness compiles and loads into the
 desktop, where it becomes an Avalonia control in the workspace's own tab. The control is built
 against the same assemblies the desktop runs and is handed the workspace's seams directly, so
-it reads what the harness's own views read with no port, no token and no HTTP client between
-them.
+it reads and acts through what the harness's own views use with no port, no token and no HTTP
+client between them.
 
 ## The declaration is one file
 
 `.ethang/ui/Main.cs` is the whole of it. A workspace with that file has a UI and one without has
 none - nothing is switched on, registered, or configured. Every other `.cs` file under
-`.ethang/ui` is compiled with it.
+`.ethang/ui` is compiled with it, except anything under a `bin` or `obj` directory: build
+output is not the UI's source.
 
 - `.ethang` is the workspace's harness-facing directory: authored content, versioned with the
   project and reviewed with it. The harness reads `ui/` out of it and nothing else, and opening
@@ -27,7 +28,7 @@ none - nothing is switched on, registered, or configured. Every other `.cs` file
 ## What the UI is handed
 
 `Create` receives an `IWorkspaceUiContext`: the workspace it belongs to and the same seams the
-desktop's own views read through.
+desktop's own views read and act through.
 
 | Member | What it answers |
 | --- | --- |
@@ -35,14 +36,37 @@ desktop's own views read through.
 | `WorkspaceId` | The stable identity every durable row of this workspace keys on. |
 | `Git` | `IGitRepositoryAccess` - branch, changes, history, patches. |
 | `Ledger` | `IExperimentLedgerAccess` - the scientific-method ledgers. |
-| `Workflows` | `IWorkflowStore` - workflow definitions and their runs. |
+| `Workflows` | `IWorkflowStore` - workflow definitions, runs and journals. |
+| `WorkflowRuns` | `IWorkflowGraphRunner` - start, resume, pause and cancel a run, and stream its facts. |
 | `Database` | `ISelfDatabaseAccess` - the app's own database, read-only. |
 | `State` | `IStateStore` - the workspace's durable state keys and events. |
 | `Usage` | `IUsageQueries` - model usage and cost. |
+| `Files` | `IFileSystemAccess` - read a file's lines or raw bytes. |
+| `FileWrites` | `IFileWriteAccess` - create or replace a file. |
+| `FileEdits` | `IFileEditAccess` - literal replacement inside a file. |
+| `Agents` | `IAgentLaunchCommand` - launch a background agent in this workspace and get its id. |
+| `AgentTurns` | `IWorkspaceUiAgentTurns` - run one turn in a background agent and get its report back. |
 
 The context is the whole contract: a UI resolves nothing and reaches nothing the context does
 not name. Everything it returns is a `Result<T>` - branch on `IsSuccess` and show `Error.Message`
 rather than throwing.
+
+## The UI acts with the workspace's own authority
+
+The source runs in the desktop process, trusted the way the workspace's own code is. It may
+write the workspace's files, launch background agents and drive workflow runs - all through the
+seams above, which are the harness's own objects in the desktop's own process.
+
+- **Files.** `Files`, `FileWrites` and `FileEdits` are the file ACL the harness's own tools use:
+  pass an absolute path built from `WorkspaceRoot` and branch on the `Result`.
+- **Agents.** `Agents.StartAsync(new AgentLaunchRequest(prompt, label, model))` starts a
+  background session - no card, no tab - and answers with its id. `AgentTurns.RunAsync(new
+  WorkspaceUiAgentTurn(prompt, label, model))` runs one turn and answers when it settles, with
+  the report the turn produced. A UI never needs the HTTP API: the workspace it belongs to is
+  open in this process, and the API refuses a workspace this process already holds.
+- **Workflows.** `WorkflowRuns` starts, resumes, pauses and cancels a run, and `EventsAsync`
+  streams the facts it produces. Create the run through `Workflows.CreateRunAsync` first, then
+  `WorkflowRuns.StartAsync(runId)`.
 
 ## The dependencies are the desktop's own
 
@@ -76,6 +100,12 @@ public sealed class WorkspaceUi : IWorkspaceUiEntry
 }
 ```
 
+## Checking the source without the desktop
+
+`ethang-agent --ui-check <workspace>` compiles the workspace's `.ethang/ui` source with the
+desktop's own compiler and prints the answer: `[workspace-ui] compiles`, or the compiler's
+diagnostics with exit code 1. It opens no window and writes nothing.
+
 ## When the compile fails
 
 The panel shows the compiler's own message instead of the control: a broken UI is still a UI
@@ -88,5 +118,5 @@ file is the trigger, and the panel's reload asks for a rebuild explicitly.
   browser.
 - It is not a plugin host: the source runs in the desktop process, so it is trusted the way the
   workspace's own code is.
-- It is not a writer: the seams it is handed are read-mostly, and a change to the workspace
-  belongs to a session, where the harness's tools and gates apply.
+- It is not a second harness: a UI reaches agents, workflows and files through the context's
+  seams and nothing else, so what it may do is decided in one place.
