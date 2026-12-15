@@ -19,15 +19,19 @@ internal sealed record SessionRow(
     string ProviderDisplay,
     string CreatedDisplay,
     string StatusDisplay,
-    bool IsOpen)
+    bool IsOpen,
+    string? TitleText = null)
 {
+  /// <summary>The primary line for a session whose opening prompt carried no text.</summary>
+  public const string Untitled = "New session";
+
   public double Dimming => IsOpen ? 0.45 : 1.0;
 
-  /// <summary>The primary line: the provider that serves the session.</summary>
-  public string Title => ProviderDisplay;
+  /// <summary>The primary line: the session's name, taken from its opening prompt.</summary>
+  public string Title => TitleText ?? Untitled;
 
-  /// <summary>The secondary line: start time and lifecycle status.</summary>
-  public string Detail => $"started {CreatedDisplay} · {StatusDisplay}";
+  /// <summary>The secondary line: start time, lifecycle status and the provider serving it.</summary>
+  public string Detail => $"started {CreatedDisplay} · {StatusDisplay} · {ProviderDisplay}";
 
   public string ToolTip => IsOpen
       ? "This session is already open in a tab — select that tab to continue it."
@@ -118,7 +122,8 @@ internal sealed partial class SessionsViewModel : ObservableObject
           Providers.DisplayName(summary.Provider),
           summary.CreatedAt.LocalDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture),
           summary.Status.ToString(),
-          open.Contains(summary.Id)))];
+          open.Contains(summary.Id),
+          summary.Title))];
       SelectedRow = Rows.FirstOrDefault(row => !row.IsOpen);
     }
     catch (Exception ex)

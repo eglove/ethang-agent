@@ -14,7 +14,8 @@ public sealed record AgentRecord(
     string? Provider = null,
     int Attempts = 0,
     AgentPhase? Phase = null,
-    string? Contract = null)
+    string? Contract = null,
+    string? Title = null)
 {
 
   /// <summary>The ModelUsed sentinel for a root that has served no model yet: no

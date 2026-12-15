@@ -78,6 +78,7 @@ public sealed class AgentParentLinkRetirementMigrationTests : IDisposable
               '2026-10-30T09:05:00.0000000+00:00', '{{Ws}}', 'openrouter');
       PRAGMA user_version = 31;
       PRAGMA foreign_keys = ON;
+      DROP TABLE IF EXISTS __EFMigrationsHistory;
       """);
   }
 

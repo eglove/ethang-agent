@@ -5,15 +5,17 @@ using eThangAgent.ToolDomain;
 namespace eThangAgent.Agent.Application.Sessions;
 
 /// <summary>One resumable root session as the Sessions catalog lists it: the record's
-///     discovery binding (workspace + provider) plus its lifecycle timestamps. Carries no
-///     conversation content — resume hydrates from the transcript store by id.</summary>
+///     discovery binding (workspace + provider), the name its opening prompt gave it, and
+///     its lifecycle timestamps. Carries no conversation content — resume hydrates from the
+///     transcript store by id.</summary>
 public sealed record SessionCatalogEntry(
     AgentId Id,
     string WorkspaceId,
     string Provider,
     AgentStatus Status,
     DateTimeOffset CreatedAt,
-    DateTimeOffset? CompletedAt);
+    DateTimeOffset? CompletedAt,
+    string? Title = null);
 
 /// <summary>Read-side query listing ONE workspace's resumable sessions, newest first. A
 ///     record WITH a workspace + provider binding is a session: an agent is a session, so
@@ -82,7 +84,8 @@ public sealed class SessionCatalogQueryHandler(
             record.Provider!,
             record.Status,
             record.CreatedAt,
-            record.CompletedAt))];
+            record.CompletedAt,
+            record.Title))];
     return Result.Success<IReadOnlyList<SessionCatalogEntry>>(entries);
   }
 }

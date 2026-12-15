@@ -59,6 +59,25 @@ public class SessionCatalogQueryHandlerTests
   }
 
   [Fact]
+  public async Task List_Carries_The_Title_The_Session_Was_Named_With()
+  {
+    AgentId namedId = AgentId.NewId();
+    AgentId unnamedId = AgentId.NewId();
+    _ = await _store.SaveAsync(
+        AgentRecord.Root(namedId, At(0), Alpha, "openrouter") with { Title = "Fix the flaky resume test" },
+        ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+    _ = await _store.SaveAsync(AgentRecord.Root(unnamedId, At(1), Alpha, "openrouter"),
+        ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Result<IReadOnlyList<SessionCatalogEntry>> listed = await _handler.ListAsync(Alpha,
+        TestContext.Current.CancellationToken);
+
+    Assert.True(listed.IsSuccess);
+    Assert.Equal("Fix the flaky resume test", listed.Value.Single(entry => entry.Id == namedId).Title);
+    Assert.Null(listed.Value.Single(entry => entry.Id == unnamedId).Title);
+  }
+
+  [Fact]
   public async Task List_Another_Workspace_Newest_Row_Never_Appears()
   {
     await SeedTwoWorkspacesAsync();

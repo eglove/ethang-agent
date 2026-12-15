@@ -1,7 +1,9 @@
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 
 namespace eThangAgent.Storage.ACL.Tests;
 
@@ -63,7 +65,8 @@ public sealed class SqliteSelfDatabaseAccessTests : IDisposable
     Result<SelfDatabaseSchema> schema = await _access.DescribeAsync(false, ct: TestContext.Current.CancellationToken);
 
     Assert.True(schema.IsSuccess);
-    Assert.Equal(AppDatabase.BaselineMigrationId, schema.Value.SchemaVersion, StringComparer.Ordinal);
+    using AppDbContext context = _database.CreateDbContext();
+    Assert.Equal(context.Database.GetMigrations().Last(), schema.Value.SchemaVersion, StringComparer.Ordinal);
   }
 
   [Fact]

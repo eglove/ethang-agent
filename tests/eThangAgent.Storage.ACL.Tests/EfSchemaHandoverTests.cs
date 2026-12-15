@@ -3,7 +3,9 @@ using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.TestSupport;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace eThangAgent.Storage.ACL.Tests;
 
@@ -38,6 +40,14 @@ public sealed class EfSchemaHandoverTests : IDisposable
   [Fact]
   public void TheModel_DescribesTheSchemaTheDatabaseHas()
   {
+    List<string> problems = SchemaProblems();
+    Assert.True(problems.Count == 0, string.Join("\n", problems));
+  }
+
+  /// <summary>Every way the database's schema and the model disagree, column by column and
+  ///     index by index. Empty when the two describe the same database.</summary>
+  private List<string> SchemaProblems()
+  {
     using AppDbContext context = _database.CreateDbContext();
     List<string> problems = [];
     HashSet<string> tables = [.. TableNames()];
@@ -59,22 +69,24 @@ public sealed class EfSchemaHandoverTests : IDisposable
       CompareIndexes(entity, table, problems);
     }
 
-    Assert.True(problems.Count == 0, string.Join("\n", problems));
+    return problems;
   }
 
-  /// <summary>A database that predates EF Core has the schema but no history table. Opening it
-  ///     records the baseline as applied and runs no DDL: the schema is already the one the
-  ///     baseline names.</summary>
+  /// <summary>A database that predates EF Core has the schema the baseline names and no
+  ///     history table. Opening it records the baseline as applied - never re-running it, which
+  ///     would fail on tables that already exist - and applies only what came after, landing on
+  ///     the same schema a database built by this build has.</summary>
   [Fact]
   public async Task ADatabaseWithoutEfHistory_AdoptsTheBaseline_AndRunsNoDdl()
   {
     await SeedPreferenceAsync("kept", "value").ConfigureAwait(true);
-    string before = SchemaSignature();
+    RewindToBaseline();
     DropEfHistory();
 
     AppDatabase reopened = new(_dbPath);
 
-    Assert.Equal(before, SchemaSignature());
+    List<string> problems = SchemaProblems();
+    Assert.True(problems.Count == 0, string.Join("\n", problems));
     Assert.Contains(AppDatabase.BaselineMigrationId, AppliedMigrations(reopened), StringComparer.Ordinal);
     Assert.Equal("value", await ReadPreferenceAsync(reopened, "kept").ConfigureAwait(true));
     using AppDbContext context = reopened.CreateDbContext();
@@ -250,25 +262,6 @@ public sealed class EfSchemaHandoverTests : IDisposable
     return command.ExecuteScalar() as string;
   }
 
-  /// <summary>Every schema object except SQLite's own and the history table, so a signature
-  ///     compares the schema the harness owns and ignores EF's bookkeeping.</summary>
-  private string SchemaSignature()
-  {
-    using SqliteConnection connection = _database.Open();
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText =
-        "SELECT type || ' ' || name || ' ' || COALESCE(sql, '') FROM sqlite_master "
-        + "WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '__EF%' ORDER BY type, name;";
-    using SqliteDataReader reader = command.ExecuteReader();
-    List<string> rows = [];
-    while (reader.Read())
-    {
-      rows.Add(reader.GetString(0));
-    }
-
-    return string.Join("\n", rows);
-  }
-
   private List<string> ObjectNames() => ReadNames(
       "SELECT name FROM sqlite_master ORDER BY name;", "name");
 
@@ -362,6 +355,14 @@ public sealed class EfSchemaHandoverTests : IDisposable
   {
     using AppDbContext context = database.CreateDbContext();
     return [.. context.Database.GetAppliedMigrations()];
+  }
+
+  /// <summary>Undoes every migration after the baseline, leaving the schema a database that
+  ///     predates EF Core has.</summary>
+  private void RewindToBaseline()
+  {
+    using AppDbContext context = _database.CreateDbContext();
+    context.GetService<IMigrator>().Migrate(AppDatabase.BaselineMigrationId);
   }
 
   private void DropEfHistory()

@@ -33,4 +33,6 @@ public sealed class AgentRow
   public int? Phase { get; set; }
 
   public string? Contract { get; set; }
+
+  public string? Title { get; set; }
 }

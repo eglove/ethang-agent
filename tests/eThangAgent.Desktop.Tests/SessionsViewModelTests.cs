@@ -16,9 +16,9 @@ public class SessionsViewModelTests
       new(2026, 8, 21, 12, 0, 0, TimeSpan.Zero);
 
   private static SessionCatalogEntry Entry(AgentId id, string workspace = @"C:\work\alpha",
-      string provider = "openrouter", DateTimeOffset? createdAt = null)
+      string provider = "openrouter", DateTimeOffset? createdAt = null, string? title = null)
       => new(id, workspace, provider, AgentStatus.Completed,
-          createdAt ?? Started, Started.AddMinutes(30));
+          createdAt ?? Started, Started.AddMinutes(30), title);
 
   private static SessionsViewModel CreateVm(
       IReadOnlyList<SessionCatalogEntry> entries,
@@ -47,9 +47,25 @@ public class SessionsViewModelTests
 
     Assert.Equal(2, vm.Rows.Count);
     Assert.Equal("OpenRouter", vm.Rows[0].ProviderDisplay); // display name, not the raw id
-    Assert.Equal("OpenRouter", vm.Rows[0].Title);
     Assert.Contains("started", vm.Rows[0].Detail, StringComparison.Ordinal);
+    Assert.Contains("OpenRouter", vm.Rows[0].Detail, StringComparison.Ordinal);
     Assert.False(vm.Rows[0].IsOpen);
+  }
+
+  /// <summary>The row is named by what the user asked for, so two sessions of one provider are
+  ///     told apart; a session that has never been prompted says so instead of showing a blank
+  ///     name.</summary>
+  [Fact]
+  public async Task Rows_Are_Named_By_Their_Title_And_An_Unnamed_Row_Says_New_Session()
+  {
+    SessionsViewModel vm = await LoadVmAsync(
+    [
+        Entry(AgentId.NewId(), createdAt: Started.AddMinutes(5), title: "Fix the flaky resume test"),
+            Entry(AgentId.NewId(), createdAt: Started),
+    ]);
+
+    Assert.Equal("Fix the flaky resume test", vm.Rows[0].Title);
+    Assert.Equal("New session", vm.Rows[1].Title);
   }
 
   /// <summary>Every row in the dialog belongs to the window's workspace, so the row type

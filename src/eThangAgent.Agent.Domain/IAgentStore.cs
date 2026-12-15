@@ -14,6 +14,31 @@ public interface IAgentStore
 
   Task<Result<string>> AppendMessageAsync(AgentId id, Message message, CancellationToken ct = default);
 
+  /// <summary>Names a session that carries no title yet, and leaves an already-named
+  ///     session untouched: the title is written once, from the session's opening prompt, so
+  ///     a later turn can never rename it. Returns the agent id on success.</summary>
+  /// <param name="id">The session to name.</param>
+  /// <param name="title">The title to write; ignored when the record already has one.</param>
+  /// <param name="ct">Cancellation for the write.</param>
+  /// <remarks>IMPLEMENTATIONS THAT CAN ANSWER CHEAPLY MUST. This default reads the record
+  ///     and updates it, so a store that does not override it still answers correctly at the
+  ///     cost of a read; the SQL store answers with one conditional update.</remarks>
+  async Task<Result<string>> SetTitleIfAbsentAsync(AgentId id, string title, CancellationToken ct = default)
+  {
+    ArgumentException.ThrowIfNullOrWhiteSpace(title);
+    Result<AgentRecord> record = await GetAsync(id, ct).ConfigureAwait(false);
+    if (!record.IsSuccess)
+    {
+      return Result.Failure<string>(record.Error);
+    }
+
+    AgentRecord stored = record.Value;
+    Result<string> named = stored.Title is null
+        ? await UpdateAsync(stored with { Title = title }, ct).ConfigureAwait(false)
+        : Result.Success(id.ToString());
+    return named;
+  }
+
   /// <summary>Atomically replaces an agent's whole persisted transcript (prune
   ///     survival): the previous rows go and the given messages become the transcript.
   ///     An empty replacement is rejected — the transcript never becomes empty.</summary>

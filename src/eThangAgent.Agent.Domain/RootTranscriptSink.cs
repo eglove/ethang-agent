@@ -49,6 +49,7 @@ public sealed class RootTranscriptSink : IAgentTranscriptStore, IDisposable, IAs
   private Message? _lastAccepted;
   private AgentId? _rootId;
   private bool _draining;
+  private bool _named;
 
   /// <summary>Builds a sink over <paramref name="conversation"/>, seeding its absolute
   ///     persisted index with the conversation's CURRENT length (the hydrated prefix of a
@@ -279,6 +280,24 @@ public sealed class RootTranscriptSink : IAgentTranscriptStore, IDisposable, IAs
     }
   }
 
+  /// <summary>Names the session from its opening user message. Runs at most once per
+  ///     sink, and the store writes only onto a record that carries no title, so a resumed
+  ///     session keeps the name its first prompt gave it and a later turn never renames it.
+  ///     A message carrying no text (an image alone) names nothing and leaves the next user
+  ///     message to do it.</summary>
+  private async Task NameSessionAsync(AgentId rootId, Message message)
+  {
+    if (_named || message.Role != Role.User || SessionTitle.FromPrompt(message.Content) is not { } title)
+    {
+      return;
+    }
+
+    Result<string> named = await _store
+        .SetTitleIfAbsentAsync(rootId, title, CancellationToken.None)
+        .ConfigureAwait(false);
+    _named = named.IsSuccess;
+  }
+
   /// <summary>Terminal flush: disposes by persisting whatever is still queued.</summary>
   public ValueTask DisposeAsync() => new(FlushAsync());
 
@@ -357,6 +376,8 @@ public sealed class RootTranscriptSink : IAgentTranscriptStore, IDisposable, IAs
         {
           return;
         }
+
+        await NameSessionAsync(rootId, next).ConfigureAwait(false);
 
         lock (_lock)
         {

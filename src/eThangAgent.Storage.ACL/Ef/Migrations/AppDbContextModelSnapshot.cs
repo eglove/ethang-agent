@@ -14,7 +14,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210174246_InitialCreate";
+    public override string LastMigrationId => "20261215004448_AddAgentTitle";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -146,6 +146,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("TEXT")
                     .HasColumnName("task_prompt");
+
+                b.Property<string>("Title")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("title");
 
                 b.Property<string>("WorkspaceId")
                     .HasColumnType("TEXT")
