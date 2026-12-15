@@ -81,7 +81,7 @@ public class ShellUiPolishTests
         ];
     Assert.Collection(items,
         b => Assert.Equal(LucideIconKind.MessageSquare, Icon(b).Kind),
-        b => Assert.Equal(LucideIconKind.SlidersHorizontal, Icon(b).Kind),
+        b => Assert.Equal(LucideIconKind.FolderCog, Icon(b).Kind),
         b => Assert.Equal(LucideIconKind.Settings, Icon(b).Kind));
     foreach (Button item in items)
     {
@@ -100,7 +100,7 @@ public class ShellUiPolishTests
     foreach (string name in new[]
     {
       "SessionsMenuItem", "ModelSettingsMenuItem", "SettingsMenuItem",
-      "CloseWorkspaceMenuItem", "WorkspaceSettingsMenuItem",
+      "CloseWorkspaceMenuItem",
     })
     {
       Button item = window.GetControl<Button>(name);
@@ -208,25 +208,27 @@ public class ShellUiPolishTests
         "the + must be hidden with no workspace bound");
   }
 
-  /// <summary>The workspace settings entry is visible only while a workspace is bound, and it
-  ///     is the only rail entry that opens the window editing this workspace's lists.</summary>
+  /// <summary>The rail carries one settings entry for the workspace-scoped window, it uses the
+  ///     folder-cog icon, and it is visible only while a workspace is bound.</summary>
   [AvaloniaFact]
-  public void Rail_WorkspaceSettingsEntry_IsVisibleOnlyWhileAWorkspaceIsBound()
+  public void Rail_CarriesOneWorkspaceSettingsEntry_WithTheFolderCogIcon()
   {
     MainWindow bound = CreateBoundShellWindow(@"C:\work\alpha");
     bound.Show();
     Dispatcher.UIThread.RunJobs();
-    Button workspaceSettings = bound.GetControl<Button>("WorkspaceSettingsMenuItem");
-    Assert.True(workspaceSettings.IsVisible);
-    Assert.True(workspaceSettings.IsEffectivelyEnabled);
-    Assert.Contains("Workspace settings", ToolTip.GetTip(workspaceSettings) as string,
+    Button settings = bound.GetControl<Button>("ModelSettingsMenuItem");
+    Assert.True(settings.IsVisible);
+    Assert.True(settings.IsEffectivelyEnabled);
+    Assert.Equal(LucideIconKind.FolderCog, Icon(settings).Kind);
+    Assert.Contains("Workspace settings", ToolTip.GetTip(settings) as string,
         StringComparison.Ordinal);
+    Assert.Null(bound.FindControl<Button>("WorkspaceSettingsMenuItem"));
 
     MainWindow unbound = CreateBoundShellWindow(null);
     unbound.Show();
     Dispatcher.UIThread.RunJobs();
-    Assert.False(unbound.GetControl<Button>("WorkspaceSettingsMenuItem").IsVisible,
-        "the workspace settings entry must be hidden with no workspace bound");
+    Assert.False(unbound.GetControl<Button>("ModelSettingsMenuItem").IsVisible,
+        "the settings entry must be hidden with no workspace bound");
   }
 
   [AvaloniaFact]

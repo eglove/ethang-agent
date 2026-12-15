@@ -36,16 +36,10 @@ internal partial class MainWindow : Window
     DataContext = vm;
     Title = vm.WindowTitle;
 
-    // The New Agent button opens an agent in the bound workspace through the shell's
-    // own command, so no dialog is involved. The Sessions
-    // button shows the sessions dialog, its pick flowing through
-    // ResumeSessionAsync. The gear button shows the settings modal the same way, and
-    // its result flows through ApplySettingsAsync. The Model Settings button shows
-    // the selected tab's settings window — model choice, effort, sampling knobs,
-    // provider routing — with its save flowing through ApplySamplingSettingsAsync.
+    // Each shell command raises its request event; the window shows the matching dialog and
+    // applies the confirmed result through the shell.
     vm.SessionsRequested += async (_, _) => await ShowSessionsDialogAsync();
     vm.SettingsRequested += async (_, _) => await ShowSettingsDialogAsync();
-    vm.WorkspaceSettingsRequested += async (_, _) => await ShowWorkspaceSettingsDialogAsync();
     vm.ModelSettingsRequested += async (_, _) => await ShowModelSettingsDialogAsync();
     vm.McpServersRequested += async (_, _) => await ShowMcpServersDialogAsync();
     vm.LanguageServersRequested += async (_, languageId) => await ShowLanguageServersAsync(languageId);
@@ -96,11 +90,6 @@ internal partial class MainWindow : Window
       await ShowOpenFailedAsync(result.Error.Message);
     }
   }
-
-  /// <summary>Shows the settings window on the workspace page over the bound workspace's stored
-  ///     lists and persists what it confirms. A cancelled window is a no-op; a refused save is a
-  ///     named failure surfaced in a dialog, never an escaping exception.</summary>
-  private async Task ShowWorkspaceSettingsDialogAsync() => await ShowSettingsHubDialogAsync(SettingsPage.Workspace);
 
   /// <summary>Shows the settings window on the model page for the selected agent's live session,
   ///     or the workspace's stored preferences when no agent is open. A cancelled window is a

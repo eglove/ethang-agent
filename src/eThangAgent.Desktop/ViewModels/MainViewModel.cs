@@ -503,11 +503,6 @@ internal sealed partial class MainViewModel : ObservableObject
 
   public IRelayCommand OpenSettingsCommand { get; }
 
-  /// <summary>The rail's workspace settings entry: opens the window that edits the session
-  ///     files, skill directories and trusted directories of the workspace this shell is bound
-  ///     to. Disabled while no workspace is bound, because there is nothing to describe.</summary>
-  public IRelayCommand OpenWorkspaceSettingsCommand { get; }
-
   /// <summary>The rail's close-workspace entry: tears every agent down and reports the teardown
   ///     finished through <see cref="WorkspaceClosed"/>, leaving the process alive. Disabled while
   ///     no workspace is bound, because there is nothing to close.</summary>
@@ -522,9 +517,6 @@ internal sealed partial class MainViewModel : ObservableObject
 
   /// <summary>Raised when the shell wants the settings modal shown.</summary>
   public event EventHandler? SettingsRequested;
-
-  /// <summary>Raised when the shell wants the workspace settings window shown.</summary>
-  public event EventHandler? WorkspaceSettingsRequested;
 
   /// <summary>Raised once every agent this shell opened has been torn down and every host
   ///     process it started has been stopped. The process stays alive: a host that returns to a
@@ -584,7 +576,6 @@ internal sealed partial class MainViewModel : ObservableObject
     AddAgentCommand = CreateAddAgentCommand();
     OpenSessionsCommand = CreateOpenSessionsCommand();
     OpenSettingsCommand = CreateOpenSettingsCommand();
-    OpenWorkspaceSettingsCommand = CreateOpenWorkspaceSettingsCommand();
     CloseWorkspaceCommand = new AsyncRelayCommand(CloseWorkspaceAsync, () => HasWorkspace);
     ChooseModelSettingsCommand = CreateChooseModelSettingsCommand();
     OpenMcpServersCommand = CreateOpenMcpServersCommand();
@@ -689,12 +680,6 @@ internal sealed partial class MainViewModel : ObservableObject
 
   private RelayCommand CreateOpenSettingsCommand() => new(
       () => SettingsRequested?.Invoke(this, EventArgs.Empty));
-
-  /// <summary>The workspace settings entry: gated on a bound workspace, since every list it
-  ///     edits is scoped to one.</summary>
-  private RelayCommand CreateOpenWorkspaceSettingsCommand() => new(
-      () => WorkspaceSettingsRequested?.Invoke(this, EventArgs.Empty),
-      () => HasWorkspace);
 
   /// <summary>The Model entry: gated on a bound workspace (the settings it edits are the
   ///     workspace's, and every provider has a picker).</summary>

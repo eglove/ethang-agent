@@ -50,8 +50,8 @@
                 HorizontalAlignment="Center"
                 Margin="0,2" Command="{Binding ChooseModelSettingsCommand}"
                 IsVisible="{Binding HasWorkspace}"
-                ToolTip.Tip="Model Settings — model, effort, sampling knobs, and provider routing">
-          <lucide:LucideIcon Kind="SlidersHorizontal" Size="18"/>
+                ToolTip.Tip="Workspace settings — model, routing, reasoning, and workspace files">
+          <lucide:LucideIcon Kind="FolderCog" Size="18"/>
         </Button>
         <Button x:Name="McpServersMenuItem" Classes="menu-item" DockPanel.Dock="Top"
                 Width="40" Height="34" Padding="0"
@@ -75,14 +75,6 @@
                 IsVisible="{Binding HasWorkspace}"
                 ToolTip.Tip="Close workspace — stop every agent and return to the launcher">
           <lucide:LucideIcon Kind="LogOut" Size="18"/>
-        </Button>
-        <Button x:Name="WorkspaceSettingsMenuItem" Classes="menu-item" DockPanel.Dock="Bottom"
-                Width="40" Height="34" Padding="0"
-                HorizontalAlignment="Center"
-                Margin="0,2" Command="{Binding OpenWorkspaceSettingsCommand}"
-                IsVisible="{Binding HasWorkspace}"
-                ToolTip.Tip="Workspace settings — session files, skill directories and trusted directories for this workspace">
-          <lucide:LucideIcon Kind="FolderCog" Size="18"/>
         </Button>
       </DockPanel>
     </Border>
