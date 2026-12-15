@@ -16,6 +16,7 @@ internal partial class FileViewerView : UserControl
   private readonly TextEditor? _editor;
   private TextMate.Installation? _highlighting;
   private FileViewerViewModel? _bound;
+  private string? _shownPath;
 
   public FileViewerView()
   {
@@ -54,7 +55,10 @@ internal partial class FileViewerView : UserControl
     }
   }
 
-  /// <summary>Copies the text into the editor and installs the grammar for its extension.</summary>
+  /// <summary>Copies the text into the editor and installs the grammar for its extension.
+  ///     <para>A RELOAD OF THE FILE ALREADY ON SCREEN KEEPS THE READER'S PLACE: the text is
+  ///     replaced under them, so the scroll offset and the caret line carry across. A different
+  ///     file starts at the top.</para></summary>
   private void Render()
   {
     if (_editor is null)
@@ -66,14 +70,38 @@ internal partial class FileViewerView : UserControl
     string text = model?.Text ?? string.Empty;
     if (!string.Equals(_editor.Text, text, StringComparison.Ordinal))
     {
-      _editor.Text = text;
-      _editor.ScrollToHome();
+      Replace(_editor, text, model?.CurrentPath);
     }
+
+    _shownPath = model?.CurrentPath;
 
     if (_highlighting is not null)
     {
       ScriptHighlighting.SetGrammar(_highlighting, model?.LanguageExtension);
     }
+  }
+
+  /// <summary>Puts new text in the editor. The file already on screen keeps the reader's place:
+  ///     the scroll offset and the caret line carry across the replacement. A different file
+  ///     starts at the top.</summary>
+  /// <param name="editor">The editor holding the text.</param>
+  /// <param name="text">The text to show.</param>
+  /// <param name="path">The file the text belongs to.</param>
+  private void Replace(TextEditor editor, string text, string? path)
+  {
+    bool sameFile = _shownPath is not null
+        && string.Equals(_shownPath, path, StringComparison.OrdinalIgnoreCase);
+    double offset = editor.VerticalOffset;
+    int caretLine = editor.TextArea.Caret.Line;
+    editor.Text = text;
+    if (!sameFile)
+    {
+      editor.ScrollToHome();
+      return;
+    }
+
+    editor.ScrollToVerticalOffset(offset);
+    editor.TextArea.Caret.Line = Math.Clamp(caretLine, 1, Math.Max(1, editor.Document.LineCount));
   }
 
   /// <summary>Scrolls the editor to the line a search result named, clamped to the document, so

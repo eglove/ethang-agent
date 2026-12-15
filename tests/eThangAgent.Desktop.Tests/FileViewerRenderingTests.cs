@@ -120,6 +120,30 @@ public sealed class FileViewerRenderingTests : IDisposable
     window.Close();
   }
 
+  /// <summary>A FILE THAT CHANGED UNDER THE READER IS RELOADED IN PLACE: the editor keeps the
+  ///     line the reader was on rather than dropping them back to the top of the file.</summary>
+  [AvaloniaFact]
+  public async Task ReloadingAChangedFile_KeepsTheReadersPlace()
+  {
+    string many = string.Join('\n', Enumerable.Range(1, 400).Select(line => $"line {line}"));
+    (TextEditor editor, FileViewerViewModel viewer, Window window) =
+        await ShowAsync("long.txt", many).ConfigureAwait(true);
+    editor.ScrollToLine(300);
+    Dispatcher.UIThread.RunJobs();
+    double offset = editor.VerticalOffset;
+    Assert.True(offset > 0, "the editor must be scrolled before the reload is measured");
+
+    await File.WriteAllTextAsync(Path.Combine(_root, "long.txt"), many + "\nlast line", Ct)
+        .ConfigureAwait(true);
+    await viewer.ReloadIfChangedAsync().ConfigureAwait(true);
+    Dispatcher.UIThread.RunJobs();
+
+    Assert.Contains("last line", editor.Text, StringComparison.Ordinal);
+    Assert.Equal(offset, editor.VerticalOffset, precision: 0);
+    window.Close();
+    viewer.Dispose();
+  }
+
   /// <summary>The grammar set keys on the DOTTED extension: a bare extension finds no grammar,
   ///     which is what left every code file uncoloured.</summary>
   [Fact]

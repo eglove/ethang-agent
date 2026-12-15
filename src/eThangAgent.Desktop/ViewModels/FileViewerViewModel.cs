@@ -38,6 +38,7 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
   private readonly IPptxAccess? _pptx;
   private readonly Action<Action> _marshal;
   private CancellationTokenSource? _inFlight;
+  private (DateTime LastWriteUtc, long Length)? _loadedStamp;
   private int _pdfPageCount;
   private int _pptxSlideCount;
   private int _revealToken;
@@ -208,6 +209,69 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
     return _disposed ? Task.CompletedTask : Marshal(() => ShowCoreAsync(fullPath, line));
   }
 
+  /// <summary>Re-reads the open file when it changed on disk since it was read, and does
+  ///     nothing when it did not.
+  ///     <para>THE STAMP IS THE FILE'S SIZE AND LAST WRITE, so a change anywhere else in the
+  ///     workspace - which the Files view's watch sees - leaves the open file alone rather than
+  ///     re-showing it and dropping the reader back to the top.</para>
+  ///     <para>A RELOAD KEEPS WHAT IS ON SCREEN while it reads: the panel is not returned to its
+  ///     empty state, so a file that is being edited does not blank and reload under the reader.
+  ///     </para></summary>
+  public Task ReloadIfChangedAsync() =>
+      _disposed || CurrentPath is not { } path || !File.Exists(path) || StampOf(path) == _loadedStamp
+          ? Task.CompletedTask
+          : Marshal(() => ReloadCoreAsync(path));
+
+  /// <summary>Re-reads the open file in place, keeping the panel's heading and its contents
+  ///     until the new read lands.</summary>
+  /// <param name="fullPath">The absolute path of the file on screen.</param>
+  private async Task ReloadCoreAsync(string fullPath)
+  {
+    CancellationToken token = BeginLoad();
+    long size = SizeOf(fullPath);
+    Detail = DescribeSize(size);
+    try
+    {
+      await LoadAsync(fullPath, size, Path.GetExtension(fullPath), token).ConfigureAwait(true);
+      if (!token.IsCancellationRequested)
+      {
+        _loadedStamp = StampOf(fullPath);
+      }
+    }
+    catch (OperationCanceledException)
+    {
+      // A newer selection replaced this one; its own load owns the panel now.
+    }
+#pragma warning disable CA1031 // Named decision: a viewer that cannot read a file says so; a fault escaping here would leave the panel blank with nothing to act on.
+    catch (Exception ex)
+    {
+      if (!token.IsCancellationRequested)
+      {
+        Fail(ex.Message);
+      }
+    }
+#pragma warning restore CA1031
+  }
+
+  /// <summary>A file's size and last write, or null when it cannot be read.</summary>
+  /// <param name="path">The absolute path of the file.</param>
+  private static (DateTime LastWriteUtc, long Length)? StampOf(string path)
+  {
+    try
+    {
+      FileInfo info = new(path);
+      return info.Exists ? (info.LastWriteTimeUtc, info.Length) : null;
+    }
+    catch (IOException)
+    {
+      return null;
+    }
+    catch (UnauthorizedAccessException)
+    {
+      return null;
+    }
+  }
+
   /// <summary>Runs a load on the UI thread and completes when it has finished.</summary>
   /// <param name="load">The load to run.</param>
   private Task Marshal(Func<Task> load)
@@ -257,6 +321,11 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
     try
     {
       await LoadAsync(fullPath, size, extension, token);
+      if (!token.IsCancellationRequested)
+      {
+        _loadedStamp = StampOf(fullPath);
+      }
+
       RevealIfAsked(line, token);
     }
     catch (OperationCanceledException)
@@ -406,6 +475,7 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
   private void Reset()
   {
     IsLoading = false;
+    _loadedStamp = null;
     Kind = FileViewerKind.None;
     Notice = null;
     Error = null;

@@ -308,4 +308,49 @@ public sealed class FilesViewViewModelTests : IDisposable
     Assert.Equal("1 file \u00B7 1 line", FilesViewViewModel.DescribeSearch(1, 1, false, null));
     Assert.Equal("broken", FilesViewViewModel.DescribeSearch(1, 1, false, "broken"));
   }
+
+  /// <summary>A CHANGE ELSEWHERE IN THE WORKSPACE IS NOT A CHANGE TO THE OPEN FILE. Re-showing
+  ///     it re-renders the editor and drops the reader back to the top of a file they were
+  ///     reading, so a refresh that leaves the open file alone leaves its text alone.</summary>
+  [Fact]
+  public async Task RefreshFromDisk_LeavesTheOpenFileAlone_WhenItDidNotChange()
+  {
+    _ = Write("notes.txt", "hello");
+    string other = Write("other.txt", "one");
+    using FilesViewViewModel vm = Build();
+    await vm.RefreshAsync(Ct);
+    await vm.SelectAsync(vm.Rows.Single(row => row.Name == "notes.txt"));
+    List<string?> textChanges = [];
+    vm.Viewer.PropertyChanged += (_, e) =>
+    {
+      if (e.PropertyName == nameof(FileViewerViewModel.Text))
+      {
+        textChanges.Add(vm.Viewer.Text);
+      }
+    };
+
+    await File.WriteAllTextAsync(other, "one and a half", Ct);
+    Assert.Equal("hello", vm.Viewer.Text);
+    Assert.Equal(FileViewerKind.Text, vm.Viewer.Kind);
+    await vm.RefreshFromDiskAsync(Ct);
+
+    Assert.Equal("hello", vm.Viewer.Text);
+    Assert.Empty(textChanges);
+  }
+
+  /// <summary>The open file changing on disk still reaches the panel: the refresh is what
+  ///     keeps a reader looking at the file they are editing.</summary>
+  [Fact]
+  public async Task RefreshFromDisk_ReloadsTheOpenFile_WhenItChanged()
+  {
+    string open = Write("notes.txt", "hello");
+    using FilesViewViewModel vm = Build();
+    await vm.RefreshAsync(Ct);
+    await vm.SelectAsync(vm.Rows.Single(row => row.Name == "notes.txt"));
+
+    await File.WriteAllTextAsync(open, "hello, and more", Ct);
+    await vm.RefreshFromDiskAsync(Ct);
+
+    Assert.Equal("hello, and more", vm.Viewer.Text);
+  }
 }

@@ -594,6 +594,14 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
       return;
     }
 
+    await RefreshFromDiskAsync(ct).ConfigureAwait(false);
+  }
+
+  /// <summary>What a settled filesystem change does: re-read the tree, re-read the open file,
+  ///     and re-run the search when one is showing.</summary>
+  /// <param name="ct">Cancels the reads.</param>
+  public async Task RefreshFromDiskAsync(CancellationToken ct = default)
+  {
     await RefreshAsync(ct).ConfigureAwait(false);
     await ReloadOpenFileAsync().ConfigureAwait(false);
     if (SearchQuery.Trim().Length > 0)
@@ -602,7 +610,9 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
     }
   }
 
-  /// <summary>Re-reads the file on screen when it changed underneath the reader.</summary>
+  /// <summary>Re-reads the file on screen when it changed underneath the reader, and leaves
+  ///     it alone when it did not: the viewer marshals its own loads, so the reload is awaited
+  ///     rather than started and left behind.</summary>
   private async Task ReloadOpenFileAsync()
   {
     if (Viewer.CurrentPath is not { } path || !File.Exists(path))
@@ -610,7 +620,7 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
       return;
     }
 
-    await ApplyAsync(() => _ = Viewer.ShowAsync(path)).ConfigureAwait(false);
+    await Viewer.ReloadIfChangedAsync().ConfigureAwait(false);
   }
 
   /// <summary>A filesystem change refreshes the tree only when it sits in a directory the tree
