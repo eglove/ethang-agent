@@ -390,6 +390,23 @@ public sealed class LibGit2RepositoryAccessTests : IDisposable
   }
 
   [Fact]
+  public async Task GetSnapshotAsync_RepositoryThatFailsTwice_ReturnsAFailureInsteadOfThrowing()
+  {
+    InitRepo();
+    Write("a.txt", "one\n");
+    _ = CommitAll("init");
+    Result<GitRepositorySnapshot> warm = await _access.GetSnapshotAsync(_root, TestContext.Current.CancellationToken);
+    Assert.True(warm.IsSuccess);
+
+    await File.WriteAllTextAsync(Path.Combine(_root, ".git", "HEAD"), "not a ref\n", TestContext.Current.CancellationToken);
+
+    Result<GitRepositorySnapshot> r = await _access.GetSnapshotAsync(_root, TestContext.Current.CancellationToken);
+
+    Assert.False(r.IsSuccess);
+    Assert.Equal("GitError", r.Error.Code);
+  }
+
+  [Fact]
   public async Task GetBranchAsync_DetachedHead_ReportsDetached()
   {
     InitRepo();

@@ -33,6 +33,18 @@ public sealed class GitDiffViewModelTests
   }
 
   [Fact]
+  public void Show_NotifiesShowsHintSoTheHintHides()
+  {
+    GitDiffViewModel vm = new();
+    List<string?> changed = [];
+    vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+
+    vm.Show(Patch());
+
+    Assert.Contains(nameof(GitDiffViewModel.ShowsHint), changed);
+  }
+
+  [Fact]
   public void Show_BinaryFile_NamesItInsteadOfRenderingLines()
   {
     GitDiffViewModel vm = new();

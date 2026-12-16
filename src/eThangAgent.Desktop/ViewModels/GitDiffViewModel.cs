@@ -14,6 +14,7 @@ internal sealed partial class GitDiffViewModel : ObservableObject
   /// <summary>The patch lines, one per document line, in the order the editor shows them.</summary>
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(HasLines))]
+  [NotifyPropertyChangedFor(nameof(ShowsHint))]
   public partial IReadOnlyList<GitPatchLine> Lines { get; private set; } = [];
 
   /// <summary>The document text: the code of every line, one per line, with no diff prefix.

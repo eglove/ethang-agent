@@ -44,7 +44,8 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   private readonly FileSystemWatcher? _gitWatcher;
   private readonly CancellationTokenSource _cancelled = new();
   private readonly Lock _gate = new();
-  private Task _refresh = Task.CompletedTask;
+  private bool _refreshing;
+  private bool _refreshPending;
   private bool _started;
   private bool _disposed;
 
@@ -144,20 +145,23 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   [ObservableProperty]
   public partial GitHistoryRowViewModel? SelectedCommit { get; private set; }
 
-  /// <summary>Starts the watch and runs the first read. Idempotent, and never starts for a
-  ///     view nobody is looking at: a collapsed workbench costs nothing.
-  ///     <para>The initial read runs even when the live watch could not start, so a workspace
-  ///     on a network drive still shows its status once.</para></summary>
+  /// <summary>Starts the watch and reads the repository. Calling it again re-reads without
+  ///     restarting the watch, so selecting the view always shows the repository as it is now.
+  ///     <para>The read runs even when the live watch could not start, so a workspace on a
+  ///     network drive still shows its status once.</para></summary>
   public void Start()
   {
-    if (_disposed || _started)
+    if (_disposed)
     {
       return;
     }
 
-    _started = true;
-    _worktreeWatcher?.EnableRaisingEvents = true;
-    _gitWatcher?.EnableRaisingEvents = true;
+    if (!_started)
+    {
+      _started = true;
+      _worktreeWatcher?.EnableRaisingEvents = true;
+      _gitWatcher?.EnableRaisingEvents = true;
+    }
 
     RequestRefresh();
   }
@@ -182,7 +186,8 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
       return;
     }
 
-    Result<GitRepositorySnapshot> snapshot = await _git.GetSnapshotAsync(_workspaceRoot, ct).ConfigureAwait(false);
+    Result<GitRepositorySnapshot> snapshot = await ReadAsync(
+        () => _git.GetSnapshotAsync(_workspaceRoot, ct)).ConfigureAwait(false);
     if (!snapshot.IsSuccess)
     {
       await ApplyAsync(() => RenderUnavailable(snapshot.Error)).ConfigureAwait(false);
@@ -228,7 +233,8 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     }
 
     string from = Commits[^1].Sha;
-    Result<GitHistoryPage> page = await _git.GetHistoryAsync(_workspaceRoot, from, HistoryPageSize, ct).ConfigureAwait(false);
+    Result<GitHistoryPage> page = await ReadAsync(
+        () => _git.GetHistoryAsync(_workspaceRoot, from, HistoryPageSize, ct)).ConfigureAwait(false);
     if (!page.IsSuccess)
     {
       return;
@@ -357,7 +363,7 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
           .SelectMany(group => group.Files)
           .FirstOrDefault(row => string.Equals(KeyOf(row), key, StringComparison.Ordinal));
 
-  private static string KeyOf(GitChangeRowViewModel row) => $"{row.Scope}|{row.Path}";
+  private static string KeyOf(GitChangeRowViewModel row) => $"{row.CommitSha}|{row.Scope}|{row.Path}";
 
   /// <summary>Renders a workspace that cannot be read as a git repository. The reason is
   ///     NAMED: 'not a git repository' is an empty state a person can act on, while a blank
@@ -400,7 +406,9 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
     await ApplyAsync(() => Diff.Clear("DIFF")).ConfigureAwait(false);
   }
 
-  /// <summary>Reads the patch for one row and renders it.</summary>
+  /// <summary>Reads the patch for one row and renders it. The result is matched to the
+  ///     selection by file identity rather than row object, because a refresh rebuilds every
+  ///     row and a patch that lands after one still belongs to the file the reader picked.</summary>
   private async Task LoadChangeDiffAsync(GitChangeRowViewModel row, CancellationToken ct)
   {
     if (_git is null)
@@ -408,13 +416,14 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
       return;
     }
 
+    string key = KeyOf(row);
     Result<GitFilePatch> patch = row.CommitSha is { Length: > 0 } sha
-        ? await _git.GetCommitFilePatchAsync(_workspaceRoot, sha, row.Path, ct).ConfigureAwait(false)
-        : await _git.GetWorkingFilePatchAsync(
-            _workspaceRoot, row.Scope ?? GitPatchScope.Unstaged, row.Path, ct).ConfigureAwait(false);
+        ? await ReadAsync(() => _git.GetCommitFilePatchAsync(_workspaceRoot, sha, row.Path, ct)).ConfigureAwait(false)
+        : await ReadAsync(() => _git.GetWorkingFilePatchAsync(
+            _workspaceRoot, row.Scope ?? GitPatchScope.Unstaged, row.Path, ct)).ConfigureAwait(false);
     await ApplyAsync(() =>
     {
-      if (!ReferenceEquals(SelectedChange, row))
+      if (SelectedChange is not { } selected || !string.Equals(KeyOf(selected), key, StringComparison.Ordinal))
       {
         return;
       }
@@ -439,7 +448,8 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
       return;
     }
 
-    Result<GitHistoryPage> page = await _git.GetHistoryAsync(_workspaceRoot, null, HistoryPageSize, ct).ConfigureAwait(false);
+    Result<GitHistoryPage> page = await ReadAsync(
+        () => _git.GetHistoryAsync(_workspaceRoot, null, HistoryPageSize, ct)).ConfigureAwait(false);
     if (!page.IsSuccess)
     {
       await ApplyAsync(() =>
@@ -486,7 +496,8 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
       return;
     }
 
-    Result<GitCommitDetail> detail = await _git.GetCommitAsync(_workspaceRoot, row.Sha, ct).ConfigureAwait(false);
+    Result<GitCommitDetail> detail = await ReadAsync(
+        () => _git.GetCommitAsync(_workspaceRoot, row.Sha, ct)).ConfigureAwait(false);
     if (!detail.IsSuccess)
     {
       await ApplyAsync(() =>
@@ -591,17 +602,21 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   }
 
   /// <summary>Schedules one debounced refresh; overlapping schedules coalesce, so a burst of
-  ///     writes costs one read.</summary>
+  ///     writes costs one read. A signal that arrives while a refresh is running marks one more
+  ///     pass to run after it finishes, so the view settles on the repository's latest state
+  ///     rather than the state a read happened to see.</summary>
   private void RequestRefresh()
   {
     lock (_gate)
     {
-      if (!_refresh.IsCompleted)
+      if (_refreshing)
       {
+        _refreshPending = true;
         return;
       }
 
-      _refresh = DebouncedRefreshAsync(_cancelled.Token);
+      _refreshing = true;
+      _ = DebouncedRefreshAsync(_cancelled.Token);
     }
   }
 
@@ -609,14 +624,57 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   {
     try
     {
-      await Task.Delay(Debounce, ct).ConfigureAwait(false);
-    }
-    catch (OperationCanceledException)
-    {
-      return;
-    }
+      while (true)
+      {
+        lock (_gate)
+        {
+          _refreshPending = false;
+        }
 
-    await RefreshAsync(ct).ConfigureAwait(false);
+        try
+        {
+          await Task.Delay(Debounce, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+          return;
+        }
+
+        await RefreshAsync(ct).ConfigureAwait(false);
+
+        lock (_gate)
+        {
+          if (!_refreshPending)
+          {
+            _refreshing = false;
+            return;
+          }
+        }
+      }
+    }
+    finally
+    {
+      lock (_gate)
+      {
+        _refreshing = false;
+      }
+    }
+  }
+
+  /// <summary>Runs one seam read, reporting a thrown failure as a failed result so a refresh
+  ///     or a click renders the reason instead of dying silently.</summary>
+  private static async Task<Result<T>> ReadAsync<T>(Func<Task<Result<T>>> read)
+  {
+    try
+    {
+      return await read().ConfigureAwait(false);
+    }
+#pragma warning disable CA1031 // a seam that throws is reported as a read failure, not left to escape a fire-and-forget call
+    catch (Exception ex)
+#pragma warning restore CA1031
+    {
+      return Result.Failure<T>(new DomainError("GitError", ex.Message));
+    }
   }
 
   /// <summary>Creates a watch over a directory, or null when it cannot be watched. Named

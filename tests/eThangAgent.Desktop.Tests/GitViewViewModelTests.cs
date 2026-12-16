@@ -35,8 +35,19 @@ public sealed class GitViewViewModelTests
 
     public List<string?> HistoryPages { get; } = [];
 
+    public Exception? SnapshotThrows { get; set; }
+
+    public Exception? PatchThrows { get; set; }
+
+    public Queue<Task> PatchGates { get; } = new();
+
+    public int SnapshotReads { get; private set; }
+
     public Task<Result<GitRepositorySnapshot>> GetSnapshotAsync(string repoPath, CancellationToken ct = default)
-        => Task.FromResult(Snapshot);
+    {
+      SnapshotReads++;
+      return SnapshotThrows is { } failure ? Task.FromException<Result<GitRepositorySnapshot>>(failure) : Task.FromResult(Snapshot);
+    }
 
     public Task<Result<string>> GetBranchAsync(string repoPath, CancellationToken ct = default)
         => Task.FromResult(Result.Success("master"));
@@ -52,11 +63,16 @@ public sealed class GitViewViewModelTests
         string repoPath, string sha, CancellationToken ct = default)
         => Task.FromResult(Commit);
 
-    public Task<Result<GitFilePatch>> GetWorkingFilePatchAsync(
+    public async Task<Result<GitFilePatch>> GetWorkingFilePatchAsync(
         string repoPath, GitPatchScope scope, string path, CancellationToken ct = default)
     {
       WorkingPatchRequests.Add((scope, path));
-      return Task.FromResult(Patch);
+      if (PatchGates.Count > 0)
+      {
+        await PatchGates.Dequeue().ConfigureAwait(true);
+      }
+
+      return PatchThrows is { } failure ? throw failure : Patch;
     }
 
     public Task<Result<GitFilePatch>> GetCommitFilePatchAsync(
@@ -249,6 +265,68 @@ public sealed class GitViewViewModelTests
   }
 
   [Fact]
+  public async Task Refresh_WhenTheSeamThrows_RendersTheFailure()
+  {
+    FakeGit git = new() { SnapshotThrows = new InvalidOperationException("boom") };
+    using GitViewViewModel vm = Build(git);
+
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal("git status unavailable: boom", vm.EmptyReason);
+    Assert.Equal("error", vm.StatusLine);
+  }
+
+  [Fact]
+  public async Task SelectChangeAsync_WhenTheSeamThrows_RendersTheFailure()
+  {
+    FakeGit git = new()
+    {
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [], [File("a.cs")], [], [])),
+      PatchThrows = new InvalidOperationException("boom"),
+    };
+    using GitViewViewModel vm = Build(git);
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    await vm.SelectChangeAsync(vm.ChangeGroups[0].Files[0], TestContext.Current.CancellationToken);
+
+    Assert.Equal("diff unavailable: boom", vm.Diff.Error);
+  }
+
+  [Fact]
+  public async Task SelectChangeAsync_PatchLandingAfterARefresh_StillShowsTheDiff()
+  {
+    GitFilePatch patch = new("a.cs", GitFileState.Modified, false, false, 1, 0,
+    [
+      new GitPatchLine(GitPatchLineKind.Hunk, 0, 0, "@@ -1 +1 @@"),
+      new GitPatchLine(GitPatchLineKind.Added, 0, 1, "new"),
+    ]);
+    TaskCompletionSource clickGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    TaskCompletionSource refreshGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    FakeGit git = new()
+    {
+      Snapshot = Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [], [File("a.cs")], [], [])),
+      Patch = Result.Success(patch),
+    };
+    git.PatchGates.Enqueue(clickGate.Task);
+    git.PatchGates.Enqueue(refreshGate.Task);
+    using GitViewViewModel vm = Build(git);
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    Task click = vm.SelectChangeAsync(vm.ChangeGroups[0].Files[0], TestContext.Current.CancellationToken);
+    await WaitForAsync(() => git.WorkingPatchRequests.Count == 1);
+    Task refresh = vm.RefreshAsync(TestContext.Current.CancellationToken);
+    await WaitForAsync(() => git.WorkingPatchRequests.Count == 2);
+    clickGate.SetResult();
+    await click.ConfigureAwait(true);
+
+    Assert.NotEmpty(vm.Diff.Lines);
+    refreshGate.SetResult();
+    await refresh.ConfigureAwait(true);
+  }
+
+  [Fact]
   public async Task Refresh_KeepsTheSelectionOnTheSameFile()
   {
     FakeGit git = new()
@@ -376,6 +454,20 @@ public sealed class GitViewViewModelTests
 
     await WaitForAsync(() => vm.ChangeGroups.Count == 1);
     _ = Assert.Single(vm.ChangeGroups);
+  }
+
+  [Fact]
+  public async Task Start_WhenAlreadyStarted_ReadsAgain()
+  {
+    FakeGit git = new();
+    using GitViewViewModel vm = Build(git);
+
+    vm.Start();
+    await WaitForAsync(() => git.SnapshotReads >= 1);
+    vm.Start();
+
+    await WaitForAsync(() => git.SnapshotReads >= 2);
+    Assert.True(git.SnapshotReads >= 2);
   }
 
   private static Task WaitForAsync(Func<bool> condition) => WaitForAsync(condition, TestCeiling.Value);

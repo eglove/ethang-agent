@@ -159,6 +159,66 @@ public sealed class GitViewWatchTests : IDisposable
   }
 
   [Fact]
+  public async Task AChangeDuringARefresh_IsReadAfterItFinishes()
+  {
+    BlockingGit git = new();
+    using GitViewViewModel vm = Build(git);
+    vm.Start();
+    await WaitForAsync(() => git.Reads == 1);
+
+    await File.WriteAllTextAsync(Path.Combine(_root, "a.txt"), "edited elsewhere",
+        TestContext.Current.CancellationToken);
+    await Task.Delay(400, TestContext.Current.CancellationToken).ConfigureAwait(true);
+    git.ReleaseFirst();
+
+    await WaitForAsync(() => git.Reads >= 2);
+    Assert.True(git.Reads >= 2, "a change that lands during a refresh must be read after it finishes.");
+  }
+
+  /// <summary>Holds the first snapshot read open until the test releases it, so a change can be
+  ///     made while a refresh is in flight.</summary>
+  private sealed class BlockingGit : IGitRepositoryAccess
+  {
+    private readonly TaskCompletionSource _first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _reads;
+
+    public int Reads => Volatile.Read(ref _reads);
+
+    public void ReleaseFirst() => _first.TrySetResult();
+
+    public async Task<Result<GitRepositorySnapshot>> GetSnapshotAsync(string repoPath, CancellationToken ct = default)
+    {
+      int read = Interlocked.Increment(ref _reads);
+      if (read == 1)
+      {
+        await _first.Task.ConfigureAwait(true);
+      }
+
+      return Result.Success(new GitRepositorySnapshot(
+          "master", false, null, 0, 0, null, [], [new GitWorkingFile("a.txt", GitFileState.Modified, 1, 0)], [], []));
+    }
+
+    public Task<Result<string>> GetBranchAsync(string repoPath, CancellationToken ct = default)
+        => Task.FromResult(Result.Success("master"));
+
+    public Task<Result<GitHistoryPage>> GetHistoryAsync(
+        string repoPath, string? fromSha, int take, CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new GitHistoryPage([], false)));
+
+    public Task<Result<GitCommitDetail>> GetCommitAsync(
+        string repoPath, string sha, CancellationToken ct = default)
+        => Task.FromResult(Result.Failure<GitCommitDetail>(new DomainError("GitError", "unused")));
+
+    public Task<Result<GitFilePatch>> GetWorkingFilePatchAsync(
+        string repoPath, GitPatchScope scope, string path, CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new GitFilePatch(path, GitFileState.Modified, false, false, 0, 0, [])));
+
+    public Task<Result<GitFilePatch>> GetCommitFilePatchAsync(
+        string repoPath, string sha, string path, CancellationToken ct = default)
+        => Task.FromResult(Result.Failure<GitFilePatch>(new DomainError("GitError", "unused")));
+  }
+
+  [Fact]
   public async Task NotARepository_RendersAnEmptyState_NotAnError()
   {
     using GitViewViewModel vm = Build(new NotARepoGit());

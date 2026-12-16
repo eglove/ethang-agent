@@ -87,23 +87,13 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
 
   /// <summary>Opens the handle on first use and runs <paramref name="work"/>; a library
   ///     failure reopens the handle once, because a cached handle goes stale when the
-  ///     repository is replaced underneath it.</summary>
+  ///     repository is replaced underneath it. A failure on the reopened handle is reported
+  ///     as a failed result, never thrown.</summary>
   private static Result<T> Execute<T>(Slot slot, string key, string repoPath, Func<Repository, T> work)
   {
     try
     {
-      Repository repo = slot.Repository ??= Open(key);
-      try
-      {
-        return Result.Success(work(repo));
-      }
-      catch (LibGit2SharpException)
-      {
-        repo.Dispose();
-        slot.Repository = null;
-        Repository reopened = slot.Repository = Open(key);
-        return Result.Success(work(reopened));
-      }
+      return Result.Success(Attempt(slot, key, work));
     }
     catch (RepositoryNotFoundException)
     {
@@ -112,6 +102,24 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
     catch (LibGit2SharpException ex)
     {
       return Result.Failure<T>(new DomainError("GitError", ex.Message));
+    }
+  }
+
+  /// <summary>Runs one read against the cached handle, reopening it once when the library
+  ///     refuses the handle.</summary>
+  private static T Attempt<T>(Slot slot, string key, Func<Repository, T> work)
+  {
+    try
+    {
+      Repository repo = slot.Repository ??= Open(key);
+      return work(repo);
+    }
+    catch (LibGit2SharpException)
+    {
+      slot.Repository?.Dispose();
+      slot.Repository = null;
+      Repository reopened = slot.Repository = Open(key);
+      return work(reopened);
     }
   }
 
