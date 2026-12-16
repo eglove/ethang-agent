@@ -144,7 +144,19 @@ internal sealed partial class AgentTabViewModel : ObservableObject
 
   /// <summary>The tab's workbench rail (D6): workspace-scoped, shared by every cell, and
   ///     unchanged by a cell's arrival or departure.</summary>
-  public WorkbenchViewModel Workbench { get; }
+  [ObservableProperty]
+  public partial WorkbenchViewModel Workbench { get; private set; }
+
+  /// <summary>Rebuilds the rail over the workspace's current services, disposing the rail it
+  ///     replaces.</summary>
+  /// <param name="build">Builds the rail.</param>
+  public void RebuildWorkbench(Func<WorkbenchViewModel> build)
+  {
+    ArgumentNullException.ThrowIfNull(build);
+    WorkbenchViewModel previous = Workbench;
+    Workbench = build();
+    previous.Dispose();
+  }
 
   /// <summary>The name the tab strip shows.</summary>
   public string Title { get; }
@@ -581,6 +593,36 @@ internal sealed partial class AgentTabViewModel : ObservableObject
     }
 
     _workflowFactLeases.Clear();
+  }
+
+  /// <summary>Per-session leases for the feed that forwards a session's facts onto the
+  ///     workspace's own stream.</summary>
+  private readonly Dictionary<AgentId, IDisposable> _sessionFactLeases = [];
+
+  /// <summary>Attaches the workspace-forwarding feed for ONE session of this tab.</summary>
+  /// <param name="sessionId">The session whose stream the lease covers.</param>
+  /// <param name="lease">The subscription.</param>
+  public void AttachSessionFacts(AgentId sessionId, IDisposable lease)
+  {
+    ArgumentNullException.ThrowIfNull(lease);
+    if (_sessionFactLeases.Remove(sessionId, out IDisposable? prior))
+    {
+      prior.Dispose();
+    }
+
+    _sessionFactLeases[sessionId] = lease;
+  }
+
+  /// <summary>Disposes every workspace-forwarding feed (tab close). Safe when none was
+  ///     attached.</summary>
+  public void DetachSessionFacts()
+  {
+    foreach (IDisposable lease in _sessionFactLeases.Values)
+    {
+      lease.Dispose();
+    }
+
+    _sessionFactLeases.Clear();
   }
 
   /// <summary>Attaches the statusline branch watcher over the tab's workspace.

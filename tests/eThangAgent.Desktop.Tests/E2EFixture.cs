@@ -198,13 +198,16 @@ internal static class E2E
           throw new InvalidOperationException("E2E stream sink fired before the session view-model was initialized"))
           .ApplyUiStreamEventAsync(evt));
       Shell = await MainViewModel.ForPrebuiltSessionAsync(session, sink,
-          LanguageInstallerFactory is null && UiMarshal is null
-              ? null
-              : new MainViewModelOptions
-              {
-                LanguageInstaller = LanguageInstallerFactory?.Invoke(_services),
-                UiMarshal = UiMarshal,
-              })
+          new MainViewModelOptions
+          {
+            LanguageInstaller = LanguageInstallerFactory?.Invoke(_services),
+            UiMarshal = UiMarshal,
+            // THE WORKSPACE'S OWN SERVICES, wired as the desktop host wires them: the rail
+            // and the statusline's branch watcher read the workspace, not an agent's container.
+            WorkspaceRoot = effectiveWorkspaceRoot,
+            WorkspaceServicesFactory = _ => WorkspaceComposition.CreateWorkspace(
+                settings, effectiveWorkspaceRoot, _services.GetRequiredService<AppDatabase>()),
+          })
           .ConfigureAwait(false);
       Vm = Shell.Tabs[0].ViewModel;
       sessionVmRef = Vm;

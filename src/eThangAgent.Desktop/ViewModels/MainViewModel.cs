@@ -783,6 +783,13 @@ internal sealed partial class MainViewModel : ObservableObject
     {
       OnPropertyChanged(nameof(HasAgents));
     }
+
+    if (e.PropertyName == nameof(AgentTabViewModel.Workbench)
+        && sender is AgentTabViewModel tab
+        && ReferenceEquals(tab, SelectedTab))
+    {
+      Workbench = tab.Workbench;
+    }
   }
 
   /// <summary>Menu-bar entry point: raises the settings request. The view shows the
@@ -2914,36 +2921,35 @@ internal sealed partial class MainViewModel : ObservableObject
     return name.Length > 0 ? name : workspaceRoot;
   }
 
-  /// <summary>Builds ONE workbench rail for a workspace tab (issue #307 D6). The rail is
-  ///     workspace-scoped - plans, git, PRs, and the database are the workspace's, not any one
-  ///     agent's - so it is built per TAB and shared by every cell in it.
+  /// <summary>Builds ONE workbench rail over the workspace's own services, whichever tab shows
+  ///     it. The rail is workspace-scoped - plans, git, PRs, and the database are the
+  ///     workspace's, not any one agent's - so no agent's container is load-bearing in a pane
+  ///     that outlives it.
   ///     <para>Every view renders its own unavailable state when its seam is null, so a host
   ///     without one of these services gets a working rail rather than a blank pane.</para></summary>
-  private WorkbenchViewModel BuildWorkbench(AgentSession session) => new(
+  /// <param name="services">The workspace's container, or null when none is wired.</param>
+  /// <param name="workspaceRoot">The workspace the views are rooted at.</param>
+  private WorkbenchViewModel BuildRail(IServiceProvider? services, string workspaceRoot) => new(
       new WorkflowsViewViewModel(
-          session.Services.GetService<IWorkflowStore>(),
-          session.Services.GetService<IChangeSignal>(),
+          services?.GetService<IWorkflowStore>(),
+          services?.GetService<IChangeSignal>(),
           _uiMarshal,
-          events: session.Services.GetService<IAgentEvents>(),
-          scripts: session.Services.GetService<WorkflowScriptLocator>(),
-          // A run's status is a record, not a liveness signal: a run left Running by a closed
-          // app reads exactly like one being driven, and nothing continues the first on its own.
-          liveness: session.Services.GetService<IWorkflowRunLiveness>()),
+          events: services?.GetService<IAgentEvents>(),
+          scripts: services?.GetService<WorkflowScriptLocator>(),
+          liveness: RailLiveness()),
       // The git view watches the WORKSPACE ROOT (never .git): working-tree edits are the thing
       // it exists to show, and they never touch .git.
       new GitViewViewModel(
-          session.WorkspaceRoot,
-          session.Services.GetService<IGitRepositoryAccess>(),
+          workspaceRoot,
+          services?.GetService<IGitRepositoryAccess>(),
           _uiMarshal),
-      BuildFilesView(session.Services, session.WorkspaceRoot),
-      // The LEDGER view (issue #318): the state keys are workspace-scoped, and its primary
-      // source is the StateChangedEvent the host forwards over the wire.
-      BuildLedgerView(session),
+      BuildFilesView(services, workspaceRoot),
+      BuildWorkspaceLedgerView(services),
       // The workspace's own UI: present only when the workspace authored one.
       WorkspaceUi,
       // The app's own database: read-only, over the same seam the db_query tool uses.
       new DatabaseViewViewModel(
-          session.Services.GetService<ISelfDatabaseAccess>(),
+          services?.GetService<ISelfDatabaseAccess>(),
           _uiMarshal));
 
   /// <summary>Builds the bound workspace's own services from the current settings, or null when
@@ -2957,28 +2963,8 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <summary>The workspace's views over the workspace's own services: what the window shows
   ///     before any agent exists. Every view renders its own unavailable state when its seam is
   ///     missing, so a host without a workspace composition still gets a working strip.</summary>
-  private WorkbenchViewModel? BuildWorkspaceWorkbench()
-  {
-    if (WorkspaceRoot is null)
-    {
-      return null;
-    }
-
-    IServiceProvider? services = _workspaceServices?.Provider;
-    return new WorkbenchViewModel(
-        new WorkflowsViewViewModel(
-            services?.GetService<IWorkflowStore>(),
-            services?.GetService<IChangeSignal>(),
-            _uiMarshal,
-            events: services?.GetService<IAgentEvents>(),
-            scripts: services?.GetService<WorkflowScriptLocator>(),
-            liveness: services?.GetService<IWorkflowRunLiveness>()),
-        new GitViewViewModel(WorkspaceRoot, services?.GetService<IGitRepositoryAccess>(), _uiMarshal),
-        BuildFilesView(services, WorkspaceRoot),
-        BuildWorkspaceLedgerView(services),
-        WorkspaceUi,
-        new DatabaseViewViewModel(services?.GetService<ISelfDatabaseAccess>(), _uiMarshal));
-  }
+  private WorkbenchViewModel? BuildWorkspaceWorkbench() =>
+      WorkspaceRoot is null ? null : BuildRail(_workspaceServices?.Provider, WorkspaceRoot);
 
   /// <summary>The Files view over a workspace's own services: the tree, the search, and the
   ///     file viewers. Every seam is optional, so a host missing one renders that part's
@@ -3012,6 +2998,23 @@ internal sealed partial class MainViewModel : ObservableObject
     return view;
   }
 
+  /// <summary>Points one tab's workspace-scoped seams at the workspace's current services: its
+  ///     rail, the statusline's branch watcher, and the feed that forwards its sessions' facts
+  ///     onto the workspace's own stream.</summary>
+  /// <param name="tab">The tab to re-seat.</param>
+  private void RebuildTabSeams(AgentTabViewModel tab)
+  {
+    tab.RebuildWorkbench(() => BuildRail(_workspaceServices?.Provider, tab.WorkspaceRoot));
+    tab.AttachBranchWatcher(_workspaceServices?.Provider.GetService<IGitRepositoryAccess>());
+    foreach (AgentCellViewModel cell in tab.Snapshot())
+    {
+      if (cell.Container is { } session)
+      {
+        AttachWorkspaceFacts(session, tab);
+      }
+    }
+  }
+
   /// <summary>Puts the window's own workbench on the view a closed tab was showing, so
   ///     closing the last agent leaves the reader where they were rather than on the agents.
   ///     </summary>
@@ -3026,6 +3029,11 @@ internal sealed partial class MainViewModel : ObservableObject
   {
     _workspaceWorkbench?.Dispose();
     _workspaceWorkbench = BuildWorkspaceWorkbench();
+    foreach (AgentTabViewModel tab in Tabs)
+    {
+      RebuildTabSeams(tab);
+    }
+
     if (SelectedTab is not null)
     {
       return;
@@ -3038,14 +3046,15 @@ internal sealed partial class MainViewModel : ObservableObject
     }
   }
 
-  /// <summary>Builds the workbench an agent tab owns, over that session's container.
+  /// <summary>Builds the workbench an agent tab owns, over the workspace's own services.
   ///     <para>NOTHING IS DISPOSED HERE: the workbench the window was showing belongs either to
   ///     the workspace or to another tab that is still open, and disposing it would leave that
   ///     tab's views dead. The tab that owns this one disposes it when it closes.</para></summary>
-  /// <param name="session">The session whose container answers the views' seams.</param>
+  /// <param name="session">The session the tab is opening for; its workspace roots the views.
+  ///     </param>
   private WorkbenchViewModel BuildTabWorkbench(AgentSession session)
   {
-    WorkbenchViewModel built = BuildWorkbench(session);
+    WorkbenchViewModel built = BuildRail(_workspaceServices?.Provider, session.WorkspaceRoot);
     // THE VIEW THE READER WAS LOOKING AT CARRIES OVER, so opening an agent does not move
     // them off the tab they were reading. A workbench that has already been shown keeps its
     // own view instead.
@@ -3056,22 +3065,6 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     return built;
-  }
-
-  /// <summary>The tab's ledger view (issue #318): the workspace's experiment ledgers, event-driven
-  ///     off <see cref="StateChangedEvent"/> with the change signal as a backstop.
-  ///     <para>EVERY SEAM IS OPTIONAL, so a container that wired no state machinery renders the
-  ///     view's unavailable state rather than a blank pane - the shape every other rail view
-  ///     follows.</para></summary>
-  private LedgerViewViewModel BuildLedgerView(AgentSession session)
-  {
-    LedgerViewViewModel view = new(
-        session.Services.GetService<IExperimentLedgerAccess>(),
-        session.Services.GetService<IChangeSignal>(),
-        _uiMarshal,
-        events: session.Services.GetService<IAgentEvents>());
-    view.Start();
-    return view;
   }
 
   /// <summary>Builds the session view-model with its self-referencing stream sink and
@@ -3350,8 +3343,52 @@ internal sealed partial class MainViewModel : ObservableObject
     ArgumentNullException.ThrowIfNull(sessionVm);
     AttachAgentCells(session, tab);
     AttachWorkflowRunner(session, tab);
-    tab.AttachBranchWatcher(session.Services.GetService<IGitRepositoryAccess>());
+    AttachWorkspaceFacts(session, tab);
+    tab.AttachBranchWatcher(_workspaceServices?.Provider.GetService<IGitRepositoryAccess>());
     tab.AttachCloseCell(CloseCellAsync);
+  }
+
+  /// <summary>Forwards one session's facts onto the workspace's own stream, so the rail's panes
+  ///     hear them with no agent open and no agent's container in their way.
+  ///     <para>THE SESSION'S STREAM IS THE LIVE ONE: a fact written in a conversation host is
+  ///     republished onto the container that launched it, and nothing publishes onto the
+  ///     workspace's own bus. Forwarding is what makes that bus carry them.</para></summary>
+  /// <param name="session">The session whose stream is forwarded.</param>
+  /// <param name="tab">The tab that holds the lease.</param>
+  private void AttachWorkspaceFacts(AgentSession session, AgentTabViewModel tab)
+  {
+    if (session.Services.GetService<IAgentEvents>() is not { } source
+        || _workspaceServices?.Provider.GetService<IAgentEvents>() is not { } workspace)
+    {
+      return;
+    }
+
+    tab.AttachSessionFacts(session.RootId, source.Subscribe(new WorkspaceFactForwarder(workspace)));
+  }
+
+  /// <summary>Whether anything in this app is driving a run: asked of every session container
+  ///     this window still holds, because the runner that drives a run lives in the container
+  ///     that started it.</summary>
+  private ShellRunLiveness RailLiveness() => new(() => LiveSessionContainers);
+
+  /// <summary>The containers of the sessions this window still holds.</summary>
+  private IEnumerable<IServiceProvider> LiveSessionContainers =>
+      Tabs.SelectMany(tab => tab.Snapshot())
+          .Select(cell => cell.Container?.Services)
+          .OfType<IServiceProvider>();
+
+  /// <summary>Republishes one session's facts onto the workspace's own stream.</summary>
+  private sealed class WorkspaceFactForwarder(IAgentEvents workspace) : IAgentEventSubscriber
+  {
+    public void OnEvent(AgentEvent evt) => workspace.Publish(evt);
+  }
+
+  /// <summary>A run is being driven when any container this window holds says so.</summary>
+  private sealed class ShellRunLiveness(Func<IEnumerable<IServiceProvider>> containers)
+      : IWorkflowRunLiveness
+  {
+    public bool IsBeingDriven(int runId) => containers()
+        .Any(services => services.GetService<IWorkflowRunLiveness>()?.IsBeingDriven(runId) == true);
   }
 
   /// <summary>Installs the tab's WORKFLOW RUNNER: the tab becomes its container's workflow owner,
@@ -4275,6 +4312,7 @@ internal sealed partial class MainViewModel : ObservableObject
 
     tab.DetachBranchWatcher();
     tab.DetachAgentCells();
+    tab.DetachSessionFacts();
     // Issue #307 D6: the rail belongs to the tab, so the tab's close is what stops its
     // pollers. A cell's shutdown deliberately leaves a SHARED rail running.
     WorkspaceView view = tab.Workbench.SelectedView;
@@ -4528,6 +4566,8 @@ internal sealed partial class MainViewModel : ObservableObject
           UiStreamSink = uiStreamSink,
           UiMarshal = options?.UiMarshal,
           LanguageInstaller = options?.LanguageInstaller,
+          WorkspaceRoot = options?.WorkspaceRoot,
+          WorkspaceServicesFactory = options?.WorkspaceServicesFactory,
         });
     Result<AgentTabViewModel> opened = await vm.OpenAgentAsync(session.WorkspaceRoot, session.ProviderName);
     return !opened.IsSuccess
