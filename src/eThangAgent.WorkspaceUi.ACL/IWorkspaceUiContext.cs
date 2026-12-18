@@ -66,4 +66,7 @@ public interface IWorkspaceUiContext
   /// <summary>Runs one turn in a background agent and answers when it settles, with its
   ///     report.</summary>
   IWorkspaceUiAgentTurns AgentTurns { get; }
+
+  /// <summary>Opens one of the workspace's files in the desktop's Files tab.</summary>
+  IWorkspaceFileNavigation Navigation { get; }
 }

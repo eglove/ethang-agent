@@ -1078,6 +1078,43 @@ public class ChildHostRootTurnTests
     }
   }
 
+  /// <summary>A send that fails on a dead pipe marks the CONNECTION lost, not merely the
+  ///     send: a runtime that still believed the transport live would hand a reconnect the
+  ///     dead connection, and the resend would fail the same way until the reconnects were
+  ///     spent.
+  ///     <para>NO RECEIVE LOOP RUNS HERE, so the pump cannot observe the break: the send path
+  ///     is the only thing that can, which is what makes this assertion about the send.</para>
+  ///     </summary>
+  [Fact]
+  public async Task RootTurn_OnADeadPipe_MarksTheConnectionLost()
+  {
+    NonReadingPeer peer = await NonReadingPeer.StartAsync().ConfigureAwait(true);
+    NamedPipeChildTransport app = await ConnectAsync(peer.PipeName).ConfigureAwait(true);
+    try
+    {
+      RemoteAgentRuntime runtime = new(app, new RootTurnBudget(
+          TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(10)));
+      await peer.DisposeAsync().ConfigureAwait(true);
+
+      Result<string> turn = await runtime.SendRootTurnAsync(
+          new RootTurnRequest("turn-gone", "hello", []), _ => { },
+          TestContext.Current.CancellationToken).WaitAsync(Limit, TestContext.Current.CancellationToken)
+          .ConfigureAwait(true);
+
+      Assert.False(turn.IsSuccess);
+      Assert.Equal("HostUnavailable", turn.Error.Code);
+      Assert.Contains("could not be put on the wire", turn.Error.Message, StringComparison.Ordinal);
+      Assert.True(runtime.HostLost,
+          "a send that failed on a dead pipe must mark the connection lost");
+      Assert.False(runtime.IsConnected,
+          "a reconnect must not be handed the dead transport");
+    }
+    finally
+    {
+      await app.DisposeAsync().ConfigureAwait(true);
+    }
+  }
+
   /// <summary>Connects the app side to the fake host's pipe, deadline-bounded.</summary>
   private static async Task<NamedPipeChildTransport> ConnectAsync(string pipeName)
       => await NamedPipeChildTransport.ConnectToHostAsync(pipeName, TestContext.Current.CancellationToken)

@@ -71,7 +71,8 @@ internal sealed partial class FileViewerViewModel : ObservableObject, IDisposabl
   }
 
   /// <summary>The absolute path of the file on screen, or null when nothing is.</summary>
-  public string? CurrentPath { get; private set; }
+  [ObservableProperty]
+  public partial string? CurrentPath { get; private set; }
 
   /// <summary>Which viewer the panel is showing.</summary>
   [ObservableProperty]

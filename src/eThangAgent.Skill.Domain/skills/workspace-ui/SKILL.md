@@ -46,6 +46,7 @@ desktop's own views read and act through.
 | `FileEdits` | `IFileEditAccess` - literal replacement inside a file. |
 | `Agents` | `IAgentLaunchCommand` - launch a background agent in this workspace and get its id. |
 | `AgentTurns` | `IWorkspaceUiAgentTurns` - run one turn in a background agent and get its report back. |
+| `Navigation` | `IWorkspaceFileNavigation` - open a workspace file in the desktop's Files tab. |
 
 The context is the whole contract: a UI resolves nothing and reaches nothing the context does
 not name. Everything it returns is a `Result<T>` - branch on `IsSuccess` and show `Error.Message`
@@ -59,6 +60,9 @@ seams above, which are the harness's own objects in the desktop's own process.
 
 - **Files.** `Files`, `FileWrites` and `FileEdits` are the file ACL the harness's own tools use:
   pass an absolute path built from `WorkspaceRoot` and branch on the `Result`.
+  `Navigation.OpenFileAsync(path, line)` opens a file in the desktop's Files tab - the same act
+  a markdown link performs - selecting it and revealing the line when one is named. A path
+  outside the workspace, or one that is not there, is refused.
 - **Agents.** `Agents.StartAsync(new AgentLaunchRequest(prompt, label, model))` starts a
   background session - no card, no tab - and answers with its id. `AgentTurns.RunAsync(new
   WorkspaceUiAgentTurn(prompt, label, model))` runs one turn and answers when it settles, with

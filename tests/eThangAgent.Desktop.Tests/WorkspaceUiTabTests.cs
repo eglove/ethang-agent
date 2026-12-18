@@ -138,6 +138,7 @@ public sealed class WorkspaceUiTabTests : IDisposable
       FileEdits = null!,
       Agents = null!,
       AgentTurns = null!,
+      Navigation = null!,
       Owner = owner,
     }));
     await ui.ActivateAsync().ConfigureAwait(true);

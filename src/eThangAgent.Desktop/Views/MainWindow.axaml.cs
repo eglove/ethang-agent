@@ -33,6 +33,9 @@ internal partial class MainWindow : Window
     _vm = vm;
     DataContext = vm;
     Title = vm.WindowTitle;
+    // The shell's view-models have no top level to reach a clipboard through, so the window
+    // that owns one hands it down.
+    vm.ClipboardWriter = CopyToClipboardAsync;
 
     // Each shell command raises its request event; the window shows the matching dialog and
     // applies the confirmed result through the shell.
@@ -60,6 +63,26 @@ internal partial class MainWindow : Window
     {
       vm.Workbench?.Select(view);
     }
+  }
+
+  /// <summary>Writes text to this window's clipboard. Best effort: a host with no clipboard
+  ///     (headless, a restricted session) copies nothing rather than failing the shell.</summary>
+  /// <param name="text">The text to copy.</param>
+  private async Task CopyToClipboardAsync(string text)
+  {
+    try
+    {
+      if (Clipboard is { } clipboard)
+      {
+        await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, text);
+      }
+    }
+#pragma warning disable CA1031 // Named decision: clipboard copy is best effort; a missing platform clipboard must not crash the shell.
+    catch
+    {
+      // No clipboard available - nothing was copied.
+    }
+#pragma warning restore CA1031
   }
 
   /// <summary>Shows the Sessions dialog (persisted root sessions, already-open ones

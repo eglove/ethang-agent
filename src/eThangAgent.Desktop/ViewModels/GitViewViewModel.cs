@@ -49,12 +49,20 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   private bool _started;
   private bool _disposed;
 
-  public GitViewViewModel(string workspaceRoot, IGitRepositoryAccess? git, Action<Action> marshal)
+  /// <summary>Binds the view to a workspace root and the seams it reads through.</summary>
+  /// <param name="workspaceRoot">The workspace the view is bound to.</param>
+  /// <param name="git">The repository seam, or null when this host offers none.</param>
+  /// <param name="marshal">Runs a render on the UI thread; inline when omitted.</param>
+  /// <param name="openFile">Opens a file the diff pane names in the Files tab, or null when
+  ///     this host offers none.</param>
+  public GitViewViewModel(string workspaceRoot, IGitRepositoryAccess? git, Action<Action> marshal,
+      Func<string, Task>? openFile = null)
   {
     ArgumentNullException.ThrowIfNull(workspaceRoot);
     _workspaceRoot = workspaceRoot;
     _git = git;
     _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
+    Diff = new GitDiffViewModel(openFile);
     _worktreeWatcher = TryCreateWatcher(workspaceRoot, OnWorktreeChanged);
     _gitWatcher = TryCreateGitWatcher(workspaceRoot);
   }
@@ -69,7 +77,7 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   public ObservableCollection<GitChangeRowViewModel> CommitFiles { get; } = [];
 
   /// <summary>The diff pane's state.</summary>
-  public GitDiffViewModel Diff { get; } = new();
+  public GitDiffViewModel Diff { get; }
 
   /// <summary>The checked-out branch's bare name, as the repository reported it.</summary>
   public string Branch { get; private set; } = "";

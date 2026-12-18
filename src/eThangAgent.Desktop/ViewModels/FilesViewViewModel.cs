@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using eThangAgent.Desktop.Shell;
 using eThangAgent.SharedKernel;
 using eThangAgent.ToolDomain;
 
@@ -36,6 +37,8 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
   private readonly string _workspaceRoot;
   private readonly IFileSearchAccess? _fileSearch;
   private readonly IContentSearchAccess? _contentSearch;
+  private readonly IShellLaunch? _shell;
+  private readonly Func<string, Task>? _copy;
   private readonly FileSystemWatcher? _watcher;
   private readonly Action<Action> _marshal;
   private readonly CancellationTokenSource _cancelled = new();
@@ -55,12 +58,17 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
   /// <param name="fileSearch">The file-name search seam.</param>
   /// <param name="contentSearch">The content search seam.</param>
   /// <param name="marshal">Runs a render on the UI thread; inline when omitted.</param>
+  /// <param name="shell">The OS shell the context menu opens files through, or null when this
+  ///     host offers none.</param>
+  /// <param name="copy">Writes text to the clipboard, or null when this host has none.</param>
   public FilesViewViewModel(
       string workspaceRoot,
       FileViewerViewModel viewer,
       IFileSearchAccess? fileSearch = null,
       IContentSearchAccess? contentSearch = null,
-      Action<Action>? marshal = null)
+      Action<Action>? marshal = null,
+      IShellLaunch? shell = null,
+      Func<string, Task>? copy = null)
   {
     ArgumentNullException.ThrowIfNull(workspaceRoot);
     ArgumentNullException.ThrowIfNull(viewer);
@@ -69,6 +77,8 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
     _fileSearch = fileSearch;
     _contentSearch = contentSearch;
     _marshal = marshal ?? (render => render());
+    _shell = shell;
+    _copy = copy;
     _watcher = TryCreateWatcher(workspaceRoot, OnFileSystemChanged);
   }
 
@@ -105,6 +115,14 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
   /// <summary>The header's right-hand status: 'watched \u00B7 workspace', or why it is not.</summary>
   [ObservableProperty]
   public partial string StatusLine { get; private set; } = string.Empty;
+
+  /// <summary>Non-null when the last shell action was refused: what went wrong.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(HasNotice))]
+  public partial string? Notice { get; private set; }
+
+  /// <summary>True when a shell action was refused and there is something to say about it.</summary>
+  public bool HasNotice => Notice is not null;
 
   /// <summary>The selected file's absolute path, or null when none is selected.</summary>
   public string? SelectedPath { get; private set; }
@@ -244,6 +262,71 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
     }).ConfigureAwait(false);
 
     await Viewer.ShowAsync(row.FullPath, row.IsContentMatch ? row.Line : null).ConfigureAwait(false);
+  }
+
+  /// <summary>Opens a file by path: expands the tree down to it, selects its row, and shows
+  ///     it in the viewer at the line when one is named.
+  ///     <para>A PATH OUTSIDE THE WORKSPACE IS REFUSED, and so is one that is not there: the
+  ///     tree shows the workspace's own files, so a link naming anything else has nothing to
+  ///     select.</para></summary>
+  /// <param name="fullPath">The absolute path of the file to open.</param>
+  /// <param name="line">The 1-based line to reveal, or null to show the top.</param>
+  /// <returns>True when the file was opened.</returns>
+  public async Task<bool> OpenFileAsync(string fullPath, int? line = null)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(fullPath);
+    if (_disposed || !TryResolveWorkspaceFile(fullPath, out string resolved))
+    {
+      return false;
+    }
+
+    ExpandAncestors(resolved);
+    await RefreshAsync(_cancelled.Token).ConfigureAwait(false);
+    SelectedPath = resolved;
+    await ApplyAsync(() =>
+    {
+      foreach (FileTreeRowViewModel candidate in Rows)
+      {
+        candidate.IsSelected = string.Equals(candidate.FullPath, resolved, StringComparison.OrdinalIgnoreCase);
+      }
+    }).ConfigureAwait(false);
+
+    await Viewer.ShowAsync(resolved, line).ConfigureAwait(false);
+    return true;
+  }
+
+  /// <summary>Copies a file's workspace-relative path, the form a link uses.</summary>
+  /// <param name="fullPath">The absolute path of the file.</param>
+  public Task CopyRelativePathAsync(string fullPath)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(fullPath);
+    return CopyAsync(Relative(Path.GetFullPath(fullPath)));
+  }
+
+  /// <summary>Copies a file's absolute path.</summary>
+  /// <param name="fullPath">The absolute path of the file.</param>
+  public Task CopyFullPathAsync(string fullPath)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(fullPath);
+    return CopyAsync(Path.GetFullPath(fullPath));
+  }
+
+  /// <summary>Opens Explorer with the file selected.</summary>
+  /// <param name="fullPath">The absolute path of the file.</param>
+  /// <returns>Success when the shell was asked; a refusal naming why it was not.</returns>
+  public Result<bool> OpenInExplorer(string fullPath)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(fullPath);
+    return Report(ShellAct(shell => shell.OpenInExplorer(fullPath)));
+  }
+
+  /// <summary>Opens the file with the program Windows associates with its type.</summary>
+  /// <param name="fullPath">The absolute path of the file.</param>
+  /// <returns>Success when the shell was asked; a refusal naming why it was not.</returns>
+  public Result<bool> OpenWithDefaultProgram(string fullPath)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(fullPath);
+    return Report(ShellAct(shell => shell.OpenWithDefaultProgram(fullPath)));
   }
 
   /// <summary>Runs the search for the text in the search box and renders its results.</summary>
@@ -674,6 +757,77 @@ internal sealed partial class FilesViewViewModel : ObservableObject, IDisposable
     });
     return completion.Task;
   }
+
+  /// <summary>The absolute path a file names, or false when it leaves the workspace or is
+  ///     not there.</summary>
+  /// <param name="fullPath">The path the caller asked to open.</param>
+  /// <param name="resolved">The absolute path inside the workspace.</param>
+  private bool TryResolveWorkspaceFile(string fullPath, out string resolved)
+  {
+    resolved = string.Empty;
+    try
+    {
+      string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_workspaceRoot));
+      string candidate = Path.GetFullPath(Path.IsPathRooted(fullPath)
+          ? fullPath
+          : Path.Combine(root, fullPath));
+      if (!candidate.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+          || !File.Exists(candidate))
+      {
+        return false;
+      }
+
+      resolved = candidate;
+      return true;
+    }
+    catch (ArgumentException)
+    {
+      return false;
+    }
+    catch (NotSupportedException)
+    {
+      return false;
+    }
+    catch (PathTooLongException)
+    {
+      return false;
+    }
+  }
+
+  /// <summary>Marks every directory between the workspace root and the file open, so the tree
+  ///     shows the file's row after the next read.</summary>
+  /// <param name="fullPath">The absolute path of the file.</param>
+  private void ExpandAncestors(string fullPath)
+  {
+    string? directory = Path.GetDirectoryName(fullPath);
+    while (directory is not null
+        && directory.Length > _workspaceRoot.Length
+        && directory.StartsWith(_workspaceRoot, StringComparison.OrdinalIgnoreCase))
+    {
+      _ = _expanded.TryAdd(directory, 0);
+      directory = Path.GetDirectoryName(directory);
+    }
+  }
+
+  /// <summary>Writes text to the clipboard, or does nothing when this host has none.</summary>
+  /// <param name="text">The text to copy.</param>
+  private Task CopyAsync(string text) => _copy is null ? Task.CompletedTask : _copy(text);
+
+  /// <summary>Shows a shell refusal in the view, and clears it when the act succeeded.</summary>
+  /// <param name="result">What the shell act answered.</param>
+  private Result<bool> Report(Result<bool> result)
+  {
+    Notice = result.IsSuccess ? null : result.Error.Message;
+    return result;
+  }
+
+  /// <summary>Runs one shell act, refusing when this host wired no shell.</summary>
+  /// <param name="act">What to ask the shell.</param>
+  private Result<bool> ShellAct(Func<IShellLaunch, Result<bool>> act) =>
+      _shell is null
+          ? Result.Failure<bool>(new DomainError("ShellUnavailable",
+              "this host offers no OS shell."))
+          : act(_shell);
 
   /// <summary>A path relative to the workspace root, with '/' separators.</summary>
   private string Relative(string fullPath) =>

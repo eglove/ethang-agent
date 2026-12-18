@@ -55,6 +55,9 @@ public sealed class WorkspaceUiContext : IWorkspaceUiContext, IAsyncDisposable
   /// <inheritdoc />
   public required IWorkspaceUiAgentTurns AgentTurns { get; init; }
 
+  /// <inheritdoc />
+  public required IWorkspaceFileNavigation Navigation { get; init; }
+
   /// <summary>What disposing this context releases, or null when it owns nothing.
   ///     </summary>
   public IAsyncDisposable? Owner { get; init; }

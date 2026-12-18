@@ -919,6 +919,8 @@ public static class AgentComposition
                 // What an @ reference is: a pointer the user wrote, never content the harness
                 // fetched. The model decides whether to read it.
                 new ReferencesPromptProvider(),
+                // How a file the answer names becomes a link the reader can click.
+                new FileLinksPromptProvider(),
                 // Computed values and the hardening rule are operating rules like hygiene:
                 // always on, for root and children alike.
                 new ComputedValuesPromptProvider(),

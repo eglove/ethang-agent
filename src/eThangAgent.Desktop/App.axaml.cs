@@ -19,7 +19,13 @@ internal class App : Application
   // by design: this handler IS the single link-routing gate for every
   // MarkdownViewer the app ever creates (transcript blocks, future surfaces).
   private static readonly IDisposable LinkHandlerSubscription =
-      MarkdownViewer.LinkClickedEvent.AddClassHandler<MarkdownViewer>((_, e) => MarkdownLinkLauncher.TryOpen(e.Url));
+      MarkdownViewer.LinkClickedEvent.AddClassHandler<MarkdownViewer>((viewer, e) =>
+      {
+        if (MarkdownLinkRouter.TryRoute(viewer, e.Url))
+        {
+          e.Handled = true;
+        }
+      });
 #pragma warning restore S1144, CA1823, IDE0052
 
   // The process's window sequence: the launcher, then one workspace's main window. It owns the

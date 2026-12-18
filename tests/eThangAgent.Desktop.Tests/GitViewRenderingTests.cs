@@ -71,9 +71,10 @@ public sealed class GitViewRenderingTests
         => Task.FromResult(Patch);
   }
 
-  private static (Window Window, GitViewViewModel Vm) Show(FakeGit git)
+  private static (Window Window, GitViewViewModel Vm) Show(FakeGit git,
+      Func<string, Task>? openFile = null)
   {
-    GitViewViewModel vm = new(Workspace, git, render => Dispatcher.UIThread.Post(render));
+    GitViewViewModel vm = new(Workspace, git, render => Dispatcher.UIThread.Post(render), openFile);
     Window window = new()
     {
       Width = 1200,
@@ -111,6 +112,44 @@ public sealed class GitViewRenderingTests
       Assert.Equal("@@ -1,3 +1,3 @@\none\ntwo\nTWO\nthree", editor.Text);
       Assert.Contains(editor.TextArea.LeftMargins, margin => margin is DiffGutter);
       Assert.Contains(editor.TextArea.TextView.BackgroundRenderers, renderer => renderer is DiffLineBackgroundRenderer);
+    }
+    finally
+    {
+      window.Close();
+      vm.Dispose();
+    }
+  }
+
+  /// <summary>The filename at the top of the diff pane is a link: clicking it opens that
+  ///     file in the Files tab.</summary>
+  [AvaloniaFact]
+  public async Task TheDiffHeading_OpensTheFileItNames()
+  {
+    string? opened = null;
+    (Window window, GitViewViewModel vm) = Show(new FakeGit(), path =>
+    {
+      opened = path;
+      return Task.CompletedTask;
+    });
+    try
+    {
+      await vm.RefreshAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+      Dispatcher.UIThread.RunJobs();
+
+      Button row = window.GetVisualDescendants().OfType<Button>()
+          .First(button => button.Tag is GitChangeRowViewModel);
+      row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+      await WaitAsync(() => vm.Diff.HasLines, TestCeiling.Value).ConfigureAwait(true);
+      Dispatcher.UIThread.RunJobs();
+
+      Button heading = window.GetVisualDescendants().OfType<Button>()
+          .First(button => button.Classes.Contains("file-link"));
+      Assert.True(heading.IsEffectivelyVisible, "the heading must be a link when it names a file");
+      Assert.NotNull(heading.Command);
+      heading.Command.Execute(heading.CommandParameter);
+      Dispatcher.UIThread.RunJobs();
+
+      Assert.Equal("src/App.cs", opened);
     }
     finally
     {

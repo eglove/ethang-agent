@@ -140,6 +140,21 @@ public class OperatingGuidancePromptTests
   public void References_ReachesTheSessionPrompt() =>
       Assert.Contains(ReferencesPromptProvider.Guidance, SessionPrompt(), StringComparison.Ordinal);
 
+  [Fact]
+  public void FileLinks_NameTheWorkspaceRelativeFormAndWhereItOpens()
+  {
+    string guidance = FileLinksPromptProvider.Guidance;
+
+    Assert.Contains("workspace-relative", guidance, StringComparison.Ordinal);
+    Assert.Contains("Files tab", guidance, StringComparison.Ordinal);
+    Assert.Contains("[Program.cs](src/Program.cs)", guidance, StringComparison.Ordinal);
+    Assert.Contains("#L142", guidance, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void FileLinks_ReachesTheSessionPrompt() =>
+      Assert.Contains(FileLinksPromptProvider.Guidance, SessionPrompt(), StringComparison.Ordinal);
+
   // The voice guidance qualifies the identity, so it must be read after the identity and
   // before the operating guidance that follows it.
   [Fact]

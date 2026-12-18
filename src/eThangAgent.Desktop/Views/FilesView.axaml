@@ -38,6 +38,11 @@
                          Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
                          IsVisible="{Binding HasEmptyReason, Mode=OneWay}"/>
 
+    <!-- A shell action that was refused says why, rather than doing nothing on screen. -->
+    <SelectableTextBlock DockPanel.Dock="Top" Text="{Binding Notice, Mode=OneWay}"
+                         Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
+                         IsVisible="{Binding HasNotice, Mode=OneWay}"/>
+
     <Grid ColumnDefinitions="320,Auto,*">
       <!-- LEFT: the search box and what it lists, or the tree when the box is empty. -->
       <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
@@ -64,6 +69,15 @@
                     <DataTemplate x:DataType="vm:FileSearchRowViewModel">
                       <Button Classes="rail-row" Tag="{Binding}" Click="OnResultClick"
                               ToolTip.Tip="{Binding DisplayPath}">
+                        <Button.ContextMenu>
+                          <ContextMenu>
+                            <MenuItem Header="Copy relative path" Click="OnCopyRelativePathClick"/>
+                            <MenuItem Header="Copy full path" Click="OnCopyFullPathClick"/>
+                            <Separator/>
+                            <MenuItem Header="Open in Explorer" Click="OnOpenInExplorerClick"/>
+                            <MenuItem Header="Open with default program" Click="OnOpenWithDefaultProgramClick"/>
+                          </ContextMenu>
+                        </Button.ContextMenu>
                         <TextBlock Text="{Binding DisplayPath}" FontSize="11.5"
                                    TextTrimming="CharacterEllipsis"/>
                       </Button>
@@ -79,6 +93,15 @@
                     <DataTemplate x:DataType="vm:FileSearchRowViewModel">
                       <Button Classes="rail-row" Tag="{Binding}" Click="OnResultClick"
                               ToolTip.Tip="{Binding DisplayPath}">
+                        <Button.ContextMenu>
+                          <ContextMenu>
+                            <MenuItem Header="Copy relative path" Click="OnCopyRelativePathClick"/>
+                            <MenuItem Header="Copy full path" Click="OnCopyFullPathClick"/>
+                            <Separator/>
+                            <MenuItem Header="Open in Explorer" Click="OnOpenInExplorerClick"/>
+                            <MenuItem Header="Open with default program" Click="OnOpenWithDefaultProgramClick"/>
+                          </ContextMenu>
+                        </Button.ContextMenu>
                         <StackPanel>
                           <StackPanel Orientation="Horizontal" Spacing="6">
                             <TextBlock Text="{Binding DisplayPath}" FontSize="11"
@@ -112,6 +135,15 @@
                               Classes.selected="{Binding IsSelected, Mode=OneWay}"
                               Tag="{Binding}" Click="OnRowClick"
                               ToolTip.Tip="{Binding FullPath}">
+                        <Button.ContextMenu>
+                          <ContextMenu>
+                            <MenuItem Header="Copy relative path" Click="OnCopyRelativePathClick"/>
+                            <MenuItem Header="Copy full path" Click="OnCopyFullPathClick"/>
+                            <Separator/>
+                            <MenuItem Header="Open in Explorer" Click="OnOpenInExplorerClick"/>
+                            <MenuItem Header="Open with default program" Click="OnOpenWithDefaultProgramClick"/>
+                          </ContextMenu>
+                        </Button.ContextMenu>
                         <StackPanel Orientation="Horizontal">
                           <Border Width="{Binding IndentWidth}"/>
                           <TextBlock Text="{Binding Glyph}" Width="12" FontSize="10"
@@ -129,8 +161,21 @@
         </DockPanel>
       </Border>
 
-      <!-- RIGHT: the selected file, shown by the viewer its type calls for. -->
-      <views:FileViewerView Grid.Column="2" DataContext="{Binding Viewer}"/>
+      <!-- RIGHT: the selected file, shown by the viewer its type calls for. Its own context
+           menu names the file on screen, so the same four actions are one right-click away
+           from the file itself. -->
+      <Border Grid.Column="2">
+        <Border.ContextMenu>
+          <ContextMenu IsEnabled="{Binding Viewer.CurrentPath, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <MenuItem Header="Copy relative path" Click="OnViewerCopyRelativePathClick"/>
+            <MenuItem Header="Copy full path" Click="OnViewerCopyFullPathClick"/>
+            <Separator/>
+            <MenuItem Header="Open in Explorer" Click="OnViewerOpenInExplorerClick"/>
+            <MenuItem Header="Open with default program" Click="OnViewerOpenWithDefaultProgramClick"/>
+          </ContextMenu>
+        </Border.ContextMenu>
+        <views:FileViewerView DataContext="{Binding Viewer}"/>
+      </Border>
     </Grid>
   </DockPanel>
 </UserControl>

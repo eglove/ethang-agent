@@ -431,6 +431,16 @@ public sealed class RemoteAgentRuntime : IAgentRuntime
       // A frame the seam refused for its own size is the request's failure, not the host's;
       // every other failure to put the frame on the wire is the declared HostUnavailable
       // outcome. Named decision (CA1031): the send path is the transport's fault boundary.
+      if (ex is not TransportFrameTooLargeException && IsConnectionFault(ex)
+          && ReferenceEquals(Volatile.Read(ref _transport), transport))
+      {
+        // THE CONNECTION IS GONE, NOT MERELY THIS SEND. A write that failed on a broken pipe
+        // leaves the transport looking live, so a reconnect would reuse the dead connection
+        // and the resend would fail the same way until the reconnects were spent. Marking the
+        // loss is what makes the reconnect open a fresh host.
+        MarkConnectionLost("the root turn could not be put on the wire: " + ex.Message);
+      }
+
       return ex is TransportFrameTooLargeException
           ? PayloadTooLarge("the root turn could not be put on the wire: " + ex.Message)
           : HostUnavailable("the root turn could not be put on the wire: " + ex.Message);
@@ -441,6 +451,12 @@ public sealed class RemoteAgentRuntime : IAgentRuntime
       _ = _rootTurns.TryRemove(request.TurnId, out _);
     }
   }
+
+  /// <summary>True when a failed send means the CONNECTION is gone: a broken pipe, a
+  ///     transport closed under the send, or one the runtime already declared closed.</summary>
+  /// <param name="ex">The failure the send raised.</param>
+  private static bool IsConnectionFault(Exception ex) =>
+      ex is IOException or ObjectDisposedException;
 
   /// <summary>Waits for one turn's settle under the IDLE bound, which resets on every event
   ///     the waiter routes (see <see cref="HandleRootTurnEvent"/>). There is no total-duration

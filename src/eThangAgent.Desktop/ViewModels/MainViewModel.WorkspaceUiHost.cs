@@ -55,9 +55,10 @@ internal sealed partial class MainViewModel
   /// <summary>The seams this window's workspace UI acts through.</summary>
   internal IWorkspaceUiHost UiHost { get; }
 
-  /// <summary>Builds the workspace UI's host over this shell's three acts.</summary>
+  /// <summary>Builds the workspace UI's host over this shell's acts.</summary>
   private WorkspaceUiHost BuildUiHost() => new(
-      LaunchBackgroundAgentAsync, SettleBackgroundAgentAsync, ResolveWorkflowRunsAsync);
+      LaunchBackgroundAgentAsync, SettleBackgroundAgentAsync, ResolveWorkflowRunsAsync,
+      (path, line, _) => OpenFileAsync(path, line));
 
   /// <summary>The view-model of a background session, or null when this shell runs none with
   ///     that id.</summary>

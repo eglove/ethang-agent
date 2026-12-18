@@ -135,5 +135,6 @@ public sealed class WorkspaceUiLoaderTests
     FileEdits = null!,
     Agents = null!,
     AgentTurns = null!,
+    Navigation = null!,
   };
 }

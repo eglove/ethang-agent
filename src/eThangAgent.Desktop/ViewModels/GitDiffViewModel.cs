@@ -1,5 +1,6 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using eThangAgent.ToolDomain;
 
 namespace eThangAgent.Desktop.ViewModels;
@@ -9,7 +10,10 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     <para>ONE ENTRY PER DOCUMENT LINE. <see cref="Lines"/> and <see cref="Text"/> are
 ///     written together so the gutter, the background renderer, and the editor always agree
 ///     about which line is which.</para></summary>
-internal sealed partial class GitDiffViewModel : ObservableObject
+/// <param name="openFile">Opens a file by its workspace-relative path, or null when this host
+///     offers none.</param>
+internal sealed partial class GitDiffViewModel(Func<string, Task>? openFile = null)
+    : ObservableObject
 {
   /// <summary>The patch lines, one per document line, in the order the editor shows them.</summary>
   [ObservableProperty]
@@ -26,6 +30,15 @@ internal sealed partial class GitDiffViewModel : ObservableObject
   /// <summary>The heading over the diff: the file's path, or a hint when nothing is selected.</summary>
   [ObservableProperty]
   public partial string Heading { get; private set; } = "DIFF";
+
+  /// <summary>The workspace-relative path of the file the diff shows, or null when the heading
+  ///     names no file: a hint, a commit subject, or nothing at all.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(CanOpenFile))]
+  public partial string? FilePath { get; private set; }
+
+  /// <summary>True when the heading names a file that can be opened in the Files tab.</summary>
+  public bool CanOpenFile => FilePath is { Length: > 0 };
 
   /// <summary>The line totals, '+12 \u22123', or empty when there are none.</summary>
   [ObservableProperty]
@@ -61,6 +74,7 @@ internal sealed partial class GitDiffViewModel : ObservableObject
   public void Clear(string heading)
   {
     Heading = heading;
+    FilePath = null;
     Summary = string.Empty;
     Error = null;
     Notice = null;
@@ -75,6 +89,7 @@ internal sealed partial class GitDiffViewModel : ObservableObject
   {
     ArgumentNullException.ThrowIfNull(patch);
     Heading = patch.Path;
+    FilePath = patch.Path;
     Summary = Counts(patch.Additions, patch.Deletions);
     Error = null;
     LanguageExtension = ExtensionOf(patch.Path);
@@ -89,6 +104,7 @@ internal sealed partial class GitDiffViewModel : ObservableObject
   public void Fail(string path, string message)
   {
     Heading = path;
+    FilePath = path;
     Summary = string.Empty;
     Error = $"diff unavailable: {message}";
     Notice = null;
@@ -96,6 +112,12 @@ internal sealed partial class GitDiffViewModel : ObservableObject
     Lines = [];
     Text = string.Empty;
   }
+
+  /// <summary>Opens the file the heading names in the Files tab, and does nothing when the
+  ///     heading names no file or this host wired no opener.</summary>
+  [RelayCommand]
+  private Task OpenFileAsync() =>
+      openFile is { } open && FilePath is { Length: > 0 } path ? open(path) : Task.CompletedTask;
 
   /// <summary>The sentence a patch needs when it has no lines to render, or null when the
   ///     editor shows the patch itself.</summary>

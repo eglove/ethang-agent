@@ -102,6 +102,60 @@ public sealed class GitDiffViewModelTests
     Assert.True(vm.ShowsHint);
   }
 
+  [Fact]
+  public void Show_NamesTheFileSoTheHeadingCanOpenIt()
+  {
+    GitDiffViewModel vm = new();
+
+    vm.Show(Patch());
+
+    Assert.Equal("src/App.cs", vm.FilePath);
+    Assert.True(vm.CanOpenFile);
+  }
+
+  [Fact]
+  public void Clear_LeavesNoFileToOpen()
+  {
+    GitDiffViewModel vm = new();
+    vm.Show(Patch());
+
+    vm.Clear("DIFF");
+
+    Assert.Null(vm.FilePath);
+    Assert.False(vm.CanOpenFile);
+  }
+
+  [Fact]
+  public async Task OpenFileCommand_OpensTheFileTheHeadingNames()
+  {
+    string? opened = null;
+    GitDiffViewModel vm = new(path =>
+    {
+      opened = path;
+      return Task.CompletedTask;
+    });
+    vm.Show(Patch());
+
+    await vm.OpenFileCommand.ExecuteAsync(null);
+
+    Assert.Equal("src/App.cs", opened);
+  }
+
+  [Fact]
+  public async Task OpenFileCommand_WhenTheHeadingNamesNoFile_OpensNothing()
+  {
+    int opens = 0;
+    GitDiffViewModel vm = new(_ =>
+    {
+      opens++;
+      return Task.CompletedTask;
+    });
+
+    await vm.OpenFileCommand.ExecuteAsync(null);
+
+    Assert.Equal(0, opens);
+  }
+
   [Theory]
   [InlineData("src/App.cs", "cs")]
   [InlineData("README.md", "md")]

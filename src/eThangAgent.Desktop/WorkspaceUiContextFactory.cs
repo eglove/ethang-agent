@@ -68,6 +68,7 @@ internal static class WorkspaceUiContextFactory
         FileEdits = files,
         Agents = host.Agents,
         AgentTurns = host.AgentTurns,
+        Navigation = host.Navigation,
         Owner = services,
       });
 #pragma warning restore CA2000

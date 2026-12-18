@@ -32,4 +32,88 @@ internal partial class FilesView : UserControl
       _ = vm.OpenSearchResultAsync(row);
     }
   }
+
+  /// <summary>Copies the row's workspace-relative path, the form a link uses.</summary>
+  private void OnCopyRelativePathClick(object? sender, RoutedEventArgs e)
+  {
+    if (RowPath(sender) is { } path && Vm is { } vm)
+    {
+      _ = vm.CopyRelativePathAsync(path);
+    }
+  }
+
+  /// <summary>Copies the row's absolute path.</summary>
+  private void OnCopyFullPathClick(object? sender, RoutedEventArgs e)
+  {
+    if (RowPath(sender) is { } path && Vm is { } vm)
+    {
+      _ = vm.CopyFullPathAsync(path);
+    }
+  }
+
+  /// <summary>Opens Explorer with the row's file selected.</summary>
+  private void OnOpenInExplorerClick(object? sender, RoutedEventArgs e)
+  {
+    if (RowPath(sender) is { } path && Vm is { } vm)
+    {
+      _ = vm.OpenInExplorer(path);
+    }
+  }
+
+  /// <summary>Opens the row's file with the program Windows associates with its type.</summary>
+  private void OnOpenWithDefaultProgramClick(object? sender, RoutedEventArgs e)
+  {
+    if (RowPath(sender) is { } path && Vm is { } vm)
+    {
+      _ = vm.OpenWithDefaultProgram(path);
+    }
+  }
+
+  /// <summary>Copies the open file's workspace-relative path.</summary>
+  private void OnViewerCopyRelativePathClick(object? sender, RoutedEventArgs e)
+  {
+    if (Vm is { Viewer.CurrentPath: { } path } vm)
+    {
+      _ = vm.CopyRelativePathAsync(path);
+    }
+  }
+
+  /// <summary>Copies the open file's absolute path.</summary>
+  private void OnViewerCopyFullPathClick(object? sender, RoutedEventArgs e)
+  {
+    if (Vm is { Viewer.CurrentPath: { } path } vm)
+    {
+      _ = vm.CopyFullPathAsync(path);
+    }
+  }
+
+  /// <summary>Opens Explorer with the open file selected.</summary>
+  private void OnViewerOpenInExplorerClick(object? sender, RoutedEventArgs e)
+  {
+    if (Vm is { Viewer.CurrentPath: { } path } vm)
+    {
+      _ = vm.OpenInExplorer(path);
+    }
+  }
+
+  /// <summary>Opens the open file with the program Windows associates with its type.</summary>
+  private void OnViewerOpenWithDefaultProgramClick(object? sender, RoutedEventArgs e)
+  {
+    if (Vm is { Viewer.CurrentPath: { } path } vm)
+    {
+      _ = vm.OpenWithDefaultProgram(path);
+    }
+  }
+
+  /// <summary>The path a row's context menu was opened on: the row's own file, never a path
+  ///     parsed out of display text.</summary>
+  /// <param name="sender">The menu item that was clicked.</param>
+  private static string? RowPath(object? sender) => sender is MenuItem item
+      ? item.DataContext switch
+      {
+        FileTreeRowViewModel row => row.FullPath,
+        FileSearchRowViewModel row => row.FullPath,
+        _ => null,
+      }
+      : null;
 }

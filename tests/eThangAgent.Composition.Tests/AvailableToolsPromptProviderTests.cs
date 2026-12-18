@@ -186,6 +186,7 @@ public sealed class AvailableToolsPromptProviderTests
             new Lazy<ICapabilityRegistry>(services.GetRequiredService<ICapabilityRegistry>)),
         new ContextHygienePromptProvider(),
         new ReferencesPromptProvider(),
+        new FileLinksPromptProvider(),
         new ComputedValuesPromptProvider(),
         new HardeningPromptProvider(),
         new TrustedDirectoriesPromptProvider(services.GetRequiredService<ResolvedTrustedDirectories>().List),

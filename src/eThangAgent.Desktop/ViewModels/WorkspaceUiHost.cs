@@ -25,31 +25,38 @@ internal interface IWorkspaceUiHost
   ///     <para>THE RUNNER IS RESOLVED ON FIRST USE: a workspace whose UI never runs a workflow
   ///     pays nothing for the container that would drive one.</para></summary>
   IWorkflowGraphRunner WorkflowRuns { get; }
+
+  /// <summary>Opens one of the workspace's files in this window's Files tab.</summary>
+  IWorkspaceFileNavigation Navigation { get; }
 }
 
 /// <summary>The shell's implementation of <see cref="IWorkspaceUiHost"/>: three delegates the
 ///     window supplies, and the deferred runner that asks for the workflow host only when a
 ///     workflow command arrives.</summary>
 internal sealed class WorkspaceUiHost : IWorkspaceUiHost, IAgentLaunchCommand,
-    IWorkspaceUiAgentTurns
+    IWorkspaceUiAgentTurns, IWorkspaceFileNavigation
 {
   private readonly Func<AgentLaunchRequest, CancellationToken, Task<Result<AgentId>>> _launch;
   private readonly Func<AgentId, CancellationToken, Task<Result<WorkspaceUiAgentOutcome>>> _settle;
+  private readonly Func<string, int?, CancellationToken, Task<Result<bool>>> _openFile;
   private readonly DeferredGraphRunner _workflowRuns;
 
-  /// <summary>Builds the host over the shell's three acts.</summary>
+  /// <summary>Builds the host over the shell's acts.</summary>
   /// <param name="launch">Launches a background agent and answers with its id.</param>
   /// <param name="settle">Waits for one background agent's turn and answers its outcome.
   ///     </param>
   /// <param name="workflowRuns">Resolves the graph runner that drives this workspace's runs.
   ///     </param>
+  /// <param name="openFile">Opens a file in this window's Files tab.</param>
   internal WorkspaceUiHost(
       Func<AgentLaunchRequest, CancellationToken, Task<Result<AgentId>>> launch,
       Func<AgentId, CancellationToken, Task<Result<WorkspaceUiAgentOutcome>>> settle,
-      Func<CancellationToken, Task<Result<IWorkflowGraphRunner>>> workflowRuns)
+      Func<CancellationToken, Task<Result<IWorkflowGraphRunner>>> workflowRuns,
+      Func<string, int?, CancellationToken, Task<Result<bool>>> openFile)
   {
     _launch = launch ?? throw new ArgumentNullException(nameof(launch));
     _settle = settle ?? throw new ArgumentNullException(nameof(settle));
+    _openFile = openFile ?? throw new ArgumentNullException(nameof(openFile));
     _workflowRuns = new DeferredGraphRunner(workflowRuns
         ?? throw new ArgumentNullException(nameof(workflowRuns)));
   }
@@ -62,6 +69,17 @@ internal sealed class WorkspaceUiHost : IWorkspaceUiHost, IAgentLaunchCommand,
 
   /// <inheritdoc />
   public IWorkflowGraphRunner WorkflowRuns => _workflowRuns;
+
+  /// <inheritdoc />
+  public IWorkspaceFileNavigation Navigation => this;
+
+  /// <inheritdoc />
+  public Task<Result<bool>> OpenFileAsync(string path, int? line = null,
+      CancellationToken ct = default)
+  {
+    ArgumentException.ThrowIfNullOrEmpty(path);
+    return _openFile(path, line, ct);
+  }
 
   /// <inheritdoc />
   public Task<Result<AgentId>> StartAsync(AgentLaunchRequest request,

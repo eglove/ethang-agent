@@ -10,6 +10,7 @@ using eThangAgent.AgentDomain;
 using eThangAgent.Cloudflare.ACL;
 using eThangAgent.Composition;
 using eThangAgent.ConversationDomain;
+using eThangAgent.Desktop.Shell;
 using eThangAgent.Desktop.Streaming;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
@@ -245,6 +246,10 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     with no tab open, and it outlives every tab so a closed tab can never leave the
   ///     window holding a disposed workbench.</para></summary>
   private WorkbenchViewModel? _workspaceWorkbench;
+
+  /// <summary>Writes text to the clipboard, installed by the window that owns one: the
+  ///     shell's own view-models have no top level to reach a clipboard through.</summary>
+  internal Func<string, Task>? ClipboardWriter { get; set; }
 
   /// <summary>The bound workspace's own services, alive for the window's life and rebuilt when
   ///     the settings change. Null when unbound or when the host wired none.</summary>
@@ -2942,7 +2947,8 @@ internal sealed partial class MainViewModel : ObservableObject
       new GitViewViewModel(
           workspaceRoot,
           services?.GetService<IGitRepositoryAccess>(),
-          _uiMarshal),
+          _uiMarshal,
+          path => OpenFileAsync(path)),
       BuildFilesView(services, workspaceRoot),
       BuildWorkspaceLedgerView(services),
       // The workspace's own UI: present only when the workspace authored one.
@@ -2983,7 +2989,9 @@ internal sealed partial class MainViewModel : ObservableObject
               _uiMarshal),
           services?.GetService<IFileSearchAccess>(),
           services?.GetService<IContentSearchAccess>(),
-          _uiMarshal);
+          _uiMarshal,
+          new ShellLaunch(),
+          text => ClipboardWriter?.Invoke(text) ?? Task.CompletedTask);
 
   /// <summary>The ledger view over the workspace's own services.</summary>
   /// <param name="services">The workspace's container, or null when none is wired.</param>

@@ -134,12 +134,47 @@ public sealed class WorkspaceUiHostTests
     Assert.Equal("ShellClosing", started.Error.Code);
   }
 
+  /// <summary>A workspace UI's navigation seam opens the file it names, at the line it names.
+  ///     </summary>
+  [Fact]
+  public async Task Navigation_OpensTheFileTheUiNames()
+  {
+    (string Path, int? Line) seen = default;
+    WorkspaceUiHost host = Host(onOpenFile: (path, line, _) =>
+    {
+      seen = (path, line);
+      return Task.FromResult(Result.Success(true));
+    });
+
+    Result<bool> opened = await host.Navigation.OpenFileAsync("src/App.cs", 12,
+        TestContext.Current.CancellationToken);
+
+    Assert.True(opened.IsSuccess);
+    Assert.Equal("src/App.cs", seen.Path);
+    Assert.Equal(12, seen.Line);
+  }
+
+  /// <summary>A file the shell refuses is refused to the UI, never swallowed.</summary>
+  [Fact]
+  public async Task Navigation_WhenTheShellRefuses_AnswersTheRefusal()
+  {
+    WorkspaceUiHost host = Host(onOpenFile: (_, _, _) => Task.FromResult(Result.Failure<bool>(
+        new DomainError("FileNotFound", "not here"))));
+
+    Result<bool> opened = await host.Navigation.OpenFileAsync("src/Missing.cs",
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.False(opened.IsSuccess);
+    Assert.Equal("FileNotFound", opened.Error.Code);
+  }
+
   /// <summary>Builds a host over the delegates a test supplies, with defaults that refuse.
   ///     </summary>
   private static WorkspaceUiHost Host(
       Func<AgentLaunchRequest, CancellationToken, Task<Result<AgentId>>>? onLaunch = null,
       Func<AgentId, CancellationToken, Task<Result<WorkspaceUiAgentOutcome>>>? onSettle = null,
-      Func<CancellationToken, Task<Result<IWorkflowGraphRunner>>>? onWorkflowRuns = null)
+      Func<CancellationToken, Task<Result<IWorkflowGraphRunner>>>? onWorkflowRuns = null,
+      Func<string, int?, CancellationToken, Task<Result<bool>>>? onOpenFile = null)
   {
     Func<AgentLaunchRequest, CancellationToken, Task<Result<AgentId>>> launch = onLaunch
         ?? ((_, _) => Task.FromResult(Result.Failure<AgentId>(
@@ -150,7 +185,10 @@ public sealed class WorkspaceUiHostTests
     Func<CancellationToken, Task<Result<IWorkflowGraphRunner>>> runs = onWorkflowRuns
         ?? (_ => Task.FromResult(Result.Failure<IWorkflowGraphRunner>(
             new DomainError("Unused", "this test drives no workflow"))));
-    return new WorkspaceUiHost(launch, settle, runs);
+    Func<string, int?, CancellationToken, Task<Result<bool>>> openFile = onOpenFile
+        ?? ((_, _, _) => Task.FromResult(Result.Failure<bool>(
+            new DomainError("Unused", "this test opens no file"))));
+    return new WorkspaceUiHost(launch, settle, runs, openFile);
   }
 
   /// <summary>A graph runner that records the commands it receives.</summary>

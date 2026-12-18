@@ -8,13 +8,40 @@
        numbers, the line backgrounds, and the syntax grammar are installed by the view's
        code-behind, because each of them is a renderer over the editor rather than a control
        in this tree. -->
+  <UserControl.Styles>
+    <!-- The heading names a file, so it is a link: clicking it opens that file in the Files
+         tab. A heading that names no file (a hint, a commit subject) stays plain text. -->
+    <Style Selector="Button.file-link">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Foreground" Value="#7FB4FF"/>
+    </Style>
+    <Style Selector="Button.file-link:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="Transparent"/>
+    </Style>
+    <Style Selector="Button.file-link:pointerover">
+      <Setter Property="Foreground" Value="#A9CCFF"/>
+    </Style>
+  </UserControl.Styles>
+
   <Grid RowDefinitions="Auto,*">
     <DockPanel Grid.Row="0" Margin="0,0,0,6">
       <TextBlock DockPanel.Dock="Right" Text="{Binding Summary, Mode=OneWay}"
                  FontFamily="Consolas, Courier New" FontSize="11" Opacity="0.75"
                  VerticalAlignment="Center" Margin="8,0,0,0"/>
-      <TextBlock Text="{Binding Heading, Mode=OneWay}" FontWeight="SemiBold" FontSize="12"
-                 TextTrimming="CharacterEllipsis"/>
+      <Panel>
+        <TextBlock Text="{Binding Heading, Mode=OneWay}" FontWeight="SemiBold" FontSize="12"
+                   TextTrimming="CharacterEllipsis"
+                   IsVisible="{Binding !CanOpenFile, Mode=OneWay}"/>
+        <Button Classes="file-link" Content="{Binding Heading, Mode=OneWay}"
+                Command="{Binding OpenFileCommand}"
+                IsVisible="{Binding CanOpenFile, Mode=OneWay}"
+                ToolTip.Tip="Open this file in the Files tab"/>
+      </Panel>
     </DockPanel>
 
     <TextBlock Grid.Row="1" Text="{Binding Error, Mode=OneWay}" Foreground="#FF8A80"
