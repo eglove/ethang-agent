@@ -51,6 +51,33 @@ public sealed class WorkspaceArgumentTests
     }
   }
 
+  /// <summary>A trailing separator names the same directory and is not carried into the root
+  ///     the desktop is handed.</summary>
+  [Fact]
+  public void Resolve_ForAPathWithATrailingSeparator_ReturnsTheRootWithoutOne()
+  {
+    DirectoryInfo workspace = TestTempRoot.CreateDirectory("ethang-cli-trailing");
+
+    Result<string> resolved = WorkspaceArgument.Resolve(workspace.FullName + Path.DirectorySeparatorChar);
+
+    Assert.True(resolved.IsSuccess, resolved.Error?.Message);
+    Assert.Equal(Path.GetFullPath(workspace.FullName), resolved.Value);
+  }
+
+  /// <summary>A drive root keeps its own separator, because the drive letter without one
+  ///     names the drive's current directory rather than the drive.</summary>
+  [Fact]
+  public void Resolve_ForADriveRoot_KeepsItsSeparator()
+  {
+    string root = Path.GetPathRoot(TestTempRoot.Root)!;
+    Assert.True(Directory.Exists(root), $"'{root}' must exist for this test");
+
+    Result<string> resolved = WorkspaceArgument.Resolve(root);
+
+    Assert.True(resolved.IsSuccess, resolved.Error?.Message);
+    Assert.Equal(root, resolved.Value);
+  }
+
   /// <summary>A bare tilde is the user profile directory.</summary>
   [Fact]
   public void Resolve_ForABareTilde_ReturnsTheUserProfile()

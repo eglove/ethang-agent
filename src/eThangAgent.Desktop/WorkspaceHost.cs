@@ -53,7 +53,9 @@ internal sealed class WorkspaceHost : IDisposable
 
   /// <summary>Shows the launcher over this process's bootstrap. Closing it with no workspace open
   ///     is what ends the process, so shutdown is window-close driven while it is up.</summary>
-  public void ShowLauncher()
+  /// <param name="notice">What the launch had to report, shown on the launcher's error line,
+  ///     or null when it had nothing to say.</param>
+  public void ShowLauncher(string? notice = null)
   {
     Dispatcher.UIThread.VerifyAccess();
     ObjectDisposedException.ThrowIf(_disposed, this);
@@ -63,8 +65,9 @@ internal sealed class WorkspaceHost : IDisposable
     vm.WorkspaceChosen += async (_, handoff) => await OpenWorkspaceAsync(handoff).ConfigureAwait(true);
     vm.SettingsRequested += (_, _) => SettingsRequested?.Invoke(this, EventArgs.Empty);
 
-    // A refusal recorded before this launcher existed is what the user is waiting to read.
-    if (_refusal is { } refusal)
+    // A refusal recorded before this launcher existed, or what the launch itself had to
+    // report, is what the user is waiting to read.
+    if ((notice ?? _refusal) is { } refusal)
     {
       vm.LoadError = refusal;
       _refusal = null;

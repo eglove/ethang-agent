@@ -46,6 +46,26 @@ public sealed class DesktopLauncherTests
     Assert.Empty(Assert.Single(starts));
   }
 
+  /// <summary>A path ending in a separator keeps its closing quote: the backslashes before
+  ///     that quote are doubled, so the desktop receives the directory rather than a path that
+  ///     names nothing.</summary>
+  [Fact]
+  public void CommandLine_ForAPathEndingInASeparator_DoublesTheBackslashesBeforeTheClosingQuote()
+  {
+    string commandLine = DesktopLauncher.CommandLine([@"C:\work\alpha\"]);
+
+    Assert.Equal("\"C:\\work\\alpha\\\\\"", commandLine);
+  }
+
+  /// <summary>A path with no trailing separator is quoted as it stands, and no argument is no
+  ///     command line at all.</summary>
+  [Fact]
+  public void CommandLine_QuotesEachArgument_AndIsEmptyWithNoArguments()
+  {
+    Assert.Equal("\"C:\\work\\alpha\"", DesktopLauncher.CommandLine([@"C:\work\alpha"]));
+    Assert.Equal(string.Empty, DesktopLauncher.CommandLine([]));
+  }
+
   /// <summary>A start that failed is reported as the launcher's failure, not as a launch.
   ///     </summary>
   [Fact]

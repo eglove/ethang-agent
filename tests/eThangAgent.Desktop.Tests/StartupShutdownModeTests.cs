@@ -316,6 +316,24 @@ public sealed class StartupShutdownModeTests
     Assert.Same(launcher, lifetime.MainWindow);
   }
 
+  /// <summary>A launch that named an argument that is not a directory opens the launcher with
+  ///     that reason on its error line, so the user can tell it from a deliberate start.</summary>
+  [AvaloniaFact]
+  public void ShowLauncher_WithANotice_ShowsItOnTheLauncherErrorLine()
+  {
+    using TestAppDatabase storage = TestAppDatabase.Create();
+    DesktopBootstrap boot = Bootstrap(storage, openRouterKey: null);
+    using ClassicDesktopStyleApplicationLifetime lifetime = new();
+    using WorkspaceHost host = new(lifetime, boot);
+
+    host.ShowLauncher("'C:\\nowhere' is not a directory; the desktop opened on its launcher.");
+    Dispatcher.UIThread.RunJobs();
+
+    LauncherViewModel vm = Assert.IsType<LauncherViewModel>(host.Launcher!.DataContext);
+    Assert.Contains("not a directory", vm.LoadError, StringComparison.Ordinal);
+    host.Launcher.Close();
+  }
+
   /// <summary>A bootstrap over throwaway storage: the real session factory and catalog, and fakes
   ///     for the audit store, the retention sweep and the key protector.</summary>
   /// <param name="storage">The throwaway database.</param>

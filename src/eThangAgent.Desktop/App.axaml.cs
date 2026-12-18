@@ -29,15 +29,25 @@ internal class App : Application
   // The workspace the launch named, or null when it named none.
   private readonly string? _launchWorkspace;
 
+  // What the launch had to report, or null when it had nothing to say. It is shown on the
+  // launcher when the launch ends there.
+  private readonly string? _launchNotice;
+
   /// <summary>The application a launch that named no workspace builds: it starts on the
   ///     launcher.</summary>
-  public App() : this(null)
+  public App() : this(null, null)
   {
   }
 
   /// <param name="launchWorkspace">The workspace the launch named, or null to start on the
   ///     launcher.</param>
-  internal App(string? launchWorkspace) => _launchWorkspace = launchWorkspace;
+  /// <param name="launchNotice">What the launch had to report, or null when it had nothing
+  ///     to say.</param>
+  internal App(string? launchWorkspace, string? launchNotice = null)
+  {
+    _launchWorkspace = launchWorkspace;
+    _launchNotice = launchNotice;
+  }
 
   public override void Initialize() => AvaloniaXamlLoader.Load(this);
 
@@ -85,7 +95,7 @@ internal class App : Application
               return;
             }
 
-            host.ShowLauncher();
+            host.ShowLauncher(_launchNotice);
           }
 
           await Dispatcher.UIThread.InvokeAsync(ShowAsync);

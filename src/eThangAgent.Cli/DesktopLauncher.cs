@@ -43,7 +43,7 @@ internal sealed class DesktopLauncher
     ProcessStartInfo info = new(executable)
     {
       UseShellExecute = true,
-      Arguments = string.Join(' ', arguments.Select(Quoted)),
+      Arguments = CommandLine(arguments),
     };
 
     try
@@ -61,7 +61,28 @@ internal sealed class DesktopLauncher
     }
   }
 
-  /// <summary>One argument as a command line carries it. A Windows path cannot contain a double
-  ///     quote, so a quoted path needs no escaping.</summary>
-  private static string Quoted(string argument) => "\"" + argument + "\"";
+  /// <summary>The command line that carries <paramref name="arguments"/>.</summary>
+  /// <param name="arguments">The arguments, in order.</param>
+  internal static string CommandLine(IReadOnlyList<string> arguments)
+      => string.Join(' ', arguments.Select(Quoted));
+
+  /// <summary>One argument as a command line carries it: wrapped in double quotes, with every
+  ///     backslash that precedes the closing quote doubled. A backslash before a quote escapes
+  ///     it, so a path ending in a separator would otherwise swallow the closing quote and
+  ///     arrive at the desktop as a path that names no directory. A Windows path cannot contain
+  ///     a double quote, so the backslashes before the closing quote are the only escape a
+  ///     quoted path needs.</summary>
+  /// <param name="argument">The argument.</param>
+  internal static string Quoted(string argument)
+  {
+    ArgumentNullException.ThrowIfNull(argument);
+
+    int trailing = 0;
+    while (trailing < argument.Length && argument[^(trailing + 1)] == '\\')
+    {
+      trailing++;
+    }
+
+    return "\"" + argument + new string('\\', trailing) + "\"";
+  }
 }

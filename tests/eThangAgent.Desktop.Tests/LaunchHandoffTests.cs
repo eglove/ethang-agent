@@ -68,6 +68,7 @@ public sealed class LaunchHandoffTests
     Assert.False(result.IsHandedOff);
     Assert.Equal(0, result.ExitCode);
     Assert.Null(result.WorkspaceRoot);
+    Assert.Null(result.Message);
   }
 
   /// <summary>An argument that is not an existing directory is not a workspace: the launch
@@ -83,6 +84,22 @@ public sealed class LaunchHandoffTests
 
     Assert.False(result.IsHandedOff);
     Assert.Equal(0, result.ExitCode);
+  }
+
+  /// <summary>A launch that named an argument that is not a directory reports it, so a caller
+  ///     that typed a path can tell it apart from a deliberate start at the launcher.</summary>
+  [Fact]
+  public void Resolve_ForADirectoryThatIsNotThere_ReportsTheArgument()
+  {
+    string missing = Path.Combine(TestTempRoot.Root, "ethang-launch-reported-" + Guid.NewGuid().ToString("N"));
+    Assert.False(Directory.Exists(missing));
+
+    LaunchHandoffResult result = LaunchHandoff.Resolve(missing);
+
+    Assert.False(result.IsHandedOff);
+    Assert.Null(result.WorkspaceRoot);
+    Assert.NotNull(result.Message);
+    Assert.Contains(missing, result.Message, StringComparison.Ordinal);
   }
 
   /// <summary>A second spelling of one directory is the same workspace, so it contends with

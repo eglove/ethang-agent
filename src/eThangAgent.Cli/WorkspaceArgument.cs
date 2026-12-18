@@ -5,8 +5,9 @@ namespace eThangAgent.Cli;
 /// <summary>Turns the workspace a launch named into the absolute directory it is.
 ///     <para>THREE SPELLINGS ARE ACCEPTED: an absolute path, a path relative to the
 ///     directory the launcher was run from, and a path that starts with <c>~</c> for the
-///     user profile. Every one of them resolves to an absolute path, so the desktop is
-///     handed one spelling of one directory whatever the caller typed.</para>
+///     user profile. Every one of them resolves to one absolute root with no trailing
+///     separator, so the desktop is handed one spelling of one directory whatever the caller
+///     typed.</para>
 ///     <para>A PATH THAT IS NOT A DIRECTORY IS A NAMED FAILURE, not a launch on the
 ///     launcher: a caller that typed a path and got the launcher back would have no way to
 ///     tell a typo from a deliberate start.</para></summary>
@@ -29,9 +30,20 @@ internal static class WorkspaceArgument
 
     string path = expanded.Value;
     return Directory.Exists(path)
-        ? Result.Success(Path.GetFullPath(path))
+        ? Result.Success(Root(Path.GetFullPath(path)))
         : Result.Failure<string>(new DomainError("WorkspaceNotFound",
             NotADirectory(argument, path)));
+  }
+
+  /// <summary>The path without a trailing separator. A drive root keeps its own separator,
+  ///     because <c>C:</c> names the drive's current directory rather than the drive.
+  ///     </summary>
+  private static string Root(string fullPath)
+  {
+    string trimmed = fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    return trimmed.EndsWith(':', StringComparison.Ordinal) && trimmed.Length < fullPath.Length
+        ? trimmed + fullPath[trimmed.Length]
+        : trimmed;
   }
 
   /// <summary>The refusal for a path that names no directory, naming the resolved path when
