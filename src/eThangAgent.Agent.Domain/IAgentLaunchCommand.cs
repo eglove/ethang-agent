@@ -1,3 +1,5 @@
+using eThangAgent.ModelDomain;
+
 namespace eThangAgent.AgentDomain;
 
 /// <summary>What a model asks for when it starts an agent (issue #338): the prompt the new
@@ -15,9 +17,12 @@ namespace eThangAgent.AgentDomain;
 /// <param name="Label">The caption its cell shows, or null for the workspace name the
 ///     cell falls back to. This is the same label a record persisted by any other route
 ///     carries.</param>
-/// <param name="Model">The model to serve the new agent, or null to inherit the
-///     workspace's own choice - the ordinary launch.</param>
-public sealed record AgentLaunchRequest(string Prompt, string? Label = null, string? Model = null)
+/// <param name="Choice">The model choice to serve the new agent - the ordered model list,
+///     the routing variant, the retention tier, effort, and the sampling knobs - or null to
+///     inherit the workspace's own stored choice in full. A choice that names only some
+///     members overrides those and keeps the rest of the workspace's choice.</param>
+public sealed record AgentLaunchRequest(string Prompt, string? Label = null,
+    ModelChoice? Choice = null)
 {
   /// <summary>True when this request names the work an agent starts from. Only a request
   ///     with something to do is launchable; everything else is an argument error the

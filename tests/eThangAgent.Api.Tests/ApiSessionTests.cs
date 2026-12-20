@@ -2,8 +2,10 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using eThangAgent.Composition;
+using eThangAgent.ModelDomain;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
+using eThangAgent.ToolDomain;
 using eThangAgent.Windows.ACL;
 
 namespace eThangAgent.Api.Tests;
@@ -75,6 +77,51 @@ public class ApiSessionTests
       });
 
   [Fact]
+  public Task CreateSession_WithNoChoice_InheritsTheWorkspaceStoredChoice()
+      => WithServerAsync(async (server, client) =>
+      {
+        string workspace = TestTempRoot.CreateDirectory("ws").FullName;
+        string normalized = WorkspaceIdentity.Normalize(workspace);
+        _ = await server.Composition.Preferences.SetAsync(
+            $"model_provider_choice:openrouter:{normalized}",
+            ModelSelection.Create(["stored/model"], ModelVariant.Nitro,
+                RetentionPolicy.SafetyRetention).Value!.Serialize(),
+            TestContext.Current.CancellationToken).ConfigureAwait(false);
+
+        using HttpResponseMessage response = await PostSessionAsync(client, workspace, model: null)
+            .ConfigureAwait(false);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        using JsonDocument body = await ReadAsync(response).ConfigureAwait(false);
+        Assert.Equal("stored/model", body.RootElement.GetProperty("model").GetString());
+        JsonElement choice = body.RootElement.GetProperty("choice");
+        Assert.Equal("Nitro", choice.GetProperty("Variant").GetString());
+        Assert.Equal("SafetyRetention", choice.GetProperty("Retention").GetString());
+      });
+
+  [Fact]
+  public Task SelectModel_AppliesTheNamedChoiceOverTheSessionsChoice()
+      => WithServerAsync(async (_, client) =>
+      {
+        string workspace = TestTempRoot.CreateDirectory("ws").FullName;
+        Guid id = await CreateSessionAsync(client, workspace, "model-a").ConfigureAwait(false);
+
+        using StringContent content = Json(new SelectModelRequest(
+            JsonSerializer.Deserialize<JsonElement>(
+                /*lang=json,strict*/ "{\"models\":[\"model-b\"],\"variant\":\"Cheapest\",\"retention\":\"SafetyRetention\"}")));
+        using HttpResponseMessage response = await client.PostAsync(
+            new Uri($"/v1/sessions/{id}/model", UriKind.Relative), content,
+            TestContext.Current.CancellationToken).ConfigureAwait(false);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using JsonDocument body = await ReadAsync(response).ConfigureAwait(false);
+        Assert.Equal("model-b", body.RootElement.GetProperty("model").GetString());
+        JsonElement choice = body.RootElement.GetProperty("choice");
+        Assert.Equal("Cheapest", choice.GetProperty("Variant").GetString());
+        Assert.Equal("SafetyRetention", choice.GetProperty("Retention").GetString());
+      });
+
+  [Fact]
   public Task TwoSessions_ShareOneWorkspaceClaim()
       => WithServerAsync(async (server, client) =>
       {
@@ -114,7 +161,7 @@ public class ApiSessionTests
         string workspace = TestTempRoot.CreateDirectory("ws").FullName;
         Guid id = await CreateSessionAsync(client, workspace, "model-a").ConfigureAwait(false);
 
-        using StringContent content = Json(new SelectModelRequest("model-b", null));
+        using StringContent content = Json(new SelectModelRequest(Choice("model-b")));
         using HttpResponseMessage response = await client.PostAsync(
             new Uri($"/v1/sessions/{id}/model", UriKind.Relative), content,
             TestContext.Current.CancellationToken).ConfigureAwait(false);
@@ -184,10 +231,17 @@ public class ApiSessionTests
   private static async Task<HttpResponseMessage> PostSessionAsync(HttpClient client,
       string workspace, string? model)
   {
-    using StringContent content = Json(new CreateSessionRequest(workspace, model, null, null));
+    using StringContent content = Json(new CreateSessionRequest(workspace, null, Choice(model)));
     return await client.PostAsync(new Uri("/v1/sessions", UriKind.Relative), content,
         TestContext.Current.CancellationToken).ConfigureAwait(false);
   }
+
+  /// <summary>The model choice document a request carries, or null when it names no choice.
+  ///     </summary>
+  private static JsonElement? Choice(string? model)
+      => model is null
+          ? null
+          : JsonSerializer.Deserialize<JsonElement>("{\"models\":[\"" + model + "\"]}");
 
   private static async Task<Guid> CreateSessionAsync(HttpClient client, string workspace,
       string model)

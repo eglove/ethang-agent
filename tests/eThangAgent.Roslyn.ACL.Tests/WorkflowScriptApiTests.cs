@@ -1,3 +1,4 @@
+using eThangAgent.ModelDomain;
 namespace eThangAgent.Roslyn.ACL.Tests;
 
 /// <summary>Proves the script-facing surface's own contract: every call takes an id, and an id
@@ -97,8 +98,8 @@ public class WorkflowScriptApiTests
       return Task.FromResult(value);
     }
 
-    public Task<string> AgentAsync(string stepId, string prompt, string? label, string? model,
-        CancellationToken ct) => Task.FromResult("report");
+    public Task<string> AgentAsync(string stepId, string prompt, string? label,
+        ModelChoice? choice, CancellationToken ct) => Task.FromResult("report");
 
     public Task<IReadOnlyList<TResult>> ParallelAsync<T, TResult>(string stepId,
         IEnumerable<T> items, Func<T, int, Task<TResult>> body, int maxConcurrency,

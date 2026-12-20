@@ -17,8 +17,13 @@ internal static class ApiDocument
     when the server was started with a token.
 
     GET /v1/health names the path of this document and reports whether a provider
-    credential is configured. A session must name a model - read GET /v1/models for the
-    ids - because the harness never substitutes one.
+    credential is configured. A session runs under a model choice: the ordered model list
+    with its vendors, the routing variant, the retention tier, reasoning effort, and the
+    sampling knobs. POST /v1/sessions takes that choice as a 'choice' object and applies it
+    over the workspace's stored choice - the same choice the desktop's pickers write - so a
+    caller that names nothing inherits the workspace's choice in full and one that names
+    only some members overrides those. A session must end up naming a model (read
+    GET /v1/models for the ids), because the harness never substitutes one.
 
     A session runs one turn at a time: a second POST to its messages endpoint while a
     turn is running answers 409 TurnInFlight. That endpoint streams text/event-stream,

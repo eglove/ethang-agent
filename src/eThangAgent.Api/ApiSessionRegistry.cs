@@ -50,10 +50,12 @@ internal sealed class ApiSession(AgentSession session, string workspaceRoot)
 ///     folder's history. The claim is REFCOUNTED per root: two API sessions in one workspace
 ///     share one claim, and the claim is released when the last of them closes.</para></summary>
 internal sealed class ApiSessionRegistry(AgentSessionFactory factory, string preferredProviderId,
-    Action<string>? report = null) : IAsyncDisposable
+    IWorkspaceModelChoiceStore choices, Action<string>? report = null) : IAsyncDisposable
 {
   private readonly AgentSessionFactory _factory = factory;
   private readonly string _preferredProviderId = preferredProviderId;
+  private readonly IWorkspaceModelChoiceStore _choices = choices
+      ?? throw new ArgumentNullException(nameof(choices));
   private readonly Action<string>? _report = report;
   private readonly ConcurrentDictionary<Guid, ApiSession> _sessions = new();
   // Named decision (IDE0028): the comparer is load-bearing and a collection expression cannot
@@ -70,41 +72,26 @@ internal sealed class ApiSessionRegistry(AgentSessionFactory factory, string pre
   /// <summary>Every session currently open, for the list endpoint.</summary>
   internal IEnumerable<ApiSession> Open => _sessions.Values;
 
-  /// <summary>Opens one session in <paramref name="workspaceRoot"/> on the named model.
-  ///     <para>THE MODEL IS REQUIRED. The turn resolver refuses to substitute one, so a
+  /// <summary>Opens one session in <paramref name="workspaceRoot"/> on the resolved model
+  ///     choice: the workspace's stored choice with the caller's named choice applied over it,
+  ///     so a caller that names nothing inherits the workspace's choice in full and one that
+  ///     names only some members overrides those and keeps the rest.
+  ///     <para>A MODEL IS REQUIRED. The turn resolver refuses to substitute one, so a
   ///     session opened without a model would fail every turn with <c>NoModelSelected</c>;
   ///     failing here names the missing argument instead.</para></summary>
   /// <param name="workspaceRoot">The absolute workspace directory.</param>
-  /// <param name="modelId">The base catalog model id to serve this session.</param>
-  /// <param name="vendor">The vendor that serves the model, or null to use the session's.
-  ///     </param>
+  /// <param name="choice">The caller's model choice, or null to inherit the workspace's
+  ///     stored choice in full.</param>
   /// <param name="provider">The provider to compose the session on, or null for the default.
   ///     </param>
   /// <param name="ct">Cancellation.</param>
-  internal async Task<Result<ApiSession>> OpenAsync(string workspaceRoot, string modelId,
-      string? vendor, string? provider, CancellationToken ct)
+  internal async Task<Result<ApiSession>> OpenAsync(string workspaceRoot, ModelChoice? choice,
+      string? provider, CancellationToken ct)
   {
     ObjectDisposedException.ThrowIf(_disposed, this);
-
-    if (string.IsNullOrWhiteSpace(workspaceRoot) || !Path.IsPathFullyQualified(workspaceRoot))
+    if (ValidateWorkspace(workspaceRoot, out string normalized) is { } invalid)
     {
-      return Result.Failure<ApiSession>(new DomainError("InvalidWorkspace",
-          "'workspace' must be an absolute directory path; a relative path would resolve against "
-          + "the server's own working directory rather than the caller's."));
-    }
-
-    string normalized = WorkspaceIdentity.Normalize(workspaceRoot);
-    if (!Directory.Exists(normalized))
-    {
-      return Result.Failure<ApiSession>(new DomainError("WorkspaceNotFound",
-          $"the workspace '{normalized}' is not a directory."));
-    }
-
-    if (string.IsNullOrWhiteSpace(modelId))
-    {
-      return Result.Failure<ApiSession>(new DomainError("MissingModel",
-          "'model' is required: the harness never substitutes a model, so a session opened "
-          + "without one would refuse every turn. Read GET /v1/models for the ids."));
+      return Result.Failure<ApiSession>(invalid);
     }
 
     string providerName = string.IsNullOrWhiteSpace(provider) ? _preferredProviderId : provider;
@@ -114,6 +101,59 @@ internal sealed class ApiSessionRegistry(AgentSessionFactory factory, string pre
           $"'{providerName}' is not a provider this build knows."));
     }
 
+    Result<ModelChoice> resolved = await ResolveChoiceAsync(providerName, normalized, choice, ct)
+        .ConfigureAwait(false);
+    return resolved.IsSuccess
+        ? await OpenClaimedAsync(normalized, providerName, resolved.Value, ct).ConfigureAwait(false)
+        : Result.Failure<ApiSession>(resolved.Error);
+  }
+
+  /// <summary>The refusal a workspace root earns before anything is claimed, or null when it
+  ///     names an existing directory; <paramref name="normalized"/> is the normalized root.
+  ///     </summary>
+  private static DomainError? ValidateWorkspace(string workspaceRoot, out string normalized)
+  {
+    normalized = string.Empty;
+    if (string.IsNullOrWhiteSpace(workspaceRoot) || !Path.IsPathFullyQualified(workspaceRoot))
+    {
+      return new DomainError("InvalidWorkspace",
+          "'workspace' must be an absolute directory path; a relative path would resolve against "
+          + "the server's own working directory rather than the caller's.");
+    }
+
+    normalized = WorkspaceIdentity.Normalize(workspaceRoot);
+    return Directory.Exists(normalized)
+        ? null
+        : new DomainError("WorkspaceNotFound",
+            $"the workspace '{normalized}' is not a directory.");
+  }
+
+  /// <summary>The choice the session runs under: the caller's choice applied over the
+  ///     workspace's stored choice, refused when neither names a model.</summary>
+  private async Task<Result<ModelChoice>> ResolveChoiceAsync(string providerName,
+      string normalized, ModelChoice? choice, CancellationToken ct)
+  {
+    Result<ModelChoice?> stored = await _choices.ReadAsync(providerName, normalized, ct)
+        .ConfigureAwait(false);
+    if (!stored.IsSuccess)
+    {
+      return Result.Failure<ModelChoice>(stored.Error);
+    }
+
+    ModelChoice? resolved = choice?.Over(stored.Value) ?? stored.Value;
+    return resolved is { NamesAModel: true }
+        ? Result.Success(resolved)
+        : Result.Failure<ModelChoice>(new DomainError("MissingModel",
+            "'choice' names no model and this workspace has no stored choice: the harness never "
+            + "substitutes a model, so a session opened without one would refuse every turn. "
+            + "Read GET /v1/models for the ids."));
+  }
+
+  /// <summary>Claims the workspace, builds the session, applies the resolved choice to its
+  ///     live preferences, and registers it.</summary>
+  private async Task<Result<ApiSession>> OpenClaimedAsync(string normalized, string providerName,
+      ModelChoice choice, CancellationToken ct)
+  {
     Result<bool> claimed = Claim(normalized);
     if (!claimed.IsSuccess)
     {
@@ -130,12 +170,16 @@ internal sealed class ApiSessionRegistry(AgentSessionFactory factory, string pre
     }
 
     AgentSession session = created.Value;
-    session.Preferences?.Entries = [new ModelSelectionEntry(modelId, vendor)];
+    if (session.Preferences is { } preferences)
+    {
+      choice.ApplyTo(preferences);
+    }
 
     ApiSession opened = new(session, normalized);
     _sessions[opened.Id] = opened;
     return Result.Success(opened);
   }
+
 
   /// <summary>The session with this id, or null when none is open.</summary>
   internal ApiSession? Find(Guid id) => _sessions.TryGetValue(id, out ApiSession? session)

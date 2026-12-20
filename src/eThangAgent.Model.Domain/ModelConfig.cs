@@ -163,9 +163,9 @@ public sealed record ModelConfig(
   ///     Returns the first failure, or null when valid.</summary>
   private static DomainError? ValidateCore(float temperature, int? contextWindow)
   {
-    if (!float.IsFinite(temperature) || temperature is < 0f or > 2f)
+    if (ValidateTemperature(temperature) is { } temperatureError)
     {
-      return new DomainError("InvalidModel", "Temperature must be between 0 and 2.");
+      return temperatureError;
     }
 
     // Null = the window is not yet known (no catalog resolution yet): allowed and
@@ -175,10 +175,19 @@ public sealed record ModelConfig(
         : null;
   }
 
+  /// <summary>The temperature range check, shared with <see cref="ModelChoice"/> so a
+  ///     partial choice and a full config refuse the same values with the same message.
+  ///     </summary>
+  /// <param name="temperature">The temperature to check, or null when unstated.</param>
+  internal static DomainError? ValidateTemperature(float? temperature)
+      => temperature is { } value && (!float.IsFinite(value) || value is < 0f or > 2f)
+          ? new DomainError("InvalidModel", "Temperature must be between 0 and 2.")
+          : null;
+
   /// <summary>Sampling-knob validation: the top-K floor plus every float knob's
   ///     documented range. Returns the first failure (in the original check order:
   ///     topP, topK, frequency, presence, repetition, minP, topA), or null when valid.</summary>
-  private static DomainError? ValidateSampling(
+  internal static DomainError? ValidateSampling(
       float? topP,
       int? topK,
       float? frequencyPenalty,

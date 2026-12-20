@@ -931,8 +931,8 @@ public class ShellViewModelTests
     AgentTabViewModel tab = vm.SelectedTab!;
     Assert.Null(tab.Container.Preferences!.ReasoningEffort);
     string expectedKey = $"effort_choice:openrouter:{Path.GetFullPath(@"C:\work\alpha")}";
-    Assert.Equal([expectedKey], preferences.Deletions);
-    // The open persisted the provider preference; the default choice added NO effort write.
+    // No stored effort survives the default choice, and the default added NO effort write.
+    Assert.False(preferences.Stored.ContainsKey(expectedKey));
     Assert.DoesNotContain(preferences.Writes,
         w => w.Key.StartsWith("effort_choice:", StringComparison.Ordinal));
   }

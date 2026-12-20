@@ -1,4 +1,5 @@
 using eThangAgent.CapabilityDomain;
+using eThangAgent.ModelDomain;
 using eThangAgent.Roslyn.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
@@ -442,6 +443,61 @@ public sealed class WorkflowScriptRunnerTests : IDisposable
     Assert.Equal(WorkflowRunStatus.Completed, settled.Status);
     Assert.Equal("do the work", Assert.Single(sessions.Requests).Prompt);
     Assert.Equal("the session said this", settled.ExitValue);
+  }
+
+  /// <summary>A node's model choice reaches the launcher: the script's bare model id becomes
+  ///     the choice's model list. A node that names nothing sends no choice, which is how the
+  ///     session inherits the workspace's stored choice in full.</summary>
+  [Fact]
+  public async Task AgentModel_ReachesTheLauncher_AsAModelChoice()
+  {
+    FakeWorkflowSessionRunner sessions = new();
+    int runId = await SeedAsync(
+        "return Workflow.Agent(\"ask\", \"do the work\", \"labelled\", \"openai/gpt\");")
+        .ConfigureAwait(true);
+    using WorkflowScriptRunner runner = Runner(sessions);
+
+    _ = Must(await runner.StartAsync(runId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    _ = await SettleAsync(runId).ConfigureAwait(true);
+
+    WorkflowSessionRequest request = Assert.Single(sessions.Requests);
+    Assert.NotNull(request.Choice);
+    Assert.Equal(["openai/gpt"], request.Choice.Entries!.Select(entry => entry.ModelId));
+    Assert.Null(request.Choice.Variant);
+  }
+
+  /// <summary>A script that states the whole choice carries every member it names: the
+  ///     routing variant, the retention tier, and the effort ride the request beside the
+  ///     model list.</summary>
+  [Fact]
+  public async Task AgentChoice_CarriesEveryMemberTheScriptStates()
+  {
+    const string Script = """
+        using eThangAgent.ModelDomain;
+
+        return Workflow.Agent("ask", "do the work", "labelled", new ModelChoice
+        {
+          Entries = [new ModelSelectionEntry("openai/gpt")],
+          Variant = ModelVariant.Nitro,
+          Retention = RetentionPolicy.SafetyRetention,
+          Effort = ReasoningEffort.High,
+        });
+        """;
+    FakeWorkflowSessionRunner sessions = new();
+    int runId = await SeedAsync(Script).ConfigureAwait(true);
+    using WorkflowScriptRunner runner = Runner(sessions);
+
+    _ = Must(await runner.StartAsync(runId,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+    _ = await SettleAsync(runId).ConfigureAwait(true);
+
+    WorkflowSessionRequest request = Assert.Single(sessions.Requests);
+    Assert.NotNull(request.Choice);
+    Assert.Equal(["openai/gpt"], request.Choice.Entries!.Select(entry => entry.ModelId));
+    Assert.Equal(ModelVariant.Nitro, request.Choice.Variant);
+    Assert.Equal(RetentionPolicy.SafetyRetention, request.Choice.Retention);
+    Assert.Equal(ReasoningEffort.High, request.Choice.Effort);
   }
 
   /// <summary>A failed run records WHY in its own log, with nobody watching.

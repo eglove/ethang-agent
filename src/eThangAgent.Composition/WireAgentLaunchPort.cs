@@ -1,4 +1,5 @@
 using eThangAgent.AgentDomain;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Transport.ACL;
 
@@ -52,7 +53,7 @@ public sealed class WireAgentLaunchPort(SessionRequestChannel channel, string wo
     {
       SiblingOfWorkspaceId = _workspaceId,
       Label = request.Label,
-      Model = request.Model,
+      Choice = request.Choice is { } choice ? ModelChoiceJson.Serialize(choice) : null,
     };
 
     Result<string> answered = await _channel.RequestAsync(payload, ct).ConfigureAwait(false);

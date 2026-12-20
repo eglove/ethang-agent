@@ -1,3 +1,5 @@
+using eThangAgent.ModelDomain;
+
 namespace eThangAgent.WorkflowDomain;
 
 /// <summary>What a session node asks the harness to launch.
@@ -13,11 +15,16 @@ namespace eThangAgent.WorkflowDomain;
 /// <param name="PredecessorSessionId">The session that ran the previous node, or null.</param>
 /// <param name="MaxConcurrency">How many sessions this workflow may run at once; at least 1.
 ///     </param>
+/// <param name="Choice">The model choice to serve the session - the ordered model list, the
+///     routing variant, the retention tier, effort, and the sampling knobs - or null to
+///     inherit the workspace's own stored choice in full. A choice that names only some
+///     members overrides those and keeps the rest of the workspace's choice.</param>
 public sealed record WorkflowSessionRequest(
     string Prompt,
     string Label,
     string? PredecessorSessionId,
-    int MaxConcurrency)
+    int MaxConcurrency,
+    ModelChoice? Choice = null)
 {
   /// <summary>Builds a request, refusing a blank prompt or label and a concurrency below 1.
   ///     <para>A null <paramref name="maxConcurrency"/> takes
@@ -27,8 +34,9 @@ public sealed record WorkflowSessionRequest(
   /// <param name="label">The cell label.</param>
   /// <param name="predecessorSessionId">The previous node's session, or null.</param>
   /// <param name="maxConcurrency">Optional concurrency limit; null takes the default.</param>
+  /// <param name="choice">The model choice to serve the session, or null to inherit.</param>
   public static WorkflowSessionRequest New(string? prompt, string? label,
-      string? predecessorSessionId, int? maxConcurrency)
+      string? predecessorSessionId, int? maxConcurrency, ModelChoice? choice = null)
   {
     string checkedPrompt = string.IsNullOrWhiteSpace(prompt)
         ? throw new WorkflowInputException(
@@ -41,7 +49,8 @@ public sealed record WorkflowSessionRequest(
     int limit = maxConcurrency is { } supplied
         ? RequireConcurrency(supplied)
         : WorkflowDefinition.DefaultMaxConcurrency;
-    return new WorkflowSessionRequest(checkedPrompt, checkedLabel, predecessorSessionId, limit);
+    return new WorkflowSessionRequest(checkedPrompt, checkedLabel, predecessorSessionId, limit,
+        choice);
   }
 
   /// <summary>Returns <paramref name="maxConcurrency"/> when it is at least 1, and refuses it

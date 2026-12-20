@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
 using eThangAgent.ConversationDomain;
@@ -49,7 +50,8 @@ internal static class ApiEndpoints
         .Produces<SessionResponse>(StatusCodes.Status201Created)
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
         .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
-        .WithSummary("Opens a session in a workspace on a chosen model.");
+        .WithSummary("Opens a session in a workspace on a chosen model choice.")
+        .WithDescription("The body names 'workspace', an optional 'provider', and an optional 'choice' - a model choice document: {\"models\": [...], \"variant\": \"...\", \"retention\": \"...\", \"effort\": \"...\", \"temperature\": 0.2, ...}. Omit 'choice' - or any member of it - to inherit the workspace's stored choice in full; a stated member overrides that member and nothing else.");
 
     _ = app.MapGet("/v1/sessions", ListSessions)
         .Produces<SessionListResponse>(StatusCodes.Status200OK)
@@ -65,7 +67,8 @@ internal static class ApiEndpoints
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
         .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
         .Produces<ErrorResponse>(StatusCodes.Status409Conflict)
-        .WithSummary("Changes the model the session's next turn runs on.");
+        .WithSummary("Changes the model choice the session's next turn runs on.")
+        .WithDescription("The body carries 'choice', a model choice document naming at least one model: {\"models\": [...], \"variant\": \"...\", \"retention\": \"...\", \"effort\": \"...\"}. Stated members override the session's choice; unstated members keep it.");
 
     _ = app.MapPost("/v1/sessions/{id:guid}/messages", SendMessageAsync)
         .Produces<SseFrame>(StatusCodes.Status200OK, "text/event-stream")
@@ -165,7 +168,7 @@ internal static class ApiEndpoints
         endpoints.Count());
   }
 
-  /// <summary>Opens one session in a workspace on a chosen model.</summary>
+  /// <summary>Opens one session in a workspace on a chosen model choice.</summary>
   private static async Task<IResult> CreateSessionAsync(CreateSessionRequest request,
       ApiComposition composition, CancellationToken ct)
   {
@@ -179,9 +182,14 @@ internal static class ApiEndpoints
           statusCode: StatusCodes.Status400BadRequest);
     }
 
+    Result<ModelChoice?> choice = ParseChoice(request.Choice);
+    if (!choice.IsSuccess)
+    {
+      return Fail(choice.Error);
+    }
+
     Result<ApiSession> opened = await composition.Sessions
-        .OpenAsync(request.Workspace, request.Model ?? string.Empty, request.Vendor,
-            request.Provider, ct)
+        .OpenAsync(request.Workspace, choice.Value, request.Provider, ct)
         .ConfigureAwait(false);
 
     return opened.IsSuccess
@@ -205,9 +213,9 @@ internal static class ApiEndpoints
     return session is null ? NotFound(id) : Results.Ok(Describe(session));
   }
 
-  /// <summary>Changes the model a session's next turn runs on. The turn resolver reads this
-  ///     list at the start of every turn, so the change takes effect on the next message.
-  ///     </summary>
+  /// <summary>Changes the model choice a session's next turn runs on. The turn resolver reads
+  ///     the session's preferences at the start of every turn, so the change takes effect on the
+  ///     next message.</summary>
   private static IResult SelectModelAsync(Guid id, SelectModelRequest request,
       ApiComposition composition)
   {
@@ -220,10 +228,16 @@ internal static class ApiEndpoints
       return NotFound(id);
     }
 
-    if (string.IsNullOrWhiteSpace(request.ModelId))
+    Result<ModelChoice?> choice = ParseChoice(request.Choice);
+    if (!choice.IsSuccess)
+    {
+      return Fail(choice.Error);
+    }
+
+    if (choice.Value is not { NamesAModel: true } named)
     {
       return Results.Json(new ErrorResponse("MissingModel",
-          "'modelId' is required."), statusCode: StatusCodes.Status400BadRequest);
+          "'choice' must name at least one model."), statusCode: StatusCodes.Status400BadRequest);
     }
 
     if (session.Session.Preferences is not { } preferences)
@@ -233,7 +247,7 @@ internal static class ApiEndpoints
           statusCode: StatusCodes.Status409Conflict);
     }
 
-    preferences.Entries = [new ModelSelectionEntry(request.ModelId, request.Vendor)];
+    named.ApplyTo(preferences);
     return Results.Ok(Describe(session));
   }
 
@@ -247,16 +261,36 @@ internal static class ApiEndpoints
         : NotFound(id);
   }
 
-  /// <summary>The wire shape of one open session.</summary>
+  /// <summary>The wire shape of one open session: its head model and the whole model choice it
+  ///     currently runs under, as the same document a request carries.</summary>
   private static SessionResponse Describe(ApiSession session)
   {
     ArgumentNullException.ThrowIfNull(session);
-    string model = session.Session.Preferences?.Entries is { Count: > 0 } entries
+    ModelChoice current = session.Session.Preferences is { } preferences
+        ? ModelChoice.From(preferences)
+        : ModelChoice.For(session.Session.ModelId);
+    string model = current.Entries is { Count: > 0 } entries
         ? entries[0].ModelId
         : session.Session.ModelId;
 
     return new SessionResponse(session.Id.ToString(), session.WorkspaceRoot,
-        session.Session.ProviderName, model);
+        session.Session.ProviderName, model, ChoiceDocument(current));
+  }
+
+  /// <summary>The model choice a request carried, or null when it carried none. The document
+  ///     goes through the one strict codec every surface shares.</summary>
+  /// <param name="element">The request's 'choice' member, or null.</param>
+  private static Result<ModelChoice?> ParseChoice(JsonElement? element)
+      => element is { } value
+          ? ModelChoiceJson.Parse(value.GetRawText()).Map(choice => (ModelChoice?)choice)
+          : Result.Success<ModelChoice?>(null);
+
+  /// <summary>One choice rendered as the response's JSON document.</summary>
+  /// <param name="choice">The choice to render.</param>
+  private static JsonElement ChoiceDocument(ModelChoice choice)
+  {
+    using JsonDocument document = JsonDocument.Parse(ModelChoiceJson.Serialize(choice));
+    return document.RootElement.Clone();
   }
 
   private static IResult NotFound(Guid id) => Results.Json(new ErrorResponse("SessionNotFound",
@@ -475,12 +509,12 @@ internal sealed record ErrorResponse(string Code, string Message);
 
 /// <summary>A request to open one session.</summary>
 /// <param name="Workspace">The absolute workspace directory the session works in.</param>
-/// <param name="Model">The base catalog model id to serve the session.</param>
-/// <param name="Vendor">The vendor that serves the model, or null to use the session's.</param>
 /// <param name="Provider">The provider to compose the session on, or null for the default.
 ///     </param>
-internal sealed record CreateSessionRequest(string? Workspace, string? Model, string? Vendor,
-    string? Provider);
+/// <param name="Choice">The model choice document to serve the session, or null to inherit the
+///     workspace's stored choice in full.</param>
+internal sealed record CreateSessionRequest(string? Workspace, string? Provider,
+    JsonElement? Choice);
 
 /// <summary>The turn an interrupt stopped.</summary>
 /// <param name="TurnId">The id of the turn that was stopped.</param>
@@ -500,17 +534,20 @@ internal sealed record TranscriptResponse(IReadOnlyList<TranscriptMessage> Messa
 /// <summary>One message to send to a session.</summary>
 /// <param name="Text">The user's message.</param>
 internal sealed record SendMessageRequest(string? Text);
-/// <summary>A request to change one session's model.</summary>
-/// <param name="ModelId">The base catalog model id to serve the next turn.</param>
-/// <param name="Vendor">The vendor that serves the model, or null to use the session's.</param>
-internal sealed record SelectModelRequest(string? ModelId, string? Vendor);
+/// <summary>A request to change one session's model choice.</summary>
+/// <param name="Choice">The model choice document to serve the next turn; it must name at
+///     least one model, and unstated members keep the session's current choice.</param>
+internal sealed record SelectModelRequest(JsonElement? Choice);
 
 /// <summary>One open session, as every endpoint reports it.</summary>
 /// <param name="Id">The session id every later call addresses.</param>
 /// <param name="Workspace">The normalized workspace root.</param>
 /// <param name="Provider">The provider the session is wired to.</param>
 /// <param name="Model">The model its next turn will run on.</param>
-internal sealed record SessionResponse(string Id, string Workspace, string Provider, string Model);
+/// <param name="Choice">The whole model choice the session runs under, as the same document a
+///     request carries.</param>
+internal sealed record SessionResponse(string Id, string Workspace, string Provider, string Model,
+    JsonElement Choice);
 
 /// <summary>One model a client may choose, as the API reports it.</summary>
 /// <param name="Id">The base catalog model id to send back as a session's model.</param>

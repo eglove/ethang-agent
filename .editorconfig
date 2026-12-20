@@ -185,6 +185,17 @@ dotnet_diagnostic.S107.severity = none
 [src/eThangAgent.Roslyn.ACL/ScriptGlobals.cs]
 dotnet_diagnostic.S107.severity = none
 
+# --- Named deviation: S107 scoped to one file --------------------------------
+# ModelChoice.Create carries the model choice's seventeen independent nullable
+# members (the ordered list, the routing variant, the retention tier, effort, the
+# sampling knobs, and the opaque provider settings). They are genuinely
+# independent settings, not a hidden abstraction: every surface states a different
+# subset by name, so a parameter object would add a type to every call site
+# without making any call site clearer. The parameter count stays; the release is
+# this named deviation.
+[src/eThangAgent.Model.Domain/ModelChoice.cs]
+dotnet_diagnostic.S107.severity = none
+
 # --- Generated: EF Core migrations -------------------------------------------
 # The Migrations folder is written by `dotnet ef migrations add`, not by hand. The
 # repo's style and naming rules do not apply to it: the naming fixer rewrites the

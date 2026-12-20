@@ -1,5 +1,6 @@
 using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.WorkflowDomain;
 
@@ -23,7 +24,10 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
   ///     </summary>
   /// <param name="brief">The rendered brief, which becomes the session's first turn.</param>
   /// <param name="label">The caption its cell shows.</param>
-  internal delegate Task<Result<AgentId>> NodeLauncher(string brief, string label);
+  /// <param name="choice">The model choice the node named, or null to inherit the
+  ///     workspace's stored choice in full.</param>
+  internal delegate Task<Result<AgentId>> NodeLauncher(string brief, string label,
+      ModelChoice? choice);
 
   /// <summary>The tag a handed-over pause carries.</summary>
   internal const string PauseTag = "pause";
@@ -65,7 +69,8 @@ internal sealed class WorkflowRunner : IWorkflowSessionRunner
       CancellationToken ct = default)
   {
     ArgumentNullException.ThrowIfNull(request);
-    Result<AgentId> launched = await _launch(request.Prompt, request.Label).ConfigureAwait(true);
+    Result<AgentId> launched = await _launch(request.Prompt, request.Label, request.Choice)
+        .ConfigureAwait(true);
     if (!launched.IsSuccess)
     {
       return Result.Failure<WorkflowSessionOutcome>(launched.Error);

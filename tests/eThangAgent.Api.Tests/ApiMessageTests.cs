@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using eThangAgent.Composition;
+using eThangAgent.ModelDomain;
 using eThangAgent.Storage.ACL;
 using eThangAgent.TestSupport;
 using eThangAgent.Windows.ACL;
@@ -133,7 +134,7 @@ public class ApiMessageTests
       {
         string workspace = TestTempRoot.CreateDirectory("ws").FullName;
         Result<ApiSession> opened = await composition.Sessions
-            .OpenAsync(workspace, "model-a", vendor: null, provider: null, ct)
+            .OpenAsync(workspace, ModelChoice.For("model-a"), provider: null, ct)
             .ConfigureAwait(false);
         ApiSession session = opened.Value
             ?? throw new InvalidOperationException("the test session did not open.");

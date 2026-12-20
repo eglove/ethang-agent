@@ -1375,6 +1375,47 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       => ApplyModelChoice([.. modelIds.Select(id => new ModelSelectionEntry(id))], variant,
           retention);
 
+  /// <summary>Applies a model choice stated as one value: every member the choice states
+  ///     lands on the session's live preferences and every member it leaves unstated keeps
+  ///     what the session already had, so a launch that names only a model keeps the
+  ///     workspace's routing variant, retention tier, effort, and sampling knobs. The status
+  ///     bar and the vision fact follow the choice, and the change is announced.</summary>
+  /// <param name="choice">The choice to apply.</param>
+  public void ApplyModelChoice(ModelChoice choice)
+  {
+    ArgumentNullException.ThrowIfNull(choice);
+    if (_modelPreferences is null)
+    {
+      Transcript.AddNotice("Model choice is unavailable in this session (no model preferences wired).");
+      return;
+    }
+
+    if (choice.Entries is { Count: 0 })
+    {
+      Transcript.AddNotice("A session needs at least one model; the model list was left unchanged.");
+      return;
+    }
+
+    choice.ApplyTo(_modelPreferences);
+    if (choice.Entries is not null)
+    {
+      _modelDrops.Clear();
+    }
+
+    IReadOnlyList<string> surviving = SurvivingModels();
+    Status.ModelId = surviving[0];
+    Status.BackupCountText = BackupCountText(surviving.Count);
+    Status.SurvivingModelIds = [.. surviving];
+    Status.ServingVariant = _modelPreferences.ModelVariant is { } variant
+        && variant != ModelVariant.Standard
+            ? ModelVariants.Describe(variant)
+            : string.Empty;
+    Status.ServingRetention = RetentionBadge(EffectiveRetention(_modelPreferences));
+    Status.Effort = EffortLevels.DisplayName(_modelPreferences.ReasoningEffort);
+    RefreshVision();
+    Transcript.AddNotice(ChoiceNotice(Status.ModelId, surviving.Count, _modelPreferences.ModelVariant));
+  }
+
   /// <summary>Re-resolves the session's model vision fact from the current selection. Fire and
   ///     forget: the fact is read synchronously by image tools, so a slow catalog read must never
   ///     hold the UI thread that committed the choice.</summary>

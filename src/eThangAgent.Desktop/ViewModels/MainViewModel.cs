@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.Globalization;
-using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using eThangAgent.Agent.Application;
@@ -1192,17 +1191,14 @@ internal sealed partial class MainViewModel : ObservableObject
     await PersistEffortChoiceAsync(scope.ProviderName, scope.WorkspaceRoot, effort);
   }
 
-  /// <summary>Applies a Model Settings save to the selected tab and persists it
-  ///     per workspace + provider (best effort — the same named decision as the
-  ///     other preferences): the knob texts under the sampling_prefs key, the
-  ///     serialized OpenRouter settings under the provider_settings key (null
-  ///     deletes — an unset value never lingers), and the effort choice under
-  ///     the SAME effort_choice key the effort picker uses (a saved Model
-  ///     default deletes — a stored level must never outlive an explicit
-  ///     Model default save and silently win on reopen). The typed values are
-  ///     already on the session's live preferences through the session
-  ///     view-model's apply.
-  ///     </summary>
+  /// <summary>Applies a Model Settings save to the selected tab and persists it per workspace
+  ///     + provider (best effort — the same named decision as the other preferences): the whole
+  ///     choice the save produced - effort, the sampling knobs, the provider settings, the
+  ///     retention tier, and the model selection when the save pinned one - written through the
+  ///     one workspace choice store every surface reads. A member the save leaves unset is
+  ///     cleared, so a saved Model default never leaves a stored level behind to win on reopen.
+  ///     The model selection is written only when the save pinned one: an untouched model
+  ///     section leaves the stored selection exactly as it was.</summary>
   public async Task ApplySamplingSettingsAsync(ModelSettingsSnapshot snapshot)
   {
     ArgumentNullException.ThrowIfNull(snapshot);
@@ -1217,27 +1213,39 @@ internal sealed partial class MainViewModel : ObservableObject
     // the whole target, and the next agent opens on them.
     AgentSessionViewModel? live = SelectedTab?.LiveViewModel;
     live?.ApplySamplingSettings(snapshot.Preferences);
-    // The embedded model section rides the same save: Unchanged leaves the
-    // session's model choice (and its persisted preference) untouched; Auto
-    // clears it (automatic resolution applies from the next turn); Pinned pins
-    // the chosen id. Same apply + per-workspace persistence the old picker used.
-    if (snapshot.Model is { Kind: ModelChoiceKind.Pinned } model)
+    ModelChoice? stored = await ReadStoredChoiceAsync(providerName, workspaceRoot)
+        .ConfigureAwait(true);
+    ModelChoice update = MergeSettingsChoice(snapshot, stored, live);
+    await WriteStoredChoiceAsync(providerName, workspaceRoot, update).ConfigureAwait(true);
+  }
+
+  /// <summary>The choice a Model Settings save persists: the save's effort, knobs, and provider
+  ///     settings, the stored selection when the save left the model section untouched, and the
+  ///     pinned selection (applied to the live session too) when it did not.</summary>
+  /// <param name="snapshot">The save.</param>
+  /// <param name="stored">The workspace's stored choice, or null.</param>
+  /// <param name="live">The selected tab's live session, or null.</param>
+  private static ModelChoice MergeSettingsChoice(ModelSettingsSnapshot snapshot,
+      ModelChoice? stored, AgentSessionViewModel? live)
+  {
+    ModelChoice update = ModelChoice.From(snapshot.Preferences) with
     {
-      live?.ApplyModelChoice(model.Entries, model.Variant, model.Retention);
-      await PersistModelChoiceAsync(providerName, workspaceRoot, model.Entries, model.Variant,
-          model.Retention);
+      Entries = stored?.Entries,
+      Variant = stored?.Variant,
+      Retention = stored?.Retention,
+    };
+    if (snapshot.Model is not { Kind: ModelChoiceKind.Pinned } model)
+    {
+      return update;
     }
 
-    await PersistEffortChoiceAsync(providerName, workspaceRoot, snapshot.Preferences.ReasoningEffort);
-    // Every knob unset means the whole preference is unset: delete the key instead
-    // of persisting an empty map (matching the documented null-deletes contract;
-    // the restore path already treats a missing key as unset). An all-whitespace
-    // map serializes to entries whose values are empty strings — still unset.
-    bool allUnset = snapshot.KnobTexts.Count == 0
-        || snapshot.KnobTexts.Values.All(value => value.Length == 0);
-    string? knobPayload = allUnset ? null : JsonSerializer.Serialize(snapshot.KnobTexts);
-    await PersistSamplingPrefsAsync(providerName, workspaceRoot, knobPayload);
-    await PersistProviderSettingsAsync(providerName, workspaceRoot, snapshot.ProviderSettingsJson);
+    live?.ApplyModelChoice(model.Entries, model.Variant, model.Retention);
+    return update with
+    {
+      Entries = model.Entries,
+      Variant = model.Variant ?? ModelVariant.Standard,
+      Retention = model.Retention,
+    };
   }
 
   /// <summary>Applies a settings-modal result: persists the key (protected) or deletes
@@ -2077,28 +2085,38 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     they continue. One nullable value, so the two routes cannot disagree about which one
   ///     they are.</para></summary>
   /// <param name="Label">The caption the new cell shows, or null for the workspace name.</param>
-  /// <param name="Model">The model the launch named, or null to inherit the workspace's own
-  ///     ordered selection.</param>
-  private sealed record AgentLaunchPresentation(string? Label, string? Model);
+  /// <param name="Choice">The model choice the launch named, or null to inherit the
+  ///     workspace's own stored choice in full.</param>
+  private sealed record AgentLaunchPresentation(string? Label, ModelChoice? Choice);
 
-  /// <summary>Applies the model a launch named to the session it started (issue #338). A
-  ///     launch that named none inherits the workspace's own ordered model list, because the
-  ///     restore that runs before this one already landed it; one that named a model the
-  ///     session cannot apply (no preference carrier) says so in its own transcript rather
-  ///     than reporting a model it never set.</summary>
+  /// <summary>Applies the model choice a launch named to the session it started (issue #338).
+  ///     A launch that named none inherits the workspace's own stored choice in full, because
+  ///     the restore that runs before this one already landed it; a launch that named part of
+  ///     one overrides exactly the members it stated and keeps the rest of the workspace's
+  ///     choice. A choice the session cannot apply (no preference carrier) says so in its own
+  ///     transcript rather than reporting a model it never set.</summary>
   /// <param name="session">The session just started.</param>
   /// <param name="sessionVm">Its view-model, whose live preferences carry the choice.</param>
   /// <param name="launch">The launch, or null when this was not one.</param>
-  private static void ApplyLaunchModel(AgentSession session, AgentSessionViewModel sessionVm,
+  private static void ApplyLaunchChoice(AgentSession session, AgentSessionViewModel sessionVm,
       AgentLaunchPresentation? launch)
   {
-    if (launch?.Model is not { Length: > 0 } model || session.Preferences is null)
+    if (launch?.Choice is not { } choice || session.Preferences is null)
     {
       return;
     }
 
-    sessionVm.ApplyModelChoice([model], variant: null);
+    sessionVm.ApplyModelChoice(choice);
   }
+
+  /// <summary>The model choice a session request carried, or null when it carried none. A
+  ///     document that does not parse is a wire fault, answered as its own refusal rather than
+  ///     quietly inheriting the workspace's choice.</summary>
+  /// <param name="json">The choice document, or null.</param>
+  private static Result<ModelChoice?> ParseChoice(string? json)
+      => string.IsNullOrWhiteSpace(json)
+          ? Result.Success<ModelChoice?>(null)
+          : ModelChoiceJson.Parse(json).Map(choice => (ModelChoice?)choice);
 
   /// <summary>Everything one append needs beyond the session (issue #338): the session this
   ///     launch SUPERSEDES and the presentation a model's own launch names.
@@ -2207,7 +2225,7 @@ internal sealed partial class MainViewModel : ObservableObject
     // THE LAUNCH'S OWN MODEL IS APPLIED AFTER THE WORKSPACE RESTORES (issue #338): the restore
     // above overwrites the live preference, so a model named by the caller would be lost if it
     // were applied before it.
-    ApplyLaunchModel(session, freshVm, options.Launch);
+    ApplyLaunchChoice(session, freshVm, options.Launch);
     await freshVm.SeedUsageAsync().ConfigureAwait(true);
     freshVm.Transcript.Restore(session.Conversation.Messages);
 
@@ -2595,6 +2613,13 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
+    Result<ModelChoice?> parsedChoice = ParseChoice(request.Choice);
+    if (!parsedChoice.IsSuccess)
+    {
+      Answer(channel, request, failure: parsedChoice.Error);
+      return;
+    }
+
     Result<AgentSession> created;
     try
     {
@@ -2624,7 +2649,8 @@ internal sealed partial class MainViewModel : ObservableObject
     try
     {
       _ = await AppendSessionAsync(tab, created.Value, Tabs.IndexOf(tab), request.Prompt,
-          new AppendOptions(Launch: new AgentLaunchPresentation(request.Label, request.Model)))
+          new AppendOptions(Launch: new AgentLaunchPresentation(request.Label,
+              parsedChoice.Value)))
           .ConfigureAwait(true);
     }
     // Named decision (CA1031): the launch is already answered, so a presentation fault must
@@ -3266,19 +3292,25 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
-    (ModelSelection? restoredChoice, ReasoningEffort? restoredEffort) =
+    ModelChoice? restored =
         await RestoreStoredPreferencesAsync(session.ProviderName, session.WorkspaceRoot, preferences);
-    if (restoredChoice is not null)
+    if (restored is not null)
     {
-      sessionVm.Status.BackupCountText = AgentSessionViewModel.BackupCountText(restoredChoice.Entries.Count);
-      sessionVm.Status.ModelId = restoredChoice.Head;
-      sessionVm.Status.ServingVariant = restoredChoice.Variant == ModelVariant.Standard
-          ? string.Empty
-          : ModelVariants.Describe(restoredChoice.Variant);
-      sessionVm.Status.ServingRetention = AgentSessionViewModel.RetentionBadge(restoredChoice.Retention);
+      if (restored.Entries is { Count: > 0 } entries)
+      {
+        sessionVm.Status.BackupCountText = AgentSessionViewModel.BackupCountText(entries.Count);
+        sessionVm.Status.ModelId = entries[0].ModelId;
+      }
+
+      sessionVm.Status.ServingVariant = restored.Variant is { } variant
+          && variant != ModelVariant.Standard
+              ? ModelVariants.Describe(variant)
+              : string.Empty;
+      sessionVm.Status.ServingRetention = AgentSessionViewModel.RetentionBadge(
+          restored.Retention ?? RetentionPolicy.ZeroDataRetention);
     }
 
-    if (restoredEffort is { } effort)
+    if (restored?.Effort is { } effort)
     {
       sessionVm.Status.Effort = EffortLevels.DisplayName(effort);
     }
@@ -3292,53 +3324,59 @@ internal sealed partial class MainViewModel : ObservableObject
     }
   }
 
-  /// <summary>Restores one (provider, workspace) pair's stored model, effort, sampling and
-  ///     provider settings onto <paramref name="preferences"/>. The same read serves an opening
-  ///     agent and the Model Settings dialog opened before any agent exists.</summary>
+  /// <summary>Restores one (provider, workspace) pair's stored model choice onto
+  ///     <paramref name="preferences"/>: the ordered model list with its vendors, the routing
+  ///     variant, the retention tier, effort, the sampling knobs, and the provider settings.
+  ///     The same read serves an opening agent, a background launch, a workflow node, and the
+  ///     Model Settings dialog opened before any agent exists.</summary>
   /// <param name="providerName">The provider the preferences are keyed by.</param>
   /// <param name="workspaceRoot">The workspace the preferences are keyed by.</param>
   /// <param name="preferences">The preferences the stored values land on.</param>
-  private async Task<(ModelSelection? Choice, ReasoningEffort? Effort)> RestoreStoredPreferencesAsync(
-      string providerName, string workspaceRoot, SessionModelPreferences preferences)
+  private async Task<ModelChoice?> RestoreStoredPreferencesAsync(string providerName,
+      string workspaceRoot, SessionModelPreferences preferences)
   {
-    ModelSelection? restoredChoice = await ReadModelChoiceAsync(providerName, workspaceRoot);
-    if (restoredChoice is not null)
+    ModelChoice? stored = await ReadStoredChoiceAsync(providerName, workspaceRoot)
+        .ConfigureAwait(true);
+    if (stored is null)
     {
-      // The selection restores whole: a reopened workspace serves the same models in the same
-      // order, under the same vendor, the same variant and the same retention tier.
-      //
-      // THE ENTRIES ARE WHAT RESTORES. Assigning ModelIds would replace the list with
-      // vendor-unset entries, so a Cloudflare model would come back as an anonymous id and the
-      // walk would serve it with whichever provider the session happened to record.
-      preferences.Entries = restoredChoice.Entries;
-      preferences.ModelVariant = restoredChoice.Variant == ModelVariant.Standard
-          ? null
-          : restoredChoice.Variant;
-      preferences.Retention = restoredChoice.Retention;
+      return null;
     }
 
-    ReasoningEffort? restoredEffort = await ReadEffortChoiceAsync(providerName, workspaceRoot);
-    if (restoredEffort is { } effort)
+    ModelChoice sanitized = stored with
     {
-      preferences.ReasoningEffort = effort;
-    }
+      ProviderSettings = SanitizeProviderSettings(stored.ProviderSettings),
+    };
+    sanitized.ApplyTo(preferences);
+    return sanitized;
+  }
 
-    // Restored sampling knobs and serialized OpenRouter settings ride the same
-    // live preferences: the first turn resolves straight to them, no re-pick.
-    IReadOnlyDictionary<string, string>? restoredKnobs =
-        await ReadSamplingPrefsAsync(providerName, workspaceRoot);
-    if (restoredKnobs is { } knobs)
+  /// <summary>Validates one stored provider-settings payload through the ACL's own parser, or
+  ///     answers null when it is malformed: a corrupt payload must never reach a turn, where
+  ///     the provider would fail the whole request over it.</summary>
+  /// <param name="stored">The stored payload, or null.</param>
+  private static string? SanitizeProviderSettings(string? stored)
+      => stored is null ? null : SanitizeStoredProviderSettings(stored);
+
+  /// <summary>The parsed-and-reserialized form of a stored provider-settings payload, or null
+  ///     when the payload does not parse. A malformed payload degrades to unset rather than
+  ///     failing the open: the provider would fail the whole request over it, and a corrupt
+  ///     stored value must never take the session down.</summary>
+  /// <param name="stored">The stored payload.</param>
+  private static string? SanitizeStoredProviderSettings(string stored)
+  {
+    // Named decision (CA1031): a corrupt stored payload is an expected condition, not a crash.
+#pragma warning disable CA1031 // Do not catch general exception types
+    try
     {
-      ApplyRestoredKnobs(preferences, knobs);
+      return OpenRouterRequestSettings.Parse(stored) is { } parsed
+          ? OpenRouterRequestSettings.Serialize(parsed)
+          : null;
     }
-
-    string? restoredSettings = await ReadProviderSettingsAsync(providerName, workspaceRoot);
-    if (restoredSettings is not null)
+    catch (Exception)
     {
-      preferences.ProviderSettings = restoredSettings;
+      return null;
     }
-
-    return (restoredChoice, restoredEffort);
+#pragma warning restore CA1031
   }
 
   /// <summary>Subscribes the tab's live surfaces: the unread-steering badge (W4.4 —
@@ -3428,7 +3466,7 @@ internal sealed partial class MainViewModel : ObservableObject
             tab.FindCellViewModel));
     WorkflowRunner runner = tab.WorkflowRunnerFor(session, owner => new WorkflowRunner(graph,
         owner.Services.GetRequiredService<IWorkflowStore>(), carrier,
-        (brief, label) => LaunchWorkflowNodeAsync(tab, brief, label), settled));
+        (brief, label, choice) => LaunchWorkflowNodeAsync(tab, brief, label, choice), settled));
     tab.AttachWorkflowFacts(session.RootId, events.Subscribe(new WorkflowAdvanceSubscriber(
         (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change))));
   }
@@ -3467,8 +3505,10 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="tab">The tab the node's session belongs to.</param>
   /// <param name="brief">The rendered brief.</param>
   /// <param name="label">The caption its record carries.</param>
+  /// <param name="choice">The model choice the node named, or null to inherit the workspace's
+  ///     stored choice in full.</param>
   private async Task<Result<AgentId>> LaunchWorkflowNodeAsync(AgentTabViewModel tab, string brief,
-      string label)
+      string label, ModelChoice? choice)
   {
     ArgumentNullException.ThrowIfNull(tab);
     if (!Tabs.Contains(tab))
@@ -3542,6 +3582,7 @@ internal sealed partial class MainViewModel : ObservableObject
       session.DeliverPendingNotices();
       await RestorePinnedModelAsync(session, cellVm).ConfigureAwait(true);
       await RestoreSessionPreferencesAsync(session, cellVm).ConfigureAwait(true);
+      ApplyLaunchChoice(session, cellVm, new AgentLaunchPresentation(label, choice));
       await cellVm.SeedUsageAsync().ConfigureAwait(true);
       cellVm.Transcript.Restore(session.Conversation.Messages);
 
@@ -3754,34 +3795,19 @@ internal sealed partial class MainViewModel : ObservableObject
   public IReadOnlySet<AgentId> OpenSessionIds =>
       Tabs.SelectMany(t => t.Snapshot()).Select(cell => cell.RootId).ToHashSet();
 
-  /// <summary>Composite preference key of the per-workspace model + provider choice: the
-  ///     same directory may be open under both providers, and their lineups differ, so the
-  ///     key is scoped to the (provider, workspace) pair. Keys are only ever read back
-  ///     verbatim — never parsed — so path colons need no escaping.
-  ///     <para>THE PAIR LIVES UNDER ITS OWN KEY (issue #296, D7). The former
-  ///     <c>model_choice</c> key held a bare model id; it is still READ (the model comes back
-  ///     and the provider stays unset) and is dropped on the next commit, so no migration
-  ///     pass is needed and no session silently gains a provider it never chose.</para></summary>
-  private static string ModelChoiceKey(string providerName, string workspaceRoot)
-      => $"model_provider_choice:{providerName}:{workspaceRoot}";
+  /// <summary>The per-(provider, workspace) model choice store, over the app preference store
+  ///     the shell was composed with, or null when the shell has no preference store.</summary>
+  private IWorkspaceModelChoiceStore? ModelChoices =>
+      AppPreferences is null ? null : new PreferenceWorkspaceModelChoiceStore(AppPreferences);
 
-  /// <summary>The retired key that stored a bare model id. Read-only now: a value found here
-  ///     restores the MODEL and leaves the provider unset (issue #296, D7's legacy rule),
-  ///     because a provider the user never chose must never be invented for them.</summary>
-  private static string LegacyModelChoiceKey(string providerName, string workspaceRoot)
-      => $"model_choice:{providerName}:{workspaceRoot}";
-
-  /// <summary>Reads the per-workspace model + routing-variant choice, or null when unset (or
-  ///     the store is unavailable - a failed read degrades to the session default, never fails
-  ///     the open; named decision, CA1031).
-  ///     <para>THE LEGACY KEY IS THE FALLBACK, NOT A SECOND SOURCE: a workspace that has not
-  ///     committed a choice since this change still restores its MODEL from the retired key. The
-  ///     codec drops the retired provider member and reads a variant suffix on the id, so an old
-  ///     row comes back as a model on Standard - never a resurrected pin, and never a silently
-  ///     dropped model.</para></summary>
-  private async Task<ModelSelection?> ReadModelChoiceAsync(string providerName, string workspaceRoot)
+  /// <summary>Reads one (provider, workspace) pair's stored model choice, or null when none is
+  ///     stored (or the store is unavailable - a failed read degrades to the session's own
+  ///     default, never fails the open; named decision, CA1031).</summary>
+  /// <param name="providerName">The provider the choice is keyed by.</param>
+  /// <param name="workspaceRoot">The workspace the choice is keyed by.</param>
+  private async Task<ModelChoice?> ReadStoredChoiceAsync(string providerName, string workspaceRoot)
   {
-    if (AppPreferences is null)
+    if (ModelChoices is not { } store)
     {
       return null;
     }
@@ -3790,15 +3816,9 @@ internal sealed partial class MainViewModel : ObservableObject
 #pragma warning disable CA1031 // Do not catch general exception types
     try
     {
-      string? stored = await AppPreferences.GetAsync(ModelChoiceKey(providerName, workspaceRoot))
-          ?? await AppPreferences.GetAsync(LegacyModelChoiceKey(providerName, workspaceRoot));
-      if (stored is null)
-      {
-        return null;
-      }
-
-      Result<ModelSelection> parsed = ModelSelection.Parse(stored);
-      return parsed.IsSuccess ? parsed.Value : null;
+      Result<ModelChoice?> read = await store.ReadAsync(providerName, workspaceRoot)
+          .ConfigureAwait(true);
+      return read.IsSuccess ? read.Value : null;
     }
     catch (Exception ex)
     {
@@ -3808,17 +3828,15 @@ internal sealed partial class MainViewModel : ObservableObject
 #pragma warning restore CA1031
   }
 
-  /// <summary>Persists (or, for the default choice, clears) the per-workspace model + routing-
-  ///     variant choice. Best effort - a failed write logs to stderr and never fails the pick
-  ///     (named decision, CA1031; same reasoning as the provider preference).
-  ///     <para>THE RETIRED KEY IS DROPPED ON EVERY COMMIT: leaving it behind would let a
-  ///     cleared choice come back from the legacy value on the next open, which is the silent
-  ///     resurrection the null-deletes contract exists to prevent.</para></summary>
-  private async Task PersistModelChoiceAsync(string providerName, string workspaceRoot,
-      IReadOnlyList<ModelSelectionEntry> entries, ModelVariant? variant,
-      RetentionPolicy? retention = null)
+  /// <summary>Writes one (provider, workspace) pair's complete model choice. Best effort - a
+  ///     failed write logs to stderr and never fails the pick (named decision, CA1031).</summary>
+  /// <param name="providerName">The provider the choice is keyed by.</param>
+  /// <param name="workspaceRoot">The workspace the choice is keyed by.</param>
+  /// <param name="choice">The complete choice to store.</param>
+  private async Task WriteStoredChoiceAsync(string providerName, string workspaceRoot,
+      ModelChoice choice)
   {
-    if (AppPreferences is null)
+    if (ModelChoices is not { } store)
     {
       return;
     }
@@ -3827,24 +3845,19 @@ internal sealed partial class MainViewModel : ObservableObject
 #pragma warning disable CA1031 // Do not catch general exception types
     try
     {
-      string key = ModelChoiceKey(providerName, workspaceRoot);
-      Result<ModelSelection> created = ModelSelection.Create(entries,
-          variant ?? ModelVariant.Standard, retention ?? RetentionPolicy.ZeroDataRetention);
-      if (!created.IsSuccess)
+      Result<bool> written = await store.WriteAsync(providerName, workspaceRoot, choice)
+          .ConfigureAwait(true);
+      if (!written.IsSuccess)
       {
-        // A refused list is NEVER written and NEVER reported as written: the save still
-        // succeeds (best effort), and the refusal is named where a failed write goes.
         await Console.Error.WriteLineAsync(
-            $"model choice preference write refused for '{key}': {created.Error.Message}");
-        return;
+            $"model choice preference write refused for {providerName}:{workspaceRoot}: "
+            + written.Error.Message);
       }
-
-      if (!await AppPreferences.SetAsync(key, created.Value.Serialize()))
+      else if (!written.Value)
       {
-        await Console.Error.WriteLineAsync($"model choice preference write failed for '{key}'");
+        await Console.Error.WriteLineAsync(
+            $"model choice preference write failed for {providerName}:{workspaceRoot}");
       }
-
-      _ = await AppPreferences.DeleteAsync(LegacyModelChoiceKey(providerName, workspaceRoot));
     }
     catch (Exception ex)
     {
@@ -3853,21 +3866,43 @@ internal sealed partial class MainViewModel : ObservableObject
 #pragma warning restore CA1031
   }
 
-  /// <summary>Composite preference key of the per-workspace effort choice: the same
-  ///     directory may be open under both providers, so the key is scoped to the
-  ///     (provider, workspace) pair. The key itself is only ever read verbatim — never
-  ///     parsed — so path colons need no escaping; the stored value (an enum name) is
-  ///     what the read path parses.</summary>
-  private static string EffortChoiceKey(string providerName, string workspaceRoot)
-      => $"effort_choice:{providerName}:{workspaceRoot}";
-
-  /// <summary>Reads the per-workspace effort choice, or null when unset. A stale or
-  ///     corrupt stored value degrades to null (the provider default) — it is never
-  ///     coerced to a level. Also null when the store is unavailable — a failed read
-  ///     never fails the open (named decision, CA1031).</summary>
-  private async Task<ReasoningEffort?> ReadEffortChoiceAsync(string providerName, string workspaceRoot)
+  /// <summary>Persists the model selection members of the choice (the ordered list, the
+  ///     routing variant, and the retention tier) over whatever else the workspace's stored
+  ///     choice already holds, so a picker save cannot clear the effort or the sampling knobs.
+  ///     </summary>
+  private async Task PersistModelChoiceAsync(string providerName, string workspaceRoot,
+      IReadOnlyList<ModelSelectionEntry> entries, ModelVariant? variant,
+      RetentionPolicy? retention = null)
   {
-    if (AppPreferences is null)
+    ModelChoice? stored = await ReadStoredChoiceAsync(providerName, workspaceRoot)
+        .ConfigureAwait(true);
+    ModelChoice merged = (stored ?? new ModelChoice()) with
+    {
+      Entries = entries,
+      Variant = variant ?? ModelVariant.Standard,
+      Retention = retention ?? RetentionPolicy.ZeroDataRetention,
+    };
+    await WriteStoredChoiceAsync(providerName, workspaceRoot, merged).ConfigureAwait(true);
+  }
+
+  /// <summary>Persists the effort choice over the workspace's stored choice; null clears it.
+  ///     </summary>
+  private async Task PersistEffortChoiceAsync(string providerName, string workspaceRoot,
+      ReasoningEffort? effort)
+  {
+    ModelChoice? stored = await ReadStoredChoiceAsync(providerName, workspaceRoot)
+        .ConfigureAwait(true);
+    ModelChoice merged = (stored ?? new ModelChoice()) with { Effort = effort };
+    await WriteStoredChoiceAsync(providerName, workspaceRoot, merged).ConfigureAwait(true);
+  }
+
+  /// <summary>Reads the persisted sampling knob texts for the Model Settings window's prefill,
+  ///     or null when unset (or the store is unavailable, or the payload is corrupt - a failed
+  ///     read degrades to unset, never fails the open; named decision, CA1031).</summary>
+  private async Task<IReadOnlyDictionary<string, string>?> ReadSamplingPrefsAsync(
+      string providerName, string workspaceRoot)
+  {
+    if (ModelChoices is not { } store)
     {
       return null;
     }
@@ -3876,124 +3911,16 @@ internal sealed partial class MainViewModel : ObservableObject
 #pragma warning disable CA1031 // Do not catch general exception types
     try
     {
-      string? stored = await AppPreferences.GetAsync(EffortChoiceKey(providerName, workspaceRoot));
-      return Enum.TryParse(stored, ignoreCase: true, out ReasoningEffort effort)
-          ? effort
-          : null;
+      Result<IReadOnlyDictionary<string, string>?> read =
+          await store.ReadKnobTextsAsync(providerName, workspaceRoot).ConfigureAwait(true);
+      return read.IsSuccess ? read.Value : null;
     }
     catch (Exception ex)
     {
-      await Console.Error.WriteLineAsync($"effort choice preference read failed: {ex.Message}");
+      await Console.Error.WriteLineAsync($"sampling prefs read failed: {ex.Message}");
       return null;
     }
 #pragma warning restore CA1031
-  }
-
-  /// <summary>Persists (or, for the model default, clears) the per-workspace effort
-  ///     choice. Best effort — a failed write logs to stderr and never fails the pick
-  ///     (named decision, CA1031; same reasoning as the provider preference).</summary>
-  private async Task PersistEffortChoiceAsync(string providerName, string workspaceRoot, ReasoningEffort? effort)
-  {
-    if (AppPreferences is null)
-    {
-      return;
-    }
-
-    // Named decision (CA1031): preference persistence must not take the shell down.
-#pragma warning disable CA1031 // Do not catch general exception types
-    try
-    {
-      string key = EffortChoiceKey(providerName, workspaceRoot);
-      bool landed = effort is null
-          ? await AppPreferences.DeleteAsync(key)
-          : await AppPreferences.SetAsync(key, effort.Value.ToString());
-      if (!landed)
-      {
-        await Console.Error.WriteLineAsync($"effort choice preference write failed for '{key}'");
-      }
-    }
-    catch (Exception ex)
-    {
-      await Console.Error.WriteLineAsync($"effort choice preference write failed: {ex.Message}");
-    }
-#pragma warning restore CA1031
-  }
-
-  /// <summary>Composite preference key of the per-workspace sampling knobs: the
-  ///     same directory may be open under both providers, so the key is scoped to
-  ///     the (provider, workspace) pair — the ModelChoiceKey derivation style. The
-  ///     value is the JSON map of knob-name to entered text (empty text = unset);
-  ///     keys are only ever read back verbatim — never parsed for structure.</summary>
-  private static string SamplingPrefsKey(string providerName, string workspaceRoot)
-      => $"sampling_prefs:{providerName}:{workspaceRoot}";
-
-  /// <summary>Composite preference key of the per-workspace serialized OpenRouter
-  ///     request settings (same scoping rule). Null value deletes the key.</summary>
-  private static string ProviderSettingsKey(string providerName, string workspaceRoot)
-      => $"provider_settings:{providerName}:{workspaceRoot}";
-
-  /// <summary>Applies restored knob texts onto the live preferences: only the
-  ///     ten typed knobs parse here; temperature and maxTokens live in the map
-  ///     for the settings window's prefill and are validated/typed on the next
-  ///     save (a corrupt stored value degrades to unset — never coerced).</summary>
-  private static void ApplyRestoredKnobs(SessionModelPreferences preferences, IReadOnlyDictionary<string, string> knobs)
-  {
-    ApplySamplingKnobs(preferences, knobs);
-    ApplyPenaltyKnobs(preferences, knobs);
-    ApplyOutputKnobs(preferences, knobs);
-  }
-
-  /// <summary>Samples-per-token knobs: temperature, the two token caps, and the two
-  ///     nucleus/pool cutoffs. A corrupt stored value degrades to unset.</summary>
-  private static void ApplySamplingKnobs(SessionModelPreferences preferences, IReadOnlyDictionary<string, string> knobs)
-  {
-    preferences.Temperature = ParseFloat(knobs, "temperature") ?? preferences.Temperature;
-    preferences.MaxTokens = ParseInt(knobs, "maxTokens") ?? preferences.MaxTokens;
-    preferences.TopP = ParseFloat(knobs, "topP") ?? preferences.TopP;
-    preferences.TopK = ParseInt(knobs, "topK") ?? preferences.TopK;
-    preferences.MinP = ParseFloat(knobs, "minP") ?? preferences.MinP;
-    preferences.TopA = ParseFloat(knobs, "topA") ?? preferences.TopA;
-  }
-
-  /// <summary>Penalty knobs: the frequency, presence, and repetition scales.</summary>
-  private static void ApplyPenaltyKnobs(SessionModelPreferences preferences, IReadOnlyDictionary<string, string> knobs)
-  {
-    preferences.FrequencyPenalty = ParseFloat(knobs, "frequencyPenalty") ?? preferences.FrequencyPenalty;
-    preferences.PresencePenalty = ParseFloat(knobs, "presencePenalty") ?? preferences.PresencePenalty;
-    preferences.RepetitionPenalty = ParseFloat(knobs, "repetitionPenalty") ?? preferences.RepetitionPenalty;
-  }
-
-  /// <summary>Determinism and output-shape knobs: the seed, the verbosity level, and the
-  ///     parallel-tool-calls switch.</summary>
-  private static void ApplyOutputKnobs(SessionModelPreferences preferences, IReadOnlyDictionary<string, string> knobs)
-  {
-    preferences.Seed = ParseInt(knobs, "seed") ?? preferences.Seed;
-    preferences.Verbosity = ParseVerbosity(knobs) ?? preferences.Verbosity;
-    preferences.ParallelToolCalls = ParseBool(knobs, "parallelToolCalls") ?? preferences.ParallelToolCalls;
-  }
-
-  private static float? ParseFloat(IReadOnlyDictionary<string, string> knobs, string name)
-      => knobs.TryGetValue(name, out string? text) && float.TryParse(text, CultureInfo.InvariantCulture, out float value)
-          ? value
-          : null;
-
-  private static int? ParseInt(IReadOnlyDictionary<string, string> knobs, string name)
-      => knobs.TryGetValue(name, out string? text) && int.TryParse(text, CultureInfo.InvariantCulture, out int value)
-          ? value
-          : null;
-
-  private static bool? ParseBool(IReadOnlyDictionary<string, string> knobs, string name)
-      => knobs.TryGetValue(name, out string? text) && bool.TryParse(text, out bool value) ? value : null;
-
-  private static VerbosityLevel? ParseVerbosity(IReadOnlyDictionary<string, string> knobs)
-  {
-    // The stored text is the settings window's lowercase wire spelling (low/medium/
-    // high/xhigh/max); parse case-insensitively so any casing round-trips. Unknown
-    // or corrupt values degrade to unset — never coerced (named decision).
-    return knobs.TryGetValue("verbosity", out string? text)
-        && Enum.TryParse(text, ignoreCase: true, out VerbosityLevel value)
-        ? value
-        : null;
   }
 
   /// <summary>Loads the persisted sampling knob texts for the Model Settings window's prefill
@@ -4088,129 +4015,6 @@ internal sealed partial class MainViewModel : ObservableObject
     return new CheapestEvidence(report.ValueOrNull, shape.ValueOrNull);
   }
 
-  /// <summary>Persists (or, for the all-unset map, clears) the per-workspace
-  ///     sampling knob texts. Best effort — a failed write logs to stderr and
-  ///     never fails the save (named decision, CA1031).</summary>
-  private async Task PersistSamplingPrefsAsync(string providerName, string workspaceRoot, string? knobPayload)
-  {
-    if (AppPreferences is null)
-    {
-      return;
-    }
-
-    // Named decision (CA1031): preference persistence must not take the shell down.
-#pragma warning disable CA1031 // Do not catch general exception types
-    try
-    {
-      string key = SamplingPrefsKey(providerName, workspaceRoot);
-      bool landed = knobPayload is null
-          ? await AppPreferences.DeleteAsync(key)
-          : await AppPreferences.SetAsync(key, knobPayload);
-      if (!landed)
-      {
-        await Console.Error.WriteLineAsync($"sampling prefs write failed for '{key}'");
-      }
-    }
-    catch (Exception ex)
-    {
-      await Console.Error.WriteLineAsync($"sampling prefs write failed: {ex.Message}");
-    }
-#pragma warning restore CA1031
-  }
-
-  /// <summary>Persists (or clears) the per-workspace serialized OpenRouter request
-  ///     settings. Best effort, same named decision.</summary>
-  private async Task PersistProviderSettingsAsync(string providerName, string workspaceRoot, string? settingsJson)
-  {
-    if (AppPreferences is null)
-    {
-      return;
-    }
-
-    // Named decision (CA1031): preference persistence must not take the shell down.
-#pragma warning disable CA1031 // Do not catch general exception types
-    try
-    {
-      string key = ProviderSettingsKey(providerName, workspaceRoot);
-      bool landed = settingsJson is null
-          ? await AppPreferences.DeleteAsync(key)
-          : await AppPreferences.SetAsync(key, settingsJson);
-      if (!landed)
-      {
-        await Console.Error.WriteLineAsync($"provider settings write failed for '{key}'");
-      }
-    }
-    catch (Exception ex)
-    {
-      await Console.Error.WriteLineAsync($"provider settings write failed: {ex.Message}");
-    }
-#pragma warning restore CA1031
-  }
-
-  /// <summary>Reads the persisted sampling knob texts, or null when unset (or the
-  ///     store is unavailable, or the payload is corrupt — a failed read degrades
-  ///     to unset, never fails the open; named decision, CA1031).</summary>
-  private async Task<IReadOnlyDictionary<string, string>?> ReadSamplingPrefsAsync(string providerName, string workspaceRoot)
-  {
-    if (AppPreferences is null)
-    {
-      return null;
-    }
-
-    // Named decision (CA1031): preference reads must not take the shell down.
-#pragma warning disable CA1031 // Do not catch general exception types
-    try
-    {
-      string? stored = await AppPreferences.GetAsync(SamplingPrefsKey(providerName, workspaceRoot));
-      return stored is null
-          ? null
-          : JsonSerializer.Deserialize<Dictionary<string, string>>(stored);
-    }
-    catch (Exception ex)
-    {
-      await Console.Error.WriteLineAsync($"sampling prefs read failed: {ex.Message}");
-      return null;
-    }
-#pragma warning restore CA1031
-  }
-
-  /// <summary>Reads the persisted serialized OpenRouter request settings and parses
-  ///     it through the ACL's typed parser, or null when unset. Malformed stored JSON
-  ///     degrades to unset — the same corrupt-to-unset named decision the knob map
-  ///     and the effort choice apply — so a corrupt payload never reaches a turn
-  ///     (the provider would fail the whole request over it); a failed read likewise
-  ///     degrades to unset and never fails the open (named decision, CA1031).
-  ///     </summary>
-  private async Task<string?> ReadProviderSettingsAsync(string providerName, string workspaceRoot)
-  {
-    if (AppPreferences is null)
-    {
-      return null;
-    }
-
-    // Named decision (CA1031): preference reads must not take the shell down.
-#pragma warning disable CA1031 // Do not catch general exception types
-    try
-    {
-      string? stored = await AppPreferences.GetAsync(ProviderSettingsKey(providerName, workspaceRoot));
-      if (stored is null)
-      {
-        return null;
-      }
-
-      // Parse throws JsonException on malformed storage; the model-facing wire path
-      // fails the whole request over such a payload, so restore refuses it up front.
-      return OpenRouterRequestSettings.Parse(stored) is { } parsed
-          ? OpenRouterRequestSettings.Serialize(parsed)
-          : null;
-    }
-    catch (Exception ex)
-    {
-      await Console.Error.WriteLineAsync($"provider settings read failed: {ex.Message}");
-      return null;
-    }
-#pragma warning restore CA1031
-  }
 
   /// <summary>Counts one session start as in flight (issue #368). Every start claims a slot
   ///     BEFORE its container is built and settles it once the session is attached or disposed,

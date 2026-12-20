@@ -61,12 +61,13 @@ public sealed record SessionRequestPayload(string RequestId, string Prompt)
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   public string? Label { get; init; }
 
-  /// <summary>The model to serve the new session, or null to inherit the workspace's own
-  ///     choice (issue #338). It rides beside the label for the same reason: the app is where
-  ///     a session's model is set, and an omitted one is the ordinary inheritance. Omitted from
-  ///     the wire when null, like the two members above.</summary>
+  /// <summary>The model choice to serve the new session, as a model choice document (the
+  ///     opaque JSON shape <c>ModelChoiceJson</c> writes), or null to inherit the workspace's
+  ///     own stored choice in full (issue #338). It rides beside the label for the same reason:
+  ///     the app is where a session's model choice is set, and an omitted one is the ordinary
+  ///     inheritance. Omitted from the wire when null, like the two members above.</summary>
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-  public string? Model { get; init; }
+  public string? Choice { get; init; }
 }
 
 /// <summary>One root turn sent to a conversation host (spec D6): the user's input, the

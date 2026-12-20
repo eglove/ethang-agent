@@ -85,7 +85,7 @@ internal sealed class ApiComposition : IAsyncDisposable
         new SqliteModelCatalogCache(database), Providers.OpenRouter);
 
     ApiSessionRegistry sessions = new(new AgentSessionFactory(settings, database),
-        Providers.OpenRouter, report);
+        Providers.OpenRouter, new PreferenceWorkspaceModelChoiceStore(preferences), report);
 
     return new ApiComposition(database, preferences, protector, settings, catalog, sessions,
         catalogHttp);

@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
 using eThangAgent.CapabilityDomain;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 
 namespace eThangAgent.AgentDomain;
@@ -103,7 +104,7 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
              """
              Starts one agent: a session of its own, in YOUR workspace, seeded with 'prompt' as its first turn, and shown as a cell beside yours. Returns its id at once and returns - this is not a delegation and not a join.
              The agent it starts is a SIBLING, not a subordinate. Nothing records it as yours: it carries no owner, no ancestor reference, and no nesting fact of any kind, and it is indistinguishable from an agent the user opened by hand apart from its creation time, its label, and its prompt. There is no fan-out, and nothing caps an agent by nesting.
-             Optional 'label' is the caption its cell shows (default: the workspace name). Optional 'model' serves that agent; omit it to inherit this workspace's own choice.
+             Optional 'label' is the caption its cell shows (default: the workspace name). Optional 'choice' is the model choice that serves that agent: a JSON object with any of 'models' (an ordered array of model ids, or of {"ModelId":"...","Provider":"..."} entries), 'variant' (Standard|Nitro|Floor|CacheFloor|Cheapest), 'retention' (ZeroDataRetention|SafetyRetention|RetentionAndTraining), 'effort' (Max|ExtraHigh|High|Medium|Low|Minimal|None), 'temperature', 'maxTokens', 'topP', 'topK', 'frequencyPenalty', 'presencePenalty', 'repetitionPenalty', 'minP', 'topA', 'seed', 'verbosity' (low|medium|high|xhigh|max), 'parallelToolCalls', and 'providerSettings'. Omit 'choice' - or any member of it - to inherit this workspace's own choice: a member you state overrides that member and nothing else, so naming only a model keeps the workspace's routing variant, retention tier, effort, and sampling knobs.
              HOW TO FOLLOW IT: agent.status projects its current state and agent.result returns its report once it settles. Both are your own later acts; nothing joins on the agent you started. agent.resume addresses a run inside THIS host and cannot address the host a launched agent runs in, so it is not available on the id this action returns.
              WORKFLOW NODES ARE THE HARNESS'S TO LAUNCH. workflow.start begins a run and the harness launches one session per session node, so you do not start a node's agent yourself. Use this action for work that is not a workflow node, or for a second pair of eyes on your own node — a review of work you just finished, an investigation you cannot do inside your node. The prompt carries the whole assignment: a launched agent inherits nothing from you.
              Output contract:
@@ -113,7 +114,7 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
              [
                  new ActionParameter("prompt", ActionParameterTypes.StringType, "Required. The new agent's first turn. Non-empty."),
                  new ActionParameter("label", ActionParameterTypes.StringType, "Optional. The caption its cell shows. Defaults to the workspace name."),
-                 new ActionParameter("model", ActionParameterTypes.StringType, "Optional. The model to serve the new agent; omit to inherit this workspace's choice."),
+                 new ActionParameter("choice", ActionParameterTypes.ObjectType, "Optional. The model choice object that serves the new agent; omit to inherit this workspace's choice. Stated members override the workspace's choice; unstated members keep it."),
              ],
              ["prompt"]),
   ];
@@ -417,7 +418,7 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
   }
 
   /// <summary>Strict launch-argument parsing: a non-empty 'prompt' plus optional 'label'
-  ///     and 'model', with no other members accepted. Every member is read before any of
+  ///     and 'choice', with no other members accepted. Every member is read before any of
   ///     them is acted on, so a refusal means nothing was started.</summary>
   private static string? LaunchArgs(string json, out AgentLaunchRequest? request)
   {
@@ -433,14 +434,15 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
   private static string? LaunchObjectArgs(JsonElement root, out AgentLaunchRequest? request)
   {
     request = null;
-    return RejectUnknown(root, "prompt", "label", "model") is { } unknownError
+    return RejectUnknown(root, "prompt", "label", "choice") is { } unknownError
         ? unknownError
         : LaunchRequestOf(root, out request);
   }
 
   /// <summary>Reads the launch request's members: 'prompt' is required and non-empty,
-  ///     'label' and 'model' are optional strings. Split from the object gate above so each
-  ///     half stays a short sequence of checks rather than one branch chain (S1541).</summary>
+  ///     'label' is an optional string, and 'choice' is an optional model choice document.
+  ///     Split from the object gate above so each half stays a short sequence of checks
+  ///     rather than one branch chain (S1541).</summary>
   private static string? LaunchRequestOf(JsonElement root, out AgentLaunchRequest? request)
   {
     request = null;
@@ -457,13 +459,37 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
       return labelError;
     }
 
-    if (OptionalString(root, "model") is { } modelError)
+    if (OptionalChoice(root, out ModelChoice? choice) is { } choiceError)
     {
-      return modelError;
+      return choiceError;
     }
 
-    request = new AgentLaunchRequest(prompt,
-        OptionalValue(root, "label"), OptionalValue(root, "model"));
+    request = new AgentLaunchRequest(prompt, OptionalValue(root, "label"), choice);
+    return null;
+  }
+
+  /// <summary>The optional 'choice' member: a model choice document parsed through the one
+  ///     strict codec every surface shares, or a named refusal.</summary>
+  private static string? OptionalChoice(JsonElement root, out ModelChoice? choice)
+  {
+    choice = null;
+    if (!root.TryGetProperty("choice", out JsonElement element))
+    {
+      return null;
+    }
+
+    if (element.ValueKind != JsonValueKind.Object)
+    {
+      return "'choice' must be a JSON object.";
+    }
+
+    Result<ModelChoice> parsed = ModelChoiceJson.Parse(element.GetRawText());
+    if (!parsed.IsSuccess)
+    {
+      return "'choice' is not a valid model choice: " + parsed.Error.Message;
+    }
+
+    choice = parsed.Value;
     return null;
   }
 

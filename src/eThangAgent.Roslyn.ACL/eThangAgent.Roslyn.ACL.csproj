@@ -6,6 +6,7 @@
     <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
     <ProjectReference Include="../eThangAgent.Capability.Domain/eThangAgent.Capability.Domain.csproj" />
     <ProjectReference Include="../eThangAgent.State.Domain/eThangAgent.State.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Model.Domain/eThangAgent.Model.Domain.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- The process-tree guard and the Job Object surface are internal (the domain

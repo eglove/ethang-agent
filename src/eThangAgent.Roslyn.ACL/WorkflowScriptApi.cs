@@ -1,4 +1,6 @@
 using System.Text.Json;
+using eThangAgent.ModelDomain;
+using eThangAgent.SharedKernel;
 
 namespace eThangAgent.Roslyn.ACL;
 
@@ -90,12 +92,35 @@ public sealed class WorkflowScriptApi(IWorkflowCallContext context, Cancellation
   /// <param name="id">The call's id.</param>
   /// <param name="prompt">What the session is asked to do.</param>
   /// <param name="label">The cell label, or null for the step id.</param>
-  /// <param name="model">The model to serve the session, or null to inherit.</param>
+  /// <param name="model">The model to serve the session, or null to inherit the
+  ///     workspace's stored choice in full.</param>
   public string Agent(string id, string prompt, string? label = null, string? model = null)
+      => Agent(id, prompt, label, model is null ? null : ModelChoiceOf(model));
+
+  /// <summary>Launches a harness session served by <paramref name="choice"/> and answers its
+  ///     report: the same call with the whole model choice - the ordered model list, the
+  ///     routing variant, the retention tier, effort, and the sampling knobs - stated
+  ///     explicitly. A member the choice leaves unstated keeps the workspace's stored
+  ///     choice.</summary>
+  /// <param name="id">The call's id.</param>
+  /// <param name="prompt">What the session is asked to do.</param>
+  /// <param name="label">The cell label, or null for the step id.</param>
+  /// <param name="choice">The model choice to serve the session, or null to inherit.</param>
+  public string Agent(string id, string prompt, string? label, ModelChoice? choice)
   {
     string stepId = Claim(id);
-    string report = _context.AgentAsync(stepId, prompt, label, model, _ct).GetAwaiter().GetResult();
+    string report = _context.AgentAsync(stepId, prompt, label, choice, _ct).GetAwaiter().GetResult();
     return report;
+  }
+
+  /// <summary>The choice a bare model id names, refused when the id is blank.</summary>
+  private static ModelChoice ModelChoiceOf(string model)
+  {
+    Result<ModelChoice> created = ModelChoice.Create(
+        entries: [new ModelSelectionEntry(model)]);
+    return created.IsSuccess
+        ? created.Value
+        : throw new InvalidOperationException(created.Error.Message);
   }
 
   /// <summary>Runs <paramref name="body"/> over <paramref name="items"/> concurrently and

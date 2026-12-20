@@ -11,4 +11,7 @@ public static class ActionParameterTypes
 
   /// <summary>A JSON boolean value.</summary>
   public const string BooleanType = "Boolean";
+
+  /// <summary>A JSON object value.</summary>
+  public const string ObjectType = "Object";
 }

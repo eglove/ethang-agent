@@ -1,5 +1,6 @@
 using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.ToolDomain;
 using eThangAgent.Transport.ACL;
@@ -183,7 +184,8 @@ internal sealed partial class MainViewModel
     session.DeliverPendingNotices();
     await RestorePinnedModelAsync(session, cellVm).ConfigureAwait(true);
     await RestoreSessionPreferencesAsync(session, cellVm).ConfigureAwait(true);
-    ApplyLaunchModel(session, cellVm, new AgentLaunchPresentation(request.Label, request.Model));
+    ApplyLaunchChoice(session, cellVm, new AgentLaunchPresentation(request.Label,
+        request.Choice));
     await cellVm.SeedUsageAsync(ct).ConfigureAwait(true);
     cellVm.Transcript.Restore(session.Conversation.Messages);
 
@@ -232,9 +234,16 @@ internal sealed partial class MainViewModel
       return;
     }
 
+    Result<ModelChoice?> choice = ParseChoice(request.Choice);
+    if (!choice.IsSuccess)
+    {
+      Answer(channel, request, failure: choice.Error);
+      return;
+    }
+
     Result<AgentId> launched = await LaunchBackgroundAgentAsync(
-        new AgentLaunchRequest(request.Prompt, request.Label, request.Model), CancellationToken.None)
-        .ConfigureAwait(true);
+        new AgentLaunchRequest(request.Prompt, request.Label, choice.Value),
+        CancellationToken.None).ConfigureAwait(true);
     if (launched.IsSuccess)
     {
       Answer(channel, request, sessionId: launched.Value.ToString());
@@ -404,8 +413,8 @@ internal sealed partial class MainViewModel
     AgentSettlementWatcher settled = new(events,
         host.Services.GetRequiredService<IAgentStore>(), FindBackgroundViewModel);
     WorkflowRunner runner = new(graph, store, carrier,
-        (brief, label) => LaunchBackgroundAgentAsync(new AgentLaunchRequest(brief, label),
-            CancellationToken.None),
+        (brief, label, choice) => LaunchBackgroundAgentAsync(
+            new AgentLaunchRequest(brief, label, choice), CancellationToken.None),
         settled);
     IDisposable facts = events.Subscribe(new WorkflowAdvanceSubscriber(
         (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change)));

@@ -1,6 +1,7 @@
 #pragma warning disable JSON002 // Probable JSON string detected
 
 using eThangAgent.CapabilityDomain;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 
 namespace eThangAgent.AgentDomain.Tests;
@@ -57,27 +58,46 @@ public class AgentLaunchCapabilityTests
     Assert.Equal($"id={created} status=running", result.Content);
   }
 
-  /// <summary>THE REQUEST NAMES NOTHING BUT THE WORK, THE LABEL, AND THE MODEL. A launch
-  ///     request that grew a parent, an owner, or a depth would fail here first.</summary>
+  /// <summary>THE REQUEST NAMES NOTHING BUT THE WORK, THE LABEL, AND THE MODEL CHOICE. A
+  ///     launch request that grew a parent, an owner, or a depth would fail here first.
+  ///     </summary>
   [Fact]
-  public async Task Launch_CarriesPromptLabelAndModel_AndNothingElse()
+  public async Task Launch_CarriesPromptLabelAndChoice_AndNothingElse()
   {
     FakeLauncher launcher = new();
     AgentCapabilityProvider provider = Make(launcher);
 
     _ = await Launch(provider,
-        "{\"prompt\":\"review the diff\",\"label\":\"reviewer\",\"model\":\"prov/m\"}");
+        "{\"prompt\":\"review the diff\",\"label\":\"reviewer\",\"choice\":{\"models\":[\"prov/m\"]}}");
 
     AgentLaunchRequest sent = Assert.Single(launcher.Requests);
     Assert.Equal("review the diff", sent.Prompt);
     Assert.Equal("reviewer", sent.Label);
-    Assert.Equal("prov/m", sent.Model);
+    Assert.NotNull(sent.Choice);
+    Assert.Equal(["prov/m"], sent.Choice.Entries!.Select(entry => entry.ModelId));
     string[] members = [.. typeof(AgentLaunchRequest).GetProperties().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal)];
-    Assert.Equal(["IsLaunchable", "Label", "Model", "Prompt"], members);
+    Assert.Equal(["Choice", "IsLaunchable", "Label", "Prompt"], members);
   }
 
   [Fact]
-  public async Task Launch_OmittingLabelAndModel_SendsNulls()
+  public async Task Launch_CarriesTheWholeChoice_NotOnlyTheModel()
+  {
+    FakeLauncher launcher = new();
+    AgentCapabilityProvider provider = Make(launcher);
+
+    _ = await Launch(provider,
+        "{\"prompt\":\"go\",\"choice\":{\"models\":[\"prov/m\"],\"variant\":\"Nitro\",\"retention\":\"SafetyRetention\",\"effort\":\"High\",\"temperature\":0.2}}");
+
+    AgentLaunchRequest sent = Assert.Single(launcher.Requests);
+    Assert.NotNull(sent.Choice);
+    Assert.Equal(ModelVariant.Nitro, sent.Choice.Variant);
+    Assert.Equal(RetentionPolicy.SafetyRetention, sent.Choice.Retention);
+    Assert.Equal(ReasoningEffort.High, sent.Choice.Effort);
+    Assert.Equal(0.2f, sent.Choice.Temperature);
+  }
+
+  [Fact]
+  public async Task Launch_OmittingLabelAndChoice_SendsNulls()
   {
     FakeLauncher launcher = new();
     AgentCapabilityProvider provider = Make(launcher);
@@ -86,7 +106,24 @@ public class AgentLaunchCapabilityTests
 
     AgentLaunchRequest sent = Assert.Single(launcher.Requests);
     Assert.Null(sent.Label);
-    Assert.Null(sent.Model);
+    Assert.Null(sent.Choice);
+  }
+
+  [Theory]
+  [InlineData("{\"prompt\":\"go\",\"choice\":\"prov/m\"}")]
+  [InlineData("{\"prompt\":\"go\",\"choice\":{\"models\":[\"a\"],\"temperaturee\":0.2}}")]
+  [InlineData("{\"prompt\":\"go\",\"choice\":{\"variant\":\"Turbo\"}}")]
+  public async Task Launch_WithAnInvalidChoice_IsRefused_AndStartsNothing(string json)
+  {
+    FakeLauncher launcher = new();
+    AgentCapabilityProvider provider = Make(launcher);
+
+    CapabilityInvocationResult result = await Launch(provider, json);
+
+    Assert.True(result.IsError);
+    Assert.StartsWith("Error [InvalidActionInput]:", result.Content, StringComparison.Ordinal);
+    Assert.Contains("choice", result.Content, StringComparison.Ordinal);
+    Assert.Empty(launcher.Requests);
   }
 
   [Theory]

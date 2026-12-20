@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
+using eThangAgent.ModelDomain;
 using eThangAgent.Roslyn.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.ToolDomain;
@@ -105,8 +106,8 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   }
 
   /// <inheritdoc />
-  public async Task<string> AgentAsync(string stepId, string prompt, string? label, string? model,
-      CancellationToken ct)
+  public async Task<string> AgentAsync(string stepId, string prompt, string? label,
+      ModelChoice? choice, CancellationToken ct)
   {
     AtCallBoundary();
     if (Replay(stepId) is { } recorded)
@@ -116,7 +117,7 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
 
     DateTimeOffset startedAt = _clock();
     Publish(WorkflowGraphEvent.Node(runId, WorkflowGraphEventKind.NodeStarted, stepId, null, startedAt));
-    string report = await LaunchAsync(stepId, prompt, label ?? stepId, ct).ConfigureAwait(false);
+    string report = await LaunchAsync(stepId, prompt, label ?? stepId, choice, ct).ConfigureAwait(false);
     await SettleAsync(stepId, WorkflowStepKind.Agent, report, startedAt, ct).ConfigureAwait(false);
     return report;
   }
@@ -131,12 +132,13 @@ public sealed class WorkflowReplayEngine(int runId, WorkflowJournal journal, IWo
   /// <param name="stepId">The call's id.</param>
   /// <param name="prompt">What the session is asked to do.</param>
   /// <param name="label">The cell label.</param>
+  /// <param name="choice">The model choice to serve the session, or null to inherit.</param>
   /// <param name="ct">Cancellation.</param>
   private async Task<string> LaunchAsync(string stepId, string prompt, string label,
-      CancellationToken ct)
+      ModelChoice? choice, CancellationToken ct)
   {
     WorkflowSessionRequest request = WorkflowSessionRequest.New(prompt, label, null,
-        Slots?.MaxConcurrency ?? WorkflowDefinition.DefaultMaxConcurrency);
+        Slots?.MaxConcurrency ?? WorkflowDefinition.DefaultMaxConcurrency, choice);
     using IDisposable? slot = Slots is null ? null : await Slots.AcquireAsync(ct).ConfigureAwait(false);
     Result<WorkflowSessionOutcome> settled = await _sessions.RunAsync(request, ct).ConfigureAwait(false);
     if (!settled.IsSuccess)

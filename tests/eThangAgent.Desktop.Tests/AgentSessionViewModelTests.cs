@@ -353,6 +353,60 @@ public class AgentSessionViewModelTests
     Assert.Equal("minimax/minimax-m3.1-flash:free", vm.Status.ModelId);
   }
 
+  /// <summary>A choice stated as one value changes only the members it states: a launch that
+  ///     names only a model keeps the workspace's routing variant, retention tier, effort, and
+  ///     sampling knobs instead of silently dropping them.</summary>
+  [Fact]
+  public void ApplyModelChoice_WithAChoice_KeepsEveryMemberItDoesNotState()
+  {
+    SessionModelPreferences preferences = new()
+    {
+      Entries = [new ModelSelectionEntry("stored/model")],
+      ModelVariant = ModelVariant.Nitro,
+      Retention = RetentionPolicy.SafetyRetention,
+      ReasoningEffort = ReasoningEffort.High,
+      Temperature = 0.4f,
+    };
+    AgentSessionViewModel vm = new(
+        (_, _, _, _) => Task.FromResult(Result.Success("")),
+        new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
+        "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+
+    vm.ApplyModelChoice(ModelChoice.For("named/model"));
+
+    Assert.Equal(["named/model"], preferences.ModelIds);
+    Assert.Equal(ModelVariant.Nitro, preferences.ModelVariant);
+    Assert.Equal(RetentionPolicy.SafetyRetention, preferences.Retention);
+    Assert.Equal(ReasoningEffort.High, preferences.ReasoningEffort);
+    Assert.Equal(0.4f, preferences.Temperature);
+    Assert.Equal("named/model", vm.Status.ModelId);
+    Assert.Equal(ModelVariants.Describe(ModelVariant.Nitro), vm.Status.ServingVariant);
+    Assert.Equal("safety retention only", vm.Status.ServingRetention);
+    Assert.Equal("High", vm.Status.Effort);
+  }
+
+  /// <summary>A choice that states the variant and tier changes them too, and the status bar
+  ///     names the tier in force.</summary>
+  [Fact]
+  public void ApplyModelChoice_WithAChoice_SetsEveryMemberItStates()
+  {
+    SessionModelPreferences preferences = new() { ModelVariant = ModelVariant.Nitro };
+    AgentSessionViewModel vm = new(
+        (_, _, _, _) => Task.FromResult(Result.Success("")),
+        new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
+        "openrouter/auto", new AgentSessionViewModelOptions { WorkspaceRoot = @"C:\work\demo", ModelPreferences = preferences });
+
+    vm.ApplyModelChoice(ModelChoice.Create(
+        entries: [new ModelSelectionEntry("named/model")],
+        variant: ModelVariant.Cheapest,
+        retention: RetentionPolicy.RetentionAndTraining).Value!);
+
+    Assert.Equal(ModelVariant.Cheapest, preferences.ModelVariant);
+    Assert.Equal(RetentionPolicy.RetentionAndTraining, preferences.Retention);
+    Assert.Equal(ModelVariants.Describe(ModelVariant.Cheapest), vm.Status.ServingVariant);
+    Assert.Equal("retention and training allowed", vm.Status.ServingRetention);
+  }
+
   [Fact]
   public void ApplyModelChoice_Without_Preferences_Notices_Unavailable()
   {

@@ -1,3 +1,5 @@
+using eThangAgent.ModelDomain;
+
 namespace eThangAgent.Roslyn.ACL;
 
 /// <summary>What one call of a workflow script asks the harness to do.
@@ -26,9 +28,10 @@ public interface IWorkflowCallContext
   /// <param name="stepId">The call's id.</param>
   /// <param name="prompt">What the session is asked to do.</param>
   /// <param name="label">The cell label, or null for the step id.</param>
-  /// <param name="model">The model to serve the session, or null to inherit.</param>
+  /// <param name="choice">The model choice to serve the session, or null to inherit the
+  ///     workspace's stored choice in full.</param>
   /// <param name="ct">Cancellation.</param>
-  Task<string> AgentAsync(string stepId, string prompt, string? label, string? model,
+  Task<string> AgentAsync(string stepId, string prompt, string? label, ModelChoice? choice,
       CancellationToken ct);
 
   /// <summary>Runs <paramref name="body"/> over <paramref name="items"/> concurrently, failing

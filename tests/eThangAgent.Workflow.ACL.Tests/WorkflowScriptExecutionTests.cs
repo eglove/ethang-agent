@@ -1,4 +1,5 @@
 using eThangAgent.CapabilityDomain;
+using eThangAgent.ModelDomain;
 using eThangAgent.Roslyn.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.ToolDomain;
@@ -117,8 +118,9 @@ public class WorkflowScriptExecutionTests
             return body();
           }, ct);
 
-      public Task<string> AgentAsync(string stepId, string prompt, string? label, string? model,
-          CancellationToken ct) => _engine.AgentAsync(stepId, prompt, label, model, ct);
+      public Task<string> AgentAsync(string stepId, string prompt, string? label,
+          ModelChoice? choice, CancellationToken ct) =>
+          _engine.AgentAsync(stepId, prompt, label, choice, ct);
 
       public Task<IReadOnlyList<TResult>> ParallelAsync<T, TResult>(string stepId,
           IEnumerable<T> items, Func<T, int, Task<TResult>> body, int maxConcurrency,

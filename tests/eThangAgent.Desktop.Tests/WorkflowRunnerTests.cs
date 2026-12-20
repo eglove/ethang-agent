@@ -162,7 +162,7 @@ public class WorkflowRunnerTests
     AgentId session = launched ?? AgentId.NewId();
     return new WorkflowRunner(graph, store ?? new FixedRunStore(WorkflowRunStatus.Pending),
         carrier,
-        (brief, label) =>
+        (brief, label, _) =>
         {
           launches.Add((brief, label));
           return Task.FromResult(Result.Success(session));
@@ -262,7 +262,7 @@ public class WorkflowRunnerTests
     WorkflowChangePublisher publisher = services.GetRequiredService<WorkflowChangePublisher>();
     WorkflowRunner runner = new(publisher, store,
         services.GetRequiredService<WorkflowOwnerCarrier>(),
-        (_, _) => Task.FromResult(Result.Success(AgentId.NewId())), new FakeSettlement());
+        (_, _, _) => Task.FromResult(Result.Success(AgentId.NewId())), new FakeSettlement());
     List<WorkflowGraphEvent> facts = [];
     Task collect = Task.Run(async () =>
     {
@@ -542,13 +542,40 @@ public class WorkflowRunnerTests
     _ = Assert.Single(settled.Waited);
   }
 
+  /// <summary>A node's model choice reaches the launcher: the runner hands the request's
+  ///     choice to the shell's launch path, so the node's session runs under the choice the
+  ///     script stated instead of inheriting the workspace's choice alone.</summary>
+  [Fact]
+  public async Task Run_PassesTheNodesModelChoice_ToTheLauncher()
+  {
+    FakeGraphRunner graph = new();
+    List<ModelChoice?> launched = [];
+    WorkflowRunner runner = new(graph, new FixedRunStore(WorkflowRunStatus.Pending),
+        new WorkflowOwnerCarrier(),
+        (_, _, choice) =>
+        {
+          launched.Add(choice);
+          return Task.FromResult(Result.Success(AgentId.NewId()));
+        },
+        new FakeSettlement());
+    ModelChoice choice = ModelChoice.Create(entries: [new ModelSelectionEntry("openai/gpt")],
+        variant: ModelVariant.Nitro).Value!;
+
+    Result<WorkflowSessionOutcome> outcome = await runner.RunAsync(
+        WorkflowSessionRequest.New("do it", "ask", null, 1, choice),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Assert.True(outcome.IsSuccess, outcome.IsSuccess ? string.Empty : outcome.Error.Message);
+    Assert.Same(choice, Assert.Single(launched));
+  }
+
   [Fact]
   public async Task Run_AnswersTheRefusal_WhenTheLaunchIsRefused()
   {
     FakeGraphRunner graph = new();
     WorkflowRunner runner = new(graph, new FixedRunStore(WorkflowRunStatus.Pending),
         new WorkflowOwnerCarrier(),
-        (_, _) => Task.FromResult(Result.Failure<AgentId>(new DomainError("TurnBusy",
+        (_, _, _) => Task.FromResult(Result.Failure<AgentId>(new DomainError("TurnBusy",
             "a turn is running in that tab."))),
         new FakeSettlement());
 

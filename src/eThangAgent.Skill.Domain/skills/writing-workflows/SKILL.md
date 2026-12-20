@@ -109,7 +109,7 @@ rather than obey.
 | | What it is for |
 | --- | --- |
 | `Workflow.Step` | Deterministic work: a shell command, a file read, a computation, a `Tools` call. Same input, same output. |
-| `Workflow.Agent` | Judgment: anything you would otherwise have to think about. It launches a harness session with a prompt and waits for its report. |
+| `Workflow.Agent` | Judgment: anything you would otherwise have to think about. It launches a harness session with a prompt and waits for its report. An optional fourth argument names the model choice that serves the session: a model id, or a `ModelChoice` with the ordered model list, routing variant, retention tier, effort, and sampling knobs. Omit it to inherit the workspace's stored choice in full. |
 
 A step's body may call `Shell` and `Tools` — that is usually what it contains. An agent call is
 the expensive one: it spends a session's whole turn, so give it work worth a turn and hand it the

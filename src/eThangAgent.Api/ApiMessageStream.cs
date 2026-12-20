@@ -117,6 +117,13 @@ internal static class ApiMessageStream
     _ = frames.Writer.TryWrite(new SseFrame(evt.Kind, evt.Payload));
   }
 
+  /// <summary>The model choice a session-request carried, or null when it carried none.
+  ///     </summary>
+  private static Result<ModelChoice?> ParseChoice(string? json)
+      => string.IsNullOrWhiteSpace(json)
+          ? Result.Success<ModelChoice?>(null)
+          : ModelChoiceJson.Parse(json).Map(choice => (ModelChoice?)choice);
+
   /// <summary>Opens the session a model asked for and reports its id back to the host.</summary>
   private static async Task AnswerSessionRequestAsync(string payload, ApiSession session,
       ApiSessionRegistry registry)
@@ -135,13 +142,22 @@ internal static class ApiMessageStream
         return;
       }
 
-      string model = session.Session.Preferences?.Entries is { Count: > 0 } entries
-          ? entries[0].ModelId
-          : session.Session.ModelId;
+      Result<ModelChoice?> named = ParseChoice(request.Choice);
+      if (!named.IsSuccess)
+      {
+        channel.SendSessionResponse(request.RequestId, null, named.Error.Code,
+            named.Error.Message);
+        return;
+      }
 
+      // The sibling inherits the requesting session's current choice, with the launch's own
+      // named choice applied over it.
+      ModelChoice current = session.Session.Preferences is { } preferences
+          ? ModelChoice.From(preferences)
+          : ModelChoice.For(session.Session.ModelId);
+      ModelChoice resolved = named.Value?.Over(current) ?? current;
       Result<ApiSession> opened = await registry
-          .OpenAsync(session.WorkspaceRoot, model, vendor: null, provider: null,
-              CancellationToken.None)
+          .OpenAsync(session.WorkspaceRoot, resolved, provider: null, CancellationToken.None)
           .ConfigureAwait(false);
 
       channel.SendSessionResponse(request.RequestId,

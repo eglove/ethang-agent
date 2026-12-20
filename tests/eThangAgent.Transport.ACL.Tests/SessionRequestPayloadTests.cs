@@ -36,7 +36,7 @@ public class SessionRequestPayloadTests
         .OrderBy(n => n, StringComparer.Ordinal)];
 
     Assert.Equal(
-        ["Label", "Model", "Prompt", "RequestId", "SiblingOfWorkspaceId"],
+        ["Choice", "Label", "Prompt", "RequestId", "SiblingOfWorkspaceId"],
         members);
   }
 

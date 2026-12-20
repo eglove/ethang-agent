@@ -64,7 +64,8 @@ public sealed class BackgroundSessionLifecycleTests
         => Task.FromResult(Result.Success<IReadOnlyList<AgentRecord>>([.. _records.Values]));
   }
 
-  private static AgentSession Session(AgentId rootId, IAgentStore store, IAgentEvents events)
+  private static AgentSession Session(AgentId rootId, IAgentStore store, IAgentEvents events,
+      SessionModelPreferences? preferences = null)
   {
     ServiceProvider services = new ServiceCollection()
         .AddSingleton(store)
@@ -83,7 +84,8 @@ public sealed class BackgroundSessionLifecycleTests
         WorkspaceRoot: @"C:\ws\demo",
         ProviderName: "openrouter",
         Inbox: new BoundedAgentMailbox(),
-        ChildRuntime: new TestFixtures.StubAgentRuntime());
+        ChildRuntime: new TestFixtures.StubAgentRuntime(),
+        Preferences: preferences);
   }
 
   [Fact]
@@ -113,5 +115,44 @@ public sealed class BackgroundSessionLifecycleTests
     Assert.True(settled.IsSuccess, settled.IsSuccess ? string.Empty : settled.Error.Message);
     Assert.Contains(rootId, opened);
     Assert.Contains(rootId, closed);
+  }
+
+  /// <summary>A turn that names only a model keeps the rest of the session's choice: the
+  ///     workspace's routing variant, retention tier, effort, and sampling knobs survive a
+  ///     launch that overrides the model alone.</summary>
+  [Fact]
+  public async Task AWorkspaceUiTurnNamingOnlyAModel_KeepsTheRestOfTheChoice()
+  {
+    AgentId rootId = AgentId.NewId();
+    RecordingStore store = new(rootId);
+    SessionModelPreferences preferences = new()
+    {
+      Entries = [new ModelSelectionEntry("stored/model")],
+      ModelVariant = ModelVariant.Nitro,
+      Retention = RetentionPolicy.SafetyRetention,
+      ReasoningEffort = ReasoningEffort.High,
+      Temperature = 0.4f,
+    };
+    AgentSession session = Session(rootId, store, new InProcessAgentEvents(), preferences);
+    MainViewModel vm = new(
+        (_, _) => Task.FromResult(Result.Success(session)),
+        new MainViewModelOptions
+        {
+          WorkspaceRoot = @"C:\ws\demo",
+          UiMarshal = action => action(),
+          UiStreamSink = _ => Task.CompletedTask,
+        });
+
+    Result<WorkspaceUiAgentOutcome> settled = await vm.UiHost.AgentTurns
+        .RunAsync(new WorkspaceUiAgentTurn("score this posting", Choice: ModelChoice.For("named/model")),
+            TestContext.Current.CancellationToken)
+        .WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken);
+
+    Assert.True(settled.IsSuccess, settled.IsSuccess ? string.Empty : settled.Error.Message);
+    Assert.Equal(["named/model"], preferences.ModelIds);
+    Assert.Equal(ModelVariant.Nitro, preferences.ModelVariant);
+    Assert.Equal(RetentionPolicy.SafetyRetention, preferences.Retention);
+    Assert.Equal(ReasoningEffort.High, preferences.ReasoningEffort);
+    Assert.Equal(0.4f, preferences.Temperature);
   }
 }

@@ -1,3 +1,4 @@
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 
 namespace eThangAgent.WorkspaceUiDomain;
@@ -7,8 +8,12 @@ namespace eThangAgent.WorkspaceUiDomain;
 ///     human typed into it.</para></summary>
 /// <param name="Prompt">The turn's text. Non-blank.</param>
 /// <param name="Label">The caption the session's record carries, or null for the workspace name.</param>
-/// <param name="Model">The model to serve the turn, or null to inherit the workspace's choice.</param>
-public sealed record WorkspaceUiAgentTurn(string Prompt, string? Label = null, string? Model = null)
+/// <param name="Choice">The model choice to serve the turn - the ordered model list, the
+///     routing variant, the retention tier, effort, and the sampling knobs - or null to
+///     inherit the workspace's own stored choice in full. A choice that names only some
+///     members overrides those and keeps the rest of the workspace's choice.</param>
+public sealed record WorkspaceUiAgentTurn(string Prompt, string? Label = null,
+    ModelChoice? Choice = null)
 {
   /// <summary>True when this turn names work an agent can start from.</summary>
   public bool IsRunnable => !string.IsNullOrWhiteSpace(Prompt);

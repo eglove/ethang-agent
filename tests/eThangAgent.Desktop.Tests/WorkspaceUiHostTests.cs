@@ -1,5 +1,6 @@
 using eThangAgent.AgentDomain;
 using eThangAgent.Desktop.ViewModels;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.WorkflowDomain;
 using eThangAgent.WorkspaceUiDomain;
@@ -44,7 +45,7 @@ public sealed class WorkspaceUiHostTests
     });
 
     Result<AgentId> started = await host.StartAsync(
-        new AgentLaunchRequest("score these postings", "scoring", "openai/gpt"),
+        new AgentLaunchRequest("score these postings", "scoring", ModelChoice.For("openai/gpt")),
         TestContext.Current.CancellationToken);
 
     Assert.True(started.IsSuccess, started.IsSuccess ? string.Empty : started.Error.Message);
@@ -52,7 +53,8 @@ public sealed class WorkspaceUiHostTests
     Assert.NotNull(seen);
     Assert.Equal("score these postings", seen.Prompt);
     Assert.Equal("scoring", seen.Label);
-    Assert.Equal("openai/gpt", seen.Model);
+    Assert.NotNull(seen.Choice);
+    Assert.Equal("openai/gpt", seen.Choice.Entries![0].ModelId);
   }
 
   /// <summary>One turn launches an agent and answers with its settled outcome.</summary>

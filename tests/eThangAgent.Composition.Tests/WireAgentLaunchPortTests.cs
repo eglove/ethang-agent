@@ -1,5 +1,6 @@
 using System.Text.Json;
 using eThangAgent.AgentDomain;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
 using eThangAgent.Transport.ACL;
@@ -50,7 +51,7 @@ public class WireAgentLaunchPortTests
     (WireAgentLaunchPort port, SessionRequestChannel channel, List<string> emitted) = Make();
 
     Task<Result<AgentId>> pending = port.StartAsync(
-        new AgentLaunchRequest("go", Label: "auditor", Model: "prov/m"),
+        new AgentLaunchRequest("go", Label: "auditor", Choice: ModelChoice.For("prov/m")),
         TestContext.Current.CancellationToken);
     string raw = Assert.Single(emitted);
     SessionRequestPayload sent = JsonSerializer.Deserialize<SessionRequestPayload>(raw)!;
@@ -59,7 +60,7 @@ public class WireAgentLaunchPortTests
 
     Assert.Equal(Workspace, sent.SiblingOfWorkspaceId);
     Assert.Equal("auditor", sent.Label);
-    Assert.Equal("prov/m", sent.Model);
+    Assert.Equal(/*lang=json,strict*/ "{\"Models\":[\"prov/m\"]}", sent.Choice);
     Assert.DoesNotContain("parent", raw, StringComparison.OrdinalIgnoreCase);
     Assert.DoesNotContain("depth", raw, StringComparison.OrdinalIgnoreCase);
   }

@@ -63,11 +63,15 @@ seams above, which are the harness's own objects in the desktop's own process.
   `Navigation.OpenFileAsync(path, line)` opens a file in the desktop's Files tab - the same act
   a markdown link performs - selecting it and revealing the line when one is named. A path
   outside the workspace, or one that is not there, is refused.
-- **Agents.** `Agents.StartAsync(new AgentLaunchRequest(prompt, label, model))` starts a
+- **Agents.** `Agents.StartAsync(new AgentLaunchRequest(prompt, label, choice))` starts a
   background session - no card, no tab - and answers with its id. `AgentTurns.RunAsync(new
-  WorkspaceUiAgentTurn(prompt, label, model))` runs one turn and answers when it settles, with
-  the report the turn produced. A UI never needs the HTTP API: the workspace it belongs to is
-  open in this process, and the API refuses a workspace this process already holds.
+  WorkspaceUiAgentTurn(prompt, label, choice))` runs one turn and answers when it settles, with
+  the report the turn produced. `choice` is a `ModelChoice` - the ordered model list with its
+  vendors, the routing variant, the retention tier, reasoning effort, and the sampling knobs -
+  or null to inherit the workspace's stored choice in full; a choice that names only some
+  members overrides those and keeps the rest. A UI never needs the HTTP API: the workspace it
+  belongs to is open in this process, and the API refuses a workspace this process already
+  holds.
 - **Workflows.** `WorkflowRuns` starts, resumes, pauses and cancels a run, and `EventsAsync`
   streams the facts it produces. Create the run through `Workflows.CreateRunAsync` first, then
   `WorkflowRuns.StartAsync(runId)`.
