@@ -28,6 +28,17 @@ public sealed class CliCommandTests
     Assert.Null(parsed.Value.Workspace);
   }
 
+  /// <summary>The version switch prints the version and starts nothing.</summary>
+  [Fact]
+  public void Parse_WithTheVersionSwitch_PrintsTheVersion()
+  {
+    Result<CliCommand> parsed = CliCommand.Parse([CliCommand.VersionSwitch]);
+
+    Assert.True(parsed.IsSuccess, parsed.Error?.Message);
+    Assert.Equal(CliVerb.Version, parsed.Value.Verb);
+    Assert.Null(parsed.Value.Workspace);
+  }
+
   /// <summary>Both spellings of the help switch print the usage.</summary>
   [Theory]
   [InlineData(CliCommand.HelpSwitch)]

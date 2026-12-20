@@ -14,6 +14,9 @@ internal enum CliVerb
   /// <summary>Compile a workspace's UI and print the compiler's answer.</summary>
   UiCheck,
 
+  /// <summary>Print the version this deployment carries.</summary>
+  Version,
+
   /// <summary>Print the usage.</summary>
   Help,
 }
@@ -30,6 +33,9 @@ internal sealed record CliCommand(CliVerb Verb, string? Workspace)
   /// <summary>The switch that compiles a workspace's UI and prints the compiler's answer.
   ///     </summary>
   internal const string UiCheckSwitch = "--ui-check";
+
+  /// <summary>The switch that prints the version this deployment carries.</summary>
+  internal const string VersionSwitch = "--version";
 
   /// <summary>The switch that prints the usage.</summary>
   internal const string HelpSwitch = "--help";
@@ -72,6 +78,11 @@ internal sealed record CliCommand(CliVerb Verb, string? Workspace)
       return Result.Success(new CliCommand(CliVerb.ApiInstructions, null));
     }
 
+    if (string.Equals(argument, VersionSwitch, StringComparison.Ordinal))
+    {
+      return Result.Success(new CliCommand(CliVerb.Version, null));
+    }
+
     if (argument.StartsWith(UiCheckSwitch + "=", StringComparison.Ordinal))
     {
       return UiCheck(argument[(UiCheckSwitch.Length + 1)..]);
@@ -87,7 +98,7 @@ internal sealed record CliCommand(CliVerb Verb, string? Workspace)
     {
       return Result.Failure<CliCommand>(new DomainError("UnknownArgument",
           $"unknown argument '{argument}'; the launcher accepts a workspace path, "
-          + $"'{ApiSwitch}', '{UiCheckSwitch}' or '{HelpSwitch}'."));
+          + $"'{ApiSwitch}', '{UiCheckSwitch}', '{VersionSwitch}' or '{HelpSwitch}'."));
     }
 
     Result<string> workspace = WorkspaceArgument.Resolve(argument);

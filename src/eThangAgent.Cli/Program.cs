@@ -42,6 +42,8 @@ internal static class Program
                                    Compile the workspace's .ethang/ui source and print
                                    the compiler's answer.
 
+      ethang-agent --version       Print the version this deployment carries.
+
       ethang-agent --help          Print this.
 
     """;
@@ -89,6 +91,10 @@ internal static class Program
 
       case CliVerb.ApiInstructions:
         output.Write(ApiInstructions.Compose(layout));
+        return SuccessExitCode;
+
+      case CliVerb.Version:
+        output.WriteLine(ProductVersion.Current);
         return SuccessExitCode;
 
       case CliVerb.UiCheck:

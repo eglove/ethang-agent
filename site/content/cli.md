@@ -5,7 +5,7 @@ group: Reference
 order: "01"
 ---
 
-Use `ethang-agent` to open the desktop, print HTTP API instructions, or check a workspace UI. The launcher rejects unknown switches and extra arguments instead of ignoring them.
+Use `ethang-agent` to open the desktop, print HTTP API instructions, print its version, or check a workspace UI. The launcher rejects unknown switches and extra arguments instead of ignoring them.
 
 ## Launcher commands
 
@@ -15,6 +15,7 @@ Use `ethang-agent` to open the desktop, print HTTP API instructions, or check a 
 | `ethang-agent <workspace>` | Open that directory as a workspace |
 | `ethang-agent --api` | Print the API executable path, startup command, OpenAPI address, and request overview |
 | `ethang-agent --ui-check <workspace>` | Compile the workspace's `.ethang/ui` source without opening a window |
+| `ethang-agent --version` | Print the version this deployment carries |
 | `ethang-agent --help` | Print usage |
 
 `--ui-check=<workspace>` is also accepted.

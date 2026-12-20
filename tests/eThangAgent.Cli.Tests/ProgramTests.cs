@@ -36,6 +36,24 @@ public sealed class ProgramTests
     Assert.Contains("--api", harness.Output.ToString(), StringComparison.Ordinal);
   }
 
+  /// <summary>The version switch prints the version this deployment carries, on one line,
+  ///     and starts nothing.</summary>
+  [Fact]
+  public void Run_WithTheVersionSwitch_PrintsTheVersion_AndStartsNothing()
+  {
+    Harness harness = new();
+
+    int exit = harness.Run(["--version"]);
+
+    Assert.Equal(Program.SuccessExitCode, exit);
+    Assert.Empty(harness.Starts);
+    Assert.Equal(string.Empty, harness.Error.ToString());
+    string printed = harness.Output.ToString().Trim();
+    Assert.Equal(ProductVersion.Current, printed);
+    Assert.DoesNotContain("+", printed, StringComparison.Ordinal);
+    Assert.Matches(@"^\d+\.\d+\.\d+", printed);
+  }
+
   /// <summary>A directory starts the desktop on it, and nothing is printed on success.
   ///     </summary>
   [Fact]
