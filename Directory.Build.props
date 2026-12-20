@@ -33,6 +33,6 @@
     <!-- Sonar rules (SXXXX) at build time, mirroring the SonarQube Cloud scan —
          a finding must surface on `dotnet build`, not only after push. Rule
          severities are pinned in .editorconfig. -->
-    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.35.0.4138" PrivateAssets="all" />
+    <PackageReference Include="SonarAnalyzer.CSharp" Version="10.38.0.16364" PrivateAssets="all" />
   </ItemGroup>
 </Project>

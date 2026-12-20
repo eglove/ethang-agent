@@ -1,5 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
+    <!-- EF Core's design-time package pulls Microsoft.CodeAnalysis.CSharp.Workspaces 5.9.0,
+         which requires Microsoft.CodeAnalysis.CSharp 5.9.0 exactly. This reference lifts
+         the Workspaces packages to the same 5.13.0 the compiler reference selects. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.13.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.13.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.*" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.*" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.*" PrivateAssets="all" />

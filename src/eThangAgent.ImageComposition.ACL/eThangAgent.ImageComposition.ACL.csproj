@@ -6,6 +6,6 @@
   <ItemGroup>
     <!-- The rasterizer. SkiaSharp is the same engine Avalonia draws the UI with, so the renderer
          adds no second graphics stack; the Win32 native assets carry the binary. -->
-    <PackageReference Include="SkiaSharp" Version="4.156.1" />
+    <PackageReference Include="SkiaSharp" Version="4.159.0" />
   </ItemGroup>
 </Project>

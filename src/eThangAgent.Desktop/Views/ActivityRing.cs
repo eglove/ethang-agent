@@ -18,45 +18,24 @@ internal readonly record struct ActivityArc(double StartDegrees, double SweepDeg
 ///     </para>
 ///     <para>THE ROTATION IS THE WINDOW'S STYLE, not drawn here: the control renders the same
 ///     arcs whatever the angle, and the running class turns the whole ring.</para></summary>
-internal sealed class ActivityRing : Control
+internal sealed partial class ActivityRing : Control
 {
-  /// <summary>Whether any agent is working: draws the agents' arc.</summary>
-  public static readonly StyledProperty<bool> AgentsActiveProperty =
-      AvaloniaProperty.Register<ActivityRing, bool>(nameof(AgentsActive));
-
-  /// <summary>Whether any workflow run is being driven: draws the workflows' arc.</summary>
-  public static readonly StyledProperty<bool> WorkflowsActiveProperty =
-      AvaloniaProperty.Register<ActivityRing, bool>(nameof(WorkflowsActive));
-
-  /// <summary>How far the arcs are turned, in degrees clockwise from twelve o'clock: the
-  ///     window's animation moves this, and the ring draws the arcs where it says.</summary>
-  public static readonly StyledProperty<double> AngleProperty =
-      AvaloniaProperty.Register<ActivityRing, double>(nameof(Angle));
-
   private static readonly IBrush RestBrush = new SolidColorBrush(Color.Parse("#3A3A4E"));
   private static readonly IBrush AgentBrush = new SolidColorBrush(Color.Parse("#6F8FC9"));
   private static readonly IBrush WorkflowBrush = new SolidColorBrush(Color.Parse("#FF8A65"));
 
-  /// <summary>Whether any agent is working.</summary>
-  public bool AgentsActive
-  {
-    get => GetValue(AgentsActiveProperty);
-    set => SetValue(AgentsActiveProperty, value);
-  }
+  /// <summary>Whether any agent is working: draws the agents' arc.</summary>
+  [GeneratedStyledProperty]
+  public partial bool AgentsActive { get; set; }
 
-  /// <summary>Whether any workflow run is being driven.</summary>
-  public bool WorkflowsActive
-  {
-    get => GetValue(WorkflowsActiveProperty);
-    set => SetValue(WorkflowsActiveProperty, value);
-  }
+  /// <summary>Whether any workflow run is being driven: draws the workflows' arc.</summary>
+  [GeneratedStyledProperty]
+  public partial bool WorkflowsActive { get; set; }
 
-  /// <summary>How far the arcs are turned, in degrees clockwise from twelve o'clock.</summary>
-  public double Angle
-  {
-    get => GetValue(AngleProperty);
-    set => SetValue(AngleProperty, value);
-  }
+  /// <summary>How far the arcs are turned, in degrees clockwise from twelve o'clock: the
+  ///     window's animation moves this, and the ring draws the arcs where it says.</summary>
+  [GeneratedStyledProperty]
+  public partial double Angle { get; set; }
 
   /// <summary>The arcs a state draws, clockwise from twelve o'clock: none at rest, one per kind
   ///     of work running.</summary>

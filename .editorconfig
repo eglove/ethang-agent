@@ -14,8 +14,8 @@ dotnet_analyzer_diagnostic.severity = error
 
 # --- Sonar rules (SonarAnalyzer.CSharp, referenced in Directory.Build.props) --
 # Mirrors the SonarQube Cloud 'Sonar way' profile at build time: findings
-# surface on dotnet build, not only after push. The entry below is the only
-# named deviation; every other Sonar rule rides the escalation above.
+# surface on dotnet build, not only after push. The entries below are the named
+# deviations; every other Sonar rule rides the escalation above.
 
 # INFO on SonarCloud. Its case-insensitive marker match flags the product's
 # own name: every doc-comment mention of the "todo" tool is a finding.
@@ -25,6 +25,12 @@ dotnet_diagnostic.S1135.severity = none
 # comments that end in a semicolon or contain the word "code" (e.g. the
 # test projects' deliberate-suppression note).
 dotnet_diagnostic.S125.severity = none
+
+# MINOR on SonarCloud. The rule wants a property whose getter builds a fresh
+# collection renamed to a method. A computed read-only projection is the shape
+# this codebase gives those, so the rename would touch public members across the
+# solution and buy nothing.
+dotnet_diagnostic.S2365.severity = none
 
 # Parameterized Sonar rules are inactive by default in the SonarAnalyzer.CSharp
 # NuGet and are NOT activated by the global escalation above - they need

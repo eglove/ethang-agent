@@ -48,10 +48,9 @@ public class ScriptThreadingTests
   {
     TaskCompletionSource leaked = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    Task<T> task;
     // Install inside the worker body: every await the work captures from here on
     // would post back to this context if any leaked through.
-    task = Task.Run(() =>
+    Task<T> task = Task.Run(() =>
     {
       SynchronizationContext? previous = SynchronizationContext.Current;
       SynchronizationContext.SetSynchronizationContext(

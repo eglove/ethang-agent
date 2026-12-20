@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -29,20 +30,8 @@ internal enum AgentMarkdownVariant
 ///     Link clicks route through the app-wide LinkClickedEvent class handler to
 ///     <see cref="MarkdownLinkLauncher.TryOpen"/>, the http(s)-only gate every
 ///     entry point inherits.</summary>
-internal class AgentMarkdownBlock : ContentControl
+internal partial class AgentMarkdownBlock : ContentControl
 {
-  public static readonly StyledProperty<string> MarkdownTextProperty =
-      AvaloniaProperty.Register<AgentMarkdownBlock, string>(nameof(MarkdownText), string.Empty);
-
-  public static readonly StyledProperty<bool> IsOpenProperty =
-      AvaloniaProperty.Register<AgentMarkdownBlock, bool>(nameof(IsOpen), true);
-
-  public static readonly StyledProperty<AgentMarkdownVariant> VariantProperty =
-      AvaloniaProperty.Register<AgentMarkdownBlock, AgentMarkdownVariant>(nameof(Variant), AgentMarkdownVariant.Assistant);
-
-  public static readonly StyledProperty<TimeSpan> ThrottleIntervalProperty =
-      AvaloniaProperty.Register<AgentMarkdownBlock, TimeSpan>(nameof(ThrottleInterval), TimeSpan.FromMilliseconds(150));
-
   private const double ReasoningOpacity = 0.7;
 
   private const int IdleTicksToDisarm = 2;
@@ -92,23 +81,19 @@ internal class AgentMarkdownBlock : ContentControl
   ///     to be pending when the clock last fired.</summary>
   internal int RenderCount { get; private set; }
 
-  public string MarkdownText
-  {
-    get => GetValue(MarkdownTextProperty);
-    set => SetValue(MarkdownTextProperty, value);
-  }
+  [GeneratedStyledProperty(DefaultValue = "")]
+  public partial string MarkdownText { get; set; }
 
-  public bool IsOpen
-  {
-    get => GetValue(IsOpenProperty);
-    set => SetValue(IsOpenProperty, value);
-  }
+  [GeneratedStyledProperty(DefaultValue = true)]
+  public partial bool IsOpen { get; set; }
 
-  public AgentMarkdownVariant Variant
-  {
-    get => GetValue(VariantProperty);
-    set => SetValue(VariantProperty, value);
-  }
+  [GeneratedStyledProperty(DefaultValue = AgentMarkdownVariant.Assistant)]
+  public partial AgentMarkdownVariant Variant { get; set; }
+
+  [SuppressMessage("Avalonia", "AVP2102",
+      Justification = "The 150 ms default is not a compile-time constant, so a generated property cannot carry it.")]
+  public static readonly StyledProperty<TimeSpan> ThrottleIntervalProperty =
+      AvaloniaProperty.Register<AgentMarkdownBlock, TimeSpan>(nameof(ThrottleInterval), TimeSpan.FromMilliseconds(150));
 
   public TimeSpan ThrottleInterval
   {
