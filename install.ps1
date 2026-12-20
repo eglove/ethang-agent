@@ -113,11 +113,16 @@ function Merge-UserPath {
 }
 
 function Set-UserPathEntry {
+    [CmdletBinding(SupportsShouldProcess)]
+    [OutputType([bool])]
     param([string] $Entry)
 
     $current = [Environment]::GetEnvironmentVariable('Path', 'User')
     $merged = Merge-UserPath -Current $current -Entry $Entry
     if ($null -eq $merged) {
+        return $false
+    }
+    if (-not $PSCmdlet.ShouldProcess($Entry, 'Add to the user PATH')) {
         return $false
     }
     [Environment]::SetEnvironmentVariable('Path', $merged, 'User')
@@ -140,8 +145,12 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 }
 
 function New-StartMenuShortcut {
+    [CmdletBinding(SupportsShouldProcess)]
     param([string] $Path, [string] $Target, [string] $Icon, [string] $Description)
 
+    if (-not $PSCmdlet.ShouldProcess($Path, 'Create the Start Menu shortcut')) {
+        return
+    }
     $shell = New-Object -ComObject WScript.Shell
     try {
         $shortcut = $shell.CreateShortcut($Path)
