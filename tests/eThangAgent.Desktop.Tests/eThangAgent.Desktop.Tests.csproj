@@ -3,7 +3,7 @@
     <TargetFramework>net11.0-windows</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.1.*" />
+    <PackageReference Include="Avalonia.Headless.XUnit" Version="12.2.*" />
     <ProjectReference Include="../../src/eThangAgent.Composition/eThangAgent.Composition.csproj" />
     <ProjectReference Include="../../src/eThangAgent.Desktop/eThangAgent.Desktop.csproj" />
     <!-- The ChildHost leak guard (issue #284 item 3). -->

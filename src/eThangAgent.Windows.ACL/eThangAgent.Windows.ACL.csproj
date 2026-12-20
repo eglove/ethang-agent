@@ -7,7 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- DPAPI: the key protector seals provider credentials to the current Windows user. -->
-    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.0" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
   </ItemGroup>
   <ItemGroup>
     <!-- The protector implements the seam the shared kernel owns, so storage can seal

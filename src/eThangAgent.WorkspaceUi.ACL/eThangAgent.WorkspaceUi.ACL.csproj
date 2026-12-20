@@ -17,7 +17,7 @@
     <!-- THE UI IS AVALONIA, THE SAME AS THE DESKTOP. The contract speaks Control because
          the control the workspace builds is placed in the window's own tree - there is no
          bridge, no browser and no second toolkit to keep in step. -->
-    <PackageReference Include="Avalonia" Version="12.1.6" />
+    <PackageReference Include="Avalonia" Version="12.2.2" />
     <!-- THE COMPILER TRAVELS WITH THE APP. A workspace UI is C# source in the workspace and
          no compiler is installed there, so the harness carries one and compiles the source
          against the assemblies the desktop already has loaded. -->

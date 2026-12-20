@@ -5,8 +5,8 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="PdfPig" Version="0.1.16" />
-    <PackageReference Include="PDFtoImage" Version="5.4.0" />
-    <PackageReference Include="QuestPDF" Version="2026.9.1" />
+    <PackageReference Include="PDFtoImage" Version="6.1.0" />
+    <PackageReference Include="QuestPDF" Version="2026.9.2" />
     <!-- PDFsharp 6.x core flavor. No font-resolver add-on package is required: the
          core build's built-in WindowsPlatformFontResolver resolves standard faces
          (Arial/Times) from C:\Windows\Fonts once GlobalFontSettings
@@ -14,11 +14,11 @@
          Pinned to 6.2: 6.5.0 introduced a mandatory AGPL/commercial license
          selection (PdfSharpLicense.SetAgplLicense) — moving to 6.5+ is a
          licensing decision, not a package bump. -->
-    <PackageReference Include="PDFsharp" Version="6.2.*" />
+    <PackageReference Include="PDFsharp" Version="6.5.*" />
     <!-- Direct reference overrides the vulnerable transitive copy
          (PDFsharp -> Pkcs 8.0.1, NU1902/NU1903: GHSA-2fmv-rv2c-59x7,
          GHSA-846f-f764-76mx; the version below is the current patched release,
          which also tracks the runtime's 11.0.0 servicing band). -->
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.0" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="11.0.1" />
   </ItemGroup>
 </Project>
