@@ -502,6 +502,9 @@ public sealed class WorkflowCapabilityProviderTests
     public int Driven { get; set; }
 
     public bool IsBeingDriven(int runId) => runId == Driven;
+
+    /// <summary>The run this host is driving, as a set.</summary>
+    public IReadOnlyCollection<int> DrivenRunIds => Driven == 0 ? [] : [Driven];
   }
 
   [Fact]

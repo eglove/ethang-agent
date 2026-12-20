@@ -30,6 +30,23 @@
       <Setter Property="BorderBrush" Value="#556F8FC9"/>
       <Setter Property="BorderThickness" Value="1"/>
     </Style>
+    <!-- The activity ring turns while anything is running and rests still: the running class
+         is the only thing that moves it, so an idle window animates nothing. -->
+    <Style Selector="views|ActivityRing">
+      <Setter Property="Angle" Value="0"/>
+    </Style>
+    <Style Selector="views|ActivityRing.running">
+      <Style.Animations>
+        <Animation Duration="0:0:1.2" IterationCount="INFINITE">
+          <KeyFrame Cue="0%">
+            <Setter Property="Angle" Value="0"/>
+          </KeyFrame>
+          <KeyFrame Cue="100%">
+            <Setter Property="Angle" Value="360"/>
+          </KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
   </Window.Styles>
   <Grid ColumnDefinitions="Auto,*">
 
@@ -76,6 +93,20 @@
                 ToolTip.Tip="Close workspace — stop every agent and return to the launcher">
           <lucide:LucideIcon Kind="LogOut" Size="18"/>
         </Button>
+        <!-- The workspace's progress indicator: one ring for everything running, whatever
+             started it. It sits above the close-workspace entry and stays in the rail at
+             rest, so the rail never reflows and the hover always has somewhere to land. -->
+        <Border x:Name="ActivityIndicator" DockPanel.Dock="Bottom"
+                Width="40" Height="34" Margin="0,2"
+                HorizontalAlignment="Center"
+                IsVisible="{Binding HasWorkspace}"
+                ToolTip.Tip="{Binding Activity.Tooltip}">
+          <views:ActivityRing x:Name="ActivityRing" Width="18" Height="18"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"
+                              AgentsActive="{Binding Activity.HasAgents}"
+                              WorkflowsActive="{Binding Activity.HasWorkflows}"
+                              Classes.running="{Binding Activity.IsRunning}"/>
+        </Border>
       </DockPanel>
     </Border>
 

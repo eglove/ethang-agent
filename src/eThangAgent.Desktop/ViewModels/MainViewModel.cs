@@ -369,6 +369,10 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     the governor owns the ladder alone.</summary>
   public ResourceIndicatorViewModel Resource { get; } = new();
 
+  /// <summary>The rail's progress indicator: what is running in this workspace right now -
+  ///     the agents working and the workflow runs this process is driving.</summary>
+  public WorkspaceActivityViewModel Activity { get; }
+
   /// <summary>The most recent app-level warning, shown in the shell's own bar. Distinct from a
   ///     session notice: this is about the APP, so it must reach the user whichever tab is
   ///     open - and with no tab open at all.</summary>
@@ -570,6 +574,7 @@ internal sealed partial class MainViewModel : ObservableObject
     SeedSettingsPrefills(options);
     _streamSink = options?.UiStreamSink;
     _uiMarshal = ResolveUiMarshal(options);
+    Activity = new WorkspaceActivityViewModel(ReadActivity, _uiMarshal);
     _languageInstaller = ResolveLanguageInstaller(options);
     _settings = options?.Settings;
     _sessionOpened = options?.SessionOpened;
@@ -786,6 +791,11 @@ internal sealed partial class MainViewModel : ObservableObject
     if (e.PropertyName == nameof(AgentTabViewModel.IsEmpty))
     {
       OnPropertyChanged(nameof(HasAgents));
+    }
+
+    if (e.PropertyName == nameof(AgentTabViewModel.WorkingCount))
+    {
+      Activity.Refresh();
     }
 
     if (e.PropertyName == nameof(AgentTabViewModel.Workbench)
@@ -3417,11 +3427,46 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     that started it.</summary>
   private ShellRunLiveness RailLiveness() => new(() => LiveSessionContainers);
 
-  /// <summary>The containers of the sessions this window still holds.</summary>
+  /// <summary>The containers of the sessions this window still holds: the tabs' cells, the
+  ///     background sessions the workspace UI launched, and the workflow host.</summary>
   private IEnumerable<IServiceProvider> LiveSessionContainers =>
       Tabs.SelectMany(tab => tab.Snapshot())
           .Select(cell => cell.Container?.Services)
-          .OfType<IServiceProvider>();
+          .OfType<IServiceProvider>()
+          .Concat(BackgroundContainers());
+
+  /// <summary>The containers of the sessions that hold no cell.</summary>
+  private IEnumerable<IServiceProvider> BackgroundContainers()
+  {
+    BackgroundSession[] background;
+    lock (_backgroundGate)
+    {
+      background = [.. _background.Values];
+    }
+
+    IEnumerable<IServiceProvider> containers = background.Select(entry => entry.Session.Services);
+    return _workflowHostSession is { } host ? containers.Append(host.Services) : containers;
+  }
+
+  /// <summary>The workspace's live counts: the agents working and the workflow runs being
+  ///     driven.</summary>
+  private WorkspaceActivityCounts ReadActivity() => new(AgentsRunning(), WorkflowsRunning());
+
+  /// <summary>How many agents are working right now: the streaming cells of every tab, and the
+  ///     background sessions the workspace UI launched.</summary>
+  private int AgentsRunning()
+  {
+    int count = Tabs.Sum(tab => tab.WorkingCount);
+    lock (_backgroundGate)
+    {
+      count += _background.Values.Count(entry => entry.ViewModel.IsBusy);
+    }
+
+    return count;
+  }
+
+  /// <summary>How many workflow runs this process is driving right now.</summary>
+  private int WorkflowsRunning() => RailLiveness().DrivenRunIds.Count;
 
   /// <summary>Republishes one session's facts onto the workspace's own stream.</summary>
   private sealed class WorkspaceFactForwarder(IAgentEvents workspace) : IAgentEventSubscriber
@@ -3433,8 +3478,33 @@ internal sealed partial class MainViewModel : ObservableObject
   private sealed class ShellRunLiveness(Func<IEnumerable<IServiceProvider>> containers)
       : IWorkflowRunLiveness
   {
-    public bool IsBeingDriven(int runId) => containers()
-        .Any(services => services.GetService<IWorkflowRunLiveness>()?.IsBeingDriven(runId) == true);
+    public bool IsBeingDriven(int runId) => Livenesses().Any(liveness => liveness.IsBeingDriven(runId));
+
+    public IReadOnlyCollection<int> DrivenRunIds => [.. Livenesses()
+        .SelectMany(liveness => liveness.DrivenRunIds)
+        .Distinct()];
+
+    /// <summary>The liveness seam of every container this window still holds.</summary>
+    private IEnumerable<IWorkflowRunLiveness> Livenesses() => containers()
+        .Select(LivenessOf)
+        .OfType<IWorkflowRunLiveness>();
+
+    /// <summary>One container's liveness seam, or null when it has none or has been disposed.
+    ///     <para>A DISPOSED CONTAINER DRIVES NOTHING, and asking a disposed provider for a
+    ///     service throws: a read that lands after a teardown must answer 'no run', not fault.
+    ///     </para></summary>
+    /// <param name="services">The container to ask.</param>
+    private static IWorkflowRunLiveness? LivenessOf(IServiceProvider services)
+    {
+      try
+      {
+        return services.GetService<IWorkflowRunLiveness>();
+      }
+      catch (ObjectDisposedException)
+      {
+        return null;
+      }
+    }
   }
 
   /// <summary>Installs the tab's WORKFLOW RUNNER: the tab becomes its container's workflow owner,
@@ -3485,10 +3555,27 @@ internal sealed partial class MainViewModel : ObservableObject
   {
     if (runId is { } id)
     {
-      _uiMarshal(() => _ = runner.AdvanceAsync(id, change));
+      _uiMarshal(() => _ = AdvanceAndRefreshAsync(runner, id, change));
     }
 
     return Task.CompletedTask;
+  }
+
+  /// <summary>Performs one run's command and re-reads the activity counts, because whether a
+  ///     run is being driven moves inside that call.</summary>
+  /// <param name="runner">The tab's runner.</param>
+  /// <param name="runId">The run to advance.</param>
+  /// <param name="change">The fact's tag.</param>
+  private async Task AdvanceAndRefreshAsync(WorkflowRunner runner, int runId, string change)
+  {
+    try
+    {
+      _ = await runner.AdvanceAsync(runId, change).ConfigureAwait(true);
+    }
+    finally
+    {
+      Activity.Refresh();
+    }
   }
 
   /// <summary>Starts one session for a workflow node: the shell's launch path, with the brief as

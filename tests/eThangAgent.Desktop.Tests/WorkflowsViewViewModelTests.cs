@@ -145,6 +145,8 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
   private sealed class Driving(params int[] runIds) : IWorkflowRunLiveness
   {
     public bool IsBeingDriven(int runId) => runIds.Contains(runId);
+
+    public IReadOnlyCollection<int> DrivenRunIds => runIds;
   }
 
   /// <summary>A locator over one directory of scripts, compiled by a validator that accepts

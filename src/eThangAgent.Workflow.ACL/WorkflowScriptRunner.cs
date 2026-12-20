@@ -49,6 +49,9 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
   /// <inheritdoc />
   public bool IsBeingDriven(int runId) => _driven.ContainsKey(runId);
 
+  /// <inheritdoc />
+  public IReadOnlyCollection<int> DrivenRunIds => [.. _driven.Keys];
+
   public async Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default)
   {
     Result<WorkflowRun> loaded = await _store.GetRunAsync(runId, ct).ConfigureAwait(false);
@@ -486,6 +489,11 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
       WorkflowGraphEventKind kind, RunChannel channel)
   {
     _ = await MoveAsync(runId, status, driven: true, CancellationToken.None).ConfigureAwait(false);
+    // THE RUN STOPS BEING DRIVEN BEFORE THE FACT SAYS IT STOPPED. A reader that reacts to the
+    // fact asks whether anything still drives the run, and an answer that still said yes would
+    // leave it waiting for a fact that never comes. The durable status is already written above,
+    // so a start that arrives in between reads the run as settled.
+    _ = _driven.TryRemove(runId, out DrivenRun? _);
     await AnnounceAsync(runId, kind, detail, channel).ConfigureAwait(false);
   }
 

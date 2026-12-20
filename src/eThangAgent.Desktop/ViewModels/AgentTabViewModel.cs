@@ -443,6 +443,10 @@ internal sealed partial class AgentTabViewModel : ObservableObject
     }
   }
 
+  /// <summary>How many of this tab's agents are working right now: the cells streaming a turn,
+  ///     or an agent in its own host that has not settled.</summary>
+  public int WorkingCount => Snapshot().Count(cell => cell.IsStreaming);
+
   /// <summary>Re-raises the grid's own derived state when a cell's outline inputs move.
   ///     The cell raises its own properties; the tab mirrors the ones the grid binds to.</summary>
   private void OnCellPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -450,12 +454,14 @@ internal sealed partial class AgentTabViewModel : ObservableObject
     if (e.PropertyName is nameof(AgentCellViewModel.IsFinished) or nameof(AgentCellViewModel.IsStreaming))
     {
       OnPropertyChanged(nameof(IsFullyFinished));
+      OnPropertyChanged(nameof(WorkingCount));
     }
   }
 
   private void OnCellsChanged(object? sender, NotifyCollectionChangedEventArgs e)
   {
     OnPropertyChanged(nameof(IsFullyFinished));
+    OnPropertyChanged(nameof(WorkingCount));
     OnPropertyChanged(nameof(IsEmpty));
     OnPropertyChanged(nameof(ViewModel));
     OnPropertyChanged(nameof(Subtitle));

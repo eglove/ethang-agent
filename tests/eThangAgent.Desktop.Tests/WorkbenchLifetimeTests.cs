@@ -351,6 +351,8 @@ public class WorkbenchLifetimeTests
   private sealed class DrivenRuns(params int[] runIds) : IWorkflowRunLiveness
   {
     public bool IsBeingDriven(int runId) => runIds.Contains(runId);
+
+    public IReadOnlyCollection<int> DrivenRunIds => runIds;
   }
 
   /// <summary>Records every fact a stream publishes.</summary>

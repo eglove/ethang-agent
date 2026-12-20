@@ -40,6 +40,10 @@ internal sealed partial class MainViewModel
   /// <summary>The workflow-fact subscription and settlement watcher the host owns, released
   ///     with it.</summary>
   private IDisposable? _workflowHostFacts;
+
+  /// <summary>The subscription that re-reads the activity counts when the workflow host's
+  ///     runner reports a run fact.</summary>
+  private IDisposable? _workflowHostActivity;
   private AgentSettlementWatcher? _workflowHostSettled;
 
   /// <summary>The resolved graph runner, or null until a workflow command resolves one.
@@ -201,8 +205,10 @@ internal sealed partial class MainViewModel
       _background[session.RootId] = new BackgroundSession(session, cellVm, watcher);
     }
 
+    cellVm.PropertyChanged += OnBackgroundSessionChanged;
     _sessionOpened?.Invoke(session);
     _ = cellVm.SubmitAsync(request.Prompt);
+    Activity.Refresh();
     return Result.Success(session.RootId);
   }
 
@@ -283,6 +289,18 @@ internal sealed partial class MainViewModel
         : Result.Failure<WorkspaceUiAgentOutcome>(settled.Error);
   }
 
+  /// <summary>Re-reads the activity counts when a background session starts or finishes its
+  ///     turn.</summary>
+  /// <param name="sender">The background session's view-model.</param>
+  /// <param name="e">The property that moved.</param>
+  private void OnBackgroundSessionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+  {
+    if (e.PropertyName == nameof(AgentSessionViewModel.IsBusy))
+    {
+      Activity.Refresh();
+    }
+  }
+
   /// <summary>Stops and releases one background session, and forgets it.</summary>
   /// <param name="sessionId">The background session to release.</param>
   private async Task RetireBackgroundSessionAsync(AgentId sessionId)
@@ -308,6 +326,7 @@ internal sealed partial class MainViewModel
   private async Task ReleaseBackgroundSessionAsync(BackgroundSession entry)
   {
     ArgumentNullException.ThrowIfNull(entry);
+    entry.ViewModel.PropertyChanged -= OnBackgroundSessionChanged;
     _sessionClosed?.Invoke(entry.Session.RootId);
 #pragma warning disable CA1031 // Named decision: teardown is best effort, like CloseTabAsync.
     try
@@ -418,9 +437,11 @@ internal sealed partial class MainViewModel
         settled);
     IDisposable facts = events.Subscribe(new WorkflowAdvanceSubscriber(
         (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change)));
+    IDisposable activity = events.Subscribe(new WorkflowActivitySubscriber(Activity.Refresh));
     IWorkflowGraphRunner resolved = host.Services.GetRequiredService<IWorkflowGraphRunner>();
     _workflowHostSession = host;
     _workflowHostFacts = facts;
+    _workflowHostActivity = activity;
     _workflowHostSettled = settled;
     return Result.Success(resolved);
   }
@@ -444,6 +465,8 @@ internal sealed partial class MainViewModel
 
     _workflowHostFacts?.Dispose();
     _workflowHostFacts = null;
+    _workflowHostActivity?.Dispose();
+    _workflowHostActivity = null;
     _workflowHostSettled?.Dispose();
     _workflowHostSettled = null;
     _workflowHost = null;
@@ -461,6 +484,19 @@ internal sealed partial class MainViewModel
       }
 #pragma warning restore CA1031
       _ = await host.TryDisposeContainerAsync().ConfigureAwait(true);
+    }
+  }
+
+  /// <summary>Re-reads the activity counts when a workflow run fact arrives.</summary>
+  /// <param name="onWorkflowChanged">What to do when a run fact arrives.</param>
+  private sealed class WorkflowActivitySubscriber(Action onWorkflowChanged) : IAgentEventSubscriber
+  {
+    public void OnEvent(AgentEvent evt)
+    {
+      if (evt is WorkflowChangedEvent)
+      {
+        onWorkflowChanged();
+      }
     }
   }
 }

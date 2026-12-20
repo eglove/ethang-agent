@@ -14,4 +14,10 @@ public interface IWorkflowRunLiveness
   /// <summary>True when this process is driving <paramref name="runId"/>.</summary>
   /// <param name="runId">The run to ask about.</param>
   bool IsBeingDriven(int runId);
+
+  /// <summary>The runs this process is driving right now: the same question as
+  ///     <see cref="IsBeingDriven"/>, asked for the whole set rather than one id.
+  ///     <para>A snapshot, so a caller that walks it is not racing the runner's own map.
+  ///     </para></summary>
+  IReadOnlyCollection<int> DrivenRunIds { get; }
 }
