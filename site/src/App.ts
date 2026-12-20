@@ -80,7 +80,7 @@ export const App = Html.component({
       h.header.class(
         "sticky top-0 z-20 border-b border-[var(--border)] bg-[var(--bg)]/85 backdrop-blur"
       ).children(
-        h.div.class("mx-auto flex h-14 max-w-6xl items-center gap-6 px-6").children(
+        h.div.class("mx-auto flex h-14 max-w-[1512px] items-center gap-6 px-6").children(
           h.a.class("text-[15px] font-semibold tracking-tight no-underline")
             .attr("href", AppRoute.Home.href())
             .children("eThang Agent"),
@@ -91,7 +91,7 @@ export const App = Html.component({
           )
         )
       ),
-      h.div.class("mx-auto flex max-w-6xl gap-10 px-6 py-10").children(
+      h.div.class("mx-auto flex max-w-[1512px] gap-10 px-6 py-10").children(
         route._tag === "Doc" ? sidebar(h, route.params.slug) : undefined,
         h.main.class("min-w-0 flex-1").children(page)
       )

@@ -49,6 +49,16 @@
   font-size: 1rem;
 }
 
+/* Prose keeps the reading measure; a figure takes the whole column. */
+.doc > * {
+  max-width: 52.5rem;
+}
+
+.doc > p:has(> img:only-child),
+.doc > img {
+  max-width: none;
+}
+
 .doc h1 {
   font-size: 2rem;
   font-weight: 700;
@@ -198,6 +208,7 @@
 
 .codeblock {
   position: relative;
+  margin: 0 0 1.25rem;
 }
 
 .codeblock figcaption {
