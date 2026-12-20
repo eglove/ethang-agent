@@ -13,7 +13,7 @@ public class StateServiceAppendTests
   [Fact]
   public async Task Append_ToExistingKey_AddsLine_AndBumpsVersion()
   {
-    _store.Keys["ws1|sdd.x/ledger"] = new StateKeyValue("sdd.x", "ledger", "line one", 3);
+    _store.Keys["ws1|sdd.x/ledger"] = new StateKeyValue("sdd.x", "ledger", "line one", 3, DateTimeOffset.UnixEpoch);
 
     Result<StateKeyValue> r = await Service().AppendAsync("sdd.x/ledger", "line two", expectedVersion: 3, ct: TestContext.Current.CancellationToken);
 
@@ -54,9 +54,9 @@ public class StateServiceAppendTests
   [Fact]
   public async Task DeletePrefix_RemovesOnlyMatchingNamespace()
   {
-    _store.Keys["ws1|sdd.alpha/a"] = new StateKeyValue("sdd.alpha", "a", "v", 1);
-    _store.Keys["ws1|sdd.alphabeta/b"] = new StateKeyValue("sdd.alphabeta", "b", "v", 1);
-    _store.Keys["ws1|sdd.other/c"] = new StateKeyValue("sdd.other", "c", "v", 1);
+    _store.Keys["ws1|sdd.alpha/a"] = new StateKeyValue("sdd.alpha", "a", "v", 1, DateTimeOffset.UnixEpoch);
+    _store.Keys["ws1|sdd.alphabeta/b"] = new StateKeyValue("sdd.alphabeta", "b", "v", 1, DateTimeOffset.UnixEpoch);
+    _store.Keys["ws1|sdd.other/c"] = new StateKeyValue("sdd.other", "c", "v", 1, DateTimeOffset.UnixEpoch);
 
     Result<int> r = await Service().DeletePrefixAsync("sdd.alpha", ct: TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess);
@@ -99,7 +99,7 @@ public class StateServiceAppendTests
 
       string key = $"{workspaceId}|{ns}/{name}";
       int version = Keys.TryGetValue(key, out StateKeyValue? row) ? row.Version + 1 : 1;
-      StateKeyValue saved = new(ns, name, value, version);
+      StateKeyValue saved = new(ns, name, value, version, DateTimeOffset.UnixEpoch);
       Keys[key] = saved;
       return Task.FromResult<StateKeyValue?>(saved);
     }

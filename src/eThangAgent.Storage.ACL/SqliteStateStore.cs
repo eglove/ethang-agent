@@ -29,7 +29,7 @@ public sealed class SqliteStateStore(AppDatabase database) : IStateStore
     return await context.StateKeys
         .AsNoTracking()
         .Where(row => row.WorkspaceId == scope && row.Ns == ns && row.Name == name)
-        .Select(row => new StateKeyValue(row.Ns, row.Name, row.Value, row.Version))
+        .Select(row => new StateKeyValue(row.Ns, row.Name, row.Value, row.Version, row.UpdatedAt))
         .SingleOrDefaultAsync(ct).ConfigureAwait(false);
   }
 
@@ -52,7 +52,7 @@ public sealed class SqliteStateStore(AppDatabase database) : IStateStore
     return await query
         .OrderBy(row => row.Ns)
         .ThenBy(row => row.Name)
-        .Select(row => new StateKeyValue(row.Ns, row.Name, row.Value, row.Version))
+        .Select(row => new StateKeyValue(row.Ns, row.Name, row.Value, row.Version, row.UpdatedAt))
         .ToListAsync(ct).ConfigureAwait(false);
   }
 
@@ -105,7 +105,7 @@ public sealed class SqliteStateStore(AppDatabase database) : IStateStore
     StateKeyValue? row = await context.StateKeys
         .AsNoTracking()
         .Where(candidate => candidate.WorkspaceId == scope && candidate.Ns == ns && candidate.Name == name)
-        .Select(candidate => new StateKeyValue(candidate.Ns, candidate.Name, candidate.Value, candidate.Version))
+        .Select(candidate => new StateKeyValue(candidate.Ns, candidate.Name, candidate.Value, candidate.Version, candidate.UpdatedAt))
         .SingleOrDefaultAsync(ct).ConfigureAwait(false);
     await transaction.CommitAsync(ct).ConfigureAwait(false);
     return row;

@@ -42,7 +42,7 @@ public class StateCapabilityProviderTests
   {
     FakeStateService service = new()
     {
-      SetResult = Result.Success(new StateKeyValue("current", "head", "x", 3))
+      SetResult = Result.Success(new StateKeyValue("current", "head", "x", 3, DateTimeOffset.UnixEpoch))
     };
 
     CapabilityInvocationResult result = await Create(service).InvokeAsync("set",
@@ -280,7 +280,7 @@ public class StateCapabilityProviderTests
   {
     public Result<string> GetResult { get; set; } = Result.Success("v1");
     public Result<StateKeyValue> SetResult { get; set; } =
-        Result.Success(new StateKeyValue("current", "head", "x", 2));
+        Result.Success(new StateKeyValue("current", "head", "x", 2, DateTimeOffset.UnixEpoch));
     public Result<string> DeleteResult { get; set; } = Result.Success("deleted");
     public Result<IReadOnlyList<string>> ListResult { get; set; } =
         Result.Success<IReadOnlyList<string>>(["current/head v2"]);
@@ -323,7 +323,7 @@ public class StateCapabilityProviderTests
     public int LastSearchLimit { get; private set; }
 
     public Task<Result<StateKeyValue>> AppendAsync(string key, string text, int? expectedVersion, CancellationToken ct = default)
-        => Task.FromResult(Result.Success(new StateKeyValue("sdd.x", "ledger", text, 1)));
+        => Task.FromResult(Result.Success(new StateKeyValue("sdd.x", "ledger", text, 1, DateTimeOffset.UnixEpoch)));
 
     public Task<Result<int>> DeletePrefixAsync(string nsPrefix, CancellationToken ct = default)
         => Task.FromResult(Result.Success(0));

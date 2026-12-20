@@ -76,7 +76,7 @@
         </ScrollViewer>
       </Border>
 
-      <!-- RIGHT: the open ledger's records, in stored order and verbatim. -->
+      <!-- RIGHT: the open ledger's records, newest first and verbatim. -->
       <Grid Grid.Column="1" RowDefinitions="Auto,*">
         <StackPanel Grid.Row="0" Margin="0,0,0,6" IsVisible="{Binding HasSelection, Mode=OneWay}">
           <TextBlock Text="{Binding SelectedSlug, Mode=OneWay}" FontWeight="SemiBold" FontSize="13"

@@ -133,12 +133,11 @@ internal sealed partial class LedgerViewViewModel(
   public static LedgerViewViewModel CreateUnavailable() =>
       new(ledgers: null, signal: null, marshal: static render => render());
 
-  /// <summary>The rendered ledgers: those with open predictions first (they are mid-flight),
-  ///     then the rest by slug.</summary>
+  /// <summary>The rendered ledgers: most recently updated first, then by slug.</summary>
   public ObservableCollection<LedgerCardViewModel> Ledgers { get; } = [];
 
-  /// <summary>The records of the ledger the user selected, in stored order. Empty until one is
-  ///     opened, which is what the 'select a ledger' hint renders against.</summary>
+  /// <summary>The records of the ledger the user selected, most recently written first. Empty
+  ///     until one is opened, which is what the 'select a ledger' hint renders against.</summary>
   public ObservableCollection<LedgerLineViewModel> Records { get; } = [];
 
   /// <summary>The header's right-hand status: 'live \u00B7 N ledger(s) \u00B7 M open', or the
@@ -259,10 +258,9 @@ internal sealed partial class LedgerViewViewModel(
       return;
     }
 
-    // Open predictions first: a ledger mid-flight is the one a user opens the view to watch,
-    // and D2's count exists to make that visible without opening anything.
+    // Most recently updated first; slug breaks ties so the order is stable between reads.
     List<LedgerCardViewModel> cards = [.. listed.Value
-        .OrderByDescending(summary => summary.HasOpenPredictions)
+        .OrderByDescending(summary => summary.UpdatedAt)
         .ThenBy(summary => summary.Slug, StringComparer.Ordinal)
         .Select(LedgerCardViewModel.For)];
     int open = listed.Value.Count(summary => summary.HasOpenPredictions);
@@ -312,7 +310,7 @@ internal sealed partial class LedgerViewViewModel(
       return;
     }
 
-    List<LedgerLineViewModel> lines = [.. read.Value.Lines.Select(LedgerLineViewModel.For)];
+    List<LedgerLineViewModel> lines = [.. read.Value.Lines.Reverse().Select(LedgerLineViewModel.For)];
     Apply(() =>
     {
       string slug = ExperimentLedgerKey.SlugOf(key);

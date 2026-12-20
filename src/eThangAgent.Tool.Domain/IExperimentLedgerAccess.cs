@@ -12,11 +12,12 @@ namespace eThangAgent.ToolDomain;
 /// <param name="RecordCount">How many records it holds.</param>
 /// <param name="OpenPredictions">Predictions carrying neither a verdict nor a skip - the number
 ///     D2 puts in the list, and the same one the finish gate reads.</param>
-public sealed record LedgerSummary(string Key, string Slug, int RecordCount, int OpenPredictions)
+/// <param name="UpdatedAt">When the ledger was last written.</param>
+public sealed record LedgerSummary(string Key, string Slug, int RecordCount, int OpenPredictions,
+    DateTimeOffset UpdatedAt)
 {
   /// <summary>True when the loop is mid-flight: at least one prediction is waiting on its
-  ///     verdict. A view sorts on this, because an open prediction is the fact a user scanning
-  ///     the list is looking for.</summary>
+  ///     verdict.</summary>
   public bool HasOpenPredictions => OpenPredictions > 0;
 }
 

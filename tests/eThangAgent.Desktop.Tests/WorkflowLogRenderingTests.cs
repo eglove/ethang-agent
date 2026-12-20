@@ -18,10 +18,10 @@ namespace eThangAgent.Desktop.Tests;
 [Trait("Category", "Process")]
 public class WorkflowLogRenderingTests
 {
-  /// <summary>The lines render, in the order the run wrote them, and the script's own message
-  ///     is among them rather than only the step boundaries.</summary>
+  /// <summary>The lines render NEWEST FIRST, and the script's own message is among them
+  ///     rather than only the step boundaries.</summary>
   [AvaloniaFact]
-  public void TheLog_RendersTheRunsLines_InOrder()
+  public void TheLog_RendersTheRunsLines_NewestFirst()
   {
     (AgentTabViewModel tab, WorkflowsViewViewModel view, FakeLogStore store) = Build();
     store.Append(WorkflowRunLogKind.RunStarted, "run started.", null);
@@ -38,9 +38,11 @@ public class WorkflowLogRenderingTests
       Dispatcher.UIThread.RunJobs();
 
       Assert.Equal(3, view.Log.Count);
+      Assert.Equal("scored 4 rows", view.Log[0].Text);
+      Assert.Equal("score-0", view.Log[0].StepId);
       Assert.Equal("feed captured: 20 results", view.Log[1].Text);
       Assert.True(view.Log[1].IsMessage, "the script's own line must read as a message");
-      Assert.Equal("score-0", view.Log[2].StepId);
+      Assert.Equal("run started.", view.Log[2].Text);
       Assert.False(view.HasNoLog);
 
       ItemsControl list = window.GetVisualDescendants().OfType<ItemsControl>()
@@ -54,10 +56,10 @@ public class WorkflowLogRenderingTests
     }
   }
 
-  /// <summary>A refresh appends the lines that arrived and keeps the ones already shown: a live
-  ///     view must not clear a log a reader is watching.</summary>
+  /// <summary>A refresh puts the lines that arrived on top and keeps the ones already shown: a
+  ///     live view must not clear a log a reader is watching.</summary>
   [AvaloniaFact]
-  public void ARefresh_AppendsTheNewLines_AndKeepsTheOnesAlreadyShown()
+  public void ARefresh_PrependsTheNewLines_AndKeepsTheOnesAlreadyShown()
   {
     (AgentTabViewModel tab, WorkflowsViewViewModel view, FakeLogStore store) = Build();
     store.Append(WorkflowRunLogKind.Message, "first", null);
@@ -77,8 +79,8 @@ public class WorkflowLogRenderingTests
       Dispatcher.UIThread.RunJobs();
 
       Assert.Equal(2, view.Log.Count);
-      Assert.Equal("first", view.Log[0].Text);
-      Assert.Equal("second", view.Log[1].Text);
+      Assert.Equal("second", view.Log[0].Text);
+      Assert.Equal("first", view.Log[1].Text);
     }
     finally
     {

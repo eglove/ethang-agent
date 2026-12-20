@@ -51,6 +51,8 @@ public sealed class LedgerViewViewModelTests : IDisposable
   {
     public Dictionary<string, string> Ledgers { get; } = [with(StringComparer.Ordinal)];
 
+    public Dictionary<string, DateTimeOffset> Updated { get; } = [with(StringComparer.Ordinal)];
+
     public DomainError? ListFailure { get; set; }
 
     public Task<Result<IReadOnlyList<LedgerSummary>>> ListAsync(CancellationToken ct = default)
@@ -65,8 +67,11 @@ public sealed class LedgerViewViewModelTests : IDisposable
           .. Ledgers.Select(entry =>
           {
             ExperimentLedgerSnapshot snapshot = ExperimentLedgerReader.Read(entry.Value);
+            DateTimeOffset updated = Updated.TryGetValue(entry.Key, out DateTimeOffset stamp)
+                ? stamp
+                : DateTimeOffset.UnixEpoch;
             return new LedgerSummary(entry.Key, ExperimentLedgerKey.SlugOf(entry.Key),
-                snapshot.RecordCount, snapshot.OpenPredictions);
+                snapshot.RecordCount, snapshot.OpenPredictions, updated);
           }),
       ];
       return Task.FromResult(Result.Success(summaries));
@@ -120,28 +125,33 @@ public sealed class LedgerViewViewModelTests : IDisposable
     Assert.False(ExperimentLedgerKey.IsLedger("ledger"));
   }
 
-  /// <summary>D2's ordering: a ledger still holding open predictions is mid-flight, so it
-  ///     sorts above one that is finished.
+  /// <summary>THE MOST RECENTLY UPDATED LEDGER COMES FIRST, and ledgers written at the same
+  ///     moment fall back to slug order so the list is stable between reads.
   ///     </summary>
   [Fact]
-  public async Task Refresh_OrdersLedgersWithOpenPredictionsFirst()
+  public async Task Refresh_OrdersLedgersByMostRecentlyUpdated()
   {
     FakeLedgerAccess access = new();
-    access.Ledgers["sci.aaa-finished/ledger"] =
-        "hypothesis 1: done\nobservation 1: settled";
-    access.Ledgers["sci.zzz-open/ledger"] = SampleLedger;
+    DateTimeOffset recent = new(2026, 12, 3, 0, 0, 0, TimeSpan.Zero);
+    DateTimeOffset stale = new(2026, 12, 1, 0, 0, 0, TimeSpan.Zero);
+    access.Ledgers["sci.zzz-stale/ledger"] = SampleLedger;
+    access.Updated["sci.zzz-stale/ledger"] = stale;
+    access.Ledgers["sci.bbb-tie/ledger"] = "hypothesis 1: tie\nobservation 1: seen";
+    access.Updated["sci.bbb-tie/ledger"] = recent;
+    access.Ledgers["sci.aaa-recent/ledger"] = "hypothesis 1: recent\nobservation 1: seen";
+    access.Updated["sci.aaa-recent/ledger"] = recent;
     LedgerViewViewModel vm = Build(access);
 
     await vm.RefreshAsync(TestContext.Current.CancellationToken);
 
-    Assert.Equal(["zzz-open", "aaa-finished"], vm.Ledgers.Select(card => card.Slug));
+    Assert.Equal(["aaa-recent", "bbb-tie", "zzz-stale"], vm.Ledgers.Select(card => card.Slug));
   }
 
-  /// <summary>D5: the stored line renders VERBATIM. A view that reassembled the line from its
-  ///     parsed pieces would be a second definition of the ledger's format, and it would break
-  ///     the first time a session wrote something slightly different.</summary>
+  /// <summary>D5: the stored line renders VERBATIM, NEWEST FIRST. A view that reassembled the
+  ///     line from its parsed pieces would be a second definition of the ledger's format, and
+  ///     it would break the first time a session wrote something slightly different.</summary>
   [Fact]
-  public async Task Select_RendersTheStoredLinesVerbatim()
+  public async Task Select_RendersTheStoredLinesVerbatim_NewestFirst()
   {
     FakeLedgerAccess access = new();
     access.Ledgers["sci.318-ledger-view/ledger"] = SampleLedger;
@@ -154,7 +164,7 @@ public sealed class LedgerViewViewModelTests : IDisposable
     Assert.Equal(stored.Length, vm.Records.Count);
     for (int i = 0; i < stored.Length; i++)
     {
-      Assert.Equal(stored[i], vm.Records[i].Text);
+      Assert.Equal(stored[^(i + 1)], vm.Records[i].Text);
     }
   }
 
@@ -235,7 +245,7 @@ public sealed class LedgerViewViewModelTests : IDisposable
 
     Assert.Equal(2, vm.Records.Count);
     Assert.All(vm.Records, line => Assert.Equal(ExperimentRecordKind.Unrecognized, line.Kind));
-    Assert.Equal("this is not a ledger line", vm.Records[0].Text);
+    Assert.Equal("neither is this", vm.Records[0].Text);
   }
 
   /// <summary>A storage failure is not 'no ledgers' - the two must never look the same.

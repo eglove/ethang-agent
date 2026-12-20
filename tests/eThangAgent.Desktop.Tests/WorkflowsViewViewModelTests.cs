@@ -48,6 +48,7 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
     public Collection<WorkflowDefinition> Workflows { get; } = [];
     public Collection<WorkflowRun> Runs { get; } = [];
     public Collection<CorruptWorkflowRow> Corrupt { get; } = [];
+    public Dictionary<int, List<WorkflowRunLogEntry>> Logs { get; } = [];
     public DomainError? ListFailure { get; set; }
     private int _nextWorkflow = 1;
     private int _nextRun = 1;
@@ -128,7 +129,8 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
 
     public Task<Result<IReadOnlyList<WorkflowRunLogEntry>>> ReadRunLogAsync(int runId,
         CancellationToken ct = default) =>
-        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>([]));
+        Task.FromResult(Result.Success<IReadOnlyList<WorkflowRunLogEntry>>(
+            Logs.TryGetValue(runId, out List<WorkflowRunLogEntry>? lines) ? [.. lines] : []));
   }
 
   private WorkflowsViewViewModel Build(FakeWorkflowStore store, IChangeSignal? signal = null,
@@ -524,6 +526,119 @@ public sealed class WorkflowsViewViewModelTests : IDisposable
 
     Assert.Equal(TimeSpan.FromSeconds(2), vm.Graph.Nodes[0].Duration);
     Assert.Contains("2.0 s", vm.Graph.Nodes[0].Subtitle, StringComparison.Ordinal);
+  }
+
+  /// <summary>THE MOST RECENTLY EDITED DEFINITION COMES FIRST, not the most recently created:
+  ///     a workflow edited a moment ago is the one a reader is working on.
+  ///     </summary>
+  [Fact]
+  public async Task Refresh_OrdersWorkflowsByMostRecentlyUpdated()
+  {
+    FakeWorkflowStore store = new();
+    DateTimeOffset edited = new(2026, 12, 3, 0, 0, 0, TimeSpan.Zero);
+    DateTimeOffset untouched = new(2026, 12, 2, 0, 0, 0, TimeSpan.Zero);
+    _ = await store.CreateAsync(Definition(TwoStepScript, "older-edited") with
+    {
+      CreatedAt = new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+      UpdatedAt = edited,
+    }, TestContext.Current.CancellationToken);
+    _ = await store.CreateAsync(Definition(TwoStepScript, "newer-untouched") with
+    {
+      CreatedAt = untouched,
+      UpdatedAt = untouched,
+    }, TestContext.Current.CancellationToken);
+    WorkflowsViewViewModel vm = Build(store);
+
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(["#1 \u00B7 older-edited", "#2 \u00B7 newer-untouched"],
+        vm.Workflows.Select(card => card.Title));
+  }
+
+  /// <summary>THE MOST RECENTLY RUN SCRIPT COMES FIRST, and a script that has never run sits
+  ///     after the ones that have, in name order.
+  ///     </summary>
+  [Fact]
+  public async Task Refresh_OrdersScriptsByMostRecentlyRun()
+  {
+    FakeWorkflowStore store = new();
+    WorkflowDefinition ran = Value(await store.CreateAsync(
+        Definition(TwoStepScript, "ran") with { ScriptPath = "C:\\wf\\zzz-ran.cs" },
+        TestContext.Current.CancellationToken));
+    _ = await store.CreateRunAsync(WorkflowRun.New(ran.Id, ran.Version, "s1"),
+        TestContext.Current.CancellationToken);
+    WorkflowScriptLocator scripts = new(
+        new WorkflowScriptCatalogService(new FixedScriptSource(
+            new WorkflowScriptFile("C:\\wf\\aaa-never.cs", "// Never\n// Goal: never.\nreturn 1;"),
+            new WorkflowScriptFile("C:\\wf\\zzz-ran.cs", "// Ran\n// Goal: ran.\nreturn 1;")),
+            new AcceptingValidator(), store),
+        TestTempRoot.Root,
+        () => [new WorkflowDirectory("C:\\wf", WorkflowDirectoryScope.Global)]);
+    WorkflowsViewViewModel vm = Build(store, scripts: scripts);
+
+    await vm.RefreshAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(["Ran", "Never"], vm.Scripts.Select(row => row.Name));
+  }
+
+  /// <summary>A run's log renders NEWEST FIRST: the line the run wrote last is the one a
+  ///     reader watching it looks for.
+  ///     </summary>
+  [Fact]
+  public async Task SelectingARun_RendersItsLogNewestFirst()
+  {
+    FakeWorkflowStore store = new();
+    int workflowId = Value(await store.CreateAsync(Definition(TwoStepScript),
+        TestContext.Current.CancellationToken)).Id;
+    int runId = Value(await store.CreateRunAsync(WorkflowRun.New(workflowId, 1, "s1"),
+        TestContext.Current.CancellationToken)).Id;
+    store.Logs[runId] =
+    [
+      WorkflowRunLogEntry.Checked(DateTimeOffset.UnixEpoch, WorkflowRunLogKind.RunStarted,
+          "run started.", null),
+      WorkflowRunLogEntry.Checked(DateTimeOffset.UnixEpoch, WorkflowRunLogKind.Message,
+          "scored 4 rows", null),
+    ];
+    WorkflowsViewViewModel vm = Build(store);
+
+    await vm.SelectAsync(workflowId, TestContext.Current.CancellationToken);
+    await vm.SelectRunAsync(runId, TestContext.Current.CancellationToken);
+
+    Assert.Equal(["scored 4 rows", "run started."], vm.Log.Select(line => line.Text));
+  }
+
+  /// <summary>Opening another run shows THAT run's log: a line the previous run wrote is not
+  ///     part of what this one said.
+  ///     </summary>
+  [Fact]
+  public async Task SelectingADifferentRun_ReplacesTheLog()
+  {
+    FakeWorkflowStore store = new();
+    int workflowId = Value(await store.CreateAsync(Definition(TwoStepScript),
+        TestContext.Current.CancellationToken)).Id;
+    int first = Value(await store.CreateRunAsync(WorkflowRun.New(workflowId, 1, "s1"),
+        TestContext.Current.CancellationToken)).Id;
+    int second = Value(await store.CreateRunAsync(WorkflowRun.New(workflowId, 1, "s2"),
+        TestContext.Current.CancellationToken)).Id;
+    store.Logs[first] =
+    [
+      WorkflowRunLogEntry.Checked(DateTimeOffset.UnixEpoch, WorkflowRunLogKind.Message,
+          "first run line one", null),
+      WorkflowRunLogEntry.Checked(DateTimeOffset.UnixEpoch, WorkflowRunLogKind.Message,
+          "first run line two", null),
+    ];
+    store.Logs[second] =
+    [
+      WorkflowRunLogEntry.Checked(DateTimeOffset.UnixEpoch, WorkflowRunLogKind.Message,
+          "second run line", null),
+    ];
+    WorkflowsViewViewModel vm = Build(store);
+
+    await vm.SelectAsync(workflowId, TestContext.Current.CancellationToken);
+    await vm.SelectRunAsync(first, TestContext.Current.CancellationToken);
+    await vm.SelectRunAsync(second, TestContext.Current.CancellationToken);
+
+    Assert.Equal(["second run line"], vm.Log.Select(line => line.Text));
   }
 
   /// <summary>A minimal event stream: enough to publish one fact to the view's subscriber.

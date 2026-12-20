@@ -43,7 +43,7 @@ internal sealed class StateExperimentLedgerAccess(IStateStore store, IWorkspaceC
     {
       ExperimentLedgerSnapshot snapshot = ExperimentLedgerReader.Read(row.Value);
       ledgers.Add(new LedgerSummary(KeyOf(row), ExperimentLedgerKey.SlugOf(KeyOf(row)),
-          snapshot.RecordCount, snapshot.OpenPredictions));
+          snapshot.RecordCount, snapshot.OpenPredictions, row.UpdatedAt));
     }
 
     return Result.Success<IReadOnlyList<LedgerSummary>>(ledgers);

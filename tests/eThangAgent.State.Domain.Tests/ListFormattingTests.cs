@@ -39,10 +39,10 @@ public class ListFormattingTests
         => Task.FromResult(Result.Success("v"));
 
     public Task<Result<StateKeyValue>> SetAsync(string key, string value, int? expectedVersion, CancellationToken ct = default)
-        => Task.FromResult(Result.Success(new StateKeyValue("ns", "name", value, 1)));
+        => Task.FromResult(Result.Success(new StateKeyValue("ns", "name", value, 1, DateTimeOffset.UnixEpoch)));
 
     public Task<Result<StateKeyValue>> AppendAsync(string key, string text, int? expectedVersion, CancellationToken ct = default)
-        => Task.FromResult(Result.Success(new StateKeyValue("ns", "name", text, 1)));
+        => Task.FromResult(Result.Success(new StateKeyValue("ns", "name", text, 1, DateTimeOffset.UnixEpoch)));
 
     public Task<Result<string>> DeleteAsync(string key, int? expectedVersion, CancellationToken ct = default)
         => Task.FromResult(Result.Success("deleted"));

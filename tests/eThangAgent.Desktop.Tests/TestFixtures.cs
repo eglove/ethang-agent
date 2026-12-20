@@ -400,7 +400,7 @@ runner,
             ToolDomain.ExperimentLedgerSnapshot snapshot = ToolDomain.ExperimentLedgerReader.Read(entry.Value);
             return new ToolDomain.LedgerSummary(entry.Key,
                 ToolDomain.ExperimentLedgerKey.SlugOf(entry.Key),
-                snapshot.RecordCount, snapshot.OpenPredictions);
+                snapshot.RecordCount, snapshot.OpenPredictions, DateTimeOffset.UnixEpoch);
           }),
       ];
       return Task.FromResult(Result.Success(summaries));

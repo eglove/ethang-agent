@@ -51,6 +51,7 @@ internal sealed partial class WorkflowsViewViewModel(
   private bool _disposed;
   private List<WorkflowCardViewModel> _cards = [];
   private List<WorkflowRunRowViewModel> _runs = [];
+  private int? _logRunId;
 
   /// <summary>A view with no seams: renders its unavailable state. The default a rail gets from
   ///     a container that wired no workflow machinery (a headless stub), so the rail stays a
@@ -60,7 +61,7 @@ internal sealed partial class WorkflowsViewViewModel(
   public static WorkflowsViewViewModel CreateUnavailable() =>
       new(store: null, signal: null, marshal: static render => render());
 
-  /// <summary>The workspace's workflows, newest id first.</summary>
+  /// <summary>The workspace's workflows, most recently edited first.</summary>
   public ObservableCollection<WorkflowCardViewModel> Workflows { get; } = [];
 
   /// <summary>The selected workflow's runs, newest first. Empty until one is selected, which is
@@ -71,10 +72,12 @@ internal sealed partial class WorkflowsViewViewModel(
   ///     workflow it has never started.
   ///     <para>THE FILES COME FIRST, THE DEFINITIONS SECOND. A script is the artifact and a
   ///     definition is the record of its runs, so a reader looking for work to start reads the
-  ///     files; the definitions below are what a run is addressed by.</para></summary>
+  ///     files; the definitions below are what a run is addressed by.</para>
+  ///     <para>MOST RECENTLY RUN FIRST, with a script that has never run after the ones that
+  ///     have, in name order.</para></summary>
   public ObservableCollection<WorkflowScriptRowViewModel> Scripts { get; } = [];
 
-  /// <summary>The selected run's log: what the run reported as it advanced, oldest first.
+  /// <summary>The selected run's log: what the run reported as it advanced, newest first.
   ///     <para>IT IS READ FROM THE STORE, NOT ACCUMULATED FROM EVENTS. A line published while
   ///     this tab was not the selected one - or while the app was closed - is still part of what
   ///     the run said, and a view that only appended what it happened to hear would show a
@@ -275,7 +278,7 @@ internal sealed partial class WorkflowsViewViewModel(
     }
 
     IReadOnlyList<WorkflowRunLogEntry> lines = log.Value;
-    Apply(() => RenderLog(lines));
+    Apply(() => RenderLog(runId, lines));
   }
 
   /// <summary>Opens one run of the selected workflow: its graph is what the view draws.
@@ -311,7 +314,7 @@ internal sealed partial class WorkflowsViewViewModel(
       RenderRuns();
       Graph = WorkflowGraphViewModel.For(run.Journal, WaitingOn(run));
       Script = definition.IsSuccess ? definition.Value.Script : Script;
-      RenderLog(lines);
+      RenderLog(run.Id, lines);
       OnPropertyChanged(nameof(StalledRun));
     });
   }
@@ -340,7 +343,8 @@ internal sealed partial class WorkflowsViewViewModel(
     }
 
     List<WorkflowCardViewModel> cards = [.. listed.Value.Workflows
-        .OrderByDescending(workflow => workflow.Id)
+        .OrderByDescending(workflow => workflow.UpdatedAt)
+        .ThenByDescending(workflow => workflow.Id)
         .Select(WorkflowCardViewModel.For)];
     cards.AddRange(listed.Value.Corrupt.Select(WorkflowCardViewModel.Corrupt));
     (WorkflowScriptCatalog scriptCatalog, string? scriptFailure) = await ScriptsAsync(ct)
@@ -353,7 +357,9 @@ internal sealed partial class WorkflowsViewViewModel(
       RenderCards();
 
       Scripts.Clear();
-      foreach (WorkflowScriptEntry script in scriptCatalog.Scripts)
+      foreach (WorkflowScriptEntry script in scriptCatalog.Scripts
+          .OrderByDescending(entry => entry.LastRunId ?? int.MinValue)
+          .ThenBy(entry => entry.Name, StringComparer.Ordinal))
       {
         Scripts.Add(WorkflowScriptRowViewModel.For(script));
       }
@@ -395,18 +401,27 @@ internal sealed partial class WorkflowsViewViewModel(
         : (WorkflowScriptCatalog.Empty, listed.Error.Message);
   }
 
-  /// <summary>Renders one run's log, keeping the scroll position a reader is holding.
-  ///     <para>THE LINES ARE APPENDED, NOT REPLACED. A refresh arrives on every fact the run
+  /// <summary>Renders one run's log NEWEST FIRST, keeping the lines a reader is already
+  ///     watching.
+  ///     <para>THE LINES ARE PREPENDED, NOT REPLACED. A refresh arrives on every fact the run
   ///     publishes, and clearing the collection would reset the reader's place in a log they are
   ///     watching - the one thing a live view must not do.</para>
   ///     <para>IT RECONCILES BY POSITION because the log is append-only: a stored line never
-  ///     changes, so the lines already shown are a prefix of the lines now stored.</para></summary>
+  ///     changes, so the lines already shown are the stored log's tail, reversed. Opening a
+  ///     different run clears what the previous one wrote.</para></summary>
+  /// <param name="runId">The run the lines belong to.</param>
   /// <param name="lines">The run's stored log, oldest first.</param>
-  private void RenderLog(IReadOnlyList<WorkflowRunLogEntry> lines)
+  private void RenderLog(int runId, IReadOnlyList<WorkflowRunLogEntry> lines)
   {
+    if (_logRunId != runId)
+    {
+      Log.Clear();
+      _logRunId = runId;
+    }
+
     for (int at = Log.Count; at < lines.Count; at++)
     {
-      Log.Add(WorkflowLogRowViewModel.For(lines[at]));
+      Log.Insert(0, WorkflowLogRowViewModel.For(lines[at]));
     }
 
     HasNoLog = Log.Count == 0;

@@ -201,7 +201,7 @@ public class StateServiceTests
         return Task.FromResult<StateKeyValue?>(null);
       }
 
-      StateKeyValue row = new(ns, name, value, (existing?.Version ?? 0) + 1);
+      StateKeyValue row = new(ns, name, value, (existing?.Version ?? 0) + 1, DateTimeOffset.UnixEpoch);
       _keys[id] = row;
       return Task.FromResult<StateKeyValue?>(row);
     }
