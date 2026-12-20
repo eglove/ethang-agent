@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -147,6 +148,62 @@ public sealed class ActivityIndicatorTests
       window.Close();
     }
   }
+
+  /// <summary>The pointer over the indicator's tile must land on it: the tooltip service looks
+  ///     for a tip on what the pointer hit and walks up from there, so a tile that paints
+  ///     nothing is a tile whose tooltip can never open.</summary>
+  [AvaloniaFact]
+  public void ThePointerOverTheIndicator_LandsOnIt()
+  {
+    Shell shell = new();
+    Window window = shell.Show();
+    try
+    {
+      Border indicator = Indicator(window);
+      AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+
+      Visual? hit = window.GetVisualsAt(CenterOf(indicator, window)).FirstOrDefault();
+      Assert.True(hit == indicator || (hit is not null && indicator.IsVisualAncestorOf(hit)),
+          $"the pointer over the indicator must hit it or its ring, but it hit "
+          + $"{hit?.GetType().Name ?? "nothing"} ({hit?.Name ?? "unnamed"})");
+    }
+    finally
+    {
+      window.Close();
+    }
+  }
+
+  /// <summary>Hovering the indicator opens its tooltip, so the reading is reachable with the
+  ///     mouse and not only in the view model.</summary>
+  [AvaloniaFact]
+  public void HoveringTheIndicator_OpensItsTooltip()
+  {
+    Shell shell = new();
+    Window window = shell.Show();
+    try
+    {
+      Border indicator = Indicator(window);
+      ToolTip.SetShowDelay(indicator, 0);
+      AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+
+      window.MouseMove(CenterOf(indicator, window));
+      Dispatcher.UIThread.RunJobs();
+
+      Assert.True(ToolTip.GetIsOpen(indicator), "hovering the indicator must open its tooltip");
+      Assert.Equal("Nothing running in this workspace", ToolTip.GetTip(indicator) as string);
+    }
+    finally
+    {
+      window.Close();
+    }
+  }
+
+  /// <summary>The centre of a control, in the window's coordinates.</summary>
+  /// <param name="control">The control to locate.</param>
+  /// <param name="window">The hosting window.</param>
+  private static Point CenterOf(Control control, Window window)
+      => control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)
+          ?? throw new InvalidOperationException("the control is not in the visual tree");
 
   /// <summary>The indicator's own border, found by its name.</summary>
   /// <param name="window">The hosting window.</param>

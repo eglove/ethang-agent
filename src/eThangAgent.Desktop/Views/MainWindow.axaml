@@ -98,7 +98,7 @@
              rest, so the rail never reflows and the hover always has somewhere to land. -->
         <Border x:Name="ActivityIndicator" DockPanel.Dock="Bottom"
                 Width="40" Height="34" Margin="0,2"
-                HorizontalAlignment="Center"
+                HorizontalAlignment="Center" Background="Transparent"
                 IsVisible="{Binding HasWorkspace}"
                 ToolTip.Tip="{Binding Activity.Tooltip}">
           <views:ActivityRing x:Name="ActivityRing" Width="18" Height="18"
