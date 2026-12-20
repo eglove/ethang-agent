@@ -177,16 +177,19 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
       return;
     }
 
-    _watch = new FileSystemWatcher(directory)
+    FileSystemWatcher watch = new(directory)
     {
       IncludeSubdirectories = true,
       NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size,
     };
-    _watch.Changed += OnSourceChanged;
-    _watch.Created += OnSourceChanged;
-    _watch.Deleted += OnSourceChanged;
-    _watch.Renamed += OnSourceChanged;
-    _watch.EnableRaisingEvents = true;
+    watch.Changed += OnSourceChanged;
+    watch.Created += OnSourceChanged;
+    watch.Deleted += OnSourceChanged;
+    watch.Renamed += OnSourceChanged;
+    watch.EnableRaisingEvents = true;
+
+    FileSystemWatcher? previous = Interlocked.Exchange(ref _watch, watch);
+    previous?.Dispose();
   }
 
   /// <summary>A change of presence arrives on the watcher's thread, so it is delivered to
@@ -255,21 +258,23 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     }, token);
   }
 
-  /// <summary>Stops watching the UI's source.</summary>
+  /// <summary>Stops watching the UI's source. Called from the presence thread when the UI
+  ///     goes away and from disposal, so the field is taken rather than read: exactly one
+  ///     caller gets the watcher and the other finds nothing left to stop.</summary>
   private void Unwatch()
   {
-    if (_watch is null)
+    FileSystemWatcher? watch = Interlocked.Exchange(ref _watch, null);
+    if (watch is null)
     {
       return;
     }
 
-    _watch.EnableRaisingEvents = false;
-    _watch.Changed -= OnSourceChanged;
-    _watch.Created -= OnSourceChanged;
-    _watch.Deleted -= OnSourceChanged;
-    _watch.Renamed -= OnSourceChanged;
-    _watch.Dispose();
-    _watch = null;
+    watch.EnableRaisingEvents = false;
+    watch.Changed -= OnSourceChanged;
+    watch.Created -= OnSourceChanged;
+    watch.Deleted -= OnSourceChanged;
+    watch.Renamed -= OnSourceChanged;
+    watch.Dispose();
   }
 
   /// <inheritdoc />
