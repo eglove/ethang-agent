@@ -1,6 +1,7 @@
 import { Head } from "@effect/ui"
 import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
+import { Carousel } from "../components/Carousel.ts"
 import { AppRoute } from "../routes.ts"
 
 const feature = (
@@ -75,15 +76,7 @@ export const HomePage = Html.component({
           "Workflow checkpoints preserve completed steps and agent reports. Repair a failure without spending another turn on work that already succeeded."
         )
       ),
-      h.figure.class("overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]").children(
-        h.img.class("block h-auto w-full")
-          .attr("src", "/images/use-cases/release-panel.png")
-          .attr("alt", "The cut-release demo's workspace UI, showing Git status, the next tag, and a completed workflow journal")
-          .attr("loading", "lazy"),
-        h.figcaption.class("border-t border-[var(--border)] px-4 py-3 text-sm text-[var(--muted)]").children(
-          "A project-defined release panel, rendered by the desktop. It reads Git state and workflow history through the workspace context."
-        )
-      ),
+      Carousel(h, { key: "homepage-carousel" }),
       h.section.class("flex flex-col gap-4").children(
         h.h2.class("text-xl font-semibold tracking-tight").children("Open a project"),
         h.pre.class(
