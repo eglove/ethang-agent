@@ -29,8 +29,11 @@ tokens spent.
 ## The screenshot the docs show
 
 ```
-dotnet run --project tools/eThangAgent.Demos -- shot %TEMP%\cut-release site/public/images/use-cases
+dotnet run --project tools/eThangAgent.Demos -- shot %TEMP%\cut-release site/public/images/use-cases/workspace-anatomy.png files 560 workflows/cut-release.cs
+dotnet run --project tools/eThangAgent.Demos -- shot %TEMP%\cut-release site/public/images/use-cases/release-workflow.png workflows 560
+dotnet run --project tools/eThangAgent.Demos -- shot %TEMP%\cut-release site/public/images/use-cases/release-panel.png ui 380
 ```
 
-It compiles this workspace's `.ethang/ui` source with the harness's own compiler, hands it the
-workspace's real seams and renders the control at twice the prose width.
+The arguments after the PNG are the tab to open, the window height, and a file to open in the
+Files viewer. It renders the desktop's own window over this workspace's real seams at twice the
+prose width.

@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
 using eThangAgent.Desktop;
@@ -22,23 +23,29 @@ namespace eThangAgent.Demos;
 ///     WorkspaceViewsView over a real WorkbenchViewModel: the tab strip is the strip the
 ///     window builds, the workflow graph is the run's journal, and a workspace UI is that
 ///     workspace's own compiled source handed the workspace's real seams.</para>
-///     <para>EVERY STEP RUNS ON THE UI THREAD. Avalonia's controls are thread-affine, and a
-///     continuation after an await resumes on the pool, so the wait for the views' own
-///     asynchronous reads is a pump of the dispatcher rather than a task delay.</para></summary>
+///     <para>A VIEW IS DRIVEN THE WAY A READER DRIVES IT. The Workflows tab opens on a
+///     selected workflow and run, and the Files tab opens a file in its viewer - an empty
+///     selection would photograph the application's empty state rather than its use.</para>
+///     <para>EVERY STEP RUNS ON THE UI THREAD. Avalonia's controls are thread-affine, so
+///     the wait for a view's asynchronous reads is a pump of the dispatcher rather than a
+///     task delay.</para></summary>
 internal static class Shots
 {
   /// <summary>The prose measure the site renders a figure at.</summary>
   private const int Width = 840;
 
-  /// <summary>The window height the harness is rendered at.</summary>
-  private const int Height = 560;
+  /// <summary>The window height a view is rendered at when the caller names none.</summary>
+  private const int DefaultHeight = 560;
 
   /// <summary>Renders one view of the harness on <paramref name="root"/> into
   ///     <paramref name="output"/>.</summary>
   /// <param name="root">The materialized demo workspace.</param>
   /// <param name="output">The PNG to write.</param>
   /// <param name="view">The tab to open: ui, agents, workflows, ledger, git, files, database.</param>
-  internal static void Run(string root, string output, string view)
+  /// <param name="height">The window height, or 0 for the default.</param>
+  /// <param name="open">A workspace-relative file to open in the Files viewer, or null.
+  ///     </param>
+  internal static void Run(string root, string output, string view, int height, string? open)
   {
     string workspace = Path.GetFullPath(root);
     string? directory = Path.GetDirectoryName(Path.GetFullPath(output));
@@ -86,10 +93,63 @@ internal static class Shots
         database: null);
 #pragma warning restore CA2000
 
-    workbench.Select(View(view));
-    Render(workbench, output);
+    WorkspaceView selected = View(view);
+    workbench.Select(selected);
+    Select(workbench, selected, workspace, seams.Workflows, open);
+    Render(workbench, output, height > 0 ? height : DefaultHeight);
     workbench.Dispose();
     seams.DisposeAsync().AsTask().GetAwaiter().GetResult();
+  }
+
+  /// <summary>Drives the selected view to the state a reader would open it in.</summary>
+  private static void Select(WorkbenchViewModel workbench, WorkspaceView view, string workspace,
+      IWorkflowStore store, string? open)
+  {
+    if (view == WorkspaceView.Workflows)
+    {
+      SelectNewestRun(workbench, store);
+    }
+
+    if (view == WorkspaceView.Files && open is not null)
+    {
+      Pump(workbench.Files.OpenFileAsync(Path.Combine(workspace, open)));
+    }
+  }
+
+  /// <summary>Opens the workspace's newest workflow and its newest run, so the graph has the
+  ///     journal it draws from.</summary>
+  private static void SelectNewestRun(WorkbenchViewModel workbench, IWorkflowStore store)
+  {
+    Result<WorkflowCatalog> catalog = store.ListAsync(null).GetAwaiter().GetResult();
+    if (!catalog.IsSuccess || catalog.Value.Workflows.Count == 0)
+    {
+      return;
+    }
+
+    WorkflowDefinition workflow = catalog.Value.Workflows.OrderByDescending(item => item.Id).First();
+    Pump(workbench.Workflows.SelectAsync(workflow.Id, CancellationToken.None));
+    Result<IReadOnlyList<WorkflowRun>> runs = store.ListRunsAsync(workflow.Id)
+        .GetAwaiter().GetResult();
+    if (runs.IsSuccess && runs.Value.Count > 0)
+    {
+      Pump(workbench.Workflows.SelectRunAsync(
+          runs.Value.OrderByDescending(run => run.Id).First().Id, CancellationToken.None));
+    }
+  }
+
+  /// <summary>Runs a task to completion while pumping the dispatcher its continuations need.
+  ///     </summary>
+  private static void Pump(Task task)
+  {
+    DateTimeOffset deadline = DateTimeOffset.UtcNow.AddSeconds(15);
+    while (!task.IsCompleted && DateTimeOffset.UtcNow < deadline)
+    {
+      Dispatcher.UIThread.RunJobs();
+      Thread.Sleep(20);
+    }
+
+    Dispatcher.UIThread.RunJobs();
+    task.GetAwaiter().GetResult();
   }
 
   /// <summary>The tab the name asks for; an unknown name is refused rather than guessed.
@@ -107,12 +167,12 @@ internal static class Shots
   };
 
   /// <summary>Shows the harness window and writes it at twice the pixel density.</summary>
-  private static void Render(WorkbenchViewModel workbench, string path)
+  private static void Render(WorkbenchViewModel workbench, string path, int height)
   {
     Window window = new()
     {
       Width = Width,
-      Height = Height,
+      Height = height,
       Content = new WorkspaceViewsView { DataContext = workbench },
     };
     window.Show();
@@ -127,8 +187,13 @@ internal static class Shots
 
     Dispatcher.UIThread.RunJobs();
 
+    int nodes = window.GetVisualDescendants()
+        .OfType<Border>()
+        .Count(border => border.Name == "WorkflowNodeBox");
+    Console.WriteLine("graph nodes drawn: " + nodes);
+
     using RenderTargetBitmap bitmap = new(
-        new PixelSize(Width * 2, Height * 2), new Vector(192, 192));
+        new PixelSize(Width * 2, height * 2), new Vector(192, 192));
     bitmap.Render(window);
     using (FileStream stream = File.Create(path))
     {

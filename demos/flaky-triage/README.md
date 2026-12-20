@@ -23,5 +23,5 @@ workflow, so the Workflows tab has a graph and a journal to show with no provide
 ## The screenshot the docs show
 
 ```
-dotnet run --project tools/eThangAgent.Demos -- shot %TEMP%\flaky-triage site/public/images/use-cases/triage-workflow.png workflows
+dotnet run --project tools/eThangAgent.Demos -- shot %TEMP%\flaky-triage site/public/images/use-cases/triage-workflow.png workflows 560
 ```

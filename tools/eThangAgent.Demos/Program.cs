@@ -34,7 +34,9 @@ internal static class Program
 
     if (string.Equals(args[0], "shot", StringComparison.Ordinal))
     {
-      Shots.Run(args[1], args[2], args.Length > 3 ? args[3] : "ui");
+      Shots.Run(args[1], args[2], args.Length > 3 ? args[3] : "ui",
+          args.Length > 4 ? int.Parse(args[4], CultureInfo.InvariantCulture) : 0,
+          args.Length > 5 ? args[5] : null);
       return 0;
     }
 
@@ -64,7 +66,7 @@ internal static class Program
     await GitAsync(root, "commit", "-m", "Import the demo workspace").ConfigureAwait(false);
 
     await DirtyAsync(root).ConfigureAwait(false);
-    await SeedAsync(root, Path.GetFileName(source)).ConfigureAwait(false);
+    await SeedAsync(root, source, Path.GetFileName(source)).ConfigureAwait(false);
     await Console.Out.WriteLineAsync(root).ConfigureAwait(false);
   }
 
@@ -91,9 +93,9 @@ internal static class Program
 
   /// <summary>Records the demo's workflow and one completed run in the app database, so the
   ///     panels and the Workflows view have a journal to read with no model called.</summary>
-  private static async Task SeedAsync(string root, string demo)
+  private static async Task SeedAsync(string root, string source, string demo)
   {
-    string seedPath = Path.Combine(root, "seed.json");
+    string seedPath = Path.Combine(source, "seed.json");
     string workflows = Path.Combine(root, "workflows");
     string? scriptPath = Directory.Exists(workflows)
         ? Directory.EnumerateFiles(workflows, "*.cs").OrderBy(name => name, StringComparer.Ordinal).FirstOrDefault()
@@ -105,8 +107,9 @@ internal static class Program
 
     string workspaceId = WorkspaceIdentity.For(root);
     SqliteWorkflowStore store = new(new AppDatabase(), workspaceId);
+    await ClearAsync(store).ConfigureAwait(false);
     Seed seed = JsonSerializer.Deserialize<Seed>(
-        await File.ReadAllTextAsync(seedPath).ConfigureAwait(false))
+        await File.ReadAllTextAsync(seedPath).ConfigureAwait(false), SeedJson)
         ?? throw new InvalidOperationException($"the seed file for '{demo}' is empty.");
 
     DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -126,6 +129,27 @@ internal static class Program
         + created.Id.ToString(CultureInfo.InvariantCulture) + " run #"
         + run.Id.ToString(CultureInfo.InvariantCulture) + " for " + workspaceId)
         .ConfigureAwait(false);
+  }
+
+  /// <summary>How a demo's seed file is read: its keys are lowercase, the record's are not.
+  ///     </summary>
+  private static readonly JsonSerializerOptions SeedJson =
+      new() { PropertyNameCaseInsensitive = true };
+
+  /// <summary>Removes every definition this workspace already holds, so materializing the
+  ///     same demo twice leaves one workflow and one run rather than a growing pile.</summary>
+  private static async Task ClearAsync(SqliteWorkflowStore store)
+  {
+    Result<WorkflowCatalog> catalog = await store.ListAsync(null).ConfigureAwait(false);
+    if (!catalog.IsSuccess)
+    {
+      return;
+    }
+
+    foreach (WorkflowDefinition existing in catalog.Value.Workflows)
+    {
+      _ = await store.DeleteAsync(existing.Id).ConfigureAwait(false);
+    }
   }
 
   /// <summary>Saves the demo's workflow definition from its script file.</summary>

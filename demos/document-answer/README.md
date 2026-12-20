@@ -19,5 +19,5 @@ ethang-agent %TEMP%\document-answer
 ## The screenshot the docs show
 
 ```
-dotnet run --project tools/eThangAgent.Demos -- shot %TEMP%\document-answer site/public/images/use-cases/document-answer.png ui
+dotnet run --project tools/eThangAgent.Demos -- shot %TEMP%\document-answer site/public/images/use-cases/document-answer.png ui 435
 ```
