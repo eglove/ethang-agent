@@ -33,6 +33,12 @@ public sealed partial class DoctrineTests
   [GeneratedRegex(@"using\s+eThangAgent\.Transport|eThangAgent\.Transport\.ACL")]
   private static partial Regex TransportReferencePattern();
 
+  // The capabilities a domain reaches only through the seam it owns: starting a process, mutating
+  // the file system, loading or compiling code, opening an HTTP connection, and native interop.
+  // Each pattern requires the call or attribute shape, so prose that names an API is not a hit.
+  [GeneratedRegex(@"\bProcess\s*\.\s*Start\s*\(|\bProcessStartInfo\b|\bAssembly\s*\.\s*Load\w*\s*\(|\bCSharpCompilation\b|\bCSharpScript\b|\bActivator\s*\.\s*CreateInstance\b|\bHttpClient\b|\bWebClient\b|\bHttpRequestMessage\b|\[\s*(?:DllImport|LibraryImport)(?:Attribute)?\b|\bFile\s*\.\s*(?:WriteAll\w*|AppendAll\w*|Create\w*|Delete|Move|Copy|Replace|SetAttributes)\s*\(|\bDirectory\s*\.\s*(?:CreateDirectory|Delete|Move)\s*\(")]
+  private static partial Regex CapabilityCallPattern();
+
   [GeneratedRegex(@"ListRecentAsync|CountKindForAgentAsync")]
   private static partial Regex AuditReadPattern();
 
@@ -167,6 +173,48 @@ public sealed partial class DoctrineTests
         "Agent Domain files referencing the Transport ACL: " + string.Join(", ", violations));
   }
 
+  /// <summary>The model is the untrusted input in this harness: a tool argument, a workspace file,
+  ///     a fetched page, an MCP response, a skill body and a .ethang/ui source file all reach the
+  ///     code, and the security property is that none of them reaches a capability the domain did
+  ///     not grant. A domain reaches a capability through the seam it owns - a process through the
+  ///     shell ACL, a file mutation through the file-system ACL, code loading through the Roslyn
+  ///     ACL, HTTP through the web ACL - and never by calling the platform API itself, because
+  ///     the seam is where the workspace confinement and the grant check live.</summary>
+  [Fact]
+  public void Domains_NeverReachCapabilityApis()
+  {
+    string[] domainProjects = [.. Directory.EnumerateDirectories(Path.Combine(RepoRoot(), "src"))
+        .Select(directory => Path.GetFileName(directory))
+        .Where(name => name.EndsWith(".Domain", StringComparison.Ordinal)
+            || name.EndsWith(".Application", StringComparison.Ordinal)
+            || name.EndsWith("SharedKernel", StringComparison.Ordinal))];
+
+    List<string> violations = [];
+    foreach (string project in domainProjects)
+    {
+      foreach (string file in SourceFiles("src", project))
+      {
+        string relative = Path.GetRelativePath(RepoRoot(), file).Replace('\\', '/');
+        foreach (string line in File.ReadAllLines(file))
+        {
+          if (IsComment(line))
+          {
+            continue;
+          }
+
+          Match match = CapabilityCallPattern().Match(line);
+          if (match.Success)
+          {
+            violations.Add(relative + " reaches " + match.Value);
+          }
+        }
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "a domain reaching a capability API directly instead of through the ACL that owns it: "
+        + string.Join(", ", violations));
+  }
   /// <summary>R5.3: audit is not state. Decision makers never read the audit trail to
   ///     decide — the one designed exception is attempt derivation (counting
   ///     RetrySpawned/RetryDeferred rows the watchdog itself wrote, because attempts are

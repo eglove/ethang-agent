@@ -137,6 +137,80 @@ jobs:
             ./TestResults/**/*.log
           if-no-files-found: ignore
 
+  # Known-vulnerable NuGet packages, direct and transitive. dotnet package list exits 0 even
+  # when it reports a finding, so the JSON is parsed and the step fails on any entry.
+  nuget-audit:
+    name: NuGet vulnerability audit
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Audit NuGet packages
+        shell: pwsh
+        run: |
+          $raw = dotnet package list --project eThangAgent.slnx --vulnerable --include-transitive --format json
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::dotnet package list failed (exit $LASTEXITCODE)"
+            exit 1
+          }
+          $json = $raw | ConvertFrom-Json
+          $errors = @($json.problems | Where-Object { $_.level -eq 'error' })
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host "::error::$($_.text)" }
+            exit 1
+          }
+          $findings = @(
+            foreach ($project in $json.projects) {
+              foreach ($framework in $project.frameworks) {
+                foreach ($package in @($framework.topLevelPackages) + @($framework.transitivePackages)) {
+                  if ($package.vulnerabilities) {
+                    foreach ($vulnerability in $package.vulnerabilities) {
+                      "$($project.path) [$($framework.framework)] $($package.id) $($package.resolvedVersion): $($vulnerability.severity) $($vulnerability.advisoryurl)"
+                    }
+                  }
+                }
+              }
+            }
+          )
+          if ($findings.Count -gt 0) {
+            $findings | ForEach-Object { Write-Host "::error::$_" }
+            exit 1
+          }
+          Write-Host 'No known-vulnerable NuGet packages.'
+
+  # The workflows are the highest-privilege code in the repository: they hold the Cloudflare
+  # deploy token, the winget token, and a PAT, and they can push commits. online-audits is off
+  # because the online audits query the GitHub API and fail without an API token.
+  zizmor:
+    name: Workflow audit (zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      security-events: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run zizmor
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          online-audits: false
+          advanced-security: true
+
   # The documentation site: typecheck, build (which prerenders every page and checks its
   # internal links), and on a push to a trunk branch deploy the built assets to Cloudflare.
   build-site:
