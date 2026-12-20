@@ -1,3 +1,4 @@
+using eThangAgent.Desktop.Views;
 using TextMateSharp.Grammars;
 using TextMateSharp.Registry;
 
@@ -37,5 +38,23 @@ public sealed class ScriptHighlightingTests
     Assert.Contains("storage.type.var.cs", scopes);
     Assert.Contains("string.quoted.double.cs", scopes);
     Assert.Contains("keyword.operator.arrow.cs", scopes);
+  }
+
+  [Theory]
+  [InlineData("md")]
+  [InlineData("json")]
+  [InlineData("sql")]
+  [InlineData("html")]
+  [InlineData("xml")]
+  [InlineData("cs")]
+  [InlineData("yaml")]
+  public void EveryLanguageACellIsColouredWith_ResolvesToALoadableGrammar(string extension)
+  {
+    RegistryOptions options = new(ThemeName.DarkPlus);
+
+    string scope = ScriptHighlighting.ScopeFor(extension);
+
+    Assert.NotEmpty(scope);
+    Assert.NotNull(new Registry(options).LoadGrammar(scope));
   }
 }

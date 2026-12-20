@@ -33,17 +33,59 @@ internal sealed partial class DatabaseObjectRowViewModel(string name, bool isVie
   public partial bool IsSelected { get; set; }
 }
 
+/// <summary>One cell of the grid: a value within <see cref="DatabaseViewViewModel.CellTextLimit"/> characters
+///     renders inline; a longer one renders as a button whose label names the value's length
+///     and which carries the whole value to the window that shows it.</summary>
+internal sealed class DatabaseCellViewModel
+{
+  private DatabaseCellViewModel(string columnName, string display, bool isLarge, string fullText)
+  {
+    ColumnName = columnName;
+    Display = display;
+    IsLarge = isLarge;
+    FullText = fullText;
+  }
+
+  /// <summary>The column the cell belongs to, as the result named it.</summary>
+  public string ColumnName { get; }
+
+  /// <summary>The text the grid shows: the value itself, or the button's label.</summary>
+  public string Display { get; }
+
+  /// <summary>True when the value is too long to show inline and opens in its own window.
+  ///     </summary>
+  public bool IsLarge { get; }
+
+  /// <summary>The whole value, which is what the window shows.</summary>
+  public string FullText { get; }
+
+  /// <summary>A cell whose value is shown inline.</summary>
+  /// <param name="columnName">The column the cell belongs to.</param>
+  /// <param name="text">The text the cell shows.</param>
+  public static DatabaseCellViewModel Inline(string columnName, string text) =>
+      new(columnName, text, isLarge: false, text);
+
+  /// <summary>A cell whose value is too long to show inline.</summary>
+  /// <param name="columnName">The column the cell belongs to.</param>
+  /// <param name="text">The whole value.</param>
+  public static DatabaseCellViewModel Large(string columnName, string text) =>
+      new(columnName,
+          string.Create(CultureInfo.InvariantCulture, $"Show {text.Length:N0} chars"),
+          isLarge: true,
+          text);
+}
+
 /// <summary>One row of the grid: its cells in column order, addressed by column index so a
 ///     grid column binds to <c>[i]</c> without the row knowing the column's name.</summary>
-/// <param name="cells">The cell text, one entry per column.</param>
-internal sealed class DatabaseRowViewModel(IReadOnlyList<string> cells)
+/// <param name="cells">The cells, one entry per column.</param>
+internal sealed class DatabaseRowViewModel(IReadOnlyList<DatabaseCellViewModel> cells)
 {
-  /// <summary>The cell text, one entry per column.</summary>
-  public IReadOnlyList<string> Cells { get; } = cells;
+  /// <summary>The cells, one entry per column.</summary>
+  public IReadOnlyList<DatabaseCellViewModel> Cells { get; } = cells;
 
   /// <summary>The cell at a column index.</summary>
   /// <param name="index">The column's position in the result.</param>
-  public string this[int index] => Cells[index];
+  public DatabaseCellViewModel this[int index] => Cells[index];
 }
 
 /// <summary>The workbench's Database view: a read-only viewer over the app's own SQLite
@@ -65,8 +107,8 @@ internal sealed partial class DatabaseViewViewModel(ISelfDatabaseAccess? databas
   /// <summary>The row cap one query result is read with.</summary>
   public const int QueryRowLimit = 500;
 
-  /// <summary>The most characters one cell shows. A longer value is cut and the text says how
-  ///     many characters the value really holds.</summary>
+  /// <summary>The most characters one cell shows inline. A longer value renders as a button
+  ///     naming its length that opens the whole value in its own window.</summary>
   public const int CellTextLimit = 200;
 
   private readonly ISelfDatabaseAccess? _database = database;
@@ -278,7 +320,7 @@ internal sealed partial class DatabaseViewViewModel(ISelfDatabaseAccess? databas
       Rows.Clear();
       foreach (IReadOnlyList<SelfQueryCell> row in result.Rows)
       {
-        Rows.Add(new DatabaseRowViewModel([.. row.Select(CellText)]));
+        Rows.Add(new DatabaseRowViewModel([.. row.Select((cell, i) => Cell(ColumnAt(result.Columns, i), cell))]));
       }
 
       CanLoadMore = false;
@@ -320,7 +362,7 @@ internal sealed partial class DatabaseViewViewModel(ISelfDatabaseAccess? databas
 
       foreach (IReadOnlyList<SelfQueryCell> row in result.Rows)
       {
-        Rows.Add(new DatabaseRowViewModel([.. row.Select(CellText)]));
+        Rows.Add(new DatabaseRowViewModel([.. row.Select((cell, i) => Cell(ColumnAt(result.Columns, i), cell))]));
       }
 
       CanLoadMore = result.Truncated;
@@ -330,22 +372,27 @@ internal sealed partial class DatabaseViewViewModel(ISelfDatabaseAccess? databas
     });
   }
 
-  /// <summary>The text one cell shows: NULL and BLOB render the way the query tool renders
-  ///     them, so the grid and the tool never disagree about what a cell holds. Text longer
-  ///     than <see cref="CellTextLimit"/> characters is cut and the cut names the length of
-  ///     the value it was cut from.</summary>
-  private static string CellText(SelfQueryCell cell)
+  /// <summary>The column name at a position in the result, or the empty string when the row
+  ///     carries more cells than the result named columns.</summary>
+  private static string ColumnAt(IReadOnlyList<string> columns, int index) =>
+      index < columns.Count ? columns[index] : string.Empty;
+
+  /// <summary>The cell one value renders as: NULL and BLOB render the way the query tool
+  ///     renders them, so the grid and the tool never disagree about what a cell holds. Text
+  ///     longer than <see cref="CellTextLimit"/> characters becomes a button that opens the
+  ///     whole value, because a cut value is the one worth reading.</summary>
+  private static DatabaseCellViewModel Cell(string columnName, SelfQueryCell cell)
   {
     if (cell.BlobByteCount is { } bytes)
     {
-      return string.Create(CultureInfo.InvariantCulture, $"<blob {bytes} bytes>");
+      return DatabaseCellViewModel.Inline(
+          columnName, string.Create(CultureInfo.InvariantCulture, $"<blob {bytes} bytes>"));
     }
 
     string text = cell.Text ?? "<null>";
     return text.Length <= CellTextLimit
-        ? text
-        : string.Create(CultureInfo.InvariantCulture,
-            $"{text[..CellTextLimit]}\u2026 ({text.Length} chars)");
+        ? DatabaseCellViewModel.Inline(columnName, text)
+        : DatabaseCellViewModel.Large(columnName, text);
   }
 
   /// <summary>Publishes a result's column names, raising the change only when the shape

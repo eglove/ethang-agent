@@ -114,8 +114,9 @@
         <Panel Grid.Row="2">
           <TextBlock Text="Select a table to see its rows, or run a query." Opacity="0.55"
                      Margin="0,4" IsVisible="{Binding !HasResult, Mode=OneWay}"/>
-          <!-- The columns are built in the code-behind from the result's column names, one
-               text column per result column. -->
+          <!-- The columns are built in the code-behind from the result's column names, one per
+               result column; a cell shows its text inline, or a button that opens the whole
+               value when the value is too long to show. -->
           <DataGrid x:Name="ResultGrid" ItemsSource="{Binding Rows, Mode=OneWay}"
                     IsReadOnly="True" AutoGenerateColumns="False"
                     HeadersVisibility="Column" GridLinesVisibility="All"

@@ -1,8 +1,10 @@
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Data;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
@@ -18,8 +20,10 @@ namespace eThangAgent.Desktop.Views;
 ///     <para>THE QUERY BOX'S BEHAVIOUR LIVES HERE because each piece is a renderer over the
 ///     editor rather than a control in the tree: the SQL grammar, the completion window over
 ///     the keywords and the database's own names, and Enter-to-run.</para>
-///     <para>THE GRID'S COLUMNS ARE BUILT FROM THE RESULT, one text column per column name,
-///     because a result's shape is only known once it arrives.</para>
+///     <para>THE GRID'S COLUMNS ARE BUILT FROM THE RESULT, one column per column name,
+///     because a result's shape is only known once it arrives. Each cell shows its text
+///     inline, or a button that opens the whole value when the value is too long to show.
+///     </para>
 ///     <para>FIRE-AND-FORGET BY DESIGN: a click is a database read, and blocking the handler on
 ///     it would freeze the shell for the read's duration. The view-model records its own
 ///     failure in QueryError, so there is no outcome here for a caller to act on.</para>
@@ -73,8 +77,10 @@ internal partial class DatabaseView : UserControl
   ///     <see cref="DatabaseViewViewModel.CellTextLimit"/>.</summary>
   private const double MaxColumnWidth = 360;
 
-  /// <summary>Gives the grid one text column per result column, each bound to that column's
-  ///     position in the row.</summary>
+  /// <summary>Gives the grid one column per result column, each showing the cell at that
+  ///     column's position in the row: the text inline, or a button that opens the whole
+  ///     value when the cell is too long to show. The column sorts by the cell's whole text.
+  ///     </summary>
   private void RebuildColumns()
   {
     if (_grid is null || _bound is null)
@@ -86,15 +92,71 @@ internal partial class DatabaseView : UserControl
     IReadOnlyList<string> columns = _bound.Columns;
     for (int i = 0; i < columns.Count; i++)
     {
-      _grid.Columns.Add(new DataGridTextColumn
+      _grid.Columns.Add(new DataGridTemplateColumn
       {
         Header = columns[i],
-        Binding = new Binding($"[{i}]"),
+        CellTemplate = CellTemplate(i),
+        SortMemberPath = $"[{i}].FullText",
         IsReadOnly = true,
         Width = new DataGridLength(1, DataGridLengthUnitType.Auto),
         MaxWidth = MaxColumnWidth,
       });
     }
+  }
+
+  /// <summary>The cell template for one column position: the row's cell at that position,
+  ///     rendered as text or as the button that opens it.</summary>
+  private FuncDataTemplate<DatabaseRowViewModel> CellTemplate(int index) =>
+      new((row, _) => CellControl(row, index));
+
+  /// <summary>One cell's control: the text itself, or a button naming the value's length when
+  ///     the cell is too long to show inline.</summary>
+  private Control CellControl(DatabaseRowViewModel? row, int index)
+  {
+    if (row is null || index >= row.Cells.Count)
+    {
+      return new TextBlock();
+    }
+
+    DatabaseCellViewModel cell = row[index];
+    if (!cell.IsLarge)
+    {
+      return new TextBlock
+      {
+        Text = cell.Display,
+        VerticalAlignment = VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+      };
+    }
+
+    Button button = new()
+    {
+      Content = cell.Display,
+      Tag = cell,
+      Padding = new Thickness(6, 1),
+      FontSize = 11,
+      VerticalAlignment = VerticalAlignment.Center,
+    };
+    ToolTip.SetTip(button, "Show the whole value");
+    button.Click += OnCellClick;
+    return button;
+  }
+
+  /// <summary>Opens one large cell's whole value in its own window over the shell.</summary>
+  private void OnCellClick(object? sender, RoutedEventArgs e)
+  {
+    if (sender is Button { Tag: DatabaseCellViewModel cell }
+        && TopLevel.GetTopLevel(this) is Window owner)
+    {
+      _ = ShowCellValueAsync(owner, cell);
+    }
+  }
+
+  /// <summary>Shows one cell's whole value in a window owned by the shell.</summary>
+  private static async Task ShowCellValueAsync(Window owner, DatabaseCellViewModel cell)
+  {
+    CellValueWindow dialog = new(new CellValueViewModel(cell));
+    await dialog.ShowDialog(owner);
   }
 
   /// <summary>Opens one object's rows.</summary>
@@ -228,7 +290,7 @@ internal partial class DatabaseView : UserControl
 
   /// <summary>Releases the highlighting and the view-model subscription when the view leaves
   ///     the tree.</summary>
-  private void OnDetachedFromVisualTree(object? sender, Avalonia.VisualTreeAttachmentEventArgs e)
+  private void OnDetachedFromVisualTree(object? sender, VisualTreeAttachmentEventArgs e)
   {
     _bound?.PropertyChanged -= OnViewModelPropertyChanged;
     _bound = null;

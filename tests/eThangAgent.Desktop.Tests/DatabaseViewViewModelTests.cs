@@ -119,7 +119,7 @@ public sealed class DatabaseViewViewModelTests : IDisposable
 
     Assert.Equal(["id", "name"], vm.Columns);
     Assert.Equal(2, vm.Rows.Count);
-    Assert.Equal("first", vm.Rows[0][1]);
+    Assert.Equal("first", vm.Rows[0][1].Display);
     Assert.Equal(("agents", DatabaseViewViewModel.TablePageSize, 0), Assert.Single(fake.TablePageCalls));
     Assert.Contains("agents", vm.Heading, StringComparison.Ordinal);
     Assert.True(vm.Objects[0].IsSelected);
@@ -146,7 +146,7 @@ public sealed class DatabaseViewViewModelTests : IDisposable
     await vm.LoadMoreAsync(Ct);
 
     Assert.Equal(2, vm.Rows.Count);
-    Assert.Equal("a2", vm.Rows[1][0]);
+    Assert.Equal("a2", vm.Rows[1][0].Display);
     Assert.Equal(("agents", DatabaseViewViewModel.TablePageSize, 1), fake.TablePageCalls[1]);
     Assert.False(vm.CanLoadMore);
   }
@@ -180,7 +180,7 @@ public sealed class DatabaseViewViewModelTests : IDisposable
     await vm.RunQueryAsync("SELECT id, name FROM agents", Ct);
 
     Assert.Equal(["id", "name"], vm.Columns);
-    Assert.Equal("first", Assert.Single(vm.Rows)[1]);
+    Assert.Equal("first", Assert.Single(vm.Rows)[1].Display);
     Assert.Null(vm.QueryError);
     Assert.Contains("query", vm.Heading, StringComparison.OrdinalIgnoreCase);
     Assert.Equal(("SELECT id, name FROM agents", DatabaseViewViewModel.QueryRowLimit), Assert.Single(fake.QueryCalls));
@@ -249,9 +249,10 @@ public sealed class DatabaseViewViewModelTests : IDisposable
     await vm.RunQueryAsync("SELECT a, b, c FROM agents", Ct);
 
     DatabaseRowViewModel row = Assert.Single(vm.Rows);
-    Assert.Equal("<null>", row[0]);
-    Assert.Equal("<blob 12 bytes>", row[1]);
-    Assert.Equal("text", row[2]);
+    Assert.Equal("<null>", row[0].Display);
+    Assert.Equal("<blob 12 bytes>", row[1].Display);
+    Assert.Equal("text", row[2].Display);
+    Assert.All(row.Cells, cell => Assert.False(cell.IsLarge));
   }
 
   [Fact]
@@ -270,14 +271,15 @@ public sealed class DatabaseViewViewModelTests : IDisposable
 
     await vm.SelectAsync(vm.Objects[0], Ct);
 
-    string shown = Assert.Single(vm.Rows)[0];
-    Assert.True(shown.Length < 400,
-        $"a cell must render bounded text, got {shown.Length} characters");
-    Assert.StartsWith(new string('x', 100), shown, StringComparison.Ordinal);
+    DatabaseCellViewModel cell = Assert.Single(vm.Rows)[0];
+    Assert.True(cell.IsLarge, "a value past the inline limit must open in its own window");
+    Assert.True(cell.Display.Length < 400,
+        $"a cell must render bounded text, got {cell.Display.Length} characters");
     Assert.Contains(
-        length.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        shown,
+        length.ToString("N0", System.Globalization.CultureInfo.InvariantCulture),
+        cell.Display,
         StringComparison.Ordinal);
+    Assert.Equal(length, cell.FullText.Length);
   }
 
   [Fact]
@@ -295,9 +297,55 @@ public sealed class DatabaseViewViewModelTests : IDisposable
 
     await vm.RunQueryAsync("SELECT content FROM agent_messages", Ct);
 
-    string shown = Assert.Single(vm.Rows)[0];
-    Assert.True(shown.Length < 400,
-        $"a cell must render bounded text, got {shown.Length} characters");
+    DatabaseCellViewModel cell = Assert.Single(vm.Rows)[0];
+    Assert.True(cell.IsLarge, "a value past the inline limit must open in its own window");
+    Assert.True(cell.Display.Length < 400,
+        $"a cell must render bounded text, got {cell.Display.Length} characters");
+    Assert.Equal(huge, cell.FullText);
+  }
+
+  [Fact]
+  public async Task ACellAtTheInlineLimit_StaysInline_AndOneCharacterMoreOpensInAWindow()
+  {
+    string atLimit = new('a', DatabaseViewViewModel.CellTextLimit);
+    string pastLimit = new('b', DatabaseViewViewModel.CellTextLimit + 1);
+    FakeSelfDatabaseAccess fake = new()
+    {
+      Schema = TestSchema(),
+      QueryResult = new SelfQueryResult(["body"],
+          [[new SelfQueryCell(atLimit, null)], [new SelfQueryCell(pastLimit, null)]], Truncated: false),
+    };
+    DatabaseViewViewModel vm = View(fake);
+    await vm.RefreshAsync(Ct);
+
+    await vm.RunQueryAsync("SELECT body FROM agent_messages", Ct);
+
+    DatabaseCellViewModel inline = vm.Rows[0][0];
+    Assert.False(inline.IsLarge);
+    Assert.Equal(atLimit, inline.Display);
+    Assert.Equal(atLimit, inline.FullText);
+    DatabaseCellViewModel large = vm.Rows[1][0];
+    Assert.True(large.IsLarge, "a value past the inline limit must open in its own window");
+    Assert.Equal(pastLimit, large.FullText);
+    Assert.Equal("body", large.ColumnName);
+    Assert.Contains(
+        (DatabaseViewViewModel.CellTextLimit + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+        large.Display,
+        StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void ACellValuesWindowModel_NamesTheColumnAndReadsTheLanguageFromTheText()
+  {
+    DatabaseCellViewModel cell = DatabaseCellViewModel.Large("content", "# Title\n\nSome prose.");
+
+    CellValueViewModel model = new(cell);
+
+    Assert.Equal("content", model.ColumnName);
+    Assert.Equal(cell.FullText, model.Text);
+    Assert.Equal("md", model.LanguageExtension);
+    Assert.Contains("Markdown", model.Heading, StringComparison.Ordinal);
+    Assert.Contains("content", model.Title, StringComparison.Ordinal);
   }
 
   [Fact]

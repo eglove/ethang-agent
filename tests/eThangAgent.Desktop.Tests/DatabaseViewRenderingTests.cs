@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.CodeCompletion;
+using AvaloniaEdit.TextMate;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
 using eThangAgent.SharedKernel;
@@ -170,7 +171,7 @@ public sealed class DatabaseViewRenderingTests
   }
 
   [AvaloniaFact]
-  public void AHugeCell_RendersBoundedTextInABoundedColumn()
+  public void AHugeCell_RendersAButtonInABoundedColumn_NotItsText()
   {
     string huge = new('x', 50_000);
     FakeSelfDatabaseAccess access = new()
@@ -190,25 +191,154 @@ public sealed class DatabaseViewRenderingTests
       tab.Workbench.Database.RefreshAsync(Ct).GetAwaiter().GetResult();
       Dispatcher.UIThread.RunJobs();
 
-      Button row = window.GetVisualDescendants().OfType<Button>()
-          .First(button => button.Tag is DatabaseObjectRowViewModel);
-      row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-      Dispatcher.UIThread.RunJobs();
+      OpenFirstObject(window);
 
       DataGrid grid = window.GetVisualDescendants().OfType<DataGrid>()
           .First(control => control.Name == "ResultGrid");
       Assert.True(grid.Columns[0].ActualWidth <= 400,
           $"a column must not grow past its bound, got {grid.Columns[0].ActualWidth}");
-      Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
-          block => block.Text is { } text
-              && text.Length < 400
-              && text.StartsWith("xxx", StringComparison.Ordinal));
+      Button cell = CellButton(window);
+      Assert.Equal("Show 50,000 chars", cell.Content);
+      Assert.DoesNotContain(window.GetVisualDescendants().OfType<TextBlock>(),
+          block => block.Text is { } text && text.StartsWith("xxx", StringComparison.Ordinal));
     }
     finally
     {
       window.Close();
     }
   }
+
+  [AvaloniaFact]
+  public void ClickingACellButton_OpensTheWholeValueWithItsGrammar()
+  {
+    string markdown = "# Title\n\n" + new string('x', 1_000);
+    FakeSelfDatabaseAccess access = new()
+    {
+      Schema = new SelfDatabaseSchema("none",
+      [
+        new SchemaObject("agent_messages", false, 1,
+            [new SchemaColumn("content", "TEXT", true, false, null)], []),
+      ]),
+      TablePage = new SelfQueryResult(["content"],
+          [[new SelfQueryCell(markdown, null)]], Truncated: false),
+    };
+    AgentTabViewModel tab = TestFixtures.CreateTabWithDatabase(access);
+    Window window = Show(tab);
+    try
+    {
+      tab.Workbench.Database.RefreshAsync(Ct).GetAwaiter().GetResult();
+      Dispatcher.UIThread.RunJobs();
+
+      OpenFirstObject(window);
+      CellButton(window).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+      Dispatcher.UIThread.RunJobs();
+
+      CellValueWindow dialog = Assert.Single(window.OwnedWindows.OfType<CellValueWindow>());
+      TextEditor editor = dialog.FindControl<TextEditor>("ValueEditor")
+          ?? throw new InvalidOperationException("the value editor did not render");
+      Assert.Equal(markdown, editor.Text);
+      Assert.Equal("md", ((CellValueViewModel)dialog.DataContext!).LanguageExtension);
+      Assert.Contains(editor.TextArea.TextView.LineTransformers,
+          transformer => transformer is TextMateColoringTransformer);
+      Assert.Contains(dialog.GetVisualDescendants().OfType<TextBlock>(),
+          block => block.Text is { } heading
+              && heading.Contains("content", StringComparison.Ordinal)
+              && heading.Contains("Markdown", StringComparison.Ordinal));
+      dialog.Close();
+    }
+    finally
+    {
+      window.Close();
+    }
+  }
+
+  [AvaloniaFact]
+  public void AShortCell_RendersItsTextWithNoCellButton()
+  {
+    FakeSelfDatabaseAccess access = new()
+    {
+      Schema = new SelfDatabaseSchema("none",
+      [
+        new SchemaObject("agents", false, 1,
+            [new SchemaColumn("name", "TEXT", true, false, null)], []),
+      ]),
+      TablePage = new SelfQueryResult(["name"],
+          [[new SelfQueryCell("first", null)]], Truncated: false),
+    };
+    AgentTabViewModel tab = TestFixtures.CreateTabWithDatabase(access);
+    Window window = Show(tab);
+    try
+    {
+      tab.Workbench.Database.RefreshAsync(Ct).GetAwaiter().GetResult();
+      Dispatcher.UIThread.RunJobs();
+
+      OpenFirstObject(window);
+
+      Assert.Contains(window.GetVisualDescendants().OfType<TextBlock>(),
+          block => block.Text == "first");
+      Assert.DoesNotContain(window.GetVisualDescendants().OfType<Button>(),
+          button => button.Tag is DatabaseCellViewModel);
+    }
+    finally
+    {
+      window.Close();
+    }
+  }
+
+  [AvaloniaFact]
+  public void SortingAColumn_OrdersTheRowsByTheCellsWholeText()
+  {
+    FakeSelfDatabaseAccess access = new()
+    {
+      Schema = new SelfDatabaseSchema("none",
+      [
+        new SchemaObject("agents", false, 2,
+            [new SchemaColumn("name", "TEXT", true, false, null)], []),
+      ]),
+      TablePage = new SelfQueryResult(["name"],
+          [[new SelfQueryCell("beta", null)], [new SelfQueryCell("alpha", null)]], Truncated: false),
+    };
+    AgentTabViewModel tab = TestFixtures.CreateTabWithDatabase(access);
+    Window window = Show(tab);
+    try
+    {
+      tab.Workbench.Database.RefreshAsync(Ct).GetAwaiter().GetResult();
+      Dispatcher.UIThread.RunJobs();
+
+      OpenFirstObject(window);
+      DataGrid grid = window.GetVisualDescendants().OfType<DataGrid>()
+          .First(control => control.Name == "ResultGrid");
+      grid.Columns[0].Sort();
+      Dispatcher.UIThread.RunJobs();
+
+      string[] shown =
+      [
+        .. window.GetVisualDescendants().OfType<TextBlock>()
+            .Select(block => block.Text)
+            .Where(text => text is "alpha" or "beta")
+            .Select(text => text!),
+      ];
+      Assert.True(shown.Length >= 2, "both rows must render");
+      Assert.Equal(["alpha", "beta"], shown[..2]);
+    }
+    finally
+    {
+      window.Close();
+    }
+  }
+  /// <summary>Opens the first object in the rail, so the grid shows its rows.</summary>
+  private static void OpenFirstObject(Window window)
+  {
+    Button row = window.GetVisualDescendants().OfType<Button>()
+        .First(button => button.Tag is DatabaseObjectRowViewModel);
+    row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Dispatcher.UIThread.RunJobs();
+  }
+
+  /// <summary>The one cell button the grid rendered.</summary>
+  private static Button CellButton(Window window) =>
+      window.GetVisualDescendants().OfType<Button>()
+          .First(button => button.Tag is DatabaseCellViewModel);
 
   /// <summary>The read-only seam, scripted: every call is recorded so a test can assert what
   ///     was asked and that a refused statement never reached the database.</summary>
