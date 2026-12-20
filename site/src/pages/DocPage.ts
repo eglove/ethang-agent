@@ -1,12 +1,22 @@
 import { Head } from "@effect/ui"
 import { Html, Markdown } from "@effect/ui/html"
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import { docFor, type HighlightedCode } from "../content.ts"
 import { DocIslands } from "../markdown.ts"
 
 const codeViews = (
   code: Readonly<Record<string, HighlightedCode>>
 ): Partial<Markdown.Views<never>> => ({
+  // External links leave the site: open them in a new tab, with no referrer and no opener.
+  Link: (h, link, content) => {
+    const external = /^https?:\/\//.test(link.url)
+    return h.a
+      .attr("href", link.url)
+      .attr("title", Option.getOrUndefined(link.title))
+      .attr("target", external ? "_blank" : undefined)
+      .attr("rel", external ? "noopener noreferrer" : undefined)
+      .children(content)
+  },
   CodeBlock: (h, block, occurrence) => {
     const highlighted = code[String(occurrence)]
     const language = block.language._tag === "Some" ? block.language.value : "text"
@@ -14,7 +24,7 @@ const codeViews = (
       return h.pre.attr("data-language", language).children(h.code.children(block.value))
     }
     return h.figure.class("codeblock").children(
-      h.figcaption(highlighted.lang),
+      highlighted.lang === "text" ? undefined : h.figcaption(highlighted.lang),
       h.pre.attr("data-language", highlighted.lang).children(
         h.code.children(
           highlighted.lines.map((line, index) =>

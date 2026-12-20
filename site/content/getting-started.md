@@ -17,13 +17,13 @@ Running `ethang-agent` with no arguments opens the workspace launcher: a list of
 
 ```text
 ethang-agent
-```text
+```
 
 Naming a directory skips the launcher and opens that workspace directly. The path may be absolute, relative to the current directory, or start with `~/` for your user profile. A path that is not a directory is refused rather than opened.
 
 ```text
 ethang-agent C:\Users\you\projects\my-project
-```text
+```
 
 ## Ask for something
 

@@ -37,10 +37,14 @@ const sidebar = (h: Html.H<AppMsg>, active: string) =>
     )
   )
 
-const navLink = (h: Html.H<AppMsg>, href: string, label: string) =>
-  h.a.class("text-[var(--muted)] no-underline hover:text-[var(--fg)]")
+const navLink = (h: Html.H<AppMsg>, href: string, label: string) => {
+  const external = /^https?:\/\//.test(href)
+  return h.a.class("text-[var(--muted)] no-underline hover:text-[var(--fg)]")
     .attr("href", href)
+    .attr("target", external ? "_blank" : undefined)
+    .attr("rel", external ? "noopener noreferrer" : undefined)
     .children(label)
+}
 
 export const App = Html.component({
   name: "App",

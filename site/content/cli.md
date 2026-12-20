@@ -45,6 +45,6 @@ Once it is accepting requests it prints one line on stdout:
 
 ```text
 listening http://127.0.0.1:7350/
-```text
+```
 
 Read that line for the address actually bound. The service binds `127.0.0.1` only. It serves until it is stopped: Ctrl+C, or killing the process. Exit code 2 means the launch was refused, and the reason is on stderr as `[Code] message`.

@@ -14,7 +14,7 @@ ethang-agent
 ethang-agent C:\path\to\workspace
 ethang-agent --api
 ethang-agent --ui-check C:\path\to\workspace
-```text
+```
 
 The full list, with exit codes, is in the [CLI reference](/docs/cli).
 
