@@ -71,7 +71,8 @@ public sealed class GitViewWatchTests : IDisposable
         => Task.FromResult(Result.Failure<GitFilePatch>(new DomainError("GitError", "unused")));
   }
 
-  private GitViewViewModel Build(IGitRepositoryAccess git) => new(_root, git, render => render());
+  private GitViewViewModel Build(IGitRepositoryAccess git, TimeSpan? debounce = null) =>
+      new(_root, git, render => render(), debounce: debounce);
 
   [Fact]
   public async Task EditingAFile_RefreshesTheView()
@@ -139,7 +140,9 @@ public sealed class GitViewWatchTests : IDisposable
   public async Task ManyEditsInOneBurst_CollapseIntoOneRefresh()
   {
     CountingGit git = new();
-    using GitViewViewModel vm = Build(git);
+    // A window far longer than the burst can take puts every write inside the first delay, so
+    // the count is a property of the code and not of how busy the machine is.
+    using GitViewViewModel vm = Build(git, TimeSpan.FromSeconds(2));
     vm.Start();
     await WaitForAsync(() => git.Reads >= 1);
     int baseline = git.Reads;
@@ -154,8 +157,8 @@ public sealed class GitViewWatchTests : IDisposable
 #pragma warning restore CA1849, S6966
 
     await WaitForAsync(() => git.Reads > baseline);
-    await Task.Delay(600, TestContext.Current.CancellationToken).ConfigureAwait(true);
-    Assert.InRange(git.Reads - baseline, 1, 3);
+    await Task.Delay(2500, TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Assert.InRange(git.Reads - baseline, 1, 2);
   }
 
   [Fact]

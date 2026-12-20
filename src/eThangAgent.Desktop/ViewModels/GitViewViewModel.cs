@@ -38,6 +38,7 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   private static readonly char[] PathSeparators = [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar];
 
   private readonly string _workspaceRoot;
+  private readonly TimeSpan _debounce;
   private readonly IGitRepositoryAccess? _git;
   private readonly Action<Action> _marshal;
   private readonly FileSystemWatcher? _worktreeWatcher;
@@ -55,11 +56,14 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
   /// <param name="marshal">Runs a render on the UI thread; inline when omitted.</param>
   /// <param name="openFile">Opens a file the diff pane names in the Files tab, or null when
   ///     this host offers none.</param>
+  /// <param name="debounce">How long a change waits before it refreshes, or null for
+  ///     <see cref="Debounce"/>.</param>
   public GitViewViewModel(string workspaceRoot, IGitRepositoryAccess? git, Action<Action> marshal,
-      Func<string, Task>? openFile = null)
+      Func<string, Task>? openFile = null, TimeSpan? debounce = null)
   {
     ArgumentNullException.ThrowIfNull(workspaceRoot);
     _workspaceRoot = workspaceRoot;
+    _debounce = debounce ?? Debounce;
     _git = git;
     _marshal = marshal ?? throw new ArgumentNullException(nameof(marshal));
     Diff = new GitDiffViewModel(openFile);
@@ -641,7 +645,7 @@ internal sealed partial class GitViewViewModel : ObservableObject, IDisposable
 
         try
         {
-          await Task.Delay(Debounce, ct).ConfigureAwait(false);
+          await Task.Delay(_debounce, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
