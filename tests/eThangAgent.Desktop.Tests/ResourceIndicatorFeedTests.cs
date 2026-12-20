@@ -153,37 +153,29 @@ public sealed class ResourceIndicatorFeedTests
         await feed.PublishAsync(Tick(), TestContext.Current.CancellationToken).ConfigureAwait(false));
 
     // The headless dispatcher only runs when it is PUMPED, so the test pumps it rather
-    // than awaiting the publish. The loop is BOUNDED: a feed that never posts fails the
-    // assertion instead of hanging the suite.
+    // than awaiting the publish. The loop is bounded by the ceiling: a feed that never
+    // posts fails the assertion instead of hanging the suite.
     //
-    // YIELD BETWEEN PUMPS, DO NOT SPIN (2026-10-26): the publish awaits a store read whose
-    // continuation must be resumed BY THE THREAD POOL. A tight `Thread.Yield()` loop keeps
-    // this thread runnable and starves that pool on a busy machine, so the task under test
-    // never progresses and the failure reads as 'the feed never completed its publish' -
-    // a lie about the code under test. A real await hands the thread back, which is what
-    // production does.
-    // The bound is a CEILING, not a schedule: 500 one-millisecond turns is a fixed
-    // half-second of wall clock, which a loaded machine can spend without the pool ever
-    // resuming the store read. The loop runs until the ceiling, so the machine's speed
-    // decides how many turns it gets rather than how long it is allowed.
+    // The loop waits for BOTH facts: the publish returned, and the update landed on the
+    // UI thread. The feed posts the update and then returns, so the pump can run the
+    // post before the publish task's own completion is observed - stopping at the first
+    // of the two to arrive races the other. Each turn awaits a real delay, which hands
+    // the thread back so the pool can resume the store read.
     System.Diagnostics.Stopwatch elapsed = System.Diagnostics.Stopwatch.StartNew();
-    bool updated = false;
-    while (!updated && elapsed.Elapsed < TestCeiling.Value)
+    while ((onUiThread is null || !publish.IsCompleted) && elapsed.Elapsed < TestCeiling.Value)
     {
       Dispatcher.UIThread.RunJobs();
-      updated = onUiThread is not null || publish.IsCompleted;
-      if (!updated)
+      if (onUiThread is null || !publish.IsCompleted)
       {
         await Task.Delay(1, TestContext.Current.CancellationToken).ConfigureAwait(true);
       }
     }
 
-    // The scan above stops at the first sign of completion; one more pump drains the
-    // post the feed made after its read resolved.
+    // One more pump drains any post still queued behind the last one.
     Dispatcher.UIThread.RunJobs();
 
     Assert.True(publish.IsCompleted, "the feed never completed its publish");
-    Assert.True(updated, "the indicator was never updated");
+    Assert.True(onUiThread is not null, "the indicator was never updated");
     Assert.True(onUiThread, "the indicator must be updated on the UI thread");
   }
 

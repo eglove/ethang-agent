@@ -50,5 +50,6 @@
     <!-- The command line, the path resolution and the printed instructions are exercised
          in-process by the test assembly. -->
     <InternalsVisibleTo Include="eThangAgent.Cli.Tests" />
+    <InternalsVisibleTo Include="eThangAgent.Installer.Tests" />
   </ItemGroup>
 </Project>

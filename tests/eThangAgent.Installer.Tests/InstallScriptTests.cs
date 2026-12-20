@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using eThangAgent.Cli;
 using eThangAgent.TestSupport;
 
 namespace eThangAgent.Installer.Tests;
@@ -9,7 +10,32 @@ namespace eThangAgent.Installer.Tests;
 [Trait("Category", "Process")]
 public sealed class InstallScriptTests
 {
-  private const string InstalledVersion = "0.2.0";
+  /// <summary>The version this build carries: the staged launcher is stamped from it, so
+  ///     the fixture reads it instead of restating a release number that moves with every bump.
+  ///     </summary>
+  private static readonly Version BuildVersion = Version.Parse(ProductVersion.Current);
+
+  /// <summary>The version the installed launcher reports.</summary>
+  private static string InstalledVersion => ProductVersion.Current;
+
+  /// <summary>A version above the build's: the next patch.</summary>
+  private static string NewerVersion { get; } = Format(new Version(
+      BuildVersion.Major, BuildVersion.Minor, Math.Max(BuildVersion.Build, 0) + 1));
+
+  /// <summary>A version below the build's: the patch before it, or the minor before that
+  ///     when the build sits on a fresh patch.</summary>
+  private static string OlderVersion { get; } = Format(Older(BuildVersion));
+
+  private static string Format(Version version) => string.Create(CultureInfo.InvariantCulture,
+      $"{version.Major}.{version.Minor}.{Math.Max(version.Build, 0)}");
+
+  private static Version Older(Version version) => version switch
+  {
+    { Build: > 0 } => new Version(version.Major, version.Minor, version.Build - 1),
+    { Minor: > 0 } => new Version(version.Major, version.Minor - 1, 0),
+    { Major: > 0 } => new Version(version.Major - 1, 0, 0),
+    _ => throw new InvalidOperationException("no version precedes " + Format(version) + "."),
+  };
 
   /// <summary>An empty directory receives the launcher.</summary>
   [Fact]
@@ -49,12 +75,12 @@ public sealed class InstallScriptTests
     string marker = Path.Combine(harness.InstallDir, "marker.txt");
     await File.WriteAllTextAsync(marker, "stale", TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-    ScriptResult result = await harness.InstallAsync("0.3.0").ConfigureAwait(true);
+    ScriptResult result = await harness.InstallAsync(NewerVersion).ConfigureAwait(true);
 
     Assert.Equal(0, result.ExitCode);
     Assert.False(File.Exists(marker), "the previous install survived the update: " + result.Report);
     Assert.True(File.Exists(Path.Combine(harness.InstallDir, "ethang-agent.exe")), result.Report);
-    Assert.Contains("Updated eThang Agent 0.3.0", result.Output, StringComparison.Ordinal);
+    Assert.Contains("Updated eThang Agent " + NewerVersion, result.Output, StringComparison.Ordinal);
   }
 
   /// <summary>An installed version newer than the one asked for is left alone.</summary>
@@ -66,11 +92,11 @@ public sealed class InstallScriptTests
     string marker = Path.Combine(harness.InstallDir, "marker.txt");
     await File.WriteAllTextAsync(marker, "kept", TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-    ScriptResult result = await harness.InstallAsync("0.1.0").ConfigureAwait(true);
+    ScriptResult result = await harness.InstallAsync(OlderVersion).ConfigureAwait(true);
 
     Assert.Equal(0, result.ExitCode);
     Assert.True(File.Exists(marker), result.Report);
-    Assert.Contains("is newer than 0.1.0", result.Output, StringComparison.Ordinal);
+    Assert.Contains("is newer than " + OlderVersion, result.Output, StringComparison.Ordinal);
   }
 
   /// <summary>A local source without the version it carries is refused before anything is
