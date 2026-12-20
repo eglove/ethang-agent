@@ -23,7 +23,7 @@ Leave the user PATH alone.
 Do not create the Start Menu shortcut.
 
 .EXAMPLE
-irm https://raw.githubusercontent.com/eglove/ethang-agent/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/eglove/ethang-agent/master/install.ps1 | iex
 #>
 [CmdletBinding()]
 param(
