@@ -1,17 +1,17 @@
 ---
 title: Workspace UI
-summary: A workspace can carry its own interface: C# compiled into the desktop, handed the workspace's seams.
+summary: Add a project-specific Avalonia panel to the desktop with C# source in the workspace.
 group: Guide
 order: "07"
 ---
 
-A workspace can carry its own interface: C# source the harness compiles and loads into the desktop, where it becomes an Avalonia control in the workspace's own tab. The control is built against the same assemblies the desktop runs and is handed the workspace's seams directly, so it reads and acts through what the harness's own views use - no port, no token and no HTTP client between them.
+A workspace can define its own tab in the desktop. You write Avalonia C# under `.ethang/ui`; the harness compiles it against the desktop's assemblies and gives it the same workspace services the built-in views use.
 
-## The declaration is one file
+Use a workspace UI for a project-specific panel, such as a release checklist, a document review view, or a status display over durable state.
 
-`.ethang/ui/Main.cs` is the whole of it. A workspace with that file has a UI and one without has none - nothing is switched on, registered or configured. Every other `.cs` file under `.ethang/ui` is compiled with it, except anything under a `bin` or `obj` directory.
+## Create the entry point
 
-A UI tab appears in the workspace's tab strip as soon as `Main.cs` exists - no restart - and disappears when the file is removed. The UI defines exactly one public class implementing `IWorkspaceUiEntry`.
+Create `.ethang/ui/Main.cs` with exactly one public class that implements `IWorkspaceUiEntry`:
 
 ```csharp
 using Avalonia.Controls;
@@ -27,22 +27,43 @@ public sealed class WorkspaceUi : IWorkspaceUiEntry
 }
 ```
 
-## What it is handed
+The harness compiles `Main.cs` and every other `.cs` file under `.ethang/ui`, excluding `bin` and `obj`. One public type must implement `IWorkspaceUiEntry`; none or more than one is refused.
 
-`Create` receives an `IWorkspaceUiContext`: the workspace it belongs to and the same seams the desktop's own views read and act through - git, the ledger, workflows, the database, state, usage, files, agents and navigation. Everything it returns is a `Result<T>`: branch on `IsSuccess` and show `Error.Message` rather than throwing.
+The **UI** tab appears when `Main.cs` exists and disappears when you remove it. Saving a change recompiles and replaces the control without restarting the desktop. Compiler errors appear in the panel.
 
-The [context reference](/docs/workspace-ui-context) lists every member.
+## Read and act through the context
 
-## The dependencies are the desktop's own
+`Create` receives an `IWorkspaceUiContext`. It exposes the workspace root and identity plus services for Git, files, durable state, experiments, workflows, agents, usage, the app database, and file navigation.
 
-Nothing is installed in the workspace: no project file, no package restore, no build step. The harness compiles the source with Roslyn against the assemblies the desktop already ships, so a UI imports the same versions the window is running - Avalonia, Lucide icons, CommunityToolkit.Mvvm, AvaloniaEdit, the data grid, MarkView and the harness's own domain assemblies.
+Operations that can fail return `Result<T>` or a domain record. Check `IsSuccess` and display `Error.Message` when an operation fails.
 
-Saving a file recompiles the source and swaps the control. When the compile fails, the panel shows the compiler's own message instead of the control.
+The [context reference](/docs/workspace-ui-context) lists every member and shows the file, agent, and workflow calls.
 
-## Checking the source without the desktop
+![The release panel in the cut-release demo, showing the main branch, two changed files, the next tag, six completed steps, and a Cut release button](/images/use-cases/release-panel.png)
 
-`ethang-agent --ui-check <workspace>` compiles the workspace's `.ethang/ui` source with the desktop's own compiler and prints the answer: `[workspace-ui] compiles`, or the compiler's diagnostics with exit code 1. It opens no window and writes nothing.
+*This panel comes from the demo's own `.ethang/ui` source and is rendered by the desktop's headless UI.*
 
-:::Callout{tone="note"}
-A workspace UI is not a browser page and not a plugin host. The source runs in the desktop process, trusted the way the workspace's own code is, and it reaches agents, workflows and files through the context's seams and nothing else.
+## Use the desktop's dependencies
+
+The workspace needs no project file, package restore, or separate build step. The harness uses Roslyn and assemblies already shipped with the desktop, including:
+
+- Avalonia controls, layout, and media
+- Lucide icons
+- CommunityToolkit.Mvvm
+- AvaloniaEdit and the data grid
+- MarkView
+- the harness's domain and context assemblies
+
+Your UI uses the same dependency versions as the running desktop.
+
+## Check without opening a window
+
+```text
+ethang-agent --ui-check C:\path\to\workspace
+```
+
+The command prints `[workspace-ui] compiles` on success. On failure, it prints the compiler diagnostics and exits with code `1`. It does not open a window or write workspace files.
+
+:::Callout{tone="warning"}
+A workspace UI runs as trusted C# inside the desktop process. It is not a browser page or a sandboxed plugin. Add UI source only to projects you trust.
 :::

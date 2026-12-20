@@ -1,34 +1,43 @@
 ---
 title: Workspaces
-summary: A workspace is a directory. Nothing about it is a file.
+summary: Project files stay in the directory; app records and settings stay in the database.
 group: Guide
 order: "02"
 ---
 
-A workspace is identified by its directory path and nothing else. Opening one writes nothing into it: the recent list, the workspace binding and every setting are rows in the app database.
+A workspace is a directory on your machine. Opening it gives the agent access to that project without creating configuration or state files in the directory.
 
-## What lives where
+## Files and app records
 
-| Concern | Where it lives |
+| Concern | Location |
 | --- | --- |
-| Recent workspaces, settings, conversations, state | The app database |
-| Session files and skill directories for every workspace | App Settings window |
-| Session files and skill directories for one workspace | Workspace settings window |
-| Trusted directories | Workspace settings window |
-| Authored UI | `.ethang/ui` in the workspace |
+| Project source, documents, and other authored files | The workspace directory |
+| Recent workspaces, conversations, durable state, and settings | The app database |
+| Session files and skill directories shared by every workspace | App **Settings** |
+| Session files, skill directories, and trusted directories for one workspace | **Workspace settings** |
+| Workflow directories | **App Settings** or **Workspace settings**, by scope |
+| A workspace-defined interface | `.ethang/ui` in the workspace |
 
-The app database is the only artifact the harness adds to your machine. No config files, no marker files, no scratch files, no caches on disk.
+The app database holds the harness's own records. The workspace holds your project's content. The exception is `.ethang/ui`, which is source you author and version with the project.
 
-## The one directory the harness reads
+![The Files view of the cut-release demo, with the project tree on the left and the selected C# workflow open on the right](/images/use-cases/workspace-anatomy.png)
 
-`.ethang` is the workspace's harness-facing directory, and `ui/` is the only thing the harness reads out of it. It is authored content that belongs to the project - versioned with it and reviewed with it. A workspace with no `.ethang/ui/Main.cs` has no UI; one with it gets a UI tab.
+*The Files view in the cut-release demo. The selected workflow is ordinary project source.*
 
-See [Workspace UI](/docs/workspace-ui) for what that source can do.
+## The optional `.ethang/ui` directory
+
+The harness reads only `ui/` under `.ethang`. If `.ethang/ui/Main.cs` exists, the workspace gets a **UI** tab. If it does not exist, opening the workspace does not create it.
+
+See [Workspace UI](/docs/workspace-ui) for the entry-point contract and a minimal example.
 
 ## Trusted directories
 
-A workspace's file tools reach its own root. Directories outside it are reachable only when you add them as trusted roots in the workspace settings window, and a root can be marked read only. A path outside the workspace and its trusted roots is refused by the mutating tools.
+File tools can reach the workspace root. To reach another directory, add it as a trusted root in **Workspace settings**. A read-only root allows reads and rejects writes. Paths outside the workspace and its trusted roots are refused.
 
-:::Callout{tone="note"}
-Settings split by scope: what applies to every workspace lives in the app Settings window, reachable with no workspace open. What is scoped to one workspace lives in its own settings window, reachable only while that workspace is open.
-:::
+Global settings are available from the launcher. Workspace settings are available only while that workspace is open.
+
+## Windows and processes
+
+One window belongs to one workspace for its whole life. Launching the app for a directory that is already open focuses the existing window instead of opening a second writer for the same history. Different directories run in independent processes.
+
+Closing a workspace stops its agents and background loops, then returns to the launcher.

@@ -3,7 +3,7 @@ import { Html } from "@effect/ui/html"
 import { Schema } from "effect"
 import { AppRoute } from "../routes.ts"
 
-const commitment = (
+const feature = (
   h: Html.H<never>,
   title: string,
   body: string
@@ -35,13 +35,13 @@ export const HomePage = Html.component({
     h.div.class("flex flex-col gap-14").children(
       h.section.class("flex flex-col gap-5 pt-6").children(
         h.p.class("text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]").children(
-          "AI agent harness"
+          "Windows desktop + local HTTP API"
         ),
         h.h1.class("max-w-2xl text-4xl font-bold leading-[1.1] tracking-tight sm:text-5xl").children(
           "A harness for stakeholders."
         ),
         h.p.class("max-w-2xl text-lg text-[var(--muted)]").children(
-          "eThang Agent is an AI agent harness for the person who decides what should be true. Anyone who can state the outcome can use it: the harness supplies the structure - skills, the scientific method, verification gates and strict tool contracts - so any model can complete complex work."
+          "eThang Agent runs AI sessions in a folder you choose. It supplies tools, procedures, durable records, and resumable workflows. You decide what done means and review the evidence."
         ),
         h.div.class("flex flex-wrap gap-3 pt-1").children(
           h.a.class(
@@ -59,45 +59,54 @@ export const HomePage = Html.component({
         )
       ),
       h.section.class("grid gap-4 sm:grid-cols-3").children(
-        commitment(
+        feature(
           h,
-          "Any work, any model",
-          "Complex work is decomposed until none of it requires smartness. The harness supplies the structure the model does not have to invent."
+          "Work in your project",
+          "Sessions read and change the directory you choose. Opening a workspace creates no configuration or state files in it."
         ),
-        commitment(
+        feature(
           h,
-          "Judgment stays with you",
-          "What the work is, why it matters and when it is done remain yours. Implementation belongs to the harness and the model."
+          "Inspect the work",
+          "Transcripts, tool results, workflow journals, and experiment notes give you a record to review later."
         ),
-        commitment(
+        feature(
           h,
-          "The harness orchestrates",
-          "Agents do not supervise other agents. Scheduling belongs to the harness, driven by the records the work itself produces."
+          "Resume repeated jobs",
+          "Workflow checkpoints preserve completed steps and agent reports. Repair a failure without spending another turn on work that already succeeded."
+        )
+      ),
+      h.figure.class("overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]").children(
+        h.img.class("block h-auto w-full")
+          .attr("src", "/images/use-cases/release-panel.png")
+          .attr("alt", "The cut-release demo's workspace UI, showing Git status, the next tag, and a completed workflow journal")
+          .attr("loading", "lazy"),
+        h.figcaption.class("border-t border-[var(--border)] px-4 py-3 text-sm text-[var(--muted)]").children(
+          "A project-defined release panel, rendered by the desktop. It reads Git state and workflow history through the workspace context."
         )
       ),
       h.section.class("flex flex-col gap-4").children(
-        h.h2.class("text-xl font-semibold tracking-tight").children("Start in one command"),
+        h.h2.class("text-xl font-semibold tracking-tight").children("Install and open a project"),
         h.pre.class(
           "overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--code-bg)] p-4 font-mono text-sm"
         ).children(
           h.code.children(
-            "ethang-agent C:\\path\\to\\workspace\n",
-            "ethang-agent --api"
+            "winget install --id eThang.agent\n",
+            "ethang-agent C:\\path\\to\\workspace\n"
           )
         ),
         h.p.class("text-sm text-[var(--muted)]").children(
-          "The desktop opens on a workspace launcher. Naming a directory opens it directly; --api prints how another agent starts the HTTP service."
+          "Configure an OpenRouter API key in Settings before starting a session. Run ethang-agent without a path to choose a folder in the launcher."
         )
       ),
       h.section.class("flex flex-col gap-4").children(
-        h.h2.class("text-xl font-semibold tracking-tight").children("Read the guide"),
+        h.h2.class("text-xl font-semibold tracking-tight").children("Read the documentation"),
         h.div.class("grid gap-3 sm:grid-cols-2").children(
-          docLink(h, "getting-started", "Getting started", "Install, launch and open your first workspace."),
-          docLink(h, "sessions", "Sessions and agents", "Conversations, background agents, steering and reports."),
-          docLink(h, "tools-and-skills", "Tools and skills", "What the model can do and how matched procedures are supplied."),
-          docLink(h, "workflows", "Workflows", "Scripted sequences of steps and sessions with a journal."),
-          docLink(h, "use-cases", "Use cases", "The jobs the harness fits, with example workflows and panels."),
-          docLink(h, "workspace-ui", "Workspace UI", "A workspace's own interface, compiled into the desktop.")
+          docLink(h, "getting-started", "Getting started", "Install, connect OpenRouter, and open your first workspace."),
+          docLink(h, "sessions", "Sessions and agents", "Run turns, steer active work, and read other agents' results."),
+          docLink(h, "workflows", "Workflows", "Checkpoint commands and agent sessions, then resume after a failure."),
+          docLink(h, "use-cases", "Use cases", "Explore release, test-triage, and document-answer demos."),
+          docLink(h, "workspace-ui", "Workspace UI", "Add a project-specific Avalonia panel to the desktop."),
+          docLink(h, "cli-and-api", "CLI and HTTP API", "Start the local service and drive sessions over HTTP.")
         )
       )
     )

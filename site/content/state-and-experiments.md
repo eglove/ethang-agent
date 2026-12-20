@@ -1,33 +1,45 @@
 ---
 title: State and experiments
-summary: Durable state is a row, and the experiment ledger records what the work showed.
+summary: Keep durable workspace records, experiment notes, and verifiable claims in the app database.
 group: Guide
 order: "06"
 ---
 
+The app database holds records that should outlive a conversation. Agents can read those records in later turns or sessions without creating state files in the workspace.
+
 ## Durable state
 
-A workspace's durable state is a set of keys in the app database. A key holds a value; an append adds one line atomically; a compare-and-swap write takes the version the writer read. Nothing is a file, so nothing has to be found, cleaned up or kept in sync.
+Durable state is a set of workspace-scoped keys and values. Use it for facts another session needs, such as a decision, a current status, or a handoff note.
 
-State keys are also how agents communicate when they need to: an agent writes what it found to a key and the next reader reads the record. There is no message channel between agents.
+| Operation | Behavior |
+| --- | --- |
+| `state.get` / `state.set` | Read or write a key |
+| `state.append` | Append one line atomically |
+| `state.delete` / `state.prune` | Delete one key or a namespace prefix |
+| `state.list` / `state.find` | List keys or search their contents |
+| `state.history` | Replay the state timeline |
 
-## The experiment ledger
+A write can use compare-and-swap: supply the version you read, and the store rejects the write if another writer changed the value first.
 
-The scientific loop records its work in a ledger: hypotheses, predictions, verdicts, observations, conclusions and skips. Each entry is appended to the ledger of a named experiment, and the ledger is what a later session reads to know what was already tried.
+Agents do not have a message channel. A state key is one way to leave a record for another agent to read.
+
+## Experiment ledger
+
+An experiment ledger records what was tried and what the evidence showed. Each named experiment has an append-only ledger containing:
 
 | Entry | What it records |
 | --- | --- |
-| Hypothesis | What is believed to be true, and what would falsify it |
-| Prediction | What should be observed if the hypothesis holds |
-| Verdict | Whether the prediction held, with the evidence |
-| Observation | A fact the experiment produced |
+| Hypothesis | What you believe and what would falsify it |
+| Prediction | What you expect to observe if the hypothesis holds |
+| Verdict | Whether the prediction held, with evidence |
+| Observation | A fact produced by the experiment |
 | Conclusion | What the experiment established |
-| Skip | Work that was considered and deliberately not done |
+| Skip | Work considered and deliberately not done |
 
-## Claims and evidence
+A later session can read the ledger instead of repeating a failed approach or losing the reasoning behind a decision.
 
-A claim attaches evidence to a transition between states, and verification runs that evidence fail-closed and certifies the result. Evidence is stored when the claim is made and run when it is verified, so a claim that was never checked stays visibly unchecked.
+## Claims and verification
 
-:::Callout{tone="tip"}
-A limitation you could remove is not a limitation to disclose; it is work you have not done. The ledger and the verification gate exist so that gap is visible before the report is written.
-:::
+`state.transition` attaches a claim and its evidence to a transition between states. The evidence is stored when the claim is made; it is not run at that moment.
+
+`state.verify` runs the attached evidence fail-closed and certifies the result. A claim that has not been checked remains distinguishable from one that passed verification.

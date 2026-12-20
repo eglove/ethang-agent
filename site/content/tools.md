@@ -1,103 +1,110 @@
 ---
 title: Tool catalog
-summary: What the model can do, grouped by area.
+summary: The model's available actions, grouped by task.
 group: Reference
 order: "02"
 ---
 
-Every capability is a tool with a strict contract. A tool error comes back to the model as a tool result, so the model reads it and corrects itself.
+Tools validate their inputs and return expected failures as tool results. The exact set can vary with host settings and configured services; `Tools.List()` reports what a session can actually use.
 
 ## Execution and files
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `exec` | Run a C# program in the workspace: call tools, run commands, read and write files |
-| `read` | Read lines from a text file |
+| `exec` | Run C# in the agent workspace, invoke tools, and start external commands |
+| `read` | Read a range of lines from a text file |
 | `write` | Create or overwrite a workspace file |
-| `edit` | Replace exact text in a file; several hunks apply atomically |
-| `find_files` | Search the workspace for files by name pattern |
-| `read_image` | Read an image file and attach it to the result |
-| `compose_image` | Draw an image from shapes and save it as a PNG |
+| `write_markdown` | Normalize Markdown or write it to a workspace file |
+| `edit` | Replace exact text; apply multiple hunks atomically |
+| `find_files` | Find workspace files by name pattern |
+| `read_image` | Read a PNG or JPEG and attach it to the result |
+| `compose_image` | Draw a PNG from validated shapes and text |
 
 ## Documents
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `docx` | Read, edit, create and inspect `.docx` documents |
-| `pdf` | Read, render, create and manipulate PDF documents |
-| `pptx` | Read, edit, create and inspect `.pptx` presentations |
+| `docx` | Read, create, edit, and inspect Word documents |
+| `pdf` | Read, render, create, and manipulate PDFs |
+| `pptx` | Read, create, edit, and inspect PowerPoint presentations |
 
-## Web, protocol and language servers
+## Web, desktop, and language services
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `web_fetch` | Fetch a web page or resource over HTTP(S) and return readable text |
-| `mcp` | List and call tools on configured MCP servers |
-| `lsp` | Language-server symbol navigation: definition, references, hover, rename |
-| `computer` | Control the desktop: observe, click, type, paste |
+| `web_fetch` | Fetch an HTTP(S) resource as readable text |
+| `mcp` | List or call tools on configured MCP servers |
+| `lsp` | Navigate language-server symbols, references, implementations, and renames |
+| `computer` | Observe and control the desktop when the host enables it |
 
 ## Git
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
 | `git_status` | Show branch and working-tree status |
-| `working_diff` | Show the staged, unstaged or full working-tree diff |
+| `working_diff` | Show staged, unstaged, or combined changes |
 | `git_commit` | Commit the index with a validated message |
-| `worktree` | List, create or remove a worktree |
+| `worktree` | List, create, or remove worktrees |
 
 ## Skills
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `skill_list` | List the available skills |
-| `skill_view` | Load a skill's full content by name |
-| `skill_search` | Search the community skills directory |
-| `skill_registry` | Install, update or uninstall a community skill |
-| `skill_invoke` | Invoke a named catalog skill on the user's behalf |
-| `skill_lint` | Check a skill's description against the trigger rules |
+| `skill_list` | List available skills |
+| `skill_view` | Load a skill by name |
+| `skill_search` | Search the community skill directory |
+| `skill_registry` | Install, update, or uninstall community skills |
+| `skill_invoke` | Invoke a catalog skill on the user's behalf |
+| `skill_lint` | Check a skill description against trigger rules |
 
 ## Agents
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
 | `agent.launch` | Start a sibling agent in the same workspace |
-| `agent.status` | Project an agent's current state |
-| `agent.result` | Fetch the final report of a settled agent |
-| `agent.resume` | Resume a settled agent with a new message |
+| `agent.status` | Read an agent's current state and recent activity |
+| `agent.result` | Read a settled agent's final report |
+| `agent.resume` | Resume a settled agent with another message |
 | `agent.cancel` | Interrupt a running agent |
 
 ## Workflows
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `workflow.create` | Create a workflow from a script, compiling it first |
-| `workflow.validate` | Compile a script and report what is wrong |
-| `workflow.edit-script` | Replace a workflow's script, compiling it first |
-| `workflow.start` | Create a run and hand it to the harness |
-| `workflow.resume-run` | Resume a run by replaying its script against its journal |
-| `workflow.pause` / `workflow.cancel-run` | Pause or cancel a run |
-| `workflow.run-status` | Render one run's journal |
-| `workflow.review` | Record a review verdict with scores and findings |
-| `workflow.show` / `workflow.index` / `workflow.scripts` | Read definitions, runs and scripts |
+| `workflow.create` | Compile and save a workflow from a script or path |
+| `workflow.validate` | Compile a script without saving it |
+| `workflow.edit-script` | Compile and replace a workflow's script |
+| `workflow.start` | Start a run from a workflow id or script path |
+| `workflow.pause` | Pause at the next step boundary |
+| `workflow.resume-run` | Replay a run against its journal and execute unfinished calls |
+| `workflow.cancel-run` | Cancel a run and its in-flight sessions |
+| `workflow.run-status` | Read a run's journal |
+| `workflow.review` | Record review scores, findings, and a verdict |
+| `workflow.show` | Read a workflow, its runs, and its script |
+| `workflow.index` | List workflows, optionally filtered by latest run status |
+| `workflow.scripts` | List scripts in configured workflow directories |
+| `workflow.remove` | Remove a workflow and its recorded runs |
 
 ## Durable state and experiments
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `state.get` / `state.set` / `state.delete` | Read and write a durable state key |
-| `state.append` | Append one line to a state value atomically |
-| `state.list` / `state.find` / `state.history` | List, search and replay state |
-| `state.transition` | Attach a claim with evidence |
-| `state.verify` | Run attached evidence fail-closed and certify |
-| `experiment` | Record hypotheses, predictions, verdicts, observations, conclusions and skips |
+| `state.get` / `state.set` / `state.delete` | Read, write, or delete a durable state key |
+| `state.append` | Append one line atomically |
+| `state.list` / `state.find` | List keys or search state |
+| `state.history` | Replay the state timeline |
+| `state.prune` | Delete keys under a namespace prefix |
+| `state.transition` | Attach a claim and its evidence to a state transition |
+| `state.verify` | Run attached evidence fail-closed and certify the result |
+| `experiment` | Record hypotheses, predictions, verdicts, observations, conclusions, and skips |
 
 ## Inspection and context
 
-| Tool | What it does |
+| Tool | Purpose |
 | --- | --- |
-| `db_schema` / `db_query` | Inspect the app's own database, read-only |
-| `sqlite_query` | Run a read-only query against a workspace SQLite file |
-| `context_edit` | List, remove, shorten or trim this conversation's own context |
-| `command_output` | Read the stored output of a user command |
+| `db_schema` / `db_query` | Inspect the app database with read-only SQL |
+| `sqlite_query` | Query a workspace SQLite file read-only |
+| `context_edit` | List, remove, shorten, or trim the current conversation's context |
+| `command_output` | Read output from a user-run `!` command |
 | `openrouter_management` | Manage OpenRouter provisioning keys |
-| `cycle_check` | Detect dependency cycles in a construction graph |
+| `cycle_check` | Detect dependency cycles in a supplied construction graph |

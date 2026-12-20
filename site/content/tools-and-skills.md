@@ -1,30 +1,30 @@
 ---
 title: Tools and skills
-summary: Tools are the agent's hands; skills are the procedures it is handed when one matches.
+summary: Tools let the agent act; skills give it procedures for particular kinds of work.
 group: Guide
 order: "04"
 ---
 
 ## Tools
 
-Everything the model can do is a tool, and every tool is a first-class surface with a strict contract. A tool demands strictly correct input and answers with an explicit format description, so the model never has to guess what it is looking at. A tool error comes back to the model as a tool result so it can self-correct - never as a turn-ending crash.
+A tool gives the model a defined way to read information or make a change. Tools cover files, commands, tests, Git, documents, images, browser and desktop control, app state, workflows, and more.
 
-Tools cover the file system, running commands and tests, git, the app's own database and state, workflows, the experiment ledger, documents, images, the browser and the desktop. The [tool catalog](/docs/tools) lists them.
+Every tool has an input contract. Invalid input returns an error to the model as a tool result, where the model can read it and correct the call. Expected tool failures do not crash the session.
+
+The [tool catalog](/docs/tools) groups the available tools by task. Host settings and configured services can change the exact set available to a session.
 
 ## Skills
 
-A skill is a matched procedure. When a task matches one, the harness hands the model the skill's body and it follows it: the scientific loop for non-trivial work, systematic debugging, test-driven development, verification before completion, and the rest.
+A skill contains instructions for a kind of task. Debugging, test-driven development, writing, verification, and other skills give the model a procedure to follow instead of asking it to invent one for every task.
 
-Skills live in skill directories: some ship with the harness, some apply to every workspace, and some belong to one workspace. A skill the user names is loaded even when it is not auto-listed.
+Skills can ship with the harness, apply to every workspace, or belong to one workspace. When a task matches a skill, the model loads it before relying on it. You can also name a skill explicitly; a named skill loads even when it was not listed automatically.
 
-:::Callout{tone="note"}
-Skills carry the procedure so the model does not have to invent it. That is the first commitment: complex work is decomposed until none of it requires smartness.
-:::
+## How work gets checked
 
-## The scientific loop
+Non-trivial work follows a scientific loop: observe the current state, form a hypothesis, make a prediction, test it, analyze the result, and report the evidence. Different tasks use different parts of that loop. A bug fix needs a failing reproduction and a passing check; documentation needs claims supported by their sources.
 
-Non-trivial work runs the scientific loop: observe, hypothesize, predict, experiment, analyze, report. The plan is the observation leg - present what you will do, then stop. The experiment ledger records what the experiment showed. Verification proves the claim before it is reported.
+Verification is part of the work. A claim that a fix passed needs a real build, test, or other check behind it.
 
-## Mechanical solutions first
+## Prefer a mechanical check
 
-When a task can be done by a tool, a validation, a specification or an automated gate, that is what gets built - not a model action done by hand. A missing capability is a missing tool, not a one-off script.
+When a validation, specification, or tool can perform a task reliably, the harness prefers it over asking the model to repeat the work by hand. Model judgment is reserved for the parts that need it.

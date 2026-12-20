@@ -1,54 +1,68 @@
 ---
 title: CLI and HTTP API
-summary: The launcher opens workspaces; the API lets another agent drive a session.
+summary: Start the local service and drive agent sessions over HTTP.
 group: Guide
 order: "08"
 ---
 
-## The launcher
+The desktop and the HTTP service run the same agent against the same workspace and database. Use the desktop for interactive work and the service when another local program needs to open or drive a session.
 
-`ethang-agent` is the command. With no argument it opens the desktop on its workspace launcher; with a directory it opens that workspace directly. The launcher is a console executable, so what it prints reaches the terminal it was run from, and it writes nothing to disk.
+## Start the service
 
 ```text
-ethang-agent
-ethang-agent C:\path\to\workspace
 ethang-agent --api
-ethang-agent --ui-check C:\path\to\workspace
 ```
 
-The full list, with exit codes, is in the [CLI reference](/docs/cli).
+This prints the service executable's full path and the commands for your installation. The service is a separate executable, not a mode of the desktop. It binds only `127.0.0.1` and uses port `8787` unless an option or stored preference selects another port.
 
-## The HTTP API
+After starting the executable, read its `listening ...` line for the actual address. With the default port, you can read the OpenAPI document and model list with:
 
-`ethang-agent --api` prints how another agent starts the HTTP service and reads its OpenAPI document, naming the executable that sits beside the launcher. The service binds `127.0.0.1` only, so it is reachable from this machine and nowhere else.
+```text
+curl http://127.0.0.1:8787/openapi/v1.json
+curl http://127.0.0.1:8787/v1/models
+```
 
-The OpenAPI document is generated from the mapped endpoints, so it is the authoritative description of every route, request and response. `GET /v1/health` names that path too, and reports whether a provider credential is configured.
+The generated OpenAPI document is the authoritative schema for routes, requests, and responses. `GET /v1/health` also reports the database, provider, credential status, and OpenAPI path.
 
-## The surface
+## Session endpoints
 
-| Method | Path | What it does |
+| Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/v1/health` | The database served, and whether a credential is configured |
-| GET | `/v1/models` | The model ids a session can be opened on |
-| POST | `/v1/sessions` | Open a session on a workspace and model |
-| GET | `/v1/sessions` | The sessions this server has open |
-| GET | `/v1/sessions/{id}` | One open session |
-| POST | `/v1/sessions/{id}/model` | The model the next turn runs on |
-| POST | `/v1/sessions/{id}/messages` | One turn, streamed |
-| GET | `/v1/sessions/{id}/messages` | The persisted transcript, oldest first |
-| POST | `/v1/sessions/{id}/interrupt` | Stop the turn that is running |
+| GET | `/v1/health` | Read service and provider status |
+| GET | `/v1/models` | List models available for new sessions |
+| POST | `/v1/sessions` | Open a session with `{"workspace":"<absolute dir>","model":"<id>"}` |
+| GET | `/v1/sessions` | List sessions open on this server |
+| GET | `/v1/sessions/{id}` | Read one open session |
+| POST | `/v1/sessions/{id}/model` | Set the next turn's model with `{"modelId":"<id>"}` |
+| POST | `/v1/sessions/{id}/messages` | Run one streamed turn with `{"text":"..."}` |
+| GET | `/v1/sessions/{id}/messages` | Read the persisted transcript, oldest first |
+| POST | `/v1/sessions/{id}/interrupt` | Interrupt the running turn |
 | DELETE | `/v1/sessions/{id}` | Close the session |
 
-## Reading a turn
+## Read a streamed turn
 
-A session runs one turn at a time: a second POST to its messages endpoint while a turn is running answers `409 TurnInFlight`. That endpoint streams `text/event-stream`, and every `data:` line is one JSON frame of the shape `{"kind":...,"payload":...}`.
+A session runs one turn at a time. If a turn is already running, another `POST` to its messages endpoint returns `409 TurnInFlight`.
 
-The kinds are `delta`, `reasoning`, `notice`, `tool`, `context`, `usage`, `progress`, `rewind` and `model-dropped`. The last frame is `settled` (the payload is the answer) or `error` (the payload is `{"code":"...","message":"..."}`).
+The messages endpoint streams `text/event-stream`. Each `data:` line contains one JSON frame:
+
+```json
+{"kind":"...","payload":...}
+```
+
+Frame kinds are `delta`, `reasoning`, `notice`, `tool`, `context`, `usage`, `progress`, `rewind`, and `model-dropped`. The final frame is `settled`, whose payload is the answer, or `error`, whose payload contains `code` and `message`.
 
 :::Callout{tone="tip"}
-A dropped connection does not stop the turn: the answer is persisted as it runs, so read it back from `GET /v1/sessions/{id}/messages`.
+Disconnecting the HTTP client does not stop the turn. The transcript is persisted as the turn runs, so you can retrieve it later from `GET /v1/sessions/{id}/messages`.
 :::
 
-## Authentication
+## Authenticate requests
 
-A server started with `--token`, or one that has a stored token, requires `Authorization: Bearer <token>` on every request, the OpenAPI document included. A server with no token configured accepts any local caller.
+A server started with `--token`, or one with a stored token, requires this header on every request, including the OpenAPI document:
+
+```text
+Authorization: Bearer <token>
+```
+
+Without a configured token, any process on the local machine can call the service. The listener is not exposed to other machines.
+
+For launcher commands, service options, and exit codes, see the [CLI reference](/docs/cli).

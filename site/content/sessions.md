@@ -1,32 +1,40 @@
 ---
 title: Sessions and agents
-summary: A conversation runs one turn at a time; background agents run beside you.
+summary: Run one turn at a time, steer active work, and read other agents' results.
 group: Guide
 order: "03"
 ---
 
-An agent is a session. Every session runs in its own conversation host process, which is why a long turn never blocks the window and why closing a workspace tears down every agent it started.
+An agent is a session: a conversation, a model choice, and a running context in a workspace. Each session has its own conversation host process, so a long turn does not block the desktop.
 
-## A turn
+## Run a turn
 
-A session runs one turn at a time. A turn is one request to the model plus the tool calls it makes until it settles with an answer or an error. While a turn is running, the transcript streams what the model does: text deltas, reasoning, tool calls and their results, usage, and progress.
+A turn starts with your message and continues through model responses and tool calls until it produces an answer or an error. The transcript streams text, reasoning, tool activity, usage, and progress as they arrive.
 
-A dropped connection does not stop the turn. The answer is persisted as it runs, so it can be read back later.
+A session runs one turn at a time. When the turn settles, you can send another message in the same conversation.
 
-## Background agents
+## Steer or interrupt
 
-A background agent is a session with no tab and no card. It runs in the same workspace, beside your conversation, and reports when it settles. Nothing gates how many you start; each launch is a session and its own host process, so the count is yours to keep.
+You can type while a turn is running. Your message enters the conversation at the agent's next safe point, such as an iteration boundary, rather than interrupting a tool call halfway through its protocol exchange.
 
-Agents do not supervise other agents and do not message each other. If you need another agent's outcome, you read its record. Scheduling belongs to the harness, driven by the records the work itself produces.
+The interrupt action stops the current turn. The session remains open, and its transcript remains available.
 
-## Steering
+## Add another agent
 
-Typing into a running session is the one channel that reaches the model mid-turn: it arrives at the model's next safe point. Stopping a turn is the interrupt action; the session stays open and the next turn starts fresh.
+The **+** control adds another session in the workspace. A model can also launch a sibling agent with `agent.launch`. That agent starts with the prompt it was given, inherits nothing from the caller's conversation, and appears in a cell beside the caller.
 
-## The model choice
+Each launch creates another session and host process. Use separate agents for independent work that benefits from a separate context.
 
-A session is wired to one provider. The model choice is the ordered model list with its vendors, the routing variant, the retention tier, reasoning effort and the sampling knobs. A choice that names only some members overrides those and keeps the rest; a session with no choice inherits the workspace's stored choice in full.
+A workspace UI can also start a background agent with no cell or tab. See [Workspace UI context](/docs/workspace-ui-context) for that API.
 
-:::Callout{tone="tip"}
-Switching providers is a different experience by design. The domain model speaks in provider-neutral concepts and each provider's ACL implements them.
-:::
+## Read another agent's outcome
+
+A launch returns the new agent's id without waiting for its work to finish. `agent.status` reports its current state and recent activity. `agent.result` returns its report after it settles. A settled agent can receive another message through `agent.resume`.
+
+Agents do not message or supervise one another. They communicate through records such as workflow results and durable state. The harness schedules workflow sessions; an individual agent does not decide what runs next.
+
+## Choose a model
+
+A session inherits the workspace's stored model choice. A choice can include an ordered model list and vendors, routing variant, retention tier, reasoning effort, and sampling settings. If you override only some settings, the others remain inherited.
+
+Each session uses one provider. Provider configuration lives in **Settings**; model changes apply to the next turn.

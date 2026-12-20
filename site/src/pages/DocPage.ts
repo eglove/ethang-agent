@@ -55,7 +55,7 @@ export const DocPage = Html.component({
     if (doc === undefined) {
       return h.section.class("flex flex-col gap-3").children(
         h.h1.class("text-2xl font-bold").children("Page not found"),
-        h.p.class("text-[var(--muted)]").children("There is no page at this address.")
+        h.p.class("text-[var(--muted)]").children("This documentation page does not exist. Use the navigation to choose another page.")
       )
     }
     const blocks = Markdown.viewBlocks(h, Markdown.decodeDocument(doc.document), {
