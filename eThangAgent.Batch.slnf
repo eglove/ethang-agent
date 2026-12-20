@@ -15,6 +15,7 @@
       "tests/eThangAgent.Desktop.Tests/eThangAgent.Desktop.Tests.csproj",
       "tests/eThangAgent.Api.Tests/eThangAgent.Api.Tests.csproj",
       "tests/eThangAgent.Cli.Tests/eThangAgent.Cli.Tests.csproj",
+      "tests/eThangAgent.Installer.Tests/eThangAgent.Installer.Tests.csproj",
       "tests/eThangAgent.Documents.ACL.Tests/eThangAgent.Documents.ACL.Tests.csproj",
       "tests/eThangAgent.FileSystem.ACL.Tests/eThangAgent.FileSystem.ACL.Tests.csproj",
       "tests/eThangAgent.ImageComposition.ACL.Tests/eThangAgent.ImageComposition.ACL.Tests.csproj",

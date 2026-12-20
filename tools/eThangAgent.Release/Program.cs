@@ -68,6 +68,7 @@ internal static class Program
     int symbolsRemoved = RemoveDebugSymbols(publishDir);
     string archive = CreateArchive(publishDir, outDir, options.Version);
     string sha256 = ComputeSha256(archive);
+    string checksum = WriteChecksum(archive, sha256);
 
     string manifestDir = Path.Combine(outDir, "winget");
     _ = Directory.CreateDirectory(manifestDir);
@@ -76,6 +77,7 @@ internal static class Program
     StringBuilder summary = new();
     Line(summary, "archive=" + archive);
     Line(summary, "sha256=" + sha256);
+    Line(summary, "checksum=" + checksum);
     Line(summary, "manifests=" + manifestDir);
     Line(summary, "debug-symbols-removed=" + symbolsRemoved.ToString(CultureInfo.InvariantCulture));
     Console.WriteLine(summary.ToString());
@@ -173,6 +175,13 @@ internal static class Program
 
     ZipFile.CreateFromDirectory(publishDir, archive, CompressionLevel.SmallestSize, includeBaseDirectory: false);
     return archive;
+  }
+
+  private static string WriteChecksum(string archive, string sha256)
+  {
+    string checksum = archive + ".sha256";
+    WriteManifest(checksum, sha256 + "  " + Path.GetFileName(archive) + "\n");
+    return checksum;
   }
 
   private static string ComputeSha256(string path)

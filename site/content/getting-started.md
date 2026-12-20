@@ -7,6 +7,22 @@ order: "01"
 
 eThang Agent is a Windows desktop app that runs AI agent sessions in a folder you choose. You describe the result you want. The agent works with the project's files and tools, then reports what it did and verified.
 
+## Install
+
+Run this in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/eglove/ethang-agent/main/install.ps1 | iex
+```
+
+The script downloads the latest release, verifies its SHA-256 checksum, installs it to `%LOCALAPPDATA%\Programs\eThangAgent`, adds that directory to your user PATH, and creates a Start Menu shortcut. Running it again updates an older install in place and does nothing when you already have the latest version. Close eThang Agent before updating it; the script refuses while it is running.
+
+To install a named version instead of the latest:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/eglove/ethang-agent/main/install.ps1))) -Version 0.2.0
+```
+
 ## Connect a model provider
 
 Run `ethang-agent` with no arguments to open the workspace launcher. Open **Settings** and configure your OpenRouter API key. You can do this before opening a workspace.

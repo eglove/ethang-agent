@@ -65,6 +65,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" \
             "dist/eThangAgent-${{ steps.version.outputs.value }}-win-x64.zip" \
+            "dist/eThangAgent-${{ steps.version.outputs.value }}-win-x64.zip.sha256" \
             --title "$GITHUB_REF_NAME" \
             --generate-notes
 

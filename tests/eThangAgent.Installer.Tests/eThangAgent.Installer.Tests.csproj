@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- The installer drives the launcher executable, so its tests share that target and
+         carry a real launcher beside them to install from. -->
+    <TargetFramework>net11.0-windows</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/eThangAgent.Cli/eThangAgent.Cli.csproj" />
+    <!-- The ceiling and the opt-in skip have one source of truth (issue #366). -->
+    <ProjectReference Include="../eThangAgent.TestSupport/eThangAgent.TestSupport.csproj" />
+  </ItemGroup>
+</Project>
