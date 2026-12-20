@@ -106,6 +106,6 @@ A step can fail after making a change but before its success is recorded. Make s
 
 ## Complete examples and review
 
-The repository includes a [release workflow](https://github.com/eglove/ethang-agent/blob/main/demos/cut-release/workflows/cut-release.cs) and a [parallel test-triage workflow](https://github.com/eglove/ethang-agent/blob/main/demos/flaky-triage/workflows/triage.cs). Their demo READMEs explain how to materialize and open them.
+The repository includes a [release workflow](https://github.com/eglove/ethang-agent/blob/master/demos/cut-release/workflows/cut-release.cs) and a [parallel test-triage workflow](https://github.com/eglove/ethang-agent/blob/master/demos/flaky-triage/workflows/triage.cs). Their demo READMEs explain how to materialize and open them.
 
 `workflow.review` records scores and findings for requirement coverage, testability, blast radius, and step design. Use a separate review session when the verdict should be independent of the implementer.

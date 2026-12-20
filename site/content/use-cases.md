@@ -17,13 +17,13 @@ eThang Agent fits work centered on a project folder: maintaining code, reviewing
 
 ## Try the included demos
 
-The repository's [`demos`](https://github.com/eglove/ethang-agent/tree/main/demos) directory contains the examples below. Each README supplies a `materialize` command that copies the demo into a throwaway directory. Where a demo includes a workflow, materializing also seeds a completed run so you can inspect it without a provider key or model call.
+The repository's [`demos`](https://github.com/eglove/ethang-agent/tree/master/demos) directory contains the examples below. Each README supplies a `materialize` command that copies the demo into a throwaway directory. Where a demo includes a workflow, materializing also seeds a completed run so you can inspect it without a provider key or model call.
 
 Every screenshot on this site is a headless rendering of the real desktop view over these demo files. Nothing in the images is a redrawn interface.
 
 ## Maintain a release
 
-The [`cut-release`](https://github.com/eglove/ethang-agent/tree/main/demos/cut-release) demo combines a small billing library, a release workflow, and a release panel.
+The [`cut-release`](https://github.com/eglove/ethang-agent/tree/master/demos/cut-release) demo combines a small billing library, a release workflow, and a release panel.
 
 The workflow reads the branch, recent commits, and `VERSION`; asks an agent to draft the changelog; writes the file; and tags the commit. If the tag step fails, you can fix the cause and resume without repeating the successful changelog step.
 
@@ -31,7 +31,7 @@ The workspace UI reads Git state and the workflow journal. Its **Cut release** b
 
 ## Triage failing tests
 
-The [`flaky-triage`](https://github.com/eglove/ethang-agent/tree/main/demos/flaky-triage) demo runs a test command, collects failure lines, gives each failure its own agent session, and gathers the findings.
+The [`flaky-triage`](https://github.com/eglove/ethang-agent/tree/master/demos/flaky-triage) demo runs a test command, collects failure lines, gives each failure its own agent session, and gathers the findings.
 
 ![The Workflows view for flaky-triage, showing the run and failures steps, a parallel triage node, and the final gather node](/images/use-cases/triage-workflow.png)
 
@@ -41,7 +41,7 @@ The demo uses `Parallel`, so an item failure fails the run after in-flight items
 
 ## Review answers against documents
 
-The [`document-answer`](https://github.com/eglove/ethang-agent/tree/main/demos/document-answer) demo contains an annual report and a `questions.md` file with saved answers. Its workspace UI reads those answers and displays a source button for each one. Clicking a button opens `annual-report.pdf` in the **Files** tab.
+The [`document-answer`](https://github.com/eglove/ethang-agent/tree/master/demos/document-answer) demo contains an annual report and a `questions.md` file with saved answers. Its workspace UI reads those answers and displays a source button for each one. Clicking a button opens `annual-report.pdf` in the **Files** tab.
 
 ![The document-answer panel showing three saved answers, each with a button that opens annual-report.pdf](/images/use-cases/document-answer.png)
 
