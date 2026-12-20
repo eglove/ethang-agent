@@ -26,37 +26,7 @@ The maintainer of a repository has the folder already, and the jobs that repeat 
 ![The cut-release workflow: fetch, changelog, bump, tag and publish, with the journal showing a failure at tag and the completed steps answered from the record](/images/use-cases/release-workflow.png)
 
 ```csharp
-// Cut release
-//
-// Goal: write the changelog for the current version and tag the commit.
-// Architecture: branch, log and version as steps; changelog as a session; land and tag as steps.
-
-var branch = Workflow.Step("branch", () =>
-    Shell("git", "rev-parse", "--abbrev-ref", "HEAD").Stdout.Trim());
-if (branch != "main")
-{
-    Workflow.Fail("releases are cut from main; this checkout is on " + branch + ".");
-}
-
-var log = Workflow.Step("log", () => Shell("git", "log", "--oneline", "-20").Stdout);
-var version = Workflow.Step("version", () =>
-    File.ReadAllText(Path.Combine(Workspace, "VERSION")).Trim());
-
-var changelog = Workflow.Agent("changelog",
-    "Write the changelog for v" + version + " from these commits:\n" + log);
-
-Workflow.Step("land", () =>
-{
-    File.WriteAllText(Path.Combine(Workspace, "CHANGELOG.md"), changelog);
-    return "CHANGELOG.md";
-});
-
-var tagged = Workflow.Step("tag", () => Shell("git", "tag", "v" + version).ExitCode == 0);
-if (!tagged)
-{
-    Workflow.Fail("git tag v" + version + " failed; fix the cause and resume.");
-}
-return "v" + version;
+// include: demos/cut-release/workflows/cut-release.cs
 ```
 
 The repository's own tab shows what the maintainer looks at before pressing the button: the branch, the last run's steps and the runs before it. It reads git, runs and journals through the [context's seams](/docs/workspace-ui-context), so there is no port, token or HTTP client between the panel and the workspace. The panel above is the one in [`demos/cut-release`](https://github.com/eglove/ethang-agent/tree/main/demos/cut-release), rendered from its own source.
