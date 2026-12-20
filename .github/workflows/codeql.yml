@@ -46,7 +46,7 @@ jobs:
       # build-mode: manual - the database is built by the Build step below, not by an
       # inferred build command.
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: csharp
           build-mode: manual
@@ -56,6 +56,6 @@ jobs:
         run: dotnet build eThangAgent.slnx -c Release --nologo
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@faf3e3d1797bc5b1e86869552ce4a683cbc8d678 # v4.39.7
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:csharp"
