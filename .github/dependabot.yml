@@ -4,6 +4,8 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns:
@@ -12,6 +14,22 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+    ignore:
+      # xunit.v3 4.x is binary-incompatible with Avalonia.Headless.XUnit 12.2.x.
+      - dependency-name: "xunit.*"
+        update-types:
+          - version-update:semver-major
+      # The Microsoft.Testing.Platform extensions stay on the generation xunit.v3 3.2.x
+      # bridges through; a major bump breaks the test host at startup.
+      - dependency-name: "Microsoft.Testing.Extensions.*"
+        update-types:
+          - version-update:semver-major
+      # PDFsharp 6.5+ requires an AGPL or commercial licence selection.
+      - dependency-name: PDFsharp
+        versions:
+          - ">= 6.5"
     groups:
       nuget:
         patterns:
