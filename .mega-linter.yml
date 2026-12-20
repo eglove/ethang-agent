@@ -13,7 +13,7 @@ DISABLE_LINTERS:
   # The documentation site is its own TypeScript project: its CI job typechecks it with the
   # Effect language service and builds it, so the embedded TypeScript linters - which have no
   # config in this repo and would impose a foreign style - are off.
-  - TYPESCRIPT_ESLINT
+  - TYPESCRIPT_ES
   - TYPESCRIPT_PRETTIER
   - TYPESCRIPT_STANDARD
 
@@ -22,4 +22,8 @@ ADDITIONAL_EXCLUDED_DIRECTORIES:
   - site/node_modules
   - site/dist
   - site/.wrangler
+
+# The site's links are routes its own build resolves and checks; lychee resolves links
+# against the files on disk and cannot know them.
+SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: "site/"
 
