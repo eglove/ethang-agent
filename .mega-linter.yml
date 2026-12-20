@@ -27,3 +27,9 @@ ADDITIONAL_EXCLUDED_DIRECTORIES:
 # against the files on disk and cannot know them.
 SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: "site/"
 
+# The site's stylesheet uses Tailwind's at-rules and its index.html is a shell whose title the
+# framework writes per page, so the stock CSS and HTML linters have nothing to judge there.
+CSS_STYLELINT_FILTER_REGEX_EXCLUDE: "site/"
+HTML_DJLINT_FILTER_REGEX_EXCLUDE: "site/"
+HTML_HTMLHINT_FILTER_REGEX_EXCLUDE: "site/"
+
