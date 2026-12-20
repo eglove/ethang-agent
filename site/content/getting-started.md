@@ -1,19 +1,11 @@
 ---
 title: Getting started
-summary: Install eThang Agent, connect a model provider, and start your first session.
+summary: Connect a model provider, open a workspace, and start your first session.
 group: Guide
 order: "01"
 ---
 
 eThang Agent is a Windows desktop app that runs AI agent sessions in a folder you choose. You describe the result you want. The agent works with the project's files and tools, then reports what it did and verified.
-
-## Install
-
-```text
-winget install --id eThang.agent
-```
-
-winget installs a portable archive under `%LOCALAPPDATA%\Microsoft\WinGet\Packages` and adds `ethang-agent` to your `PATH`. No elevation is required.
 
 ## Connect a model provider
 

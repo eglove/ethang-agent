@@ -85,12 +85,11 @@ export const HomePage = Html.component({
         )
       ),
       h.section.class("flex flex-col gap-4").children(
-        h.h2.class("text-xl font-semibold tracking-tight").children("Install and open a project"),
+        h.h2.class("text-xl font-semibold tracking-tight").children("Open a project"),
         h.pre.class(
           "overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--code-bg)] p-4 font-mono text-sm"
         ).children(
           h.code.children(
-            "winget install --id eThang.agent\n",
             "ethang-agent C:\\path\\to\\workspace\n"
           )
         ),
@@ -101,7 +100,7 @@ export const HomePage = Html.component({
       h.section.class("flex flex-col gap-4").children(
         h.h2.class("text-xl font-semibold tracking-tight").children("Read the documentation"),
         h.div.class("grid gap-3 sm:grid-cols-2").children(
-          docLink(h, "getting-started", "Getting started", "Install, connect OpenRouter, and open your first workspace."),
+          docLink(h, "getting-started", "Getting started", "Connect OpenRouter and open your first workspace."),
           docLink(h, "sessions", "Sessions and agents", "Run turns, steer active work, and read other agents' results."),
           docLink(h, "workflows", "Workflows", "Checkpoint commands and agent sessions, then resume after a failure."),
           docLink(h, "use-cases", "Use cases", "Explore release, test-triage, and document-answer demos."),
