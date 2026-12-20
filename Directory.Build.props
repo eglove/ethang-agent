@@ -8,6 +8,10 @@
          manifest carry. A release tag must match it. -->
     <Version>0.2.0</Version>
 
+    <!-- Lets a non-Windows host restore and build the Windows-targeted projects; a no-op on
+         Windows. The dependency submission workflow restores every project on a Linux runner. -->
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+
     <!-- No warnings. Ever. -->
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
 
