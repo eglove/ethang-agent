@@ -46,7 +46,7 @@ public class TurnResilienceE2ETests
     // The answer is rendered, and the retry line names the attempt and the wait.
     Assert.Contains(host.Vm.Transcript.Entries.OfType<AssistantTextEntry>(),
         entry => entry.Text.Contains("answered after the wait", StringComparison.Ordinal));
-    Assert.Contains(host.Vm.Transcript.Notices,
+    Assert.Contains(host.Vm.Transcript.Notices(),
         notice => notice.Contains("retry 2 of 6", StringComparison.Ordinal));
 
     // The turn persisted ONE user message: a retry resends the request, not the input.
@@ -84,7 +84,7 @@ public class TurnResilienceE2ETests
     // The backup served the turn, and one drop line names the model that was removed.
     Assert.Contains(host.Vm.Transcript.Entries.OfType<AssistantTextEntry>(),
         entry => entry.Text.Contains("answered by the backup", StringComparison.Ordinal));
-    Assert.Contains(host.Vm.Transcript.Notices,
+    Assert.Contains(host.Vm.Transcript.Notices(),
         notice => notice.Contains("removed for this session", StringComparison.Ordinal)
             && notice.Contains("1 model left", StringComparison.Ordinal));
 
@@ -119,9 +119,9 @@ public class TurnResilienceE2ETests
         TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     // The provider's own text is what the user reads, and no drop was recorded.
-    Assert.Contains(host.Vm.Transcript.Notices,
+    Assert.Contains(host.Vm.Transcript.Notices(),
         notice => notice.Contains("ProviderUnauthorized", StringComparison.Ordinal));
-    Assert.DoesNotContain(host.Vm.Transcript.Notices,
+    Assert.DoesNotContain(host.Vm.Transcript.Notices(),
         notice => notice.Contains("removed for this session", StringComparison.Ordinal));
     Assert.DoesNotContain(host.Vm.Transcript.Entries.OfType<AssistantTextEntry>(),
         entry => entry.Text.Contains("answered by the backup", StringComparison.Ordinal));

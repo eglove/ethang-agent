@@ -94,7 +94,7 @@ public class ReferenceResolverTests
 
     Assert.Empty(r.Notices);
     Assert.Contains("granted read-only", r.Annotation, StringComparison.Ordinal);
-    Assert.Contains("C:\\vault\\a.txt", Assert.Single(grants.List).Root, StringComparison.Ordinal);
+    Assert.Contains("C:\\vault\\a.txt", Assert.Single(grants.Snapshot()).Root, StringComparison.Ordinal);
   }
 
   [Fact]

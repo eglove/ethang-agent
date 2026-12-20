@@ -41,7 +41,7 @@ public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
   /// <summary>The base model ids the catalog is keyed on, in walk order. A projection of
   ///     <see cref="Entries"/>: the two can never disagree, because there is one stored value.
   ///     </summary>
-  public IReadOnlyList<string> ModelIds => [.. Entries.Select(entry => entry.ModelId)];
+  public IReadOnlyList<string> ModelIds() => [.. Entries.Select(entry => entry.ModelId)];
 
   /// <summary>Value equality over the ordered (model id, vendor) pairs, the variant, and the
   ///     tier.

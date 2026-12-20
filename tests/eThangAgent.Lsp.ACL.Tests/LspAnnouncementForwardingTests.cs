@@ -177,7 +177,7 @@ public class LspAnnouncementForwardingTests
       Write(root, "a.cs", "v2-after-restart");
       FakeSync second = new();
       LspDocumentSync after = new("ws-1", root, "csharp", [".cs"], second);
-      await after.ReopenAllAsync(before.OpenDocuments, TestContext.Current.CancellationToken);
+      await after.ReopenAllAsync(before.OpenDocuments(), TestContext.Current.CancellationToken);
       Assert.Equal(2, second.Calls.Count);
       Assert.All(second.Calls, c => Assert.StartsWith("open:", c));
       Assert.Contains(second.Calls, c => c.Contains("a.cs") && c.Contains("v2-after-restart"));

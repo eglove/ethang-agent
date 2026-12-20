@@ -83,7 +83,7 @@ public class SessionRequestEventTests
     await vm.SubmitAsync("hi").ConfigureAwait(true);
 
     Assert.Empty(handler.Calls);
-    Assert.Contains(vm.Transcript.Notices,
+    Assert.Contains(vm.Transcript.Notices(),
         n => n.Contains("unreadable session-request", StringComparison.Ordinal));
   }
 
@@ -105,7 +105,7 @@ public class SessionRequestEventTests
 
     await vm.SubmitAsync("hi").ConfigureAwait(true);
 
-    Assert.Contains(vm.Transcript.Notices,
+    Assert.Contains(vm.Transcript.Notices(),
         n => n.Contains("Error [SessionRequestRefused]", StringComparison.Ordinal));
   }
 
@@ -128,7 +128,7 @@ public class SessionRequestEventTests
 
     await vm.SubmitAsync("hi").ConfigureAwait(true);
 
-    Assert.Contains(vm.Transcript.Notices,
+    Assert.Contains(vm.Transcript.Notices(),
         n => n.Contains("Error [SessionRequestFault]", StringComparison.Ordinal));
   }
 

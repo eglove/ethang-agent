@@ -230,8 +230,8 @@ public class LspServerSetTests
 
       LspRunningServer csharp = set.ForLanguage("csharp")!;
       LspRunningServer rust = set.ForLanguage("rust")!;
-      Assert.Equal(["a.cs"], csharp.Documents.OpenDocuments);
-      Assert.Equal(["a.rs"], rust.Documents.OpenDocuments);
+      Assert.Equal(["a.cs"], csharp.Documents.OpenDocuments());
+      Assert.Equal(["a.rs"], rust.Documents.OpenDocuments());
     }
     finally
     {

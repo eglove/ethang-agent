@@ -109,7 +109,7 @@ public class WatchdogLoopTests
 
     loop.Detach(id);
 
-    Assert.DoesNotContain(id.Value, loop.AttachedRoots);
+    Assert.DoesNotContain(id.Value, loop.AttachedRoots());
   }
 
   [Fact]

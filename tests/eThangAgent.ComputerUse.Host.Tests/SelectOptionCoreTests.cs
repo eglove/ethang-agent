@@ -20,7 +20,9 @@ public class SelectOptionCoreTests
 
     public bool SupportsExpandCollapse { get; init; }
 
-    public IReadOnlyList<string> SupportedPatterns { get; init; } = [];
+    public IReadOnlyList<string> Patterns { get; init; } = [];
+
+    public IReadOnlyList<string> SupportedPatterns() => Patterns;
 
     /// <summary>What the control reads back; null models a control with no readable value.</summary>
     public string? Reads { get; set; }
@@ -338,7 +340,7 @@ public class SelectOptionCoreTests
   [Fact]
   public void Select_OnATargetWithNeitherPattern_NamesThePatternsItDoesSupport()
   {
-    FakeSurface surface = new() { SupportedPatterns = ["Value", "Text"], Reads = "some text" };
+    FakeSurface surface = new() { Patterns = ["Value", "Text"], Reads = "some text" };
 
     BrokerWireErrorView error = ErrorOf(SelectOptionCore.Select(4, "Yes", surface));
 

@@ -412,7 +412,7 @@ public class ModelPickerViewModelTests
     ModelPickerViewModel reversed = CreateVm([Entry(), Entry(modelId: Beta)], [Beta, Model], ModelVariant.Nitro);
 
     Assert.NotEqual(forward.CurrentSelection(), reversed.CurrentSelection());
-    Assert.Equal([Model, Beta], forward.CurrentSelection().ModelIds);
+    Assert.Equal([Model, Beta], forward.CurrentSelection().ModelIds());
     Assert.Equal(ModelVariant.Nitro, forward.CurrentSelection().Variant);
     Assert.Equal(ModelVariant.Nitro, reversed.CurrentSelection().Variant);
   }

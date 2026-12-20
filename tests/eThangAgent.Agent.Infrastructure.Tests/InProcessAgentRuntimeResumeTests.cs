@@ -178,7 +178,7 @@ public class InProcessAgentRuntimeResumeTests
   private static async Task WaitForRetirementAsync(InProcessAgentRuntime runtime, AgentId id)
   {
     DateTime deadline = DateTime.UtcNow + TestCeiling.Value;
-    while (runtime.ActiveChildren.Contains(id.Value))
+    while (runtime.ActiveChildren().Contains(id.Value))
     {
       if (DateTime.UtcNow > deadline)
       {

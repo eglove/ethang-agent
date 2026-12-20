@@ -66,12 +66,12 @@ public sealed class ModelDropThroughHostTests
         await vm.WaitForTurnAsync().WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
 
         // The head was dropped and the turn was resent: the backup's answer is on screen.
-        Assert.True(vm.Transcript.Notices.Contains(
+        Assert.True(vm.Transcript.Notices().Contains(
                 $"{Head} ({ModelVendors.DisplayName(ModelVendors.OpenRouter)}) was rate limited; "
                 + "removed for this session - 1 model left", StringComparer.Ordinal),
-            "notices: " + string.Join(" | ", vm.Transcript.Notices));
+            "notices: " + string.Join(" | ", vm.Transcript.Notices()));
         Assert.True(vm.Transcript.AssistantText.Contains("served by the backup", StringComparison.Ordinal),
-            "notices: " + string.Join(" | ", vm.Transcript.Notices));
+            "notices: " + string.Join(" | ", vm.Transcript.Notices()));
         Assert.Equal([Backup], vm.Status.SurvivingModelIds);
 
         // The resend really retargeted: the head was asked first, and the LAST model the
@@ -150,7 +150,7 @@ public sealed class ModelDropThroughHostTests
         await vm.WaitForTurnAsync().WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
 
         // The provider's own text, verbatim, including its status line.
-        string transcript = string.Join(" | ", vm.Transcript.Notices);
+        string transcript = string.Join(" | ", vm.Transcript.Notices());
         Assert.Contains("scripted 403", transcript, StringComparison.Ordinal);
         // The refused model is still the session's: a broken credential is not a busy pool.
         Assert.Equal([Head, Backup], vm.Status.SurvivingModelIds);

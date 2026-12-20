@@ -18,14 +18,11 @@ internal sealed class LspClientTarget
   public Action<string>? NotificationHandler { get; set; }
 
   /// <summary>The methods the server registered through client/registerCapability.</summary>
-  public IReadOnlyCollection<string> Registrations
+  public IReadOnlyCollection<string> Registrations()
   {
-    get
+    lock (_gate)
     {
-      lock (_gate)
-      {
-        return [.. _registrations];
-      }
+      return [.. _registrations];
     }
   }
 

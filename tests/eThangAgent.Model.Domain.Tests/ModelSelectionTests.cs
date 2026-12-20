@@ -39,7 +39,7 @@ public class ModelSelectionTests
 
     ModelSelection parsed = ModelSelection.Parse(original.Serialize()).ValueOrNull!;
 
-    Assert.Equal(["alpha/model", "beta/other", "gamma/third"], parsed.ModelIds);
+    Assert.Equal(["alpha/model", "beta/other", "gamma/third"], parsed.ModelIds());
   }
 
   [Fact]
@@ -85,7 +85,7 @@ public class ModelSelectionTests
     ModelSelection nitro = ModelSelection.Create(["alpha/model", "beta/other"], ModelVariant.Nitro)
         .ValueOrNull!;
 
-    Assert.Equal(["alpha/model", "beta/other"], nitro.ModelIds);
+    Assert.Equal(["alpha/model", "beta/other"], nitro.ModelIds());
     Assert.Equal(ModelVariant.Nitro, nitro.Variant);
   }
 
@@ -94,7 +94,7 @@ public class ModelSelectionTests
   {
     ModelSelection standard = Selection("alpha/model", "beta/other");
 
-    Assert.Equal(["alpha/model", "beta/other"], standard.ModelIds);
+    Assert.Equal(["alpha/model", "beta/other"], standard.ModelIds());
     Assert.Equal(ModelVariant.Standard, standard.Variant);
   }
 
@@ -104,7 +104,7 @@ public class ModelSelectionTests
     ModelSelection cacheFloor = ModelSelection.Create(["alpha/model", "beta/other"],
         ModelVariant.CacheFloor).ValueOrNull!;
 
-    Assert.Equal(["alpha/model", "beta/other"], cacheFloor.ModelIds);
+    Assert.Equal(["alpha/model", "beta/other"], cacheFloor.ModelIds());
     Assert.Equal(ModelVariant.CacheFloor, cacheFloor.Variant);
   }
 
@@ -159,7 +159,7 @@ public class ModelSelectionTests
     ModelSelection created = ModelSelection.Create([" alpha/model ", "beta/other"], ModelVariant.Nitro,
         RetentionPolicy.SafetyRetention).ValueOrNull!;
 
-    Assert.Equal(["alpha/model", "beta/other"], created.ModelIds);
+    Assert.Equal(["alpha/model", "beta/other"], created.ModelIds());
     Assert.Equal(ModelVariant.Nitro, created.Variant);
     Assert.Equal(RetentionPolicy.SafetyRetention, created.Retention);
   }
@@ -172,7 +172,7 @@ public class ModelSelectionTests
     Result<ModelSelection> created = ModelSelection.Create(["alpha/model", "beta/other", "gamma/third"]);
 
     Assert.True(created.IsSuccess, created.Error?.Message);
-    Assert.Equal(3, created.ValueOrNull!.ModelIds.Count);
+    Assert.Equal(3, created.ValueOrNull!.ModelIds().Count);
   }
 
   [Fact]
@@ -189,7 +189,7 @@ public class ModelSelectionTests
     Result<ModelSelection> created = ModelSelection.Create(eight);
 
     Assert.True(created.IsSuccess, created.Error?.Message);
-    Assert.Equal(eight, created.ValueOrNull!.ModelIds);
+    Assert.Equal(eight, created.ValueOrNull!.ModelIds());
   }
 
   [Fact]
@@ -202,7 +202,7 @@ public class ModelSelectionTests
         """{"Models":["alpha/model","beta/other","gamma/third","delta/fourth"],"Variant":"Standard"}""")
         .ValueOrNull!;
 
-    Assert.Equal(["alpha/model", "beta/other", "gamma/third", "delta/fourth"], parsed.ModelIds);
+    Assert.Equal(["alpha/model", "beta/other", "gamma/third", "delta/fourth"], parsed.ModelIds());
     Assert.Equal("alpha/model", parsed.Head);
   }
 
@@ -215,7 +215,7 @@ public class ModelSelectionTests
     // guessed - the same rule the retired provider followed.
     ModelSelection parsed = ModelSelection.Parse("alpha/model").ValueOrNull!;
 
-    Assert.Equal(["alpha/model"], parsed.ModelIds);
+    Assert.Equal(["alpha/model"], parsed.ModelIds());
     Assert.Equal(ModelVariant.Standard, parsed.Variant);
     Assert.Equal(RetentionPolicy.ZeroDataRetention, parsed.Retention);
   }
@@ -227,7 +227,7 @@ public class ModelSelectionTests
     // the right dropdown row instead of showing a model whose id happens to end in ':nitro'.
     ModelSelection parsed = ModelSelection.Parse("alpha/model:nitro").ValueOrNull!;
 
-    Assert.Equal(["alpha/model"], parsed.ModelIds);
+    Assert.Equal(["alpha/model"], parsed.ModelIds());
     Assert.Equal(ModelVariant.Nitro, parsed.Variant);
   }
 
@@ -238,7 +238,7 @@ public class ModelSelectionTests
         /*lang=json,strict*/
         """{"ModelId":"alpha/model","Variant":"Nitro","Retention":"SafetyRetention"}""").ValueOrNull!;
 
-    Assert.Equal(["alpha/model"], parsed.ModelIds);
+    Assert.Equal(["alpha/model"], parsed.ModelIds());
     Assert.Equal(ModelVariant.Nitro, parsed.Variant);
     Assert.Equal(RetentionPolicy.SafetyRetention, parsed.Retention);
   }
@@ -252,7 +252,7 @@ public class ModelSelectionTests
     ModelSelection parsed = ModelSelection.Parse(
         /*lang=json,strict*/ """{"ModelId":"alpha/model","ProviderName":"DeepInfra"}""").ValueOrNull!;
 
-    Assert.Equal(["alpha/model"], parsed.ModelIds);
+    Assert.Equal(["alpha/model"], parsed.ModelIds());
     Assert.Equal(ModelVariant.Standard, parsed.Variant);
   }
 
@@ -261,7 +261,7 @@ public class ModelSelectionTests
   {
     ModelSelection parsed = ModelSelection.Parse("vendor/model:free").ValueOrNull!;
 
-    Assert.Equal(["vendor/model:free"], parsed.ModelIds);
+    Assert.Equal(["vendor/model:free"], parsed.ModelIds());
     Assert.Equal(ModelVariant.Standard, parsed.Variant);
   }
 
@@ -338,7 +338,7 @@ public class ModelSelectionTests
         /*lang=json,strict*/ """{"Models":["alpha/model:nitro","beta/other"],"Variant":"Nitro"}""")
         .ValueOrNull!;
 
-    Assert.Equal(["alpha/model", "beta/other"], parsed.ModelIds);
+    Assert.Equal(["alpha/model", "beta/other"], parsed.ModelIds());
     Assert.Equal(ModelVariant.Nitro, parsed.Variant);
   }
 

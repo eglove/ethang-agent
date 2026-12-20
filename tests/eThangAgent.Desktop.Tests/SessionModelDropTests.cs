@@ -37,7 +37,7 @@ public class SessionModelDropTests
     Assert.Equal("hi", host.Requests[1].Input, StringComparer.Ordinal);
     // One drop line, verbatim, with the singular at one.
     Assert.Contains($"{A} was rate limited; removed for this session - 1 model left",
-        session.Transcript.Notices, StringComparer.Ordinal);
+        session.Transcript.Notices(), StringComparer.Ordinal);
     // The status bar states the surviving list, and one model left has no backup to report.
     Assert.Equal([B], session.Status.SurvivingModelIds);
     Assert.Equal(string.Empty, session.Status.BackupCountText);
@@ -64,16 +64,16 @@ public class SessionModelDropTests
     Assert.Equal([B, C], ModelsOf(host.Requests[1]));
     Assert.Equal([C], ModelsOf(host.Requests[2]));
     Assert.Contains($"{A} was rate limited; removed for this session - 2 models left",
-        session.Transcript.Notices, StringComparer.Ordinal);
+        session.Transcript.Notices(), StringComparer.Ordinal);
     Assert.Contains($"{B} was rejected; removed for this session - 1 model left",
-        session.Transcript.Notices, StringComparer.Ordinal);
+        session.Transcript.Notices(), StringComparer.Ordinal);
     Assert.Equal([C], session.Status.SurvivingModelIds);
     Assert.Equal([A, B, C], preferences.ModelIds);
     // The bar still names the head the user picked: a drop changes the list, and the model that
     // served is named by the usage row the host reports.
     Assert.Equal(A, session.Status.ModelId, StringComparer.Ordinal);
     // The turn succeeded, so its outcome is the answer rather than an error line.
-    Assert.DoesNotContain(session.Transcript.Notices,
+    Assert.DoesNotContain(session.Transcript.Notices(),
         n => n.StartsWith("Error [", StringComparison.Ordinal));
     Assert.Contains("settled", session.Transcript.AssistantText, StringComparison.Ordinal);
   }
@@ -93,7 +93,7 @@ public class SessionModelDropTests
     Assert.Equal(3, host.Sends);
     Assert.Equal([C], ModelsOf(host.Requests[2]));
     Assert.Equal("Error [RateLimited]: the model RateLimited the request.",
-        session.Transcript.Notices[^1], StringComparer.Ordinal);
+        session.Transcript.Notices()[^1], StringComparer.Ordinal);
   }
 
   /// <summary>A turn that ran in the conversation host fails as a SUCCESS whose payload is the
@@ -112,7 +112,7 @@ public class SessionModelDropTests
     Assert.Equal(2, host.Sends);
     Assert.Equal([B], ModelsOf(host.Requests[1]));
     Assert.Contains($"{A} was rate limited; removed for this session - 1 model left",
-        session.Transcript.Notices, StringComparer.Ordinal);
+        session.Transcript.Notices(), StringComparer.Ordinal);
     Assert.Equal([B], session.Status.SurvivingModelIds);
     Assert.Contains("hi there", session.Transcript.AssistantText, StringComparison.Ordinal);
   }
@@ -131,7 +131,7 @@ public class SessionModelDropTests
 
     Assert.Equal(1, host.Sends);
     Assert.Equal([A, B], session.Status.SurvivingModelIds);
-    Assert.DoesNotContain(session.Transcript.Notices, n => n.Contains("removed for this session",
+    Assert.DoesNotContain(session.Transcript.Notices(), n => n.Contains("removed for this session",
         StringComparison.Ordinal));
   }
 
@@ -150,10 +150,10 @@ public class SessionModelDropTests
     Assert.Equal(1, host.Sends);
     Assert.Contains($"{A} was rate limited and no other model is left to serve this turn - "
         + "pick another model in Model Settings.",
-        session.Transcript.Notices, StringComparer.Ordinal);
+        session.Transcript.Notices(), StringComparer.Ordinal);
     // The provider's own line still follows it: the detail is never lost.
     Assert.Contains("Error [RateLimited]: the model RateLimited the request.",
-        session.Transcript.Notices, StringComparer.Ordinal);
+        session.Transcript.Notices(), StringComparer.Ordinal);
   }
 
   [Fact]
@@ -170,7 +170,7 @@ public class SessionModelDropTests
     Assert.Equal(1, host.Sends);
     Assert.Equal([A, B], session.Status.SurvivingModelIds);
     Assert.Equal("· 1 backup", session.Status.BackupCountText, StringComparer.Ordinal);
-    Assert.DoesNotContain(session.Transcript.Notices, n => n.Contains("removed for this session",
+    Assert.DoesNotContain(session.Transcript.Notices(), n => n.Contains("removed for this session",
         StringComparison.Ordinal));
   }
 
@@ -245,7 +245,7 @@ public class SessionModelDropTests
     Assert.Equal([A, B], ModelsOf(host.Requests[0]));
     Assert.Equal([B], ModelsOf(host.Requests[1]));
     Assert.Equal("Error [RateLimited]: the model RateLimited the request.",
-        session.Transcript.Notices[^1], StringComparer.Ordinal);
+        session.Transcript.Notices()[^1], StringComparer.Ordinal);
     Assert.Equal([B], session.Status.SurvivingModelIds);
   }
 
@@ -270,7 +270,7 @@ public class SessionModelDropTests
 
     Assert.Equal([B], session.Status.SurvivingModelIds);
     Assert.Contains($"{A} (Cloudflare) was rate limited; removed for this session - 1 model left",
-        session.Transcript.Notices, StringComparer.Ordinal);
+        session.Transcript.Notices(), StringComparer.Ordinal);
     // The stored preference the user picked is untouched: a drop lives in the session only.
     Assert.Equal([A, B], preferences.ModelIds);
   }
@@ -290,7 +290,7 @@ public class SessionModelDropTests
     await session.SubmitAsync("hi").ConfigureAwait(true);
 
     Assert.Equal([A, B], session.Status.SurvivingModelIds);
-    Assert.DoesNotContain(session.Transcript.Notices,
+    Assert.DoesNotContain(session.Transcript.Notices(),
         n => n.Contains("removed for this session", StringComparison.Ordinal));
   }
 

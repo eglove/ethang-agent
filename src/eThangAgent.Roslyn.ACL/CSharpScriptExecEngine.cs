@@ -167,7 +167,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
             [.. interopViolations.Select(v => v.Message)],
             NestedDispatchCount: host.NestedDispatchCount,
             WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
-            Images: host.Images, DroppedImageCount: host.DroppedImageCount);
+            Images: host.Images(), DroppedImageCount: host.DroppedImageCount);
       }
 
       if (CompileFailure(compilation, ct) is { } compileFailure)
@@ -253,7 +253,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       new(ExecRunStatus.Completed, string.Empty, [],
           NestedDispatchCount: globals.NestedDispatchCount,
           WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
-          Images: globals.Images, DroppedImageCount: globals.DroppedImageCount);
+          Images: globals.Images(), DroppedImageCount: globals.DroppedImageCount);
 
   /// <summary>Emit-diagnostic failure result, or null when the PE image emitted
   ///     cleanly. <paramref name="pe"/> is left at position 0 for the caller.</summary>
@@ -272,7 +272,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     return new ExecRunResult(ExecRunStatus.Completed, string.Empty, emitErrors,
         NestedDispatchCount: globals.NestedDispatchCount,
         WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
-        Images: globals.Images, DroppedImageCount: globals.DroppedImageCount);
+        Images: globals.Images(), DroppedImageCount: globals.DroppedImageCount);
   }
 
   /// <summary>Resolves the entry point exactly as ScriptBuilder.GetEntryPointRuntimeMethod
@@ -396,7 +396,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   private ExecRunResult CompletedResult(object? returnValue, ScriptGlobals globals,
       string launchDirectory, WorkspaceChangeSet? changes)
   {
-    List<string> outputLines = [.. globals.OutputLines];
+    List<string> outputLines = [.. globals.OutputLines()];
     if (returnValue is not null and not ScriptGlobals)
     {
       // The projection (ScriptValueJson) is what keeps the collectible
@@ -415,20 +415,20 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     return new ExecRunResult(ExecRunStatus.Completed, output, [],
         NestedDispatchCount: globals.NestedDispatchCount,
         WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory, Changes: changes,
-        Images: globals.Images, DroppedImageCount: globals.DroppedImageCount,
-        RefusedWorkspaceCalls: globals.RefusedWorkspaceCalls);
+        Images: globals.Images(), DroppedImageCount: globals.DroppedImageCount,
+        RefusedWorkspaceCalls: globals.RefusedWorkspaceCalls());
   }
 
   private ExecRunResult FaultResult(Exception ex, ScriptGlobals globals, string launchDirectory)
   {
-    string output = string.Join("\n", globals.OutputLines);
+    string output = string.Join("\n", globals.OutputLines());
     // No engine-side [ScriptError] tag: ScriptToolException messages already carry
     // their Error [CODE] tag, and the result formatter owns the "exec error
     // [ScriptError]:" gutter — tagging here too double-wraps the surface.
     return new ExecRunResult(ExecRunStatus.Completed, output, [ex.Message],
         NestedDispatchCount: globals.NestedDispatchCount,
         WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
-        Images: globals.Images, DroppedImageCount: globals.DroppedImageCount);
+        Images: globals.Images(), DroppedImageCount: globals.DroppedImageCount);
   }
 
   /// <summary>Unloads the collectible context once the run settles: the submission's

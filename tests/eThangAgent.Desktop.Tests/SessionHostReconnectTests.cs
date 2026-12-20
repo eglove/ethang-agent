@@ -25,7 +25,7 @@ public sealed class SessionHostReconnectTests
     Assert.Equal(1, session.Host.Reconnects);
     Assert.Equal(2, session.Host.TurnsSent);
     Assert.Contains("answer", session.ViewModel.Transcript.AssistantText, StringComparison.Ordinal);
-    _ = Assert.Single(session.ViewModel.Transcript.Notices,
+    _ = Assert.Single(session.ViewModel.Transcript.Notices(),
         n => n.Contains("reconnect 1 of 2", StringComparison.Ordinal));
     // The turn that succeeded is the turn that was sent: nothing reached the in-process runner.
     Assert.Equal(0, session.Runner.Invocations);
@@ -59,7 +59,7 @@ public sealed class SessionHostReconnectTests
     Assert.Equal(2, session.Host.Reconnects);
     Assert.Equal(3, session.Host.TurnsSent);
     Assert.Contains("answer", session.ViewModel.Transcript.AssistantText, StringComparison.Ordinal);
-    Assert.Contains(session.ViewModel.Transcript.Notices, n => n.Contains("reconnect 2 of 2", StringComparison.Ordinal));
+    Assert.Contains(session.ViewModel.Transcript.Notices(), n => n.Contains("reconnect 2 of 2", StringComparison.Ordinal));
   }
 
   /// <summary>The bound: a host that stays dead ends the turn after two reconnects, and the line
@@ -77,7 +77,7 @@ public sealed class SessionHostReconnectTests
 
     Assert.Equal(2, session.Host.Reconnects);
     Assert.Equal(3, session.Host.TurnsSent);
-    Assert.Contains(session.ViewModel.Transcript.Notices, n =>
+    Assert.Contains(session.ViewModel.Transcript.Notices(), n =>
         n.Contains("Error [HostUnavailable]", StringComparison.Ordinal)
         && n.Contains("2 reconnect(s) attempted", StringComparison.Ordinal));
   }
@@ -95,7 +95,7 @@ public sealed class SessionHostReconnectTests
 
     Assert.Equal(1, session.Host.Reconnects);
     Assert.Equal(1, session.Host.TurnsSent);
-    Assert.Contains(session.ViewModel.Transcript.Notices, n =>
+    Assert.Contains(session.ViewModel.Transcript.Notices(), n =>
         n.Contains("reconnect 1 of 2 failed", StringComparison.Ordinal));
   }
 
@@ -113,7 +113,7 @@ public sealed class SessionHostReconnectTests
 
     Assert.Equal(0, session.Host.Reconnects);
     Assert.Equal(1, session.Host.TurnsSent);
-    Assert.Contains(session.ViewModel.Transcript.Notices, n =>
+    Assert.Contains(session.ViewModel.Transcript.Notices(), n =>
         n.Contains("Error [" + code + "]", StringComparison.Ordinal));
   }
 

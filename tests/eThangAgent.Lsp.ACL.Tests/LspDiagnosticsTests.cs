@@ -200,7 +200,7 @@ public class LspDiagnosticsTests
       Write(root, "a.cs", "v2-after-restart");
       FakeSync second = new();
       LspDocumentSync after = new("ws-1", root, "csharp", [".cs"], second);
-      await after.ReopenAllAsync(before.OpenDocuments, TestContext.Current.CancellationToken);
+      await after.ReopenAllAsync(before.OpenDocuments(), TestContext.Current.CancellationToken);
       string reopened = Assert.Single(second.Calls);
       Assert.StartsWith("open:", reopened);
       Assert.Contains("v2-after-restart", reopened);

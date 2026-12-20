@@ -241,7 +241,7 @@ internal sealed class ReferenceResolver(
       }
     }
 
-    IReadOnlyList<TrustedDirectory> granted = _grants?.List ?? [];
+    IReadOnlyList<TrustedDirectory> granted = _grants?.Snapshot() ?? [];
     return granted.Count == 0
         ? resolved
         : new TrustedDirectoryPathResolver(_resolver, granted, enforceWritePolicy: false).Resolve(name);

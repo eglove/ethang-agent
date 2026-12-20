@@ -156,7 +156,7 @@ internal sealed partial class ToolsSettingsViewModel : ObservableObject
 
   /// <summary>The bare names the user has ticked, in page order. The settings dialog's one Save
   ///     writes exactly this list, so the page never persists anything itself.</summary>
-  public IReadOnlyList<string> SelectedNames =>
+  public IReadOnlyList<string> SelectedNames() =>
       [.. _allRows.Where(row => row.IsTicked).Select(row => row.Name)];
 
   /// <summary>How many rows are ticked, filtered or not.</summary>

@@ -145,7 +145,7 @@ public class ToolsSettingsViewModelTests
     vm.Groups[0].Rows[0].IsTicked = true;
     vm.Groups[0].Rows[1].IsTicked = true;
 
-    Assert.Equal(["rg", "jq"], vm.SelectedNames);
+    Assert.Equal(["rg", "jq"], vm.SelectedNames());
     Assert.Empty(preferences.Writes);
     Assert.Empty(preferences.Deletes);
   }
@@ -159,7 +159,7 @@ public class ToolsSettingsViewModelTests
     ToolsSettingsViewModel vm = Page(preferences, ScanOf((FirstDirectory, ["rg"])));
 
     Assert.False(vm.IsLoaded);
-    Assert.Empty(vm.SelectedNames);
+    Assert.Empty(vm.SelectedNames());
   }
 
   [Fact]
@@ -179,7 +179,7 @@ public class ToolsSettingsViewModelTests
     Assert.True(absent.IsUnavailable);
     Assert.Null(absent.SourceDirectory);
     Assert.Equal(2, vm.TickedCount);
-    Assert.Equal(["rg", "mytool"], vm.SelectedNames);
+    Assert.Equal(["rg", "mytool"], vm.SelectedNames());
   }
 
   [Fact]
@@ -197,7 +197,7 @@ public class ToolsSettingsViewModelTests
     Assert.True(added.IsTicked);
     Assert.True(added.IsUnavailable);
     Assert.Equal(string.Empty, vm.NameToAdd);
-    Assert.Equal(["mytool"], vm.SelectedNames);
+    Assert.Equal(["mytool"], vm.SelectedNames());
   }
 
   [Fact]
@@ -260,7 +260,7 @@ public class ToolsSettingsViewModelTests
     vm.Groups[0].Rows[0].IsTicked = true;
     vm.SearchText = "jq";
 
-    Assert.Equal(["rg"], vm.SelectedNames);
+    Assert.Equal(["rg"], vm.SelectedNames());
   }
 
   [Fact]
@@ -286,7 +286,7 @@ public class ToolsSettingsViewModelTests
     await vm.LoadAsync();
 
     _ = Assert.Single(vm.Groups);
-    Assert.Empty(vm.SelectedNames);
+    Assert.Empty(vm.SelectedNames());
     Assert.True(vm.IsLoaded);
   }
 }

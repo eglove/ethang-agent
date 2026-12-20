@@ -2062,7 +2062,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       // The session's quoted-path grants ride every turn: the grant is made where the message
       // is parsed (here) and honoured where the tools resolve paths (the host), so a grant
       // that stayed in this process would leave the host refusing the quoted file.
-      GrantedPaths = _grants is null ? [] : [.. _grants.List.Select(directory => directory.Root)],
+      GrantedPaths = _grants is null ? [] : [.. _grants.Snapshot().Select(directory => directory.Root)],
       // The model picker lives HERE and the agent lives in the host: a choice that did not
       // travel never reached the serving model (2026-10-22 - every host turn served the
       // fallback while the status bar showed the user's pick). The carrier is opaque JSON;

@@ -52,5 +52,5 @@ public sealed record WorkflowScriptReport(IReadOnlyList<WorkflowScriptError> Err
   }
 
   /// <summary>The report as one line per fault.</summary>
-  public IReadOnlyList<string> Lines => [.. Errors.Select(error => error.ToString())];
+  public IReadOnlyList<string> Lines() => [.. Errors.Select(error => error.ToString())];
 }

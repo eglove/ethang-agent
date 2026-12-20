@@ -26,12 +26,6 @@ dotnet_diagnostic.S1135.severity = none
 # test projects' deliberate-suppression note).
 dotnet_diagnostic.S125.severity = none
 
-# MINOR on SonarCloud. The rule wants a property whose getter builds a fresh
-# collection renamed to a method. A computed read-only projection is the shape
-# this codebase gives those, so the rename would touch public members across the
-# solution and buy nothing.
-dotnet_diagnostic.S2365.severity = none
-
 # Parameterized Sonar rules are inactive by default in the SonarAnalyzer.CSharp
 # NuGet and are NOT activated by the global escalation above - they need
 # explicit entries (verified 2026-10: severity escalation alone leaves them

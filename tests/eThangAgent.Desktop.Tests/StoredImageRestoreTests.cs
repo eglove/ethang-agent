@@ -38,7 +38,7 @@ public class StoredImageRestoreTests
 
     UserMessageEntry entry = Assert.IsType<UserMessageEntry>(Assert.Single(vm.Entries.OfType<UserMessageEntry>()));
     _ = Assert.Single(entry.Images!);
-    Assert.Empty(vm.Notices);
+    Assert.Empty(vm.Notices());
   }
 
   [Fact]
@@ -53,7 +53,7 @@ public class StoredImageRestoreTests
     UserMessageEntry entry = Assert.IsType<UserMessageEntry>(Assert.Single(vm.Entries.OfType<UserMessageEntry>()));
     Assert.Equal("what is this", entry.Text);
     Assert.Null(entry.Images);
-    Assert.Contains(vm.Notices, notice => notice.Contains(StoredPath, StringComparison.Ordinal));
+    Assert.Contains(vm.Notices(), notice => notice.Contains(StoredPath, StringComparison.Ordinal));
   }
 
   [Fact]
@@ -66,6 +66,6 @@ public class StoredImageRestoreTests
     UserMessageEntry entry = Assert.IsType<UserMessageEntry>(Assert.Single(vm.Entries.OfType<UserMessageEntry>()));
     Assert.Equal("what is this", entry.Text);
     Assert.Null(entry.Images);
-    Assert.Contains(vm.Notices, notice => notice.Contains(StoredPath, StringComparison.Ordinal));
+    Assert.Contains(vm.Notices(), notice => notice.Contains(StoredPath, StringComparison.Ordinal));
   }
 }

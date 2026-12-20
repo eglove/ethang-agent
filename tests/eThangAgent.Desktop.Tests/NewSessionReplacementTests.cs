@@ -313,7 +313,7 @@ public class NewSessionReplacementTests
 
     _ = Assert.Single(shell.Created); // only the original open
     Assert.Same(tab, Assert.Single(shell.ViewModel.Tabs));
-    Assert.Contains(tab.ViewModel.Transcript.Notices,
+    Assert.Contains(tab.ViewModel.Transcript.Notices(),
         n => n.Contains("/new <prompt>", StringComparison.Ordinal));
   }
 

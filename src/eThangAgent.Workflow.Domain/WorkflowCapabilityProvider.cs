@@ -239,7 +239,7 @@ public sealed class WorkflowCapabilityProvider(
     StringBuilder sb = new();
     _ = sb.Append(CultureInfo.InvariantCulture,
         $"[workflow] invalid: {report.Errors.Count} error(s)");
-    foreach (string line in report.Lines)
+    foreach (string line in report.Lines())
     {
       _ = sb.Append(CultureInfo.InvariantCulture, $"\n  - {line}");
     }
@@ -251,7 +251,7 @@ public sealed class WorkflowCapabilityProvider(
   ///     message names the line and column of every fault.</summary>
   /// <param name="report">The report that refused the script.</param>
   private static CapabilityInvocationResult RefuseScript(WorkflowScriptReport report) =>
-      Fail(InvalidWorkflowScriptCode, string.Join("; ", report.Lines));
+      Fail(InvalidWorkflowScriptCode, string.Join("; ", report.Lines()));
 
   // ---- create and edit -----------------------------------------------------
 
@@ -450,7 +450,7 @@ public sealed class WorkflowCapabilityProvider(
     if (!report.Value.IsValid)
     {
       return Fail(InvalidTransitionCode,
-          $"workflow #{id} cannot start: " + string.Join("; ", report.Value.Lines));
+          $"workflow #{id} cannot start: " + string.Join("; ", report.Value.Lines()));
     }
 
     // WHETHER A RUN IS ADVANCING IS THE RUNNER'S ANSWER, NOT A STATUS COLUMN'S. A row left
@@ -507,7 +507,7 @@ public sealed class WorkflowCapabilityProvider(
     if (!report.Value.IsValid)
     {
       return Fail(InvalidTransitionCode,
-          $"the script '{path}' cannot start: " + string.Join("; ", report.Value.Lines));
+          $"the script '{path}' cannot start: " + string.Join("; ", report.Value.Lines()));
     }
 
     Result<WorkflowRun> created = await _store.CreateRunAsync(

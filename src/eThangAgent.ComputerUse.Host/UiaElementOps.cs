@@ -647,7 +647,7 @@ public sealed class UiaElementOps(Func<int, AutomationElement?> resolver, Func<i
 
     /// <summary>The advertised pattern names a refusal names; read only when a refusal
     ///     needs them.</summary>
-    public IReadOnlyList<string> SupportedPatterns =>
+    public IReadOnlyList<string> SupportedPatterns() =>
       [.. target.GetSupportedPatterns().Select(static pattern => pattern.Name)];
 
     public void Select()

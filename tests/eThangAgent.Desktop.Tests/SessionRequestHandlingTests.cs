@@ -252,7 +252,7 @@ public class SessionRequestHandlingTests
 
     await vm.HandleSessionRequestAsync(tab, Request("go")).ConfigureAwait(true);
 
-    Assert.Contains(tab.ViewModel.Transcript.Notices,
+    Assert.Contains(tab.ViewModel.Transcript.Notices(),
         n => n.Contains("Error [SessionRequestUnroutable]", StringComparison.Ordinal));
     Assert.Same(tab, Assert.Single(vm.Tabs));
   }

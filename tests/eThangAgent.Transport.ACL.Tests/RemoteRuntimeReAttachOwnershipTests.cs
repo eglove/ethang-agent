@@ -70,7 +70,7 @@ public class RemoteRuntimeReAttachOwnershipTests
         TestContext.Current.CancellationToken).WaitAsync(TestCeiling.Value,
             TestContext.Current.CancellationToken).ConfigureAwait(true);
     Assert.True(started.IsSuccess, started.Error?.Message);
-    Assert.Contains(child.Value, firstRuntime.OwnedChildren);
+    Assert.Contains(child.Value, firstRuntime.OwnedChildren());
 
     // The first connection goes away (the runtime is replaced, as it is whenever a session
     // reconnects). Both halves are disposed so the pipes are released.
@@ -85,7 +85,7 @@ public class RemoteRuntimeReAttachOwnershipTests
       RemoteAgentRuntime secondRuntime = new(secondApp);
       using CancellationTokenSource secondLoop = new();
       _ = secondRuntime.RunReceiveLoopAsync(secondLoop.Token);
-      Assert.DoesNotContain(child.Value, secondRuntime.OwnedChildren);
+      Assert.DoesNotContain(child.Value, secondRuntime.OwnedChildren());
       await secondHost.SendAsync(new TransportEnvelope("declare",
           JsonSerializer.Serialize(new DeclareCommand([child.Value])), 1),
           TestContext.Current.CancellationToken).ConfigureAwait(true);
@@ -93,7 +93,7 @@ public class RemoteRuntimeReAttachOwnershipTests
 
       // The host declares it live, so this runtime OWNS it. Before the fix the declared set
       // never seeded ownership, so orphan repair would have called a live child dead.
-      Assert.Contains(child.Value, secondRuntime.OwnedChildren);
+      Assert.Contains(child.Value, secondRuntime.OwnedChildren());
     }
     finally
     {
@@ -119,7 +119,7 @@ public class RemoteRuntimeReAttachOwnershipTests
       await Task.Delay(TimeSpan.FromMilliseconds(200),
           TestContext.Current.CancellationToken).ConfigureAwait(true);
 
-      Assert.Empty(runtime.OwnedChildren);
+      Assert.Empty(runtime.OwnedChildren());
     }
     finally
     {
@@ -149,7 +149,7 @@ public class RemoteRuntimeReAttachOwnershipTests
           JsonSerializer.Serialize(new DeclareCommand([child.Value])), 1),
           TestContext.Current.CancellationToken).ConfigureAwait(true);
       await WaitForDeclaredAsync(runtime, child.Value).ConfigureAwait(true);
-      Assert.Contains(child.Value, runtime.OwnedChildren);
+      Assert.Contains(child.Value, runtime.OwnedChildren());
 
       // The child settles host-side, so the host re-declares an EMPTY live set.
       await host.SendAsync(new TransportEnvelope("declare",
@@ -158,7 +158,7 @@ public class RemoteRuntimeReAttachOwnershipTests
       await WaitForDeclaredCountAsync(runtime, 0).ConfigureAwait(true);
 
       // It is no longer live there: the runtime must stop claiming it.
-      Assert.DoesNotContain(child.Value, runtime.OwnedChildren);
+      Assert.DoesNotContain(child.Value, runtime.OwnedChildren());
     }
     finally
     {

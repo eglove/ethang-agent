@@ -97,6 +97,6 @@ public class SupervisorFeedTests
 
     // The supervisor is gone from the registry after the settle event: the tick
     // iterates the registry, so a settled child can never raise an idle alert again.
-    Assert.DoesNotContain(supervisor, registry.All);
+    Assert.DoesNotContain(supervisor, registry.All());
   }
 }

@@ -103,7 +103,7 @@ public sealed class ActivityIndicatorTests
       Border indicator = Indicator(window);
       ActivityRing ring = Ring(window);
 
-      shell.Liveness.DrivenRunIds = [7];
+      shell.Liveness.Runs = [7];
       shell.ViewModel.Activity.Refresh();
       Dispatcher.UIThread.RunJobs();
 
@@ -112,7 +112,7 @@ public sealed class ActivityIndicatorTests
       Assert.False(ring.AgentsActive);
       Assert.Equal("1 workflow running", ToolTip.GetTip(indicator) as string);
 
-      shell.Liveness.DrivenRunIds = [];
+      shell.Liveness.Runs = [];
       shell.ViewModel.Activity.Refresh();
       Dispatcher.UIThread.RunJobs();
 
@@ -282,8 +282,10 @@ public sealed class ActivityIndicatorTests
   private sealed class LivenessAnswer : IWorkflowRunLiveness
   {
     /// <summary>The runs the container reports as driven.</summary>
-    public IReadOnlyCollection<int> DrivenRunIds { get; set; } = [];
+    public IReadOnlyCollection<int> Runs { get; set; } = [];
 
-    public bool IsBeingDriven(int runId) => DrivenRunIds.Contains(runId);
+    public bool IsBeingDriven(int runId) => Runs.Contains(runId);
+
+    public IReadOnlyCollection<int> DrivenRunIds() => Runs;
   }
 }

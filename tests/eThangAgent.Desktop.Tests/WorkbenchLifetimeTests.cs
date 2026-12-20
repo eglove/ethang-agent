@@ -352,7 +352,7 @@ public class WorkbenchLifetimeTests
   {
     public bool IsBeingDriven(int runId) => runIds.Contains(runId);
 
-    public IReadOnlyCollection<int> DrivenRunIds => runIds;
+    public IReadOnlyCollection<int> DrivenRunIds() => runIds;
   }
 
   /// <summary>Records every fact a stream publishes.</summary>

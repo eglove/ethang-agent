@@ -163,6 +163,6 @@ public class TranscriptRewindTests
     await bridge.DrainUntilIdleAsync();
 
     Assert.Equal("Hi there.", transcript.AssistantText, StringComparer.Ordinal);
-    _ = Assert.Single(transcript.Notices);
+    _ = Assert.Single(transcript.Notices());
   }
 }

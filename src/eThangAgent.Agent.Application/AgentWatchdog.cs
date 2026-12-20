@@ -51,7 +51,7 @@ public sealed class AgentWatchdog(WatchdogServices services) : IWatchdogTicker, 
       // act on one breach twice in a single tick.
       HashSet<Guid> registered = services.Supervisors is null
           ? []
-          : [.. services.Supervisors.All.Select(supervisor => supervisor.Id.Value)];
+          : [.. services.Supervisors.All().Select(supervisor => supervisor.Id.Value)];
       List<Guid> supervised = [.. listed.Value
           .Where(r => !registered.Contains(r.Id.Value))
           .Select(r => r.Id.Value)];
@@ -108,7 +108,7 @@ public sealed class AgentWatchdog(WatchdogServices services) : IWatchdogTicker, 
       return; // legacy wiring: registry absent — sweep below keeps today's behavior
     }
 
-    foreach (AgentSupervisor supervisor in services.Supervisors.All)
+    foreach (AgentSupervisor supervisor in services.Supervisors.All())
     {
       try
       {

@@ -279,7 +279,7 @@ public class CSharpScriptExecEngineTests
     DateTime deadline = DateTime.UtcNow + TestCeiling.Value;
     while (DateTime.UtcNow < deadline)
     {
-      if (progress.Lines.Any(line => line.Contains(expected, StringComparison.Ordinal)))
+      if (progress.Lines().Any(line => line.Contains(expected, StringComparison.Ordinal)))
       {
         return;
       }

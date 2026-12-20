@@ -46,14 +46,11 @@ public sealed class SessionPathGrants
   }
 
   /// <summary>The grants collected so far, in the order they were made.</summary>
-  public IReadOnlyList<TrustedDirectory> List
+  public IReadOnlyList<TrustedDirectory> Snapshot()
   {
-    get
+    lock (_gate)
     {
-      lock (_gate)
-      {
-        return [.. _granted];
-      }
+      return [.. _granted];
     }
   }
 }

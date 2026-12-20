@@ -50,7 +50,7 @@ public sealed class ThinClientTurnTests
     session.ViewModel.RequestStop();
     await send.ConfigureAwait(true);
 
-    Assert.Contains(session.ViewModel.Transcript.Notices,
+    Assert.Contains(session.ViewModel.Transcript.Notices(),
         n => n.Contains("stopped", StringComparison.OrdinalIgnoreCase));
     Assert.Equal(0, session.Runner.Invocations);
   }
@@ -110,7 +110,7 @@ public sealed class ThinClientTurnTests
 
     // A transport failure must reach the user as a typed error - never a hang, never a
     // silently empty answer.
-    Assert.Contains(session.ViewModel.Transcript.Notices,
+    Assert.Contains(session.ViewModel.Transcript.Notices(),
         n => n.Contains("Error [HostUnavailable]", StringComparison.Ordinal));
   }
 
@@ -241,7 +241,7 @@ public sealed class ThinClientTurnTests
     // A settle carrying an error is a FAILED turn even though the transport succeeded and
     // text already streamed: the in-process path showed both, and a truncated answer with
     // no error is the silent lie this guards.
-    Assert.Contains(session.ViewModel.Transcript.Notices,
+    Assert.Contains(session.ViewModel.Transcript.Notices(),
         n => n.Contains("Error [ProviderError]", StringComparison.Ordinal));
   }
 
@@ -253,7 +253,7 @@ public sealed class ThinClientTurnTests
 
     await session.ViewModel.SubmitAsync("hi").ConfigureAwait(true);
 
-    Assert.Contains(session.ViewModel.Transcript.Notices,
+    Assert.Contains(session.ViewModel.Transcript.Notices(),
         n => n.Contains("model selected: x", StringComparison.Ordinal));
   }
 
@@ -299,7 +299,7 @@ public sealed class ThinClientTurnTests
     await session.ViewModel.SubmitAsync("hi").ConfigureAwait(true);
 
     // A dropped tool event would hide a whole step of the turn: it must be visible.
-    Assert.Contains(session.ViewModel.Transcript.Notices,
+    Assert.Contains(session.ViewModel.Transcript.Notices(),
         n => n.Contains("unreadable tool event", StringComparison.Ordinal));
   }
 

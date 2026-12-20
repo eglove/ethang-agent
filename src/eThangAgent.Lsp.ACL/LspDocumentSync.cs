@@ -39,9 +39,12 @@ public sealed class LspDocumentSync
 
   public long LastAppliedGeneration { get; private set; }
 
-  public IReadOnlyList<string> OpenDocuments
+  public IReadOnlyList<string> OpenDocuments()
   {
-    get { lock (_gate) { return [.. _openVersions.Keys]; } }
+    lock (_gate)
+    {
+      return [.. _openVersions.Keys];
+    }
   }
 
   public async Task ApplyAsync(WatcherAnnouncement announcement, CancellationToken ct = default)

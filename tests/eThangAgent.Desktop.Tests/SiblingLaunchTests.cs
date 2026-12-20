@@ -249,7 +249,7 @@ public class SiblingLaunchTests
 
     await vm.HandleSessionRequestAsync(tab, Launch("go", tab.WorkspaceId!)).ConfigureAwait(true);
 
-    Assert.Contains(tab.ViewModel.Transcript.Notices,
+    Assert.Contains(tab.ViewModel.Transcript.Notices(),
         n => n.Contains("Error [SessionRequestUnroutable]", StringComparison.Ordinal));
     _ = Assert.Single(tab.Cells);
   }

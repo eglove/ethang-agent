@@ -171,10 +171,10 @@ public class ModelListSessionTests
       string stored, string expectedVariant)
   {
     ModelSelection restored = ModelSelection.Parse(stored).Value!;
-    Assert.Equal([Head], restored.ModelIds);
+    Assert.Equal([Head], restored.ModelIds());
     Assert.Equal(expectedVariant, restored.Variant.ToString());
     using ComposedHostHarness session = await ComposedHostHarness
-        .StartAsync(restored.ModelIds);
+        .StartAsync(restored.ModelIds());
     session.Preference.ModelVariant = restored.Variant;
 
     Result<string> turn = await session.SendAsync("hi").ConfigureAwait(true);

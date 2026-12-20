@@ -50,7 +50,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
   public bool IsBeingDriven(int runId) => _driven.ContainsKey(runId);
 
   /// <inheritdoc />
-  public IReadOnlyCollection<int> DrivenRunIds => [.. _driven.Keys];
+  public IReadOnlyCollection<int> DrivenRunIds() => [.. _driven.Keys];
 
   public async Task<Result<bool>> StartAsync(int runId, CancellationToken ct = default)
   {
@@ -103,7 +103,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     if (!report.Value.IsValid)
     {
       return Result.Failure<bool>(new DomainError("InvalidWorkflowScript",
-          $"workflow #{run.WorkflowId} cannot run: " + string.Join("; ", report.Value.Lines)));
+          $"workflow #{run.WorkflowId} cannot run: " + string.Join("; ", report.Value.Lines())));
     }
 
     // THE FINGERPRINT IS WRITTEN AS THE RUN STARTS, not when it was created: the provider
@@ -158,7 +158,7 @@ public sealed class WorkflowScriptRunner(IWorkflowStore store, IExecEngine engin
     if (!report.Value.IsValid)
     {
       return Result.Failure<bool>(new DomainError("InvalidWorkflowScript",
-          $"workflow #{run.WorkflowId} cannot resume: " + string.Join("; ", report.Value.Lines)));
+          $"workflow #{run.WorkflowId} cannot resume: " + string.Join("; ", report.Value.Lines())));
     }
 
     Result<WorkflowRun> resumed = await _store.UpdateRunAsync(

@@ -36,7 +36,7 @@ internal interface ISelectableSurface
 
   /// <summary>The patterns the target advertises, as UIA names them, for the refusal that
   ///     names what it does support.</summary>
-  IReadOnlyList<string> SupportedPatterns { get; }
+  IReadOnlyList<string> SupportedPatterns();
 
   /// <summary>Selects the target itself through SelectionItem.</summary>
   void Select();
@@ -212,7 +212,7 @@ internal static class SelectOptionCore
   }
 
   private static string NoSelectionPattern(int element, ISelectableSurface surface) =>
-    surface.SupportedPatterns.Count == 0
+    surface.SupportedPatterns().Count == 0
       ? $"element {element} supports neither the SelectionItem nor the ExpandCollapse pattern, so it carries no option to select; it advertises no pattern this tool can use. Nothing was selected."
-      : $"element {element} supports neither the SelectionItem nor the ExpandCollapse pattern, so it carries no option to select; it advertises {string.Join(", ", surface.SupportedPatterns)}. Nothing was selected.";
+      : $"element {element} supports neither the SelectionItem nor the ExpandCollapse pattern, so it carries no option to select; it advertises {string.Join(", ", surface.SupportedPatterns())}. Nothing was selected.";
 }

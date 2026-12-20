@@ -19,5 +19,5 @@ public interface IWorkflowRunLiveness
   ///     <see cref="IsBeingDriven"/>, asked for the whole set rather than one id.
   ///     <para>A snapshot, so a caller that walks it is not racing the runner's own map.
   ///     </para></summary>
-  IReadOnlyCollection<int> DrivenRunIds { get; }
+  IReadOnlyCollection<int> DrivenRunIds();
 }

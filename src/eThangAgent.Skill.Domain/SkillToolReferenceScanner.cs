@@ -47,7 +47,7 @@ public sealed record SkillToolSurface(IReadOnlyList<SkillToolProvider> Providers
       Providers.Any(provider => provider.Actions.Contains(action, StringComparer.Ordinal));
 
   /// <summary>Every provider id, in the order the surface carries them.</summary>
-  public IReadOnlyList<string> ProviderIds => [.. Providers.Select(provider => provider.Id)];
+  public IReadOnlyList<string> ProviderIds() => [.. Providers.Select(provider => provider.Id)];
 
   /// <summary>How many dotted references in <paramref name="text"/> point into a provider the
   ///     surface has: the population a guard over this text is responsible for.
@@ -59,7 +59,7 @@ public sealed record SkillToolSurface(IReadOnlyList<SkillToolProvider> Providers
   {
     ArgumentNullException.ThrowIfNull(text);
     int count = 0;
-    foreach (string provider in ProviderIds)
+    foreach (string provider in ProviderIds())
     {
       count += Regex.Count(text, Regex.Escape(provider) + @"\.[a-z][a-z0-9\-]*");
     }
@@ -253,7 +253,7 @@ public static partial class SkillToolReferenceScanner
   /// <param name="surface">The live surface.</param>
   private static string? Replacement(string provider, string action, SkillToolSurface surface)
   {
-    string? carrier = surface.ProviderIds
+    string? carrier = surface.ProviderIds()
         .OrderBy(id => id, StringComparer.Ordinal)
         .FirstOrDefault(candidate => surface.HasAction(candidate, action));
     if (carrier is not null)
@@ -261,7 +261,7 @@ public static partial class SkillToolReferenceScanner
       return $"{carrier}.{action}";
     }
 
-    string? nearestProvider = Nearest(provider, surface.ProviderIds);
+    string? nearestProvider = Nearest(provider, surface.ProviderIds());
     return nearestProvider is null ? null : $"{nearestProvider}.{action}";
   }
 

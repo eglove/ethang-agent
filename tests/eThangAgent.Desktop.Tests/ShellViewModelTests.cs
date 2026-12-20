@@ -635,7 +635,7 @@ public class ShellViewModelTests
         w => w.Key.StartsWith("model_provider_choice:", StringComparison.Ordinal));
     Assert.Equal($"model_provider_choice:openrouter:{Path.GetFullPath(@"C:\work\alpha")}", key);
     ModelSelection stored = ModelSelection.Parse(value).Value!;
-    Assert.Equal(["anthropic/claude"], stored.ModelIds);
+    Assert.Equal(["anthropic/claude"], stored.ModelIds());
     Assert.Equal(ModelVariant.Nitro, stored.Variant);
   }
 
@@ -719,7 +719,7 @@ public class ShellViewModelTests
     (string key, string value) = Assert.Single(preferences.Writes,
         w => w.Key.StartsWith("model_provider_choice:", StringComparison.Ordinal));
     Assert.Equal($"model_provider_choice:openrouter:{Path.GetFullPath(@"C:\work\alpha")}", key);
-    Assert.Equal(["test/model"], ModelSelection.Parse(value).Value!.ModelIds);
+    Assert.Equal(["test/model"], ModelSelection.Parse(value).Value!.ModelIds());
   }
 
   [Fact]
@@ -741,7 +741,7 @@ public class ShellViewModelTests
     (string _, string value) = Assert.Single(preferences.Writes,
         w => w.Key.StartsWith("model_provider_choice:", StringComparison.Ordinal));
     ModelSelection stored = ModelSelection.Parse(value).Value!;
-    Assert.Equal(["alpha/model", "beta/other", "gamma/third"], stored.ModelIds);
+    Assert.Equal(["alpha/model", "beta/other", "gamma/third"], stored.ModelIds());
     Assert.Equal(ModelVariant.Nitro, stored.Variant);
   }
 

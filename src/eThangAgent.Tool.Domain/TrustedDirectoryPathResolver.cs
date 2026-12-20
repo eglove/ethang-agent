@@ -66,8 +66,8 @@ public sealed class TrustedDirectoryPathResolver : IPathResolver
 
   /// <summary>Every root this resolver accepts: the approved list first, then the session's
   ///     quoted-path grants. Empty when nothing is approved and nothing was quoted.</summary>
-  public IReadOnlyList<TrustedDirectory> ReachableRoots =>
-      _grants is null ? TrustedRoots : [.. TrustedRoots, .. _grants.List];
+  public IReadOnlyList<TrustedDirectory> ReachableRoots() =>
+      _grants is null ? TrustedRoots : [.. TrustedRoots, .. _grants.Snapshot()];
 
   /// <summary>The normalized trusted roots, in configured order.</summary>
   public IReadOnlyList<TrustedDirectory> TrustedRoots { get; }
@@ -86,8 +86,13 @@ public sealed class TrustedDirectoryPathResolver : IPathResolver
     Result<string> resolved = _inner.Resolve(path);
     // The wrapped resolver owns every path it accepts, and its refusal is the only
     // case the trusted roots may answer - never a reinterpretation of a success.
-    IReadOnlyList<TrustedDirectory> roots = ReachableRoots;
-    return resolved.IsSuccess || roots.Count == 0 ? resolved : ResolveTrusted(path, resolved, roots);
+    if (resolved.IsSuccess)
+    {
+      return resolved;
+    }
+
+    IReadOnlyList<TrustedDirectory> roots = ReachableRoots();
+    return roots.Count == 0 ? resolved : ResolveTrusted(path, resolved, roots);
   }
 
   /// <summary>Reconsiders a REFUSED path against the approved roots. A RELATIVE path

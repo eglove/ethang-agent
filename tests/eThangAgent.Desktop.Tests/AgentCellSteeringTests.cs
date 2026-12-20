@@ -84,7 +84,7 @@ public class AgentCellSteeringTests
 
     await cell.ViewModel.SubmitAsync("are you still there?").ConfigureAwait(true);
 
-    Assert.Contains(cell.ViewModel.Transcript.Notices,
+    Assert.Contains(cell.ViewModel.Transcript.Notices(),
         notice => notice.Contains("Error [NotRunning]", StringComparison.Ordinal));
     Assert.Empty(cell.ViewModel.Transcript.Entries.OfType<UserMessageEntry>());
   }
@@ -356,7 +356,7 @@ public class AgentCellSteeringTests
 
     await cell.ViewModel.SubmitAsync("anyone home?").ConfigureAwait(true);
 
-    Assert.Contains(cell.ViewModel.Transcript.Notices,
+    Assert.Contains(cell.ViewModel.Transcript.Notices(),
         notice => notice.Contains("Error [NoSteering]", StringComparison.Ordinal));
   }
 
@@ -378,7 +378,7 @@ public class AgentCellSteeringTests
 
     await tab.Cells[0].ViewModel.SubmitAsync("are you still there?").ConfigureAwait(true);
 
-    Assert.Contains(tab.Cells[0].ViewModel.Transcript.Notices,
+    Assert.Contains(tab.Cells[0].ViewModel.Transcript.Notices(),
         notice => notice.Contains("closed", StringComparison.Ordinal));
     Assert.Empty(shell.Steering.Steers);
   }

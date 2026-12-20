@@ -381,7 +381,7 @@ public sealed class LspServerSet : IDisposable
       server.Diagnostics.BeginRestart();
       try
       {
-        await server.Documents.ReopenAllAsync(server.Documents.OpenDocuments, ct).ConfigureAwait(false);
+        await server.Documents.ReopenAllAsync(server.Documents.OpenDocuments(), ct).ConfigureAwait(false);
       }
       finally
       {

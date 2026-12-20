@@ -83,7 +83,7 @@ public class EmbeddedSkillToolReferenceTests
         (await new EmbeddedSkillCatalog().ListAsync(TestContext.Current.CancellationToken))
         .Value!;
 
-    int resolvable = skills.Sum(skill => CountReferences(skill.Body, surface.ProviderIds));
+    int resolvable = skills.Sum(skill => CountReferences(skill.Body, surface.ProviderIds()));
 
     Assert.True(resolvable >= 5,
         $"enumeration is vacuous: only {resolvable} dotted action reference(s) found across " +

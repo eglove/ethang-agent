@@ -80,7 +80,7 @@ public class AgentViewRetentionTests
 
     ScrollViewer transcript = view.GetControl<ScrollViewer>("TranscriptScroll");
     Assert.True(transcript.Extent.Height > 0, "a re-attached view must lay its transcript out");
-    Assert.Contains(vm.Transcript.Notices, n => n.Contains("after re-attach", StringComparison.Ordinal));
+    Assert.Contains(vm.Transcript.Notices(), n => n.Contains("after re-attach", StringComparison.Ordinal));
     window.Close();
   }
 

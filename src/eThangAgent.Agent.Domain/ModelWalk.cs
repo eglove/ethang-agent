@@ -94,7 +94,7 @@ public sealed class ModelWalk
 
   /// <summary>The models this turn has attempted and dropped, in the order it attempted them.
   ///     </summary>
-  public IReadOnlyList<string> Attempted => [.. _failures.Select(failure => failure.ModelId)];
+  public IReadOnlyList<string> Attempted() => [.. _failures.Select(failure => failure.ModelId)];
 
   /// <summary>How many entries this turn has not attempted yet.</summary>
   public int Remaining => Math.Max(0, _entries.Length - _index - 1);

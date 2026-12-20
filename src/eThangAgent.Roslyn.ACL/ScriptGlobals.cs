@@ -137,7 +137,7 @@ public class ScriptGlobals
   ///     the only top-level tool, so this queue is the whole image surface. A dispatch
   ///     past the bound is DROPPED rather than the run failing - the transcript then
   ///     says how many were dropped, so a silent loss is impossible.</summary>
-  public IReadOnlyList<ToolResultImage> Images => [.. _images];
+  public IReadOnlyList<ToolResultImage> Images() => [.. _images];
 
   /// <summary>Counts one collected image past <see cref="ImageLimits.MaxPerMessage"/>.
   ///     The formatter renders it as a named notice beside the served images.</summary>
@@ -167,7 +167,7 @@ public class ScriptGlobals
   /// <summary>The mutating file-tool calls this run REFUSED, in dispatch order (issue #375).
   ///     A refused write is a mutation that did not happen; the engine carries these onto
   ///     the run result so the report names them instead of reading as a clean no-op.</summary>
-  public IReadOnlyList<RefusedWorkspaceCall> RefusedWorkspaceCalls => [.. _refusedWorkspaceCalls];
+  public IReadOnlyList<RefusedWorkspaceCall> RefusedWorkspaceCalls() => [.. _refusedWorkspaceCalls];
 
   /// <summary>Records one refused call on a mutating action. Called by
   ///     <see cref="ScriptTools"/> after a dispatch the provider reported as an error.</summary>
@@ -181,7 +181,7 @@ public class ScriptGlobals
   public ScriptTools Tools { get; }
 
   /// <summary>Collected output lines from Output() calls and captured Console.Out.</summary>
-  public IReadOnlyList<string> OutputLines => [.. _outputLines];
+  public IReadOnlyList<string> OutputLines() => [.. _outputLines];
 
   /// <summary>The refusals that land before anything spawns: a missing executable, and a
   ///     context-handoff turn. A HANDOFF TURN SPAWNS NOTHING - Shell is a script global rather

@@ -60,7 +60,7 @@ public class ToolResultRefusalE2ETests
       // The refusal is what the tool card shows, and no seam fault appears anywhere.
       Assert.Contains(host.Vm.Transcript.Entries.OfType<ToolResultEntry>(),
           entry => entry.FullContent.Contains("ToolResultTooLarge", StringComparison.Ordinal));
-      Assert.DoesNotContain(host.Vm.Transcript.Notices,
+      Assert.DoesNotContain(host.Vm.Transcript.Notices(),
           notice => notice.Contains("exceeds the 4194304-byte seam limit", StringComparison.Ordinal));
 
       // The turn continued: the model answered after the refusal.

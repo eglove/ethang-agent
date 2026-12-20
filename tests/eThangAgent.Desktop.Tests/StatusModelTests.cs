@@ -181,7 +181,7 @@ public class StatusModelTests
 
   private static IReadOnlyList<string> ParseIds(string jsonModels)
       => ModelSelection.Parse(
-          /*lang=json,strict*/ $"{{\"Models\":{jsonModels}}}").Value!.ModelIds;
+          /*lang=json,strict*/ $"{{\"Models\":{jsonModels}}}").Value!.ModelIds();
 
   private static UsageRow UsageRow(string requestedModelId, string? servedModelId,
       string callClass = "main_loop")

@@ -677,7 +677,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
       return _openingPathTools;
     }
 
-    IReadOnlyList<string> selected = page.SelectedNames;
+    IReadOnlyList<string> selected = page.SelectedNames();
     return selected.Count == 0 ? null : PathToolPreferences.Serialize(selected);
   }
 

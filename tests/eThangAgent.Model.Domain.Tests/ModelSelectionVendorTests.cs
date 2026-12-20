@@ -36,7 +36,7 @@ public class ModelSelectionVendorTests
     Assert.Equal(2, created.Entries.Count);
     Assert.Null(created.Entries[0].ProviderId);
     Assert.Equal("cloudflare", created.Entries[1].ProviderId);
-    Assert.Equal(["a/b", "@cf/meta/llama-3.1-8b-instruct"], created.ModelIds);
+    Assert.Equal(["a/b", "@cf/meta/llama-3.1-8b-instruct"], created.ModelIds());
   }
 
   [Fact]
@@ -222,7 +222,7 @@ public class ModelSelectionVendorTests
         /*lang=json,strict*/
         """{"Models":["a/b","c/d","e/f","g/h"],"Variant":"Standard"}""").ValueOrNull!;
 
-    Assert.Equal(["a/b", "c/d", "e/f", "g/h"], parsed.ModelIds);
+    Assert.Equal(["a/b", "c/d", "e/f", "g/h"], parsed.ModelIds());
   }
 
   [Fact]

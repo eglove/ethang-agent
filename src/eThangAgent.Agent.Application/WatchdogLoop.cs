@@ -10,14 +10,11 @@ public sealed class WatchdogLoop(TimeSpan interval, TimeProvider clock)
   private readonly Dictionary<Guid, IWatchdogTicker> _tickers = [];
   private readonly Lock _gate = new();
 
-  public IReadOnlyCollection<Guid> AttachedRoots
+  public IReadOnlyCollection<Guid> AttachedRoots()
   {
-    get
+    lock (_gate)
     {
-      lock (_gate)
-      {
-        return [.. _tickers.Keys];
-      }
+      return [.. _tickers.Keys];
     }
   }
 

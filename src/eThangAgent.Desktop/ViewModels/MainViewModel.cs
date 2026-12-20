@@ -3487,7 +3487,7 @@ internal sealed partial class MainViewModel : ObservableObject
   }
 
   /// <summary>How many workflow runs this process is driving right now.</summary>
-  private int WorkflowsRunning() => RailLiveness().DrivenRunIds.Count;
+  private int WorkflowsRunning() => RailLiveness().DrivenRunIds().Count;
 
   /// <summary>Republishes one session's facts onto the workspace's own stream.</summary>
   private sealed class WorkspaceFactForwarder(IAgentEvents workspace) : IAgentEventSubscriber
@@ -3501,8 +3501,8 @@ internal sealed partial class MainViewModel : ObservableObject
   {
     public bool IsBeingDriven(int runId) => Livenesses().Any(liveness => liveness.IsBeingDriven(runId));
 
-    public IReadOnlyCollection<int> DrivenRunIds => [.. Livenesses()
-        .SelectMany(liveness => liveness.DrivenRunIds)
+    public IReadOnlyCollection<int> DrivenRunIds() => [.. Livenesses()
+        .SelectMany(liveness => liveness.DrivenRunIds())
         .Distinct()];
 
     /// <summary>The liveness seam of every container this window still holds.</summary>

@@ -9,18 +9,26 @@ namespace eThangAgent.AgentDomain;
 ///     name yields the structured GrantViolation contract (R1.3), never UnknownTool.
 ///     Every refusal fires the audit callback (R1.4) — audit is a record of decisions,
 ///     never a state source (P2). Names are exact tool action ids, ordinal.</summary>
-/// <summary>Wraps <paramref name="inner"/> exposing only tools named in
-///     <paramref name="effective"/>. <paramref name="onDenial"/>, when supplied, fires
-///     once per denied lookup with the denied tool's name. The set is consumed as
-///     immutable; the spawner builds a fresh registry per child run.</summary>
-public sealed class FilteredToolRegistry(
-    IToolRegistry inner,
-    IReadOnlySet<string> effective,
-    Action<string>? onDenial = null) : IToolRegistry
+public sealed class FilteredToolRegistry : IToolRegistry
 {
-  private readonly IToolRegistry _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-  private readonly IReadOnlySet<string> _effective = effective ?? throw new ArgumentNullException(nameof(effective));
-  private readonly Action<string>? _onDenial = onDenial;
+  private readonly IToolRegistry _inner;
+  private readonly IReadOnlySet<string> _effective;
+  private readonly Action<string>? _onDenial;
+
+  /// <summary>Wraps <paramref name="inner"/> exposing only tools named in
+  ///     <paramref name="effective"/>. <paramref name="onDenial"/>, when supplied, fires
+  ///     once per denied lookup with the denied tool's name. The set is consumed as
+  ///     immutable; the spawner builds a fresh registry per child run.</summary>
+  /// <param name="inner">The registry whose tools are filtered.</param>
+  /// <param name="effective">The tool names the grant set allows.</param>
+  /// <param name="onDenial">Fires once per denied lookup with the denied tool's name.</param>
+  public FilteredToolRegistry(IToolRegistry inner, IReadOnlySet<string> effective, Action<string>? onDenial = null)
+  {
+    _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+    _effective = effective ?? throw new ArgumentNullException(nameof(effective));
+    _onDenial = onDenial;
+    Definitions = [.. _inner.Definitions.Where(t => _effective.Contains(t.Name))];
+  }
 
   public ITool? Find(string name)
   {
@@ -39,8 +47,7 @@ public sealed class FilteredToolRegistry(
     return null;
   }
 
-  public IReadOnlyList<ToolDefinition> Definitions
-      => [.. _inner.Definitions.Where(t => _effective.Contains(t.Name))];
+  public IReadOnlyList<ToolDefinition> Definitions { get; }
 
   /// <summary>The structured refusal for a denied dispatch (R1.3): the exact contract
   ///     line, or null when the name is simply unknown (the loop's standard UnknownTool

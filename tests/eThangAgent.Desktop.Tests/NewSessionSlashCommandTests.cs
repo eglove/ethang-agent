@@ -135,7 +135,7 @@ public class NewSessionSlashCommandTests
 
     Assert.Empty(command.Prompts);
     Assert.Empty(turns);
-    Assert.Contains(vm.Transcript.Notices,
+    Assert.Contains(vm.Transcript.Notices(),
         n => n.Contains("Give the new session its first prompt", StringComparison.Ordinal));
   }
 
@@ -148,7 +148,7 @@ public class NewSessionSlashCommandTests
     await vm.WaitForTurnAsync().ConfigureAwait(true);
 
     Assert.Empty(command.Prompts);
-    Assert.Contains(vm.Transcript.Notices,
+    Assert.Contains(vm.Transcript.Notices(),
         n => n.Contains("Give the new session its first prompt", StringComparison.Ordinal));
   }
 
@@ -177,7 +177,7 @@ public class NewSessionSlashCommandTests
     await vm.SubmitAsync("/new explore").ConfigureAwait(true);
     await vm.WaitForTurnAsync().ConfigureAwait(true);
 
-    Assert.Contains(vm.Transcript.Notices,
+    Assert.Contains(vm.Transcript.Notices(),
         n => n.Contains("The new-session command is unavailable", StringComparison.Ordinal));
     Assert.Empty(turns);
     Assert.DoesNotContain(vm.Transcript.Entries, e => e is UserMessageEntry);
@@ -211,9 +211,9 @@ public class NewSessionSlashCommandTests
     await vm.SubmitAsync("/new explore the auth module").ConfigureAwait(true);
     await vm.WaitForTurnAsync().ConfigureAwait(true);
 
-    Assert.Contains(vm.Transcript.Notices,
+    Assert.Contains(vm.Transcript.Notices(),
         n => n.Contains("Error [NewSessionCommandFault]", StringComparison.Ordinal));
-    Assert.Contains(vm.Transcript.Notices,
+    Assert.Contains(vm.Transcript.Notices(),
         n => n.Contains("the shell exploded", StringComparison.Ordinal));
     Assert.Empty(turns);
     Assert.DoesNotContain(vm.Transcript.Entries, e => e is UserMessageEntry);

@@ -93,14 +93,11 @@ public sealed class RemoteAgentRuntime : IAgentRuntime
   public IReadOnlyCollection<Guid> DeclaredLiveChildren => _declaredLive;
 
   /// <summary>Ids this runtime has started remotely (exact ownership for orphan repair).</summary>
-  public IReadOnlyCollection<Guid> OwnedChildren
+  public IReadOnlyCollection<Guid> OwnedChildren()
   {
-    get
+    lock (_owned)
     {
-      lock (_owned)
-      {
-        return [.. _owned.Keys];
-      }
+      return [.. _owned.Keys];
     }
   }
 

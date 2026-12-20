@@ -75,12 +75,12 @@ public sealed class SessionHostReconnectEndToEndTests
         await turn.WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
         await vm.WaitForTurnAsync().WaitAsync(TestCeiling.Value, ct).ConfigureAwait(true);
 
-        Assert.Contains(vm.Transcript.Notices, n => n.Contains("reconnect", StringComparison.Ordinal));
+        Assert.Contains(vm.Transcript.Notices(), n => n.Contains("reconnect", StringComparison.Ordinal));
         // THE TURN SUCCEEDED, not merely that a reconnect happened: the resent turn was served by
         // the replacement host, so its answer is on screen and no HostUnavailable line is.
         Assert.True(vm.Transcript.AssistantText.Contains("true", StringComparison.Ordinal),
-            "notices: " + string.Join(" | ", vm.Transcript.Notices));
-        Assert.DoesNotContain(vm.Transcript.Notices, n => n.Contains("Error [HostUnavailable]", StringComparison.Ordinal));
+            "notices: " + string.Join(" | ", vm.Transcript.Notices()));
+        Assert.DoesNotContain(vm.Transcript.Notices(), n => n.Contains("Error [HostUnavailable]", StringComparison.Ordinal));
         int? second = supervisor.HostProcessId;
         Assert.True(second is not null, "the reconnect must have started a replacement host.");
         Assert.NotEqual(first, second);

@@ -20,7 +20,7 @@ public sealed class ExecOutputProgress
   private readonly ConcurrentQueue<string> _lines = new();
 
   /// <summary>The lines printed so far, in order.</summary>
-  public IReadOnlyList<string> Lines => [.. _lines];
+  public IReadOnlyList<string> Lines() => [.. _lines];
 
   /// <summary>Records one printed line. Called from the program's own threads, so it is
   ///     safe to call concurrently and never blocks.</summary>

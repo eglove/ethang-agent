@@ -70,7 +70,7 @@ public sealed class SessionPathGrantsTests
     grants.Grant(file);
     grants.Grant(file.ToUpperInvariant());
 
-    _ = Assert.Single(grants.List);
+    _ = Assert.Single(grants.Snapshot());
   }
 
   [Fact]
@@ -82,7 +82,7 @@ public sealed class SessionPathGrantsTests
 
     grants.Grant(@"notes.txt");
 
-    Assert.Empty(grants.List);
+    Assert.Empty(grants.Snapshot());
   }
 
   [Fact]

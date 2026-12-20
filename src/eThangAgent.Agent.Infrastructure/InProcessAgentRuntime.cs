@@ -271,7 +271,7 @@ public sealed class InProcessAgentRuntime : IAgentRuntime
   /// <summary>Ids of runs currently executing in THIS runtime — the in-process owner
   ///     set for exact orphan repair (FR-L8). Queued (not yet started) ids are NOT
   ///     included: they have never run, so a session restart legitimately orphans them.</summary>
-  public IReadOnlyCollection<Guid> ActiveChildren
+  public IReadOnlyCollection<Guid> ActiveChildren()
       => [.. _active.Keys.Select(id => id.Value)];
 
   public void Interrupt(AgentId? agentId = null)

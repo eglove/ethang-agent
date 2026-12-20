@@ -52,7 +52,7 @@ public sealed class LspJsonRpcTransport
   /// <summary>The methods the server registered dynamically after initialize. A server
   /// that registers textDocument/diagnostic here advertises no static diagnosticProvider,
   /// so the registration is the only evidence the method is available.</summary>
-  public IReadOnlyCollection<string> DynamicRegistrations => _target.Registrations;
+  public IReadOnlyCollection<string> DynamicRegistrations => _target.Registrations();
 
   /// <summary>Registers a handler for server-to-client notifications (e.g. publishDiagnostics).</summary>
   public void OnNotification(Action<string> handler) => _target.NotificationHandler = handler ?? throw new ArgumentNullException(nameof(handler));

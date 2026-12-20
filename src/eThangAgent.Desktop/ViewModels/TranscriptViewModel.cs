@@ -51,7 +51,7 @@ internal sealed class TranscriptViewModel(Func<double>? secondsClock = null,
 
   /// <summary>Every notice text currently rendered, in order. Same read-surface
   ///     contract as <see cref="AssistantText"/>.</summary>
-  public IReadOnlyList<string> Notices => [.. Entries.OfType<NoticeEntry>().Select(e => e.Text)];
+  public IReadOnlyList<string> Notices() => [.. Entries.OfType<NoticeEntry>().Select(e => e.Text)];
 
   public void AddUser(string text, IReadOnlyList<TranscriptImage>? images = null,
       IReadOnlyList<string>? imageLabels = null, string? userMessageId = null)

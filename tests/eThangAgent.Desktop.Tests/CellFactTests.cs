@@ -91,14 +91,14 @@ public class CellFactTests
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
     AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
-    int before = cell.ViewModel.Transcript.Notices.Count;
+    int before = cell.ViewModel.Transcript.Notices().Count;
 
     shell.Events.Publish(new AgentIdleAlertEvent(cell.RootId, DateTimeOffset.UtcNow,
         TimeSpan.FromMinutes(12), "ModelCall"));
 
     Assert.True(cell.IsAlerting);
-    Assert.Equal(before + 1, cell.ViewModel.Transcript.Notices.Count);
-    Assert.Contains("idle", cell.ViewModel.Transcript.Notices[^1], StringComparison.OrdinalIgnoreCase);
+    Assert.Equal(before + 1, cell.ViewModel.Transcript.Notices().Count);
+    Assert.Contains("idle", cell.ViewModel.Transcript.Notices()[^1], StringComparison.OrdinalIgnoreCase);
   }
 
   /// <summary>A budget alert does the same, and a REPEATED alert does not stack a second line:
@@ -110,14 +110,14 @@ public class CellFactTests
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
     AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
-    int before = cell.ViewModel.Transcript.Notices.Count;
+    int before = cell.ViewModel.Transcript.Notices().Count;
     AgentBudgetAlertEvent alert = new(cell.RootId, DateTimeOffset.UtcNow, "tokens", 800_000, 1_000_000, 12_000);
 
     shell.Events.Publish(alert);
     shell.Events.Publish(alert);
 
     Assert.True(cell.IsAlerting);
-    Assert.Equal(before + 1, cell.ViewModel.Transcript.Notices.Count);
+    Assert.Equal(before + 1, cell.ViewModel.Transcript.Notices().Count);
   }
 
   /// <summary>An alert for an agent no tab shows sets no outline and appends nothing: the same
@@ -128,13 +128,13 @@ public class CellFactTests
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
     AgentCellViewModel cell = await shell.StartAgentAsync(tab, "reviewer");
-    int before = cell.ViewModel.Transcript.Notices.Count;
+    int before = cell.ViewModel.Transcript.Notices().Count;
 
     shell.Events.Publish(new AgentIdleAlertEvent(AgentId.NewId(), DateTimeOffset.UtcNow,
         TimeSpan.FromMinutes(9), "ModelCall"));
 
     Assert.False(cell.IsAlerting);
-    Assert.Equal(before, cell.ViewModel.Transcript.Notices.Count);
+    Assert.Equal(before, cell.ViewModel.Transcript.Notices().Count);
   }
 
   /// <summary>A RESUMED agent's card forgets the previous run's report (issue #330's resume

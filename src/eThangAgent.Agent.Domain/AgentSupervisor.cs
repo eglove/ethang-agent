@@ -203,14 +203,11 @@ public sealed class AgentSupervisorRegistry
     }
   }
 
-  public IReadOnlyList<AgentSupervisor> All
+  public IReadOnlyList<AgentSupervisor> All()
   {
-    get
+    lock (_gate)
     {
-      lock (_gate)
-      {
-        return [.. _supervisors.Values];
-      }
+      return [.. _supervisors.Values];
     }
   }
 }

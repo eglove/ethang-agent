@@ -79,7 +79,7 @@ public class ModelChoicePersistenceTests
     Assert.DoesNotContain(store.Writes, w => w.Key == ModelChoiceKey);
     Assert.Equal(["alpha/model", "beta/other"], live.ModelIds);
     Assert.Equal(["alpha/model", "beta/other"],
-        ModelSelection.Parse(store.Stored[ModelChoiceKey]).Value!.ModelIds);
+        ModelSelection.Parse(store.Stored[ModelChoiceKey]).Value!.ModelIds());
     Assert.Equal("alpha/model", tab.ViewModel.Status.ModelId);
   }
 
@@ -144,7 +144,7 @@ public class ModelChoicePersistenceTests
         /*lang=json,strict*/ """{"Models":["a","b"],"Variant":"Nitro","Retention":"ZeroDataRetention"}""",
         written);
     ModelSelection readBack = ModelSelection.Parse(written).Value!;
-    Assert.Equal(["a", "b"], readBack.ModelIds);
+    Assert.Equal(["a", "b"], readBack.ModelIds());
     Assert.Equal(ModelVariant.Nitro, readBack.Variant);
     Assert.Equal(RetentionPolicy.ZeroDataRetention, readBack.Retention);
     // A reopened workspace reads the same document back to the same value.
