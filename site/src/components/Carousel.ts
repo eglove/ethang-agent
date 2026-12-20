@@ -10,29 +10,39 @@ export interface CarouselSlide {
 
 export const carouselSlides: ReadonlyArray<CarouselSlide> = [
   {
-    src: "/images/home/agents-tab.png",
-    alt: "The Agents tab showing a session transcript with an exec tool card",
-    caption: "A session transcript: each tool call, its streamed output, and its result."
+    src: "/images/home/chat.jpg",
+    alt: "The Agents tab showing a session transcript with a streaming exec tool card",
+    caption: "The Agents tab: a session transcript with each tool call, its streamed output, and its result."
   },
   {
-    src: "/images/home/git-tab.png",
-    alt: "The Git tab showing the workspace's changed files and commit history",
-    caption: "The Git tab: working-tree changes and history for the workspace."
-  },
-  {
-    src: "/images/home/files-tab.png",
+    src: "/images/home/files.jpg",
     alt: "The Files tab showing a file tree beside the rendered README",
     caption: "The Files tab: browse the workspace and read its files."
   },
   {
-    src: "/images/home/database-tab.png",
+    src: "/images/home/git.jpg",
+    alt: "The Git tab showing commit history, changed files, and a diff",
+    caption: "The Git tab: working-tree changes and history for the workspace."
+  },
+  {
+    src: "/images/home/ui.jpg",
+    alt: "The UI tab showing a workspace's own panel, a graph of linked notes",
+    caption: "The UI tab: a panel the workspace itself supplies."
+  },
+  {
+    src: "/images/home/database.jpg",
     alt: "The Database tab listing the app's tables with a stored state value open",
     caption: "The Database tab: the app's own tables and the state it holds."
   },
   {
-    src: "/images/home/ui-tab.png",
-    alt: "The UI tab showing a workspace's own panel, a graph of linked notes",
-    caption: "The UI tab: a panel the workspace itself supplies."
+    src: "/images/home/ledger.jpg",
+    alt: "The Ledger tab showing an experiment's hypotheses, predictions, and verdicts",
+    caption: "The Ledger tab: what each experiment hypothesized, predicted, and found."
+  },
+  {
+    src: "/images/home/workflow.jpg",
+    alt: "The Workflows tab showing a run's step graph, log, and script",
+    caption: "The Workflows tab: a run's steps, its log, and the script that drove it."
   }
 ]
 
@@ -66,8 +76,8 @@ export const Carousel = Html.component({
     return h.figure.class(
       "overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface)]"
     ).children(
-      h.div.class("aspect-[16/9] overflow-hidden").children(
-        h.img.class("block h-full w-full object-cover")
+      h.div.class("aspect-[16/9] overflow-hidden bg-[var(--code-bg)]").children(
+        h.img.class("block h-full w-full object-contain")
           .attr("src", active.src)
           .attr("alt", active.alt)
       ),
