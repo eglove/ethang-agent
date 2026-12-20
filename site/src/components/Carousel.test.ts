@@ -14,9 +14,9 @@ describe("Carousel", () => {
       s.send(CarouselMessage.Next())
       assert.strictEqual(s.model.slide, 1)
 
-      s.send(CarouselMessage.Next())
-      s.send(CarouselMessage.Next())
-      s.send(CarouselMessage.Next())
+      for (let index = 1; index < carouselSlides.length; index++) {
+        s.send(CarouselMessage.Next())
+      }
       assert.strictEqual(s.model.slide, 0)
 
       s.send(CarouselMessage.Previous())

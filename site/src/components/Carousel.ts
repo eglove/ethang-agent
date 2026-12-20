@@ -10,24 +10,29 @@ export interface CarouselSlide {
 
 export const carouselSlides: ReadonlyArray<CarouselSlide> = [
   {
-    src: "/images/home/carousel-1.png",
-    alt: "Harness screenshot 1",
-    caption: "The harness interface, view 1 of 4"
+    src: "/images/home/agents-tab.png",
+    alt: "The Agents tab showing a session transcript with an exec tool card",
+    caption: "A session transcript: each tool call, its streamed output, and its result."
   },
   {
-    src: "/images/home/carousel-2.png",
-    alt: "Harness screenshot 2",
-    caption: "The harness interface, view 2 of 4"
+    src: "/images/home/git-tab.png",
+    alt: "The Git tab showing the workspace's changed files and commit history",
+    caption: "The Git tab: working-tree changes and history for the workspace."
   },
   {
-    src: "/images/home/carousel-3.png",
-    alt: "Harness screenshot 3",
-    caption: "The harness interface, view 3 of 4"
+    src: "/images/home/files-tab.png",
+    alt: "The Files tab showing a file tree beside the rendered README",
+    caption: "The Files tab: browse the workspace and read its files."
   },
   {
-    src: "/images/home/carousel-4.png",
-    alt: "Harness screenshot 4",
-    caption: "The harness interface, view 4 of 4"
+    src: "/images/home/database-tab.png",
+    alt: "The Database tab listing the app's tables with a stored state value open",
+    caption: "The Database tab: the app's own tables and the state it holds."
+  },
+  {
+    src: "/images/home/ui-tab.png",
+    alt: "The UI tab showing a workspace's own panel, a graph of linked notes",
+    caption: "The UI tab: a panel the workspace itself supplies."
   }
 ]
 
