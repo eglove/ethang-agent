@@ -30,4 +30,9 @@ public interface ISkillRegistryAccess
   /// <summary>Deletes one installed skill folder; returns the removed path.
   /// Refuses to delete a configured directory root itself.</summary>
   Task<Result<string>> RemoveAsync(string skillDirectory, CancellationToken ct = default);
+
+  /// <summary>Discards a staging tree: clears the read-only attributes a clone leaves behind and
+  /// removes the directory recursively. Best-effort - a staging tree that cannot be removed is
+  /// never worth failing an install over.</summary>
+  Task DiscardStagingAsync(string stagingRoot, CancellationToken ct = default);
 }

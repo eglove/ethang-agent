@@ -103,6 +103,44 @@ public sealed class GitSkillRegistryAccess : ISkillRegistryAccess
     return Task.FromResult(Result.Success(skillDirectory));
   }
 
+  public Task DiscardStagingAsync(string stagingRoot, CancellationToken ct = default)
+  {
+    if (!Directory.Exists(stagingRoot))
+    {
+      return Task.CompletedTask;
+    }
+
+    // A clone leaves read-only files behind on Windows, and a read-only entry makes the
+    // recursive delete refuse the whole tree - so the attribute is cleared before each
+    // attempt rather than being reported as a cleanup that silently did nothing.
+    EnumerationOptions options = new()
+    {
+      RecurseSubdirectories = true,
+      IgnoreInaccessible = true,
+      AttributesToSkip = FileAttributes.None,
+    };
+
+    try
+    {
+      foreach (string entry in Directory.EnumerateFileSystemEntries(stagingRoot, "*", options))
+      {
+        File.SetAttributes(entry, FileAttributes.Normal);
+      }
+
+      Directory.Delete(stagingRoot, recursive: true);
+    }
+    catch (IOException)
+    {
+      // best-effort temp cleanup (named decision)
+    }
+    catch (UnauthorizedAccessException)
+    {
+      // best-effort temp cleanup (named decision)
+    }
+
+    return Task.CompletedTask;
+  }
+
   private static void CopyAll(string source, string destination)
   {
     foreach (string dir in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))

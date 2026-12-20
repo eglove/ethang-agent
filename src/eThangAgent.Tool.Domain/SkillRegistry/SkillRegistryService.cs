@@ -162,7 +162,7 @@ public sealed class SkillRegistryService(
     }
     finally
     {
-      TryDeleteStaging(staging);
+      await registry.DiscardStagingAsync(staging, CancellationToken.None).ConfigureAwait(false);
     }
   }
 
@@ -299,39 +299,4 @@ public sealed class SkillRegistryService(
   private static string RenderFindings(IReadOnlyList<ScanFinding> findings) =>
       string.Join("\n", findings.Select(f => $"[scan] {f.Severity} {f.Rule}: {f.FilePath}:{f.LineNumber}"));
 
-  private static void TryDeleteStaging(string staging)
-  {
-    if (!Directory.Exists(staging))
-    {
-      return;
-    }
-
-    // A clone leaves read-only files behind on Windows, and a read-only entry makes the
-    // recursive delete refuse the whole tree - so the attribute is cleared before each
-    // attempt rather than being reported as a cleanup that silently did nothing.
-    EnumerationOptions options = new()
-    {
-      RecurseSubdirectories = true,
-      IgnoreInaccessible = true,
-      AttributesToSkip = FileAttributes.None,
-    };
-
-    try
-    {
-      foreach (string entry in Directory.EnumerateFileSystemEntries(staging, "*", options))
-      {
-        File.SetAttributes(entry, FileAttributes.Normal);
-      }
-
-      Directory.Delete(staging, recursive: true);
-    }
-    catch (IOException)
-    {
-      // best-effort temp cleanup (named decision)
-    }
-    catch (UnauthorizedAccessException)
-    {
-      // best-effort temp cleanup (named decision)
-    }
-  }
 }

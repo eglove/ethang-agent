@@ -342,6 +342,16 @@ internal sealed class FakeRegistryAccess
 
       return Task.FromResult(Result.Success(skillDirectory));
     }
+
+    public Task DiscardStagingAsync(string stagingRoot, CancellationToken ct = default)
+    {
+      if (Directory.Exists(stagingRoot))
+      {
+        Directory.Delete(stagingRoot, true);
+      }
+
+      return Task.CompletedTask;
+    }
   }
 
   internal static void CopyAll(string source, string dest)
