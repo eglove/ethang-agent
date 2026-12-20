@@ -32,7 +32,7 @@ export const HomePage = Html.component({
   update: ($) => $.model,
   head: () => [Head.title("Documentation")],
   view: (h) =>
-    h.div.class("flex max-w-[1104px] flex-col gap-14").children(
+    h.div.class("flex flex-col gap-14").children(
       h.section.class("flex flex-col gap-5 pt-6").children(
         h.p.class("text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]").children(
           "AI agent harness"

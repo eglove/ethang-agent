@@ -29,7 +29,7 @@ The maintainer of a repository has the folder already, and the jobs that repeat 
 // Cut release
 //
 // Goal: write the changelog for the current version and tag the commit.
-// Architecture: branch, log, version as steps; changelog as a session; land and tag as steps.
+// Architecture: branch, log and version as steps; changelog as a session; land and tag as steps.
 
 var branch = Workflow.Step("branch", () =>
     Shell("git", "rev-parse", "--abbrev-ref", "HEAD").Stdout.Trim());
@@ -59,9 +59,9 @@ if (!tagged)
 return "v" + version;
 ```
 
-The repository's own tab shows what the maintainer looks at before pressing the button: the branch, the last run's steps and the runs before it. It reads git, runs and journals through the [context's seams](/docs/workspace-ui-context), so there is no port, token or HTTP client between the panel and the workspace.
+The repository's own tab shows what the maintainer looks at before pressing the button: the branch, the last run's steps and the runs before it. It reads git, runs and journals through the [context's seams](/docs/workspace-ui-context), so there is no port, token or HTTP client between the panel and the workspace. The panel above is the one in [`demos/cut-release`](https://github.com/eglove/ethang-agent/tree/main/demos/cut-release), rendered from its own source.
 
-![A workspace UI tab for releases: branch main, three changed files, the last run's five completed steps, a Cut release button and a list of earlier runs](/images/use-cases/release-panel.png)
+![The release panel from demos/cut-release: branch main, three changed files, the last run's six completed steps, a Cut release button and the runs before it](/images/use-cases/release-panel.png)
 
 ```csharp
 // Inside the panel's click handler: one turn in a background session, then the file it wrote.

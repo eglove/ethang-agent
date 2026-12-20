@@ -29,6 +29,7 @@
          assembly; CA1515 (types can be made internal) does not apply to a friend
          assembly, so the internal surface is exposed via InternalsVisibleTo instead. -->
     <InternalsVisibleTo Include="eThangAgent.Desktop.Tests" />
+    <InternalsVisibleTo Include="eThangAgent.Demos" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../eThangAgent.Composition/eThangAgent.Composition.csproj" />

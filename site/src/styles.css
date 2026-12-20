@@ -49,16 +49,6 @@
   font-size: 1rem;
 }
 
-/* Prose keeps the reading measure; a figure takes the whole column. */
-.doc > * {
-  max-width: 52.5rem;
-}
-
-.doc > p:has(> img:only-child),
-.doc > img {
-  max-width: none;
-}
-
 .doc h1 {
   font-size: 2rem;
   font-weight: 700;
@@ -179,11 +169,18 @@
   margin: 2rem 0;
 }
 
+/* A figure is never drawn smaller than the prose measure: a narrow viewport scrolls it
+   instead of scaling its text away. */
 .doc img {
   display: block;
   max-width: 100%;
+  min-width: 52.5rem;
   height: auto;
   margin: 0.25rem 0;
+}
+
+.doc > p:has(> img:only-child) {
+  overflow-x: auto;
 }
 
 .callout {
