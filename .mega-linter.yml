@@ -10,4 +10,16 @@ DISABLE_LINTERS:
   - SPELL_CSPELL # Spell-checking flags domain terms and proper nouns across docs/code
   - ACTION_ZIZMOR # Audits query the GitHub API (401 Unauthorized without a runner token) - cannot function in CI
   - REPOSITORY_DEVSKIM
+  # The documentation site is its own TypeScript project: its CI job typechecks it with the
+  # Effect language service and builds it, so the embedded TypeScript linters - which have no
+  # config in this repo and would impose a foreign style - are off.
+  - TYPESCRIPT_ESLINT
+  - TYPESCRIPT_PRETTIER
+  - TYPESCRIPT_STANDARD
+
+# Build output and dependencies are not sources.
+ADDITIONAL_EXCLUDED_DIRECTORIES:
+  - site/node_modules
+  - site/dist
+  - site/.wrangler
 

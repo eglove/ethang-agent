@@ -283,6 +283,10 @@ obj/
 /node_modules
 /wwwroot/node_modules
 
+# The documentation site's dependencies and local wrangler state
+site/node_modules/
+site/.wrangler/
+
 # End of https://www.toptal.com/developers/gitignore/api/dotnetcore,aspnetcore
 
 # local publish output
