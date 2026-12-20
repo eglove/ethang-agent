@@ -38,10 +38,10 @@ export const HomePage = Html.component({
           "AI agent harness"
         ),
         h.h1.class("max-w-2xl text-4xl font-bold leading-[1.1] tracking-tight sm:text-5xl").children(
-          "Make model quality stop mattering."
+          "A harness for stakeholders."
         ),
         h.p.class("max-w-2xl text-lg text-[var(--muted)]").children(
-          "eThang Agent is a stakeholder tool: anyone who can state what should be true can use it. The harness supplies the structure - skills, the scientific method, verification gates and strict tool contracts - so any model can complete complex work."
+          "eThang Agent is an AI agent harness for the person who decides what should be true. Anyone who can state the outcome can use it: the harness supplies the structure - skills, the scientific method, verification gates and strict tool contracts - so any model can complete complex work."
         ),
         h.div.class("flex flex-wrap gap-3 pt-1").children(
           h.a.class(
