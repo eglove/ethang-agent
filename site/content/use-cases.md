@@ -9,7 +9,9 @@ Most work that suits eThang Agent has the same shape: a folder on your machine, 
 
 Three pieces carry that shape, and every use case below combines them: a [workflow](/docs/workflows) for the steps that repeat, a [workspace UI](/docs/workspace-ui) for the panel you want to look at, and [durable state](/docs/state-and-experiments) for the record.
 
-![A workspace: the folder carries the UI and the procedures, the window shows them, the app database keeps the state and the history](/images/use-cases/workspace-anatomy.png)
+Every screenshot on this page is the harness running a workspace from [`demos`](https://github.com/eglove/ethang-agent/tree/main/demos). Each one is a folder you can materialize and open yourself; its README says how.
+
+![The harness window on a demo workspace: the tab strip carries the workspace's own UI beside Agents, Workflows, Ledger, Git, Files and Database, and the Files tab shows the project's own files](/images/use-cases/workspace-anatomy.png)
 
 | You want | Reach for |
 | --- | --- |
@@ -23,7 +25,7 @@ Three pieces carry that shape, and every use case below combines them: a [workfl
 
 The maintainer of a repository has the folder already, and the jobs that repeat are release cuts, dependency bumps and sweeping one change across many files. A workflow makes each of them a procedure with a journal: when a step fails, the cause is fixed and the run resumes without redoing the steps that already succeeded.
 
-![The cut-release workflow: fetch, changelog, bump, tag and publish, with the journal showing a failure at tag and the completed steps answered from the record](/images/use-cases/release-workflow.png)
+![The Workflows tab on demos/cut-release: the workflow's definition, its run, and the graph of the six calls that run settled - branch, log, version, changelog, land and tag](/images/use-cases/release-workflow.png)
 
 ```csharp
 // include: demos/cut-release/workflows/cut-release.cs
@@ -47,44 +49,21 @@ if (outcome.IsSuccess)
 
 A QA engineer's folder holds the tests and the reports. Flaky-test triage is a workflow: run the suite, collect the failures, give each failure its own session to find the cause, then gather the verdicts into one summary.
 
-![Flaky-test triage: run suite and collect failures as steps, one agent session per failure, a gather session and a step that records verdicts in the ledger](/images/use-cases/triage-workflow.png)
+![The Workflows tab on demos/flaky-triage: run and failures as steps, a parallel fan-out with one session per failure, and a gather session that groups the findings by cause](/images/use-cases/triage-workflow.png)
 
 ```csharp
-// Flaky-test triage
-//
-// Goal: find the cause of every failing test and report one verdict per failure.
-
-var run = Workflow.Step("run", () => Shell("dotnet", "test", "eThangAgent.slnx").Stdout);
-var failures = Workflow.Step("failures", () => run
-    .Split('\n')
-    .Where(line => line.Contains("failed"))
-    .Select(line => line.Trim())
-    .ToList());
-if (failures.Count == 0)
-{
-    Workflow.Fail("the suite passed; there is nothing to triage.");
-}
-
-var findings = Workflow.Parallel<string, string>("triage", failures,
-    (failure, index) => Task.FromResult(Workflow.Agent(
-        "triage-" + index,
-        "Find the cause of this failure and say whether it is a race in the test"
-            + " or a defect in the code:\n" + failure)),
-    maxConcurrency: 3);
-
-return Workflow.Agent("gather",
-    "Group these findings by cause:\n" + string.Join("\n---\n", findings));
+// include: demos/flaky-triage/workflows/triage.cs
 ```
 
-`Parallel` fails the run on the first item that fails. When one failure should not sink the others, `ParallelSettled` records each item's failure as that item's outcome, and the run completes with one outcome per failure.
+`Parallel` fails the run on the first item that fails. When one failure should not sink the others, `ParallelSettled` records each item's failure as that item's outcome, and the run completes with one outcome per failure. The workflow above is [`demos/flaky-triage`](https://github.com/eglove/ethang-agent/tree/main/demos/flaky-triage).
 
 ## Analyst and due diligence
 
 An analyst's workspace is a folder of filings, reports and papers. The harness reads them with the `pdf` and `docx` tools, and the answers cite the file and the page they came from.
 
-![A question about capital expenditure answered from annual-report.pdf, with a citation that opens the file in the Files tab at page 12](/images/use-cases/document-answer.png)
+![The Answers tab on demos/document-answer: three questions with their answers, each citing annual-report.pdf, and a citation that opens the file in the Files tab](/images/use-cases/document-answer.png)
 
-Extracting the same fields from many documents is a workflow: one session per document, a concurrency ceiling, and a gather step that reconciles the results into a table. A citation is a workspace-relative link, so a reviewer clicks through to the source instead of trusting the summary.
+Extracting the same fields from many documents is a workflow: one session per document, a concurrency ceiling, and a gather step that reconciles the results into a table. A citation is a workspace-relative link, so a reviewer clicks through to the source instead of trusting the summary. The panel above is [`demos/document-answer`](https://github.com/eglove/ethang-agent/tree/main/demos/document-answer).
 
 ## Freelancer and small agency
 

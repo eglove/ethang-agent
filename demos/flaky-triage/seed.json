@@ -1,0 +1,9 @@
+{
+  "description": "Triage a failing suite: run it, collect the failures, one session per failure, then gather.",
+  "steps": [
+    { "id": "run", "kind": "Step", "detail": "4 failed, 312 passed" },
+    { "id": "failures", "kind": "Step", "detail": "4 failures" },
+    { "id": "triage", "kind": "Parallel", "detail": "4 findings" },
+    { "id": "gather", "kind": "Agent", "detail": "3 causes" }
+  ]
+}

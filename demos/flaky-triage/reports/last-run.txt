@@ -1,0 +1,6 @@
+Failed  Acme.Tests.OrderTests.Total_RoundsHalfUp [12 ms]
+Failed  Acme.Tests.OrderTests.Total_IsEmptyForNoLines [8 ms]
+Failed  Acme.Tests.CartTests.RemovingALine_KeepsTheRest [31 ms]
+Failed  Acme.Tests.CartTests.AddingTwice_MergesLines [9 ms]
+
+Failed!  - Failed:     4, Passed:   312, Skipped:     0, Total:   316

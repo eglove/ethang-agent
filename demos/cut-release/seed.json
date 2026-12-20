@@ -1,0 +1,11 @@
+{
+  "description": "Cut a release from main: changelog, land and tag.",
+  "steps": [
+    { "id": "branch", "kind": "Step", "detail": "main" },
+    { "id": "log", "kind": "Step", "detail": "12 commits" },
+    { "id": "version", "kind": "Step", "detail": "1.4.0" },
+    { "id": "changelog", "kind": "Agent", "detail": "CHANGELOG.md written" },
+    { "id": "land", "kind": "Step", "detail": "CHANGELOG.md" },
+    { "id": "tag", "kind": "Step", "detail": "v1.4.0" }
+  ]
+}

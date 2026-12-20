@@ -1,0 +1,7 @@
+{
+  "description": "Answer questions from annual-report.pdf, each with a citation.",
+  "steps": [
+    { "id": "read", "kind": "Step", "detail": "annual-report.pdf" },
+    { "id": "answer", "kind": "Agent", "detail": "3 answers, 3 citations" }
+  ]
+}

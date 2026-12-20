@@ -7,6 +7,7 @@ using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
 using eThangAgent.Desktop;
 using eThangAgent.Desktop.ViewModels;
+using eThangAgent.Desktop.Views;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 using eThangAgent.WorkflowDomain;
@@ -15,31 +16,36 @@ using eThangAgent.WorkspaceUiDomain;
 
 namespace eThangAgent.Demos;
 
-/// <summary>Renders a demo workspace's own UI tab to a PNG at twice the prose width, so the
-///     docs site shows the real control the desktop builds rather than a drawing of one.
-///     <para>THE CONTROL IS THE WORKSPACE'S OWN SOURCE, compiled by the harness's own
-///     compiler and handed the workspace's real seams. Nothing here fakes the panel: the
-///     branch, the changed files and the journal rows are read from the materialized
-///     workspace and the app database.</para>
+/// <summary>Renders the harness's own window on a materialized demo workspace, at twice the
+///     prose width, so the docs site shows what the application actually looks like.
+///     <para>NOTHING IS DRAWN IN PLACE OF THE APP. The window is the desktop's own
+///     WorkspaceViewsView over a real WorkbenchViewModel: the tab strip is the strip the
+///     window builds, the workflow graph is the run's journal, and a workspace UI is that
+///     workspace's own compiled source handed the workspace's real seams.</para>
 ///     <para>EVERY STEP RUNS ON THE UI THREAD. Avalonia's controls are thread-affine, and a
-///     continuation after an await resumes on the pool, so the wait for the panel's own
+///     continuation after an await resumes on the pool, so the wait for the views' own
 ///     asynchronous reads is a pump of the dispatcher rather than a task delay.</para></summary>
 internal static class Shots
 {
   /// <summary>The prose measure the site renders a figure at.</summary>
   private const int Width = 840;
 
-  /// <summary>The window height the panel is rendered in.</summary>
-  private const int Height = 340;
+  /// <summary>The window height the harness is rendered at.</summary>
+  private const int Height = 560;
 
-  /// <summary>Renders the workspace UI tab of <paramref name="root"/> into
+  /// <summary>Renders one view of the harness on <paramref name="root"/> into
   ///     <paramref name="output"/>.</summary>
   /// <param name="root">The materialized demo workspace.</param>
-  /// <param name="output">The directory the PNG is written to.</param>
-  internal static void Run(string root, string output)
+  /// <param name="output">The PNG to write.</param>
+  /// <param name="view">The tab to open: ui, agents, workflows, ledger, git, files, database.</param>
+  internal static void Run(string root, string output, string view)
   {
     string workspace = Path.GetFullPath(root);
-    _ = Directory.CreateDirectory(output);
+    string? directory = Path.GetDirectoryName(Path.GetFullPath(output));
+    if (directory is not null)
+    {
+      _ = Directory.CreateDirectory(directory);
+    }
 
     _ = AppBuilder.Configure<App>()
         .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
@@ -67,37 +73,52 @@ internal static class Shots
       throw new InvalidOperationException("context: " + context.Error.Message);
     }
 
-    Result<WorkspaceUiAssembly> assembly = WorkspaceUiLoader.Load(
-        new WorkspaceUiSource(workspace, Path.Combine(workspace, ".ethang", "ui"),
-            "WorkspaceUi"));
-    if (!assembly.IsSuccess)
-    {
-      throw new InvalidOperationException("ui: " + assembly.Error.Message);
-    }
+    WorkspaceUiContext seams = context.Value;
+    // The workbench owns every view-model it is handed and disposes them with itself.
+#pragma warning disable CA2000 // ownership transfers to the workbench
+    WorkbenchViewModel workbench = new(
+        new WorkflowsViewViewModel(seams.Workflows, signal: null, render => render()),
+        new GitViewViewModel(workspace, seams.Git, render => render()),
+        new FilesViewViewModel(workspace, new FileViewerViewModel(workspace, seams.Files),
+            marshal: render => render()),
+        ledgers: null,
+        ui: new WorkspaceUiViewModel(workspace, () => context, render => render()),
+        database: null);
+#pragma warning restore CA2000
 
-    using (assembly.Value)
-    {
-      Control control = assembly.Value.Create(context.Value);
-      Render(control, Path.Combine(output, Path.GetFileName(workspace) + ".png"));
-    }
-
-    context.Value.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    workbench.Select(View(view));
+    Render(workbench, output);
+    workbench.Dispose();
+    seams.DisposeAsync().AsTask().GetAwaiter().GetResult();
   }
 
-  /// <summary>Shows one control in a window at the prose width and writes it at twice the
-  ///     pixel density.</summary>
-  private static void Render(Control control, string path)
+  /// <summary>The tab the name asks for; an unknown name is refused rather than guessed.
+  ///     </summary>
+  private static WorkspaceView View(string name) => name.ToUpperInvariant() switch
+  {
+    "UI" => WorkspaceView.Ui,
+    "AGENTS" => WorkspaceView.Agents,
+    "WORKFLOWS" => WorkspaceView.Workflows,
+    "LEDGER" => WorkspaceView.Ledger,
+    "GIT" => WorkspaceView.Git,
+    "FILES" => WorkspaceView.Files,
+    "DATABASE" => WorkspaceView.Database,
+    _ => throw new ArgumentException($"unknown view '{name}'.", nameof(name)),
+  };
+
+  /// <summary>Shows the harness window and writes it at twice the pixel density.</summary>
+  private static void Render(WorkbenchViewModel workbench, string path)
   {
     Window window = new()
     {
       Width = Width,
       Height = Height,
-      Content = control,
+      Content = new WorkspaceViewsView { DataContext = workbench },
     };
     window.Show();
 
-    // The panel reads its seams asynchronously; pumping the dispatcher lets those
-    // continuations run and the panel lay itself out.
+    // The views read their seams asynchronously; pumping the dispatcher lets those
+    // continuations run and the window lay itself out.
     for (int pass = 0; pass < 60; pass++)
     {
       Dispatcher.UIThread.RunJobs();
