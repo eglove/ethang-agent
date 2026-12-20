@@ -17,7 +17,7 @@ internal sealed record WorkflowNodeViewModel
   public required string ActionId { get; init; }
 
   /// <summary>Which workflow call recorded the step.</summary>
-  public required string Kind { get; init; }
+  public required WorkflowStepKind Kind { get; init; }
 
   /// <summary>The step's 1-based position in the order the script reached it.</summary>
   public required int Position { get; init; }
@@ -48,11 +48,30 @@ internal sealed record WorkflowNodeViewModel
   ///     <para>THE DURATION IS PART OF THE SUBTITLE rather than a column, because the pane is a
   ///     narrow rail and a per-step column would push the value preview off it.</para></summary>
   public string Subtitle => Duration is { } took
-      ? string.Create(CultureInfo.InvariantCulture, $"{Kind} \u00B7 {Elapsed(took)}")
-      : Kind;
+      ? string.Create(CultureInfo.InvariantCulture, $"{KindWord} \u00B7 {Elapsed(took)}")
+      : KindWord;
+
+  /// <summary>Which workflow call recorded the step, as a reader reads it: the harness's own
+  ///     word for the call, never the enum's name.</summary>
+  public string KindWord => Kind switch
+  {
+    WorkflowStepKind.Step => "step",
+    WorkflowStepKind.Agent => "agent session",
+    WorkflowStepKind.Parallel => "parallel, stops at first failure",
+    WorkflowStepKind.ParallelSettled => "parallel, per-item outcome",
+    _ => Kind.ToString(),
+  };
 
   /// <summary>The status as one word, for the box's own label.</summary>
-  public string StatusText => Status.ToString();
+  public string StatusText => Status switch
+  {
+    WorkflowNodeStatus.Pending => "not reached",
+    WorkflowNodeStatus.Running => "running",
+    WorkflowNodeStatus.Succeeded => "done",
+    WorkflowNodeStatus.Failed => "failed",
+    WorkflowNodeStatus.Skipped => "skipped",
+    _ => Status.ToString(),
+  };
 
   /// <summary>True while the step is in flight, which the view draws differently from a settled
   ///     one.</summary>
@@ -68,6 +87,9 @@ internal sealed record WorkflowNodeViewModel
 
   /// <summary>True for a step the run has not reached.</summary>
   public bool IsUnreached => Status == WorkflowNodeStatus.Pending;
+
+  /// <summary>True for a step the run deliberately did not run.</summary>
+  public bool IsSkipped => Status == WorkflowNodeStatus.Skipped;
 
   /// <summary>True when the step settled as refused, which fails the run and must not read like
   ///     a step that merely finished.</summary>
@@ -91,7 +113,7 @@ internal sealed record WorkflowNodeViewModel
     return new WorkflowNodeViewModel
     {
       ActionId = step.StepId,
-      Kind = step.Kind.ToString(),
+      Kind = step.Kind,
       Position = position,
       Status = step.Status,
       Detail = step.Detail,

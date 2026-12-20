@@ -32,6 +32,9 @@
     <Style Selector="Border#WorkflowNodeBox.skipped">
       <Setter Property="Opacity" Value="0.55"/>
     </Style>
+    <Style Selector="Border#WorkflowNodeBox.unreached">
+      <Setter Property="Opacity" Value="0.55"/>
+    </Style>
     <!-- A failed log line carries its own background so it is findable in a long log. -->
     <Style Selector="Border.log-failure">
       <Setter Property="Background" Value="#2EFF6B6B"/>
@@ -202,7 +205,8 @@
                           Classes.running="{Binding IsRunning}"
                           Classes.succeeded="{Binding IsSucceeded}"
                           Classes.failed="{Binding IsFailed}"
-                          Classes.skipped="{Binding IsUnreached}">
+                          Classes.skipped="{Binding IsSkipped}"
+                          Classes.unreached="{Binding IsUnreached}">
                     <StackPanel>
                       <DockPanel LastChildFill="False">
                         <SelectableTextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
@@ -244,8 +248,10 @@
                     <Grid ColumnDefinitions="Auto,Auto,*">
                       <TextBlock Grid.Column="0" Text="{Binding Time}" FontFamily="Consolas, Courier New"
                                  FontSize="10" Opacity="0.5" Margin="0,0,6,0" VerticalAlignment="Top"/>
-                      <TextBlock Grid.Column="1" Text="{Binding Kind}" FontSize="9.5" Opacity="0.45"
-                                 Width="76" Margin="0,0,6,0" VerticalAlignment="Top"/>
+                      <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="9.5" Opacity="0.6"
+                                 Width="132" Margin="0,0,6,0" VerticalAlignment="Top"
+                                 TextTrimming="CharacterEllipsis"
+                                 ToolTip.Tip="{Binding Label}"/>
                       <SelectableTextBlock Grid.Column="2" Text="{Binding Text}" FontSize="11"
                                            TextWrapping="Wrap"
                                            Opacity="{Binding IsMessage, Converter={x:Static views:WorkbenchConverters.MessageOpacity}}"/>

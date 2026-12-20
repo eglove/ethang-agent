@@ -106,7 +106,7 @@ internal sealed record WorkflowRunRowViewModel(int RunId, string Display, Workfl
     ArgumentNullException.ThrowIfNull(run);
     return new WorkflowRunRowViewModel(run.Id,
         string.Create(CultureInfo.InvariantCulture,
-            $"run #{run.Id} \u00B7 {run.Status} \u00B7 v{run.DefinitionVersion}"),
+            $"run #{run.Id} \u00B7 {WorkflowRunStatuses.Word(run.Status)} \u00B7 v{run.DefinitionVersion}"),
         run.Status, isBeingDriven);
   }
 }

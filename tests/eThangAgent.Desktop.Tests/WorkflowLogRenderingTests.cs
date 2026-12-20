@@ -38,7 +38,8 @@ public class WorkflowLogRenderingTests
       Dispatcher.UIThread.RunJobs();
 
       Assert.Equal(3, view.Log.Count);
-      Assert.Equal("scored 4 rows", view.Log[0].Text);
+      Assert.Equal("succeeded \u00B7 scored 4 rows", view.Log[0].Text);
+      Assert.Equal("score-0", view.Log[0].Label);
       Assert.Equal("score-0", view.Log[0].StepId);
       Assert.Equal("feed captured: 20 results", view.Log[1].Text);
       Assert.True(view.Log[1].IsMessage, "the script's own line must read as a message");
@@ -49,6 +50,8 @@ public class WorkflowLogRenderingTests
           .First(c => c.Name == "WorkflowLogList");
       Assert.True(list.IsEffectivelyVisible, "the log must render in the Workflows tab");
       Assert.Equal(3, list.ItemCount);
+      Assert.Contains(list.GetVisualDescendants().OfType<TextBlock>(),
+          block => block.Text == "score-0");
     }
     finally
     {

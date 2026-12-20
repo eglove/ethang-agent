@@ -43,6 +43,22 @@ public static class WorkflowRunStatuses
   public static bool HasEnded(WorkflowRunStatus status) =>
       status is WorkflowRunStatus.Completed or WorkflowRunStatus.Cancelled;
 
+  /// <summary>The status as a reader reads it: one lowercase word, never the enum's own
+  ///     name.</summary>
+  /// <param name="status">The status to word.</param>
+  public static string Word(WorkflowRunStatus status) =>
+      Require(status) switch
+      {
+        WorkflowRunStatus.Pending => "pending",
+        WorkflowRunStatus.Running => "running",
+        WorkflowRunStatus.Paused => "paused",
+        WorkflowRunStatus.Completed => "completed",
+        WorkflowRunStatus.Failed => "failed",
+        WorkflowRunStatus.Cancelled => "cancelled",
+        _ => throw new System.Diagnostics.UnreachableException(
+            "Require refused every value outside the enum."),
+      };
+
   /// <summary>Returns <paramref name="status"/> when it is defined, and refuses it otherwise
   ///     with a message naming the value and the allowed set.</summary>
   /// <param name="status">The status to check.</param>

@@ -61,7 +61,12 @@ public sealed record WorkflowScriptEntry(
   ///     always records about the script it executed, so 'never run' means no run left a record,
   ///     which is the same fact <see cref="ChangedSinceLastRun"/> compares against.</para></summary>
   private string RanState() =>
-      ChangedSinceLastRun ? "changed" : LastRunStatus?.ToString() ?? "ran";
+      ChangedSinceLastRun ? "changed" : RanWord();
+
+  /// <summary>The last run's status as one lowercase word, or <c>ran</c> when no status was
+  ///     recorded.</summary>
+  private string RanWord() =>
+      LastRunStatus is { } status ? WorkflowRunStatuses.Word(status) : "ran";
 }
 
 /// <summary>The scripts the configured directories hold, and what could not be read.

@@ -158,4 +158,43 @@ public sealed class WorkflowGraphViewModelTests
 
     Assert.Equal("fetch", WorkflowGraphViewModel.For(journal).Nodes[0].DisplayName);
   }
+
+  /// <summary>A step box says where the step stands and which workflow call recorded it in plain
+  ///     words, never the enum's own name.</summary>
+  [Fact]
+  public void AStepBox_SaysWhereTheStepStands_InPlainWords()
+  {
+    WorkflowJournal journal = Journal(
+        Step("done", WorkflowNodeStatus.Succeeded, WorkflowStepKind.Agent),
+        Step("live", WorkflowNodeStatus.Running, WorkflowStepKind.Parallel),
+        Step("boom", WorkflowNodeStatus.Failed, WorkflowStepKind.ParallelSettled),
+        Step("passed", WorkflowNodeStatus.Skipped),
+        Step("unreached", WorkflowNodeStatus.Pending));
+
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(journal);
+
+    Assert.Equal(["done", "running", "failed", "skipped", "not reached"],
+        [.. graph.Nodes.Select(node => node.StatusText)]);
+    Assert.Equal(["agent session", "parallel, stops at first failure",
+        "parallel, per-item outcome", "step", "step"],
+        [.. graph.Nodes.Select(node => node.KindWord)]);
+  }
+
+  /// <summary>A step the run deliberately passed and a step it never reached are two different
+  ///     facts, and the view's two classes follow the two statuses rather than one flag.
+  ///     </summary>
+  [Fact]
+  public void ASkippedStep_AndAnUnreachedOne_AreToldApart()
+  {
+    WorkflowJournal journal = Journal(
+        Step("passed", WorkflowNodeStatus.Skipped),
+        Step("unreached", WorkflowNodeStatus.Pending));
+
+    WorkflowGraphViewModel graph = WorkflowGraphViewModel.For(journal);
+
+    Assert.True(graph.Nodes[0].IsSkipped);
+    Assert.False(graph.Nodes[0].IsUnreached);
+    Assert.False(graph.Nodes[1].IsSkipped);
+    Assert.True(graph.Nodes[1].IsUnreached);
+  }
 }

@@ -67,4 +67,13 @@ public class WorkflowStatusTests
       Assert.Equal(status, WorkflowNodeStatuses.Require(status));
     }
   }
+
+  /// <summary>A run status reads as one lowercase word, never the enum's own name.</summary>
+  [Fact]
+  public void ARunStatus_WordsItselfInPlainWords()
+  {
+    string[] expected = ["pending", "running", "paused", "completed", "failed", "cancelled"];
+    string[] actual = [.. WorkflowRunStatuses.All.Select(WorkflowRunStatuses.Word)];
+    Assert.Equal(expected, actual);
+  }
 }
