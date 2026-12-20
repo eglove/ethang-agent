@@ -35,6 +35,18 @@
     <PackageReference Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.4.0" />
   </ItemGroup>
   <ItemGroup>
+    <!-- THE LAUNCHER'S OWN DEPENDENCY MANIFEST, carried into the output of the app that
+         publishes it: a referencing app publishes a referenced project's assemblies but not
+         its deps.json, and a host with no manifest beside it takes every DLL in its folder
+         as a trusted platform assembly - native libraries included. -->
+    <Content Include="$(TargetDir)$(ProjectDepsFileName)"
+             Condition="'$(GenerateDependencyFile)' == 'true'"
+             Link="$(ProjectDepsFileName)"
+             CopyToOutputDirectory="Never"
+             CopyToPublishDirectory="PreserveNewest"
+             Visible="false" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The command line, the path resolution and the printed instructions are exercised
          in-process by the test assembly. -->
     <InternalsVisibleTo Include="eThangAgent.Cli.Tests" />

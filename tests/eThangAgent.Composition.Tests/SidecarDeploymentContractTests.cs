@@ -2,10 +2,10 @@ using System.Xml.Linq;
 
 namespace eThangAgent.Composition.Tests;
 
-/// <summary>The sidecar apps (the conversation host, the computer-use broker) are APPS of
-///     their own: each resolves its native assets through its OWN dependency manifest
-///     (eThangAgent.ChildHost.deps.json -> e_sqlite3.dll). A publishing app copies a
-///     referenced project's ASSEMBLIES but not that manifest, so a published host could
+/// <summary>The apps that ship beside the desktop (the conversation host, the computer-use
+///     broker, the launcher) are APPS of their own: each resolves its assets through its OWN
+///     dependency manifest (eThangAgent.ChildHost.deps.json -> e_sqlite3.dll). A publishing
+///     app copies a referenced project's ASSEMBLIES but not that manifest, so a published host could
 ///     not load SQLite and every root turn faulted with "The type initializer for
 ///     'Microsoft.Data.Sqlite.SqliteConnection' threw an exception" - a fact that read
 ///     as a product bug until the deployment gap was found (2026-10-22).
@@ -15,11 +15,12 @@ namespace eThangAgent.Composition.Tests;
 [Trait("Category", "Process")]
 public class SidecarDeploymentContractTests
 {
-  /// <summary>The sidecar apps that ship next to the desktop app.</summary>
+  /// <summary>The apps that ship next to the desktop app.</summary>
   private static readonly string[] SidecarProjects =
   [
       "eThangAgent.ChildHost",
       "eThangAgent.ComputerUse.Host",
+      "eThangAgent.Cli",
   ];
 
   [Fact]

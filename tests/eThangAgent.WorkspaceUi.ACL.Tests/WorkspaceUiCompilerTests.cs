@@ -114,6 +114,33 @@ public sealed class WorkspaceUiCompilerTests
     Assert.NotNull(WorkspaceUiCompiler.TryReference(managed));
   }
 
+  /// <summary>A native library the host lists as a trusted platform assembly is not a
+  ///     reference: offering one to the compiler fails the whole compile with CS0009, which
+  ///     hides the author's own error behind a page of metadata complaints.</summary>
+  [Fact]
+  public void Compile_WhenATrustedPlatformAssemblyIsNative_StillCompiles()
+  {
+    using TempWorkspace workspace = new();
+    _ = workspace.WriteUi(ValidUi);
+    string native = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+    Assert.True(File.Exists(native), "the test needs a native PE image to read: " + native);
+
+    string? platform = AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") as string;
+    Assert.False(string.IsNullOrEmpty(platform), "the test needs the host's platform assembly list");
+    AppContext.SetData("TRUSTED_PLATFORM_ASSEMBLIES", platform + Path.PathSeparator + native);
+    try
+    {
+      Result<byte[]> compiled = WorkspaceUiCompiler.Compile(Source(workspace),
+          TestContext.Current.CancellationToken);
+
+      Assert.True(compiled.IsSuccess, compiled.IsSuccess ? string.Empty : compiled.Error.Message);
+    }
+    finally
+    {
+      AppContext.SetData("TRUSTED_PLATFORM_ASSEMBLIES", platform);
+    }
+  }
+
   /// <summary>The source a test's workspace declares.</summary>
   /// <param name="workspace">The workspace on disk.</param>
   /// <returns>The located source.</returns>

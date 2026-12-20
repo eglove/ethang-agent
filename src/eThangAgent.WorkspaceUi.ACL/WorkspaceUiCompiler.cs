@@ -108,27 +108,40 @@ public static class WorkspaceUiCompiler
     // a UI that writes a LINQ query or a DateTime needs the assembly that defines it.
     if (AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES") is string platform)
     {
-      foreach (string location in platform
-          .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
-          .Where(location => seen.Add(Path.GetFileName(location))))
+      foreach (string location in platform.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
       {
-        references.Add(MetadataReference.CreateFromFile(location));
+        Add(references, seen, location);
       }
     }
 
     // EVERY ASSEMBLY THE APP SHIPS, not only the ones this process happens to have loaded:
     // a UI that wants the editor or the grid must compile before the view that uses them has
     // ever been opened.
-    foreach (string location in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll")
-        .Where(location => seen.Add(Path.GetFileName(location))))
+    foreach (string location in Directory.EnumerateFiles(AppContext.BaseDirectory, "*.dll"))
     {
-      if (TryReference(location) is { } reference)
-      {
-        references.Add(reference);
-      }
+      Add(references, seen, location);
     }
 
     return references;
+  }
+
+  /// <summary>Offers one file to the compiler, each path once, and only when it carries CLI
+  ///     metadata.
+  ///     <para>THE FILE IS INSPECTED BEFORE IT IS OFFERED, whichever list named it. A native
+  ///     library the host lists as a trusted platform assembly - a publish folder with no
+  ///     dependency manifest beside the host puts every DLL there into that list - is a PE
+  ///     image with no CLI metadata, and handing one to the compiler fails the whole compile
+  ///     with CS0009 rather than dropping the file.</para>
+  ///     </summary>
+  /// <param name="references">The references gathered so far.</param>
+  /// <param name="seen">The file names already offered.</param>
+  /// <param name="location">The file to offer.</param>
+  private static void Add(List<MetadataReference> references, HashSet<string> seen, string location)
+  {
+    if (seen.Add(Path.GetFileName(location)) && TryReference(location) is { } reference)
+    {
+      references.Add(reference);
+    }
   }
 
   /// <summary>Reads one file as a metadata reference, or null when it is not a managed
