@@ -42,5 +42,6 @@ Closing a workspace returns to the launcher without ending the process. Closing 
 ## Next steps
 
 - [Workspaces](/docs/workspaces): what belongs to a workspace and what belongs to the app.
+- [Use cases](/docs/use-cases): the jobs the harness fits, with example workflows and panels.
 - [Sessions and agents](/docs/sessions): conversations, background agents and how to steer them.
 - [CLI commands](/docs/cli): every switch the launcher accepts.

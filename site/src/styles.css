@@ -169,6 +169,13 @@
   margin: 2rem 0;
 }
 
+.doc img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.25rem 0;
+}
+
 .callout {
   margin: 0 0 1.25rem;
   padding: 0.85rem 1rem;

@@ -95,7 +95,9 @@ export const HomePage = Html.component({
           docLink(h, "getting-started", "Getting started", "Install, launch and open your first workspace."),
           docLink(h, "sessions", "Sessions and agents", "Conversations, background agents, steering and reports."),
           docLink(h, "tools-and-skills", "Tools and skills", "What the model can do and how matched procedures are supplied."),
-          docLink(h, "workflows", "Workflows", "Scripted sequences of steps and sessions with a journal.")
+          docLink(h, "workflows", "Workflows", "Scripted sequences of steps and sessions with a journal."),
+          docLink(h, "use-cases", "Use cases", "The jobs the harness fits, with example workflows and panels."),
+          docLink(h, "workspace-ui", "Workspace UI", "A workspace's own interface, compiled into the desktop.")
         )
       )
     )
