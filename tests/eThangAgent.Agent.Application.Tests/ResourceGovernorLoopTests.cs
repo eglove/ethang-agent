@@ -32,7 +32,8 @@ public sealed class ResourceGovernorLoopTests
     WatchdogOptions options = new(ResourceTickInterval: TimeSpan.FromSeconds(3));
     ResourceGovernor governor = new(new FixedResources(Physical),
         new FixedObservations(new ResourceObservation("c1", 100_000_000L, [])),
-        new RecordingEnactment(), new RecordingEvents(), options, TimeProvider.System, () => 1);
+        new RecordingEnactment(), new RecordingEvents(), options, TimeProvider.System,
+         new ResourceGovernorScope(null, () => 1));
 
     Assert.Equal(TimeSpan.FromSeconds(3), governor.RecommendedInterval);
     Assert.Equal(options.ResourceTickInterval, governor.RecommendedInterval);
@@ -45,7 +46,8 @@ public sealed class ResourceGovernorLoopTests
     RecordingEnactment enactment = new();
     ResourceGovernor governor = new(new FixedResources(Physical),
         new FixedObservations(new ResourceObservation("c1", 5_000_000_000L, [])),
-        enactment, new RecordingEvents(), new WatchdogOptions(), clock, () => 1);
+        enactment, new RecordingEvents(), new WatchdogOptions(), clock,
+         new ResourceGovernorScope(null, () => 1));
     ResourceGovernorLoop loop = new(governor, governor.RecommendedInterval, clock);
     using CancellationTokenSource cts = new();
 
@@ -66,7 +68,8 @@ public sealed class ResourceGovernorLoopTests
     RecordingEnactment enactment = new();
     FlakyObservations observations = new(new ResourceObservation("c1", 5_000_000_000L, []));
     ResourceGovernor governor = new(new FixedResources(Physical), observations,
-        enactment, new RecordingEvents(), new WatchdogOptions(), clock, () => 1);
+        enactment, new RecordingEvents(), new WatchdogOptions(), clock,
+         new ResourceGovernorScope(null, () => 1));
     ResourceGovernorLoop loop = new(governor, governor.RecommendedInterval, clock);
     using CancellationTokenSource cts = new();
 

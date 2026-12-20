@@ -153,7 +153,7 @@
           <!-- The details: the largest consumers and the governor's audit trail. -->
           <StackPanel x:Name="ResourceDetailsPanel" Spacing="4"
                       IsVisible="{Binding IsResourceDetailsOpen}">
-            <TextBlock Text="Largest consumers" FontWeight="SemiBold" FontSize="11"/>
+            <TextBlock Text="Largest consumers in this workspace" FontWeight="SemiBold" FontSize="11"/>
             <TextBlock x:Name="ResourceAppUsageText" Text="{Binding Resource.AppUsageDisplay}"
                        FontSize="11" Opacity="0.85"/>
             <ItemsControl x:Name="ResourceConsumersList" ItemsSource="{Binding Resource.Consumers}">
@@ -164,7 +164,7 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <TextBlock Text="Decisions" FontWeight="SemiBold" FontSize="11"/>
+            <TextBlock Text="Decisions for this workspace" FontWeight="SemiBold" FontSize="11"/>
             <ItemsControl x:Name="ResourceDecisionsList" ItemsSource="{Binding Resource.RecentDecisions}">
               <ItemsControl.ItemTemplate>
                 <DataTemplate>

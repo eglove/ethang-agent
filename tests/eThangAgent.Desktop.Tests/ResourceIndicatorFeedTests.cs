@@ -23,13 +23,16 @@ public sealed class ResourceIndicatorFeedTests
 {
   private static readonly DateTimeOffset Base = new(2026, 10, 18, 12, 0, 0, TimeSpan.Zero);
 
+  private const string Workspace = "C:\\ws-indicator";
+
   private static ResourceGovernorTick Tick() => new(
       ResourceLevel.Normal, null, ResourceAction.None, 0, 8_000_000_000L, TotalBytes: 8_000_000_000L);
 
-  private static WatchdogEvent Row(WatchdogEventKind kind, string marker, int minute)
+  private static WatchdogEvent Row(WatchdogEventKind kind, string marker, int minute,
+      string? workspace = Workspace)
       => new(Guid.NewGuid(), null, kind,
           "conversation " + marker + " at 100 MB of its 200 MB share (Notice; harness budget 200 MB) -> Steer",
-          0, 100, Base.AddMinutes(minute));
+          0, 100, Base.AddMinutes(minute), WorkspaceId: workspace);
 
   [AvaloniaFact]
   public async Task PublishAsync_ReadsTheDecisionsBackByKind()
@@ -49,7 +52,7 @@ public sealed class ResourceIndicatorFeedTests
       store.Rows[kind] = [Row(kind, "c-" + kind, 1)];
     }
 
-    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store);
+    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store, Workspace);
     await feed.PublishAsync(Tick(), TestContext.Current.CancellationToken).ConfigureAwait(true);
     Pump();
 
@@ -60,6 +63,32 @@ public sealed class ResourceIndicatorFeedTests
     {
       Assert.Contains(vm.RecentDecisions, line => line.Contains("c-" + kind, StringComparison.Ordinal));
     }
+  }
+
+  /// <summary>One app database serves every workspace, so the audit table holds decisions
+  ///     taken for other workspaces' conversations. The details are THIS workspace's: a row
+  ///     stamped with another workspace never reaches the panel, and a row stamped with this
+  ///     one does - including one about a conversation that is no longer open.</summary>
+  [AvaloniaFact]
+  public async Task PublishAsync_ShowsThisWorkspacesDecisionsOnly()
+  {
+    ResourceIndicatorViewModel vm = new();
+    FakeStore store = new();
+    store.Rows[WatchdogEventKind.ResourceActed] =
+    [
+      Row(WatchdogEventKind.ResourceActed, "mine", 1),
+      Row(WatchdogEventKind.ResourceActed, "theirs", 2, workspace: "C:\\\\ws-other"),
+      Row(WatchdogEventKind.ResourceActed, "unstamped", 3, workspace: null),
+    ];
+
+    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store, Workspace);
+    await feed.PublishAsync(Tick(), TestContext.Current.CancellationToken).ConfigureAwait(true);
+    Pump();
+
+    string decision = Assert.Single(vm.RecentDecisions);
+    Assert.Contains("mine", decision, StringComparison.Ordinal);
+    Assert.DoesNotContain("theirs", decision, StringComparison.Ordinal);
+    Assert.DoesNotContain("unstamped", decision, StringComparison.Ordinal);
   }
 
   [AvaloniaFact]
@@ -75,7 +104,7 @@ public sealed class ResourceIndicatorFeedTests
     }
 
     store.Rows[WatchdogEventKind.ResourceNotice] = rows;
-    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store);
+    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store, Workspace);
     await feed.PublishAsync(Tick(), TestContext.Current.CancellationToken).ConfigureAwait(true);
     Pump();
 
@@ -91,7 +120,7 @@ public sealed class ResourceIndicatorFeedTests
     ResourceIndicatorViewModel vm = new();
     FakeStore store = new();
     store.Rows[WatchdogEventKind.ResourceNotice] = [Row(WatchdogEventKind.ResourceNotice, "c1", 1)];
-    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store);
+    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store, Workspace);
 
     await feed.PublishAsync(Tick(), TestContext.Current.CancellationToken).ConfigureAwait(true);
     Pump();
@@ -112,7 +141,7 @@ public sealed class ResourceIndicatorFeedTests
     ResourceIndicatorViewModel vm = new();
     FakeStore store = new();
     store.Rows[WatchdogEventKind.ResourceNotice] = [Row(WatchdogEventKind.ResourceNotice, "c1", 1)];
-    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store);
+    ResourceIndicatorFeed feed = new(vm, new ResourceHostObservation(() => []), store, Workspace);
 
     bool? onUiThread = null;
     vm.PropertyChanged += (_, _) => onUiThread ??= Dispatcher.UIThread.CheckAccess();

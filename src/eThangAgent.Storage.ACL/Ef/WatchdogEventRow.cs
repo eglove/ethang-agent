@@ -19,4 +19,6 @@ public sealed class WatchdogEventRow
   public int Occurrences { get; set; }
 
   public DateTimeOffset? LastSeenAt { get; set; }
+
+  public string? WorkspaceId { get; set; }
 }

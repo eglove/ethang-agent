@@ -40,6 +40,13 @@ public sealed record ResourceGovernorTick(
 ///     rising sample - all five rungs included, however long the episode runs. Usage
 ///     falling back under the notice level ends the episode, so a recovered conversation
 ///     can escalate again later.</para></summary>
+/// <summary>What one governor watches: the workspace its audit rows belong to, and how
+///     many conversations are open right now.</summary>
+/// <param name="WorkspaceId">The normalized workspace identity every row this governor
+///     writes is stamped with, or null when the governor belongs to no workspace.</param>
+/// <param name="OpenConversations">How many conversations are open right now.</param>
+public sealed record ResourceGovernorScope(string? WorkspaceId, Func<int> OpenConversations);
+
 public sealed class ResourceGovernor(
     IMachineResources machine,
     IResourceObservationSource observations,
@@ -47,7 +54,7 @@ public sealed class ResourceGovernor(
     IWatchdogEventStore events,
     WatchdogOptions options,
     TimeProvider clock,
-    Func<int> openConversations)
+    ResourceGovernorScope scope)
 {
   private readonly Dictionary<string, Episode> _episodes = [with(StringComparer.Ordinal)];
 
@@ -68,7 +75,7 @@ public sealed class ResourceGovernor(
     // Named decision: a host that reports zero open conversations still gets one share,
     // because ResourceBudget refuses a non-positive count and a governor that threw on a
     // transient zero would stop watching exactly when the machine is under pressure.
-    ResourceBudget budget = new(physical.Value, Math.Max(1, openConversations()));
+    ResourceBudget budget = new(physical.Value, Math.Max(1, scope.OpenConversations()));
     IReadOnlyList<ResourceObservation> all = observations.Observe();
     if (all.Count == 0)
     {
@@ -166,7 +173,8 @@ public sealed class ResourceGovernor(
   {
     string detail = Describe(level, observation, budget) + " -> " + action;
     WatchdogEvent row = new(Guid.NewGuid(), null, KindFor(level), detail, 0,
-        Math.Round(observation.UsageBytes / (1024.0 * 1024.0), 1), clock.GetUtcNow());
+        Math.Round(observation.UsageBytes / (1024.0 * 1024.0), 1), clock.GetUtcNow(),
+        WorkspaceId: scope.WorkspaceId);
     // Best-effort audit, like every other watchdog writer: a store fault must not turn a
     // memory decision into a crashed tick.
     Result<string> appended = await events.AppendAsync(row, ct).ConfigureAwait(false);
@@ -182,7 +190,8 @@ public sealed class ResourceGovernor(
     string detail = "conversation " + observation.ConversationId + " -> " + action
         + " failed: " + error.Code + ": " + error.Message;
     WatchdogEvent row = new(Guid.NewGuid(), null, WatchdogEventKind.WatchdogErrored, detail, 0,
-        Math.Round(observation.UsageBytes / (1024.0 * 1024.0), 1), clock.GetUtcNow());
+        Math.Round(observation.UsageBytes / (1024.0 * 1024.0), 1), clock.GetUtcNow(),
+        WorkspaceId: scope.WorkspaceId);
     Result<string> appended = await events.AppendAsync(row, ct).ConfigureAwait(false);
     _ = appended;
   }

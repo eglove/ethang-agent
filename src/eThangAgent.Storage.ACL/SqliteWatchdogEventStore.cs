@@ -72,6 +72,7 @@ public sealed class SqliteWatchdogEventStore(AppDatabase database) : IWatchdogEv
       CreatedAt = created,
       Occurrences = 1,
       LastSeenAt = created,
+      WorkspaceId = evt.WorkspaceId,
     });
     _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
     return Result.Success(evt.Id.ToString());
@@ -117,6 +118,20 @@ public sealed class SqliteWatchdogEventStore(AppDatabase database) : IWatchdogEv
     return await ListAsync(limit, kind.ToString(), ct).ConfigureAwait(false);
   }
 
+  public async Task<Result<IReadOnlyList<WatchdogEvent>>> ListRecentByKindForWorkspaceAsync(
+      WatchdogEventKind kind, string workspaceId, int limit, CancellationToken ct = default)
+  {
+    ArgumentException.ThrowIfNullOrWhiteSpace(workspaceId);
+    if (limit < 0)
+    {
+      // Strict boundary: SQLite would read a negative LIMIT as unbounded.
+      return Result.Failure<IReadOnlyList<WatchdogEvent>>(new DomainError("InvalidLimit",
+          "limit must not be negative."));
+    }
+
+    return await ListAsync(limit, kind.ToString(), ct, workspaceId).ConfigureAwait(false);
+  }
+
   public async Task<Result<int>> CountKindForAgentAsync(AgentId agentId, WatchdogEventKind kind, CancellationToken ct = default)
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
@@ -131,7 +146,8 @@ public sealed class SqliteWatchdogEventStore(AppDatabase database) : IWatchdogEv
     return Result.Success(count);
   }
 
-  private async Task<Result<IReadOnlyList<WatchdogEvent>>> ListAsync(int limit, string? kind, CancellationToken ct)
+  private async Task<Result<IReadOnlyList<WatchdogEvent>>> ListAsync(int limit, string? kind,
+      CancellationToken ct, string? workspaceId = null)
   {
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
 #pragma warning disable CA2007
@@ -141,6 +157,11 @@ public sealed class SqliteWatchdogEventStore(AppDatabase database) : IWatchdogEv
     if (kind is not null)
     {
       query = query.Where(row => row.Kind == kind);
+    }
+
+    if (workspaceId is not null)
+    {
+      query = query.Where(row => row.WorkspaceId == workspaceId);
     }
 
     List<WatchdogEventRow> rows = await query
@@ -171,6 +192,6 @@ public sealed class SqliteWatchdogEventStore(AppDatabase database) : IWatchdogEv
     AgentId? agentId = row.AgentId is null ? null : new AgentId(Guid.Parse(row.AgentId));
     // A row written before the count existed holds 1, which is what it was.
     return new WatchdogEvent(Guid.Parse(row.Id), agentId, kind, row.Detail, row.Attempt, row.RssMb,
-        row.CreatedAt, row.Occurrences, row.LastSeenAt);
+        row.CreatedAt, row.Occurrences, row.LastSeenAt, row.WorkspaceId);
   }
 }

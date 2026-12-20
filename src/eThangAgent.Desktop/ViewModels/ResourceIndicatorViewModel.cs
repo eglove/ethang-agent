@@ -72,10 +72,11 @@ internal sealed partial class ResourceIndicatorViewModel : ObservableObject
   [ObservableProperty]
   public partial string LevelBasisDisplay { get; set; } = "measuring...";
 
-  /// <summary>The app process's own usage, on its own line: it is real usage, but it
-  ///     is not a conversation and the governor never acts on it.</summary>
+  /// <summary>This workspace's app process, on its own line: it is real usage, but it
+  ///     is not a conversation and the governor never acts on it. One workspace is one
+  ///     process, so this line is the workspace's own shell, not a shared app figure.</summary>
   [ObservableProperty]
-  public partial string AppUsageDisplay { get; set; } = "the app itself: measuring...";
+  public partial string AppUsageDisplay { get; set; } = "this workspace's app process: measuring...";
 
   /// <summary>The largest consumers, biggest first. Conversations only: the app
   ///     process is shown on its own line, never as a row the governor could pick.</summary>
@@ -138,7 +139,7 @@ internal sealed partial class ResourceIndicatorViewModel : ObservableObject
           + Bytes(tick.BudgetBytes) + " limit"
         : "no conversation is under pressure";
 
-    AppUsageDisplay = "the app itself: " + Bytes(appUsage);
+    AppUsageDisplay = "this workspace's app process: " + Bytes(appUsage);
 
     Consumers = [.. conversations
         .OrderByDescending(conversation => conversation.UsageBytes)

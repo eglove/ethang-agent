@@ -35,6 +35,34 @@ public sealed class SqliteWatchdogEventStoreTests : IDisposable
 #pragma warning restore CA1031, S108
   }
 
+  /// <summary>One database serves every workspace, so the scoped read returns this
+  ///     workspace's rows and never another's, and an unstamped row belongs to neither.</summary>
+  [Fact]
+  public async Task ListRecentByKindForWorkspace_ReturnsOnlyThatWorkspacesRows()
+  {
+    WatchdogEvent mine = new(Guid.NewGuid(), null, WatchdogEventKind.ResourceActed,
+        "conversation c1 at 100 MB of its 200 MB share -> Steer", 0, 100, DateTimeOffset.UtcNow,
+        WorkspaceId: "C:\\ws-a");
+    WatchdogEvent theirs = new(Guid.NewGuid(), null, WatchdogEventKind.ResourceActed,
+        "conversation c2 at 100 MB of its 200 MB share -> Steer", 0, 100,
+        DateTimeOffset.UtcNow.AddSeconds(1), WorkspaceId: "C:\\ws-b");
+    WatchdogEvent unstamped = new(Guid.NewGuid(), null, WatchdogEventKind.ResourceActed,
+        "conversation c3 at 100 MB of its 200 MB share -> Steer", 0, 100,
+        DateTimeOffset.UtcNow.AddSeconds(2));
+
+    _ = await _store.AppendAsync(mine, TestContext.Current.CancellationToken);
+    _ = await _store.AppendAsync(theirs, TestContext.Current.CancellationToken);
+    _ = await _store.AppendAsync(unstamped, TestContext.Current.CancellationToken);
+
+    Result<IReadOnlyList<WatchdogEvent>> rows = await _store.ListRecentByKindForWorkspaceAsync(
+        WatchdogEventKind.ResourceActed, "C:\\ws-a", 10, TestContext.Current.CancellationToken);
+
+    Assert.True(rows.IsSuccess);
+    WatchdogEvent only = Assert.Single(rows.Value);
+    Assert.Equal(mine.Id, only.Id);
+    Assert.Equal("C:\\ws-a", only.WorkspaceId);
+  }
+
   [Fact]
   public async Task Append_ListRecent_Count_RoundTrip()
   {

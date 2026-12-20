@@ -14,7 +14,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261215004448_AddAgentTitle";
+    public override string LastMigrationId => "20261220034612_AddWatchdogEventWorkspace";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -607,6 +607,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("REAL")
                     .HasColumnName("rss_mb");
 
+                b.Property<string>("WorkspaceId")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("workspace_id");
+
                 b.HasKey("Id");
 
                 b.HasIndex(new[] { "AgentId", "Kind" }, "ix_watchdog_events_agent_kind");
@@ -614,6 +618,8 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex(new[] { "AgentId", "Kind", "Detail" }, "ix_watchdog_events_coalescing");
 
                 b.HasIndex(new[] { "CreatedAt" }, "ix_watchdog_events_created");
+
+                b.HasIndex(new[] { "WorkspaceId", "Kind" }, "ix_watchdog_events_workspace_kind");
 
                 b.ToTable("watchdog_events");
             });

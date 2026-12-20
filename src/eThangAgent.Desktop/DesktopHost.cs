@@ -15,6 +15,7 @@ using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
+using eThangAgent.ToolDomain;
 using eThangAgent.Windows.ACL;
 using Microsoft.Extensions.DependencyInjection;
 using CommitStyle = eThangAgent.ToolDomain.CommitStyle;
@@ -330,10 +331,14 @@ internal static class DesktopHost
         .Where(cell => string.Equals(cell.RootId.ToString(), conversationId, StringComparison.Ordinal))
         .Select(cell => cell.Title)
         .FirstOrDefault();
+    // The details the indicator reveals are THIS workspace's: the governor stamps the rows
+    // it writes with the workspace it runs for, and the feed reads only those rows back.
+    string workspaceId = WorkspaceIdentity.For(workspaceRoot);
     ResourceGovernor governor = new(
         new MachineResources(), observation, enactment, boot.WatchdogEvents,
-        watchdogOptions, TimeProvider.System, () => vm.OpenConversationCount);
-    ResourceIndicatorFeed feed = new(vm.Resource, observation, boot.WatchdogEvents);
+        watchdogOptions, TimeProvider.System,
+        new ResourceGovernorScope(workspaceId, () => vm.OpenConversationCount));
+    ResourceIndicatorFeed feed = new(vm.Resource, observation, boot.WatchdogEvents, workspaceId);
     ResourceGovernorLoop resourceLoop = new(governor, governor.RecommendedInterval, TimeProvider.System,
         async tick =>
         {

@@ -53,9 +53,11 @@ public sealed class ResourceGovernorTests
 
   private static ResourceGovernor Build(
       IMachineResources resources, IResourceObservationSource observations,
-      RecordingEnactment enactment, RecordingEvents events, int openConversations = 1)
+      RecordingEnactment enactment, RecordingEvents events, int openConversations = 1,
+      string? workspaceId = null)
       => new(resources, observations, enactment, events,
-          new WatchdogOptions(), TimeProvider.System, () => openConversations);
+          new WatchdogOptions(), TimeProvider.System,
+          new ResourceGovernorScope(workspaceId, () => openConversations));
 
   [Fact]
   public async Task TickAsync_UnderNotice_EnactsNothing()
@@ -69,6 +71,24 @@ public sealed class ResourceGovernorTests
 
     Assert.Empty(enactment.Calls);
     Assert.Empty(events.Events);
+  }
+
+  /// <summary>One app database serves every workspace, so a governor decision has to say
+  ///     which workspace it was taken for: the details panel reads this workspace's history
+  ///     back by that stamp.</summary>
+  [Fact]
+  public async Task TickAsync_StampsItsRowsWithTheWorkspace()
+  {
+    RecordingEnactment enactment = new();
+    RecordingEvents events = new();
+    ResourceGovernor governor = Build(new FixedResources(Physical),
+        new FixedObservations(new ResourceObservation("c1", 5_000_000_000L, [])), enactment, events,
+        workspaceId: "C:\\ws-governor");
+
+    _ = await governor.TickAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    WatchdogEvent row = Assert.Single(events.Events);
+    Assert.Equal("C:\\ws-governor", row.WorkspaceId);
   }
 
   [Fact]
@@ -271,7 +291,8 @@ public sealed class ResourceGovernorTests
     RecordingEvents events = new();
     FixedObservations observations = new(new ResourceObservation("c1", 5_000_000_000L, []));
     ResourceGovernor governor = new(new FixedResources(Physical), observations, enactment, events,
-        new WatchdogOptions(), TimeProvider.System, () => 1);
+        new WatchdogOptions(), TimeProvider.System,
+        new ResourceGovernorScope(null, () => 1));
 
     ResourceGovernorTick first = await governor.TickAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
     observations.Current[0] = new ResourceObservation("c1", 7_000_000_000L, []);

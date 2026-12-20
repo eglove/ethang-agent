@@ -160,6 +160,35 @@ public sealed class ResourceIndicatorChromeTests
     Assert.Equal("ResourceDetailsButton", only.Name);
   }
 
+  /// <summary>The details are THIS workspace's: the panel says so on every heading, and
+  ///     the app-process line is named as this workspace's own process rather than a
+  ///     shared app figure.</summary>
+  [AvaloniaFact]
+  public void DetailsPanel_NamesTheWorkspaceAsItsScope()
+  {
+    MainViewModel vm = CreateShell();
+    MainWindow window = new(vm);
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+
+    vm.Resource.Update(
+        new ResourceGovernorTick(ResourceLevel.Notice, "c1", ResourceAction.Steer,
+            5_000_000_000L, 8_000_000_000L, TotalBytes: 8_000_000_000L),
+        [new ResourceObservation("c1", 5_000_000_000L, []), new ResourceObservation("app", 1_000_000_000L, [])],
+        []);
+    Dispatcher.UIThread.RunJobs();
+
+    Button toggle = Control<Button>(window, "ResourceDetailsButton");
+    toggle.Command?.Execute(toggle);
+    Dispatcher.UIThread.RunJobs();
+
+    string[] rendered = [.. window.GetVisualDescendants().OfType<TextBlock>()
+        .Select(block => block.Text ?? string.Empty)];
+
+    Assert.Contains("Largest consumers in this workspace", rendered);
+    Assert.Contains("Decisions for this workspace", rendered);
+    Assert.Contains(rendered, text => text.StartsWith("this workspace's app process:", StringComparison.Ordinal));
+  }
 
   /// <summary>The named control, or a hard failure: a missing control is a broken
   ///     chrome, not a null to assert on.</summary>

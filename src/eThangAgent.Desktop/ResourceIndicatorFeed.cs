@@ -41,7 +41,8 @@ internal sealed record ResourceHostRegistration(string ConversationId)
 internal sealed class ResourceIndicatorFeed(
     ResourceIndicatorViewModel indicator,
     ResourceHostObservation observation,
-    IWatchdogEventStore events)
+    IWatchdogEventStore events,
+    string workspaceId)
 {
   /// <summary>How many audit rows of each kind the indicator shows. The four resource
   ///     kinds are the governor's own decisions; the error kind is a refused or failed
@@ -91,16 +92,19 @@ internal sealed class ResourceIndicatorFeed(
         () => indicator.Update(tick, observations, decisions));
   }
 
-  /// <summary>Reads the governor's recent decisions, newest first, across the kinds
-  ///     that carry them. A store fault yields an EMPTY list, never a stale one: the
-  ///     indicator must never show decisions that have since been superseded.</summary>
+  /// <summary>Reads the governor's recent decisions for THIS workspace, newest first,
+  ///     across the kinds that carry them. One app database serves every workspace, so the
+  ///     read selects on the row's workspace stamp: another workspace's decisions are not
+  ///     this workspace's history. A store fault yields an EMPTY list, never a stale one:
+  ///     the indicator must never show decisions that have since been superseded.</summary>
   private async Task<IReadOnlyList<WatchdogEvent>> ReadDecisionsAsync(CancellationToken ct)
   {
     List<WatchdogEvent> decisions = [];
     foreach (WatchdogEventKind kind in DecisionKinds)
     {
       Result<IReadOnlyList<WatchdogEvent>> rows =
-          await events.ListRecentByKindAsync(kind, DecisionLimit, ct).ConfigureAwait(false);
+          await events.ListRecentByKindForWorkspaceAsync(kind, workspaceId, DecisionLimit, ct)
+              .ConfigureAwait(false);
       if (rows.IsSuccess)
       {
         decisions.AddRange(rows.Value);

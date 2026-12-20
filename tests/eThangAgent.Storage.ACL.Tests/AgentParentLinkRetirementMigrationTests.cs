@@ -1,7 +1,10 @@
 using eThangAgent.AgentDomain;
 using eThangAgent.SharedKernel;
+using eThangAgent.Storage.ACL.Ef;
 using eThangAgent.TestSupport;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace eThangAgent.Storage.ACL.Tests;
 
@@ -38,8 +41,18 @@ public sealed class AgentParentLinkRetirementMigrationTests : IDisposable
   ///     <para>THE PRE-V32 VERSION IS A LITERAL, deliberately: 'latest minus one' would silently
   ///     change meaning the moment a V33 exists, and this fixture must reproduce V31 forever.
   ///     </para></summary>
+  /// <summary>Undoes every EF migration after the baseline, so the schema is the one a
+  ///     database that predates EF Core has and the migrations apply again from scratch. The
+  ///     fixture clears the EF history below, so every EF-added column must be gone first.</summary>
+  private void RewindEfMigrationsToBaseline()
+  {
+    using AppDbContext context = new AppDatabase(_dbPath).CreateDbContext();
+    context.GetService<IMigrator>().Migrate(AppDatabase.BaselineMigrationId);
+  }
+
   private void SeedV31(string parentId, string childId)
   {
+    RewindEfMigrationsToBaseline();
     Execute($$"""
       PRAGMA foreign_keys = OFF;
       CREATE TABLE agents_v31 (

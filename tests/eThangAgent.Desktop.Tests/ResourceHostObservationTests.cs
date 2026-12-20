@@ -71,7 +71,7 @@ public sealed class ResourceHostObservationTests
     RecordingEvents events = new();
     ResourceHostEnactment enactment = new(_ => new ResourceHostRegistration("c1"));
     ResourceGovernor governor = new(new FixedResources(16_000_000_000L), observation, enactment, events,
-        new WatchdogOptions(), TimeProvider.System, () => 1);
+        new WatchdogOptions(), TimeProvider.System, new ResourceGovernorScope(null, () => 1));
 
     ResourceGovernorTick tick = await governor.TickAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
 

@@ -456,6 +456,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
       _ = entity.HasIndex(e => e.CreatedAt, "ix_watchdog_events_created");
 
+      _ = entity.HasIndex(e => new { e.WorkspaceId, e.Kind }, "ix_watchdog_events_workspace_kind");
+
       _ = entity.Property(e => e.Id).HasColumnName("id");
       _ = entity.Property(e => e.AgentId).HasColumnName("agent_id");
       _ = entity.Property(e => e.Attempt).HasColumnName("attempt");
@@ -467,6 +469,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
               .HasDefaultValue(1)
               .HasColumnName("occurrences");
       _ = entity.Property(e => e.RssMb).HasColumnName("rss_mb");
+      _ = entity.Property(e => e.WorkspaceId).HasColumnName("workspace_id");
     });
   }
 

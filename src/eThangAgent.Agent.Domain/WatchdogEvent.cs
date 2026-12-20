@@ -53,6 +53,9 @@ public enum WatchdogEventKind
 /// <param name="Occurrences">How many identical events this row stands for.</param>
 /// <param name="LastSeenAt">When the most recent of them was recorded, or null for a row
 ///     written before this was tracked, which reads as <paramref name="CreatedAt"/>.</param>
+/// <param name="WorkspaceId">The workspace the event belongs to, or null for a row that
+///     belongs to no workspace. One app database serves every workspace, so a reader that
+///     shows one workspace's events selects on this.</param>
 public sealed record WatchdogEvent(
     Guid Id,
     AgentId? AgentId,
@@ -62,7 +65,8 @@ public sealed record WatchdogEvent(
     double? RssMb,
     DateTimeOffset CreatedAt,
     int Occurrences = 1,
-    DateTimeOffset? LastSeenAt = null)
+    DateTimeOffset? LastSeenAt = null,
+    string? WorkspaceId = null)
 {
   /// <summary>When this row was last seen, with the single-occurrence rule applied: a row
   ///     written before coalescing existed was seen exactly when it was created.</summary>
