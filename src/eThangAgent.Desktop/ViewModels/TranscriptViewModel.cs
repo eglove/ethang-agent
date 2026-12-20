@@ -206,19 +206,70 @@ internal sealed class TranscriptViewModel(Func<double>? secondsClock = null,
     _ = Append(new CommandRunEntry(command));
   }
 
-  /// <summary>Lands one completed ! command's captured output: a bounded tail (the
-  ///     full output lives in the command_runs table; command_output reads it back).
-  ///     Not user-voice — a result arriving while stuck scrolls into view.</summary>
-  public void AddCommandResult(CommandRun run, int tailLines = 30)
+  /// <summary>How many trailing output lines one command card keeps on screen.</summary>
+  public const int DefaultCommandTailLines = 200;
+
+  /// <summary>Lands the output card for a ! command that is about to run, and returns the
+  ///     handle its lines and outcome are written to. Not user-voice — the card arriving while
+  ///     the reader rests at the bottom scrolls into view.</summary>
+  /// <param name="command">The command text the card names.</param>
+  /// <param name="tailLines">How many trailing lines the card keeps.</param>
+  public CommandRunHandle BeginCommandResult(string command, int tailLines = DefaultCommandTailLines)
   {
+    ArgumentNullException.ThrowIfNull(command);
     CloseOpen();
-    string[] lines = run.Output.Length == 0
-        ? []
-        : run.Output.Replace("\r\n", "\n", StringComparison.Ordinal).TrimEnd('\n').Split('\n');
-    bool truncated = lines.Length > tailLines;
-    string tail = truncated ? string.Join("\n", lines[^tailLines..]) : string.Join("\n", lines);
-    _ = Append(new CommandResultEntry(run.Command, run.Id, run.ExitCode, run.TimedOut, tail, truncated));
+    CommandRunHandle handle = new(tailLines);
+    _ = Append(new CommandResultEntry(command, handle));
+    return handle;
   }
+
+  /// <summary>Adds one output line the running command just wrote to its card.</summary>
+  /// <param name="handle">The card's handle.</param>
+  /// <param name="line">The line, without its terminator.</param>
+  public void AppendCommandOutput(CommandRunHandle handle, string line)
+  {
+    ArgumentNullException.ThrowIfNull(handle);
+    handle.AppendLine(line);
+    TailGrew?.Invoke();
+  }
+
+  /// <summary>Ends a command card with the recorded run: its id, exit code, and timeout flag.</summary>
+  /// <param name="handle">The card's handle.</param>
+  /// <param name="run">The stored run.</param>
+  public void CompleteCommandResult(CommandRunHandle handle, CommandRun run)
+  {
+    ArgumentNullException.ThrowIfNull(handle);
+    ArgumentNullException.ThrowIfNull(run);
+    handle.Complete(run);
+    TailGrew?.Invoke();
+  }
+
+  /// <summary>Ends a command card whose command could not run, stating the reason.</summary>
+  /// <param name="handle">The card's handle.</param>
+  /// <param name="message">The failure's message.</param>
+  public void FailCommandResult(CommandRunHandle handle, string message)
+  {
+    ArgumentNullException.ThrowIfNull(handle);
+    handle.Fail(message);
+    TailGrew?.Invoke();
+  }
+
+  /// <summary>Lands one completed ! command's captured output as a finished card: a bounded
+  ///     tail (the full output lives in the command_runs table; command_output reads it back).
+  ///     Not user-voice — a result arriving while stuck scrolls into view.</summary>
+  /// <param name="run">The stored run.</param>
+  /// <param name="tailLines">How many trailing lines the card keeps.</param>
+  public void AddCommandResult(CommandRun run, int tailLines = DefaultCommandTailLines)
+  {
+    ArgumentNullException.ThrowIfNull(run);
+    CommandRunHandle handle = BeginCommandResult(run.Command, tailLines);
+    CompleteCommandResult(handle, run);
+  }
+
+  /// <summary>Raised when an existing entry's content grew or settled in place — a running
+  ///     command's output card — so the view can keep the tail in view the way it does for an
+  ///     appended entry.</summary>
+  public event Action? TailGrew;
 
   public void EndIteration() => CloseOpen();
 

@@ -187,16 +187,28 @@ internal sealed record SystemMessageEntry(string Text) : TranscriptEntry;
 ///     Local-only — a command entry never enters the conversation.</summary>
 internal sealed record CommandRunEntry(string Command) : TranscriptEntry;
 
-/// <summary>The captured output of one ! command run. Shows a tail of the output
-///     (the full text lives in the database; command_output reads it back) plus the
-///     exit/timeout line. Local-only, like the run entry.</summary>
-internal sealed record CommandResultEntry(string Command, int RunId, int ExitCode, bool TimedOut, string OutputTail, bool Truncated) : TranscriptEntry
+/// <summary>One ! command's output card: the command, and the live handle the card binds to.
+///     <para>THE HANDLE CARRIES THE STATE, and the card binds through it, so output streaming in
+///     updates the card in place instead of replacing this entry. Every property here reads
+///     through to the handle, so a reader of the entry sees the same thing the card shows.</para>
+///     <para>Local-only, like the run entry: a command's output never enters the conversation —
+///     the model receives the compact system line and reads output through command_output.</para>
+///     </summary>
+internal sealed record CommandResultEntry(string Command, CommandRunHandle Handle) : TranscriptEntry
 {
-  public IBrush StatusBrush => TimedOut || ExitCode != 0 ? Brushes.IndianRed : Brushes.Gray;
+  public IBrush StatusBrush => Handle.StatusBrush;
 
-  public string OutputDisplay => string.IsNullOrWhiteSpace(OutputTail) ? "(no output)" : OutputTail;
+  public string OutputDisplay => Handle.OutputDisplay;
 
-  public string StatusLine => TimedOut
-      ? $"id {RunId} — TIMED OUT (partial output captured)"
-      : $"id {RunId} — exit code {ExitCode}";
+  public string StatusLine => Handle.StatusLine;
+
+  public bool Running => Handle.Running;
+
+  public int RunId => Handle.RunId;
+
+  public int ExitCode => Handle.ExitCode;
+
+  public bool TimedOut => Handle.TimedOut;
+
+  public bool Truncated => Handle.Truncated;
 }

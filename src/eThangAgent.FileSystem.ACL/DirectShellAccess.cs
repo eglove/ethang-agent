@@ -31,7 +31,7 @@ public sealed class DirectShellAccess : IShellCommandAccess
   internal static string ResolveShellForTests() => ShellPath.Value;
 
   public async Task<Result<ShellRun>> RunAsync(string workingDirectory, string command,
-      TimeSpan timeout, CancellationToken ct = default)
+      TimeSpan timeout, Action<string>? onOutputLine = null, CancellationToken ct = default)
   {
     if (string.IsNullOrWhiteSpace(command))
     {
@@ -71,6 +71,10 @@ public sealed class DirectShellAccess : IShellCommandAccess
       try
       {
         _ = merged.AppendLine(line);
+        if (line is not null && onOutputLine is not null)
+        {
+          ReportLine(onOutputLine, line);
+        }
       }
       finally
       {
@@ -129,6 +133,25 @@ public sealed class DirectShellAccess : IShellCommandAccess
           $"Could not start the shell '{shell}': {ex.Message}"));
     }
 #pragma warning restore CA1031 // Do not catch general exception types
+  }
+
+  /// <summary>Hands one line to the caller's callback, under the same gate the merged output
+  ///     is written under, so the callback sees lines in arrival order. A callback that throws
+  ///     must not end the run: the output is still captured and returned.</summary>
+  /// <param name="onOutputLine">The caller's per-line callback.</param>
+  /// <param name="line">The line that just arrived.</param>
+  private static void ReportLine(Action<string> onOutputLine, string line)
+  {
+#pragma warning disable CA1031 // Named decision: a surface's fault must not discard the command's captured output.
+    try
+    {
+      onOutputLine(line);
+    }
+    catch (Exception)
+    {
+      // The run continues; the merged output still carries the line.
+    }
+#pragma warning restore CA1031
   }
 
   /// <summary>Reads one stream line-by-line until EOF or cancellation, appending each

@@ -16,7 +16,11 @@ public interface IShellCommandAccess
 {
   /// <summary>Runs <paramref name="command"/> with <paramref name="workingDirectory"/>
   ///     as the process working directory. Expected failures (no shell on the machine,
-  ///     transport failures) flow as Result errors — never exceptions.</summary>
+  ///     transport failures) flow as Result errors — never exceptions.
+  ///     <para><paramref name="onOutputLine"/> receives each line as the process writes it,
+  ///     in the same merged arrival order the returned <see cref="ShellRun.Output"/> carries,
+  ///     so a surface can show the output while the command still runs. It is called from
+  ///     the reader's thread and must not block.</para></summary>
   Task<Result<ShellRun>> RunAsync(string workingDirectory, string command,
-      TimeSpan timeout, CancellationToken ct = default);
+      TimeSpan timeout, Action<string>? onOutputLine = null, CancellationToken ct = default);
 }

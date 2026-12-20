@@ -78,6 +78,7 @@ public class NewSessionReplacementTests
           {
             SeededSessionCreator = (root, provider, seed, anchorRoot) =>
                 Create(root, provider, seed, anchorRoot),
+            UiMarshal = action => action(),
           });
     }
 
@@ -119,15 +120,16 @@ public class NewSessionReplacementTests
     Assert.Same(beta, shell.ViewModel.Tabs[1]);
     Assert.Same(beta, started.Value);
     Assert.Same(beta, shell.ViewModel.SelectedTab);
-    // THE CARD THE USER WAS READING IS STILL THERE, in cell zero, as a finished record.
+    // THE CARD THE USER WAS READING IS STILL THERE, in cell zero, and still live.
     Assert.Equal(2, beta.Cells.Count);
     Assert.Same(original, beta.Cells[0]);
     Assert.Equal(retired, original.RootId);
-    Assert.True(original.IsFinished);
-    Assert.Null(original.Container);
-    // The new agent is the tab's live session, and it is the LAST cell.
+    Assert.False(original.IsFinished);
+    Assert.NotNull(original.Container);
+    Assert.False(original.ViewModel.IsRetired);
+    // The new agent is the LAST cell, and the tab's live session is still the one it was.
     Assert.NotEqual(retired, beta.Cells[1].RootId);
-    Assert.Same(beta.Cells[1].ViewModel, beta.ViewModel);
+    Assert.Same(original.ViewModel, beta.ViewModel);
   }
 
   [Fact]
@@ -140,19 +142,20 @@ public class NewSessionReplacementTests
     Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null);
 
     Assert.True(started.IsSuccess, started.Error?.Message);
-    Assert.NotEqual(before, started.Value.Container.RootId);
-    Assert.Equal(@"C:\work\alpha", started.Value.Container.WorkspaceRoot, StringComparer.OrdinalIgnoreCase);
-    // The status bar names the NEW session — the surface's proof the conversation restarted.
-    Assert.Equal(started.Value.Container.RootId.ToString()[..8], started.Value.ViewModel.SessionIdShort);
+    AgentCellViewModel newest = tab.Cells[^1];
+    Assert.NotEqual(before, newest.RootId);
+    Assert.Equal(@"C:\work\alpha", newest.Container!.WorkspaceRoot, StringComparer.OrdinalIgnoreCase);
+    // The new card's status bar names the NEW session.
+    Assert.Equal(newest.RootId.ToString()[..8], newest.ViewModel.SessionIdShort);
   }
 
-  /// <summary>A SUPERSEDED card keeps what it ran (issue #332): its transcript survives the
-  ///     retire teardown, so the record of the conversation the user was reading is still there.
-  ///     <para>THE ENTRIES ARE THE ASSERTION, not a flag: a card that keeps its finished outline
-  ///     while rendering an empty transcript is exactly the 'work is unreachable' failure this
-  ///     issue exists for, and a flag would have been green through it.</para></summary>
+  /// <summary>The card the user was reading keeps what it ran: its transcript is still there
+  ///     after the new agent arrives beside it.
+  ///     <para>THE ENTRIES ARE THE ASSERTION, not a flag: a card that keeps its outline while
+  ///     rendering an empty transcript is exactly the 'work is unreachable' failure this guards,
+  ///     and a flag would have been green through it.</para></summary>
   [Fact]
-  public async Task StartNewSession_KeepsTheSupersededCardsTranscript()
+  public async Task StartNewSession_KeepsTheOldCardsTranscript()
   {
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
@@ -169,19 +172,43 @@ public class NewSessionReplacementTests
         StringComparison.Ordinal);
   }
 
+  /// <summary>A TURN IN FLIGHT IS NO LONGER A REFUSAL: /new retires nothing, so the turn the
+  ///     old chat is running keeps running while the new agent starts beside it.</summary>
   [Fact]
-  public async Task StartNewSession_RefusesWhileATurnRuns_AndLeavesTheTabAlone()
+  public async Task StartNewSession_WhileATurnRuns_StartsTheNewAgent_AndLeavesTheTurnAlone()
   {
     Shell shell = new();
     AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
-    tab.ViewModel.IsBusy = true;
+    AgentCellViewModel original = Assert.Single(tab.Cells);
+    original.ViewModel.IsBusy = true;
 
     Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null);
 
-    Assert.False(started.IsSuccess);
-    Assert.Equal("TurnBusy", started.Error.Code);
-    Assert.Same(tab, Assert.Single(shell.ViewModel.Tabs));
-    _ = Assert.Single(shell.Created); // only the original open created a session
+    Assert.True(started.IsSuccess, started.Error?.Message);
+    Assert.Equal(2, tab.Cells.Count);
+    Assert.True(original.ViewModel.IsBusy);
+    Assert.NotNull(original.Container);
+    Assert.Equal(2, shell.Created.Count);
+  }
+
+  /// <summary>/new starts the new agent BESIDE the one that asked: the chat the user was in
+  ///     keeps its session, its host, and its input, so the next message typed there runs a
+  ///     turn of its own.</summary>
+  [Fact]
+  public async Task StartNewSession_LeavesTheOldChatUsable()
+  {
+    Shell shell = new();
+    AgentTabViewModel tab = await shell.OpenAsync(@"C:\work\alpha");
+    AgentCellViewModel original = Assert.Single(tab.Cells);
+
+    Result<AgentTabViewModel> started = await shell.ViewModel.StartNewSessionAsync(tab, "go", seed: null);
+    Assert.True(started.IsSuccess, started.Error?.Message);
+
+    await original.ViewModel.SubmitAsync("still here").ConfigureAwait(true);
+
+    Assert.False(original.ViewModel.IsRetired);
+    Assert.NotNull(original.Container);
+    Assert.Equal("still here", shell.Host.LastRequest!.Input, StringComparer.Ordinal);
   }
 
   [Fact]
@@ -268,7 +295,9 @@ public class NewSessionReplacementTests
     Assert.Equal(2, tab.Cells.Count);
     Assert.Same(original, tab.Cells[0]);
     Assert.Equal(retired, tab.Cells[0].RootId);
-    Assert.NotEqual(retired, tab.Container.RootId);
+    Assert.False(original.IsFinished);
+    Assert.NotNull(original.Container);
+    Assert.NotEqual(retired, tab.Cells[^1].RootId);
     // The prompt became the new session's FIRST TURN — the host received it, not the
     // in-process runner.
     Assert.Equal("explore the auth module", shell.Host.LastRequest!.Input, StringComparer.Ordinal);

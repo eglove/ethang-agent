@@ -46,6 +46,14 @@
       <Setter Property="BorderThickness" Value="2"/>
     </Style>
 
+    <!-- A ! command in the chat carries the same amber outline the input box shows in
+         command mode, so a shell command reads as a shell command and not as a turn. -->
+    <Style Selector="Border.command">
+      <Setter Property="BorderBrush" Value="#FFB454"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="4"/>
+    </Style>
+
   </UserControl.Styles>
   <!-- Issue #307 D1: this view is ONE AGENT CELL, not a workspace. The workbench rail
        and the splitter that sizes it moved to WorkspaceTabView, because the rail is
@@ -322,25 +330,30 @@
             </Expander>
           </DataTemplate>
           <DataTemplate DataType="vm:CommandRunEntry">
-            <SelectableTextBlock Margin="8,2" TextWrapping="Wrap">
-              <Run Text="! "/><Run Text="{Binding Command}"/>
-            </SelectableTextBlock>
+            <Border Name="CommandFrame" Classes="command" Margin="8,2" Padding="6,2">
+              <SelectableTextBlock TextWrapping="Wrap">
+                <Run Text="! "/><Run Text="{Binding Command}"/>
+              </SelectableTextBlock>
+            </Border>
           </DataTemplate>
           <DataTemplate DataType="vm:CommandResultEntry">
-            <Expander Classes="tool-card" IsExpanded="True" Margin="8,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
-              <Expander.Header>
-                <DockPanel>
-                  <lucide:LucideIcon DockPanel.Dock="Left" Kind="CornerDownRight" Size="12"
-                                     Margin="0,2,6,0" VerticalAlignment="Top"/>
-                  <TextBlock TextWrapping="Wrap">
-                    <Run Text="{Binding Command}"/><Run Text="  "/>
-                    <Run Text="{Binding StatusLine, Mode=OneWay}" Foreground="{Binding StatusBrush, Mode=OneWay}"/>
-                  </TextBlock>
-                </DockPanel>
-              </Expander.Header>
-              <SelectableTextBlock FontFamily="Consolas, Courier New" TextWrapping="Wrap" FontSize="12"
-                                   Text="{Binding OutputDisplay}"/>
-            </Expander>
+            <Border Name="CommandFrame" Classes="command" Margin="8,2" Padding="4,2">
+              <Expander Classes="tool-card" IsExpanded="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left">
+                <Expander.Header>
+                  <DockPanel>
+                    <lucide:LucideIcon DockPanel.Dock="Left" Kind="CornerDownRight" Size="12"
+                                       Margin="0,2,6,0" VerticalAlignment="Top"/>
+                    <TextBlock TextWrapping="Wrap">
+                      <Run Text="{Binding Command}"/><Run Text="  "/>
+                      <Run Text="{Binding Handle.StatusLine, Mode=OneWay}"
+                           Foreground="{Binding Handle.StatusBrush, Mode=OneWay}"/>
+                    </TextBlock>
+                  </DockPanel>
+                </Expander.Header>
+                <SelectableTextBlock FontFamily="Consolas, Courier New" TextWrapping="Wrap" FontSize="12"
+                                     Text="{Binding Handle.OutputDisplay, Mode=OneWay}"/>
+              </Expander>
+            </Border>
           </DataTemplate>
           <DataTemplate DataType="vm:NoticeEntry">
             <SelectableTextBlock Text="{Binding Text}" Foreground="DarkGray" Margin="8,2" TextWrapping="Wrap"/>

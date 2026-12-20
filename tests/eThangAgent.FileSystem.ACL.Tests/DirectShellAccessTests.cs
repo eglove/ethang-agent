@@ -57,7 +57,7 @@ public sealed class DirectShellAccessTests : IDisposable
   {
     DirectShellAccess access = new();
 
-    Result<ShellRun> r = await access.RunAsync(_workDir, "Write-Output hello-world", TestTimeout, TestContext.Current.CancellationToken);
+    Result<ShellRun> r = await access.RunAsync(_workDir, "Write-Output hello-world", TestTimeout, ct: TestContext.Current.CancellationToken);
 
     Assert.True(r.IsSuccess);
     Assert.Equal(0, r.Value.ExitCode);
@@ -71,7 +71,7 @@ public sealed class DirectShellAccessTests : IDisposable
     DirectShellAccess access = new();
 
     Result<ShellRun> r = await access.RunAsync(
-        _workDir, "Write-Error boom; exit 7", TestTimeout, TestContext.Current.CancellationToken);
+        _workDir, "Write-Error boom; exit 7", TestTimeout, ct: TestContext.Current.CancellationToken);
 
     Assert.True(r.IsSuccess); // the RUN succeeded; the command failed inside it
     Assert.Equal(7, r.Value.ExitCode);
@@ -83,7 +83,7 @@ public sealed class DirectShellAccessTests : IDisposable
   {
     DirectShellAccess access = new();
 
-    Result<ShellRun> r = await access.RunAsync(_workDir, "(Get-Location).Path", TestTimeout, TestContext.Current.CancellationToken);
+    Result<ShellRun> r = await access.RunAsync(_workDir, "(Get-Location).Path", TestTimeout, ct: TestContext.Current.CancellationToken);
 
     Assert.True(r.IsSuccess);
     Assert.Equal(
@@ -102,10 +102,39 @@ public sealed class DirectShellAccessTests : IDisposable
     // land seconds after spawn there, and 5s raced them.
     Result<ShellRun> r = await access.RunAsync(
         _workDir, "Write-Output partial; Start-Sleep -Seconds 30", TimeSpan.FromSeconds(15),
-        TestContext.Current.CancellationToken);
+        ct: TestContext.Current.CancellationToken);
 
     Assert.True(r.IsSuccess);
     Assert.True(r.Value.TimedOut);
     Assert.Contains("partial", r.Value.Output, StringComparison.Ordinal);
+  }
+
+  /// <summary>The caller's callback receives each line AS THE PROCESS WRITES IT, not in one
+  ///     batch when the command exits: the first line arrives while the command still runs.</summary>
+  [Fact]
+  public async Task RunAsync_OnOutputLine_ReceivesLinesWhileTheCommandStillRuns()
+  {
+    DirectShellAccess access = new();
+    TaskCompletionSource<string> firstLine = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    Task<Result<ShellRun>> run = access.RunAsync(
+        _workDir, "Write-Output first; Start-Sleep -Seconds 5; Write-Output second", TestTimeout,
+        onOutputLine: line =>
+        {
+          if (line.Contains("first", StringComparison.Ordinal))
+          {
+            _ = firstLine.TrySetResult(line);
+          }
+        },
+        ct: TestContext.Current.CancellationToken);
+
+    string arrived = await firstLine.Task.WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken)
+        .ConfigureAwait(true);
+
+    Assert.Contains("first", arrived, StringComparison.Ordinal);
+    Assert.False(run.IsCompleted, "the line must arrive while the command is still running");
+    Result<ShellRun> finished = await run.ConfigureAwait(true);
+    Assert.True(finished.IsSuccess);
+    Assert.Contains("second", finished.Value.Output, StringComparison.Ordinal);
   }
 }

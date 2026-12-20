@@ -8,5 +8,8 @@ namespace eThangAgent.Agent.Application;
 ///     depend on this seam, not the concrete runner.</summary>
 public interface IUserCommandRunner
 {
-  Task<Result<CommandRun>> RunAsync(string command, CancellationToken ct = default);
+  /// <summary>Runs <paramref name="command"/> and books its result. <paramref
+  ///     name="onOutputLine"/> receives each output line as the process writes it.</summary>
+  Task<Result<CommandRun>> RunAsync(string command, Action<string>? onOutputLine = null,
+      CancellationToken ct = default);
 }

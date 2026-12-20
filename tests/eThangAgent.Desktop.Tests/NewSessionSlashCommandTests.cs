@@ -87,8 +87,10 @@ public class NewSessionSlashCommandTests
     Assert.Contains("new session", notice.Text, StringComparison.Ordinal);
   }
 
+  /// <summary>A turn in flight does not block /new: the new agent starts beside the running
+  ///     one, and the turn keeps running in the chat that asked.</summary>
   [Fact]
-  public async Task New_WhileBusy_Refused_CommandNotInvoked_NoTurnStarted()
+  public async Task New_WhileBusy_InvokesCommand_AndLeavesTheTurnRunning()
   {
     TestFixtures.ParkingRunner park = new();
     SkillInvocationService invocation = new(new FakeCatalog(Skill("deploy")));
@@ -116,13 +118,9 @@ public class NewSessionSlashCommandTests
 
     await vm.SubmitAsync("/new explore the auth module").ConfigureAwait(true);
 
-    Assert.Empty(command.Prompts);
+    Assert.Equal(["explore the auth module"], command.Prompts);
     Assert.Empty(turns);
-    // The refusal adds NO user entry: the only user message is the first turn's own.
-    Assert.DoesNotContain(vm.Transcript.Entries,
-        e => e is UserMessageEntry u && u.Text.StartsWith("/new", StringComparison.Ordinal));
-    Assert.Contains(vm.Transcript.Notices,
-        n => n.Contains("A turn is running", StringComparison.Ordinal));
+    Assert.True(vm.IsBusy);
     park.Release();
     await turn.ConfigureAwait(true);
   }

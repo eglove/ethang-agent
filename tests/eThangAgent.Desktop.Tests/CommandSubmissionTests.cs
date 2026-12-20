@@ -3,6 +3,7 @@ using eThangAgent.AgentDomain;
 using eThangAgent.ConversationDomain;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
+using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
 
 namespace eThangAgent.Desktop.Tests;
@@ -14,10 +15,30 @@ internal sealed class FakeUserCommandRunner : IUserCommandRunner
   public Result<CommandRun> NextResult { get; set; } =
       Result.Success(new CommandRun(1, "echo hi", 0, false, "hi", DateTimeOffset.UtcNow));
 
-  public Task<Result<CommandRun>> RunAsync(string command, CancellationToken ct = default)
+  public Task<Result<CommandRun>> RunAsync(string command, Action<string>? onOutputLine = null,
+      CancellationToken ct = default)
   {
+    _ = onOutputLine;
+    _ = ct;
     LastCommand = command;
     return Task.FromResult(NextResult);
+  }
+}
+
+/// <summary>A runner that reports one line, then waits to be released: the shape a test needs
+///     to observe the chat while the command is still running.</summary>
+internal sealed class StreamingCommandRunner(TaskCompletionSource release, TaskCompletionSource lineSeen)
+    : IUserCommandRunner
+{
+  public async Task<Result<CommandRun>> RunAsync(string command, Action<string>? onOutputLine = null,
+      CancellationToken ct = default)
+  {
+    _ = ct;
+    onOutputLine?.Invoke("first line");
+    _ = lineSeen.TrySetResult();
+    await release.Task.ConfigureAwait(false);
+    return Result.Success(new CommandRun(3, command, 0, false, "first line\nsecond line",
+        DateTimeOffset.UtcNow));
   }
 }
 
@@ -130,6 +151,41 @@ public class CommandSubmissionTests
 
     NoticeEntry notice = Assert.IsType<NoticeEntry>(vm.Transcript.Entries[^1]);
     Assert.Contains("unavailable", notice.Text, StringComparison.Ordinal);
+  }
+
+  /// <summary>The chat shows the command's REAL output as it arrives, not a summary that
+  ///     lands when the process exits: the line is in the card while the run is still going.</summary>
+  [Fact]
+  public async Task ExclamationSubmission_StreamsOutputIntoTheCard_WhileTheCommandRuns()
+  {
+    TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    TaskCompletionSource lineSeen = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    RecordingLifecycle lifecycle = new(new StubStore());
+    AgentSessionViewModel vm = new(
+        (_, _, _, _) => Task.FromResult(Result.Success("ok")),
+        lifecycle, AgentId.NewId(), new Conversation(),
+        "test/model",
+        new AgentSessionViewModelOptions
+        {
+          WorkspaceRoot = @"C:\work\demo",
+          CommandRunner = new StreamingCommandRunner(release, lineSeen),
+          UiMarshal = action => action(),
+        });
+
+    Task run = vm.SubmitAsync("! dotnet build");
+    await lineSeen.Task.WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    CommandResultEntry live = Assert.IsType<CommandResultEntry>(vm.Transcript.Entries[^1]);
+    Assert.Contains("first line", live.OutputDisplay, StringComparison.Ordinal);
+    Assert.False(run.IsCompleted);
+
+    release.SetResult();
+    await run.ConfigureAwait(true);
+
+    CommandResultEntry done = Assert.Single(vm.Transcript.Entries.OfType<CommandResultEntry>());
+    Assert.False(done.Running);
+    Assert.Equal(0, done.ExitCode);
+    Assert.Contains("first line", done.OutputDisplay, StringComparison.Ordinal);
   }
 
   // ---- Mid-turn: runs the command, never steers ----

@@ -1864,19 +1864,15 @@ internal sealed partial class MainViewModel : ObservableObject
     }
   }
 
-  /// <summary>Starts a NEW session in <paramref name="tab"/>'s workspace, IN PLACE (issue
-  ///     #234): the tab is not added beside the old one — its session is replaced, so the
-  ///     user sees one tab whose conversation restarted and whose status bar names a new
-  ///     session id. The old session closes gracefully first (Completed, so the Sessions
-  ///     dialog can resume it) and its container is disposed; its host process dies with it.
-  ///     <para>REFUSE-WHEN-BUSY: a turn in flight is a refusal, not a race. Replacing a
-  ///     session mid-turn would dispose the container under the running turn, and the
-  ///     transcript the user is reading would be destroyed while the model was still
-  ///     producing it.</para>
-  ///     <para>The start is SEEDED with an ALREADY-BUILT message list (issue #302): a brief
-  ///     rendered from the records arrives as messages rather than as a summary string —
-  ///     flattening it back to text and re-wrapping it would lose the shape the renderer chose
-  ///     and give the caller a second way to state the seed.</para>
+  /// <summary>Starts a NEW session in <paramref name="tab"/>'s workspace beside the agents
+  ///     already there: the chat that asked keeps its card, its session, its host, and its
+  ///     input, and the new agent arrives as its own cell at the end of the grid.
+  ///     <para>NO CELL IS RETIRED, so a turn in flight in the old chat keeps running and is
+  ///     not a reason to refuse the launch.</para>
+  ///     <para>The start is SEEDED with an ALREADY-BUILT message list: a brief rendered from
+  ///     the records arrives as messages rather than as a summary string — flattening it back
+  ///     to text and re-wrapping it would lose the shape the renderer chose and give the
+  ///     caller a second way to state the seed.</para>
   ///     <para>An EMPTY or null seed is a plain launch: no seed message, no turn.</para>
   ///     <para>Must run on the UI thread: it mutates <see cref="Tabs"/>.</para></summary>
   /// <param name="tab">The tab the new session lands in.</param>
@@ -1886,7 +1882,8 @@ internal sealed partial class MainViewModel : ObservableObject
       string? prompt, IReadOnlyList<Message>? seed)
   {
     Result<StartedSession> started =
-        await StartSessionAsync(tab, prompt, seed)
+        await StartSessionAsync(tab, prompt, seed,
+            new LaunchSlot(PredecessorId: null, AnchorRoot: null, Supersedes: false))
             .ConfigureAwait(true);
     return started.IsSuccess
         ? Result.Success(started.Value.Tab)
@@ -2070,30 +2067,29 @@ internal sealed partial class MainViewModel : ObservableObject
 
   /// <summary>Where a launch lands and what it works on: the session it retires, whether it
   ///     retires one at all, and the checkout its work happens in.
-  ///     <para>AN ORDINARY LAUNCH SUPERSEDES THE TAB'S PRIMARY CELL. <paramref
-  ///     name="PredecessorId"/> null means the first live cell is the one replaced, which is
-  ///     what a handoff and `/new` want; <paramref name="AnchorRoot"/> null means the session
-  ///     works in the workspace itself, which is every session but a group member's.</para>
-  ///     <para>A WORKFLOW NODE SUPERSEDES NOTHING. Its session is a sibling of the agent that
-  ///     started the run, so the author keeps its card and its chat and the node arrives
-  ///     beside it.</para></summary>
+  ///     <para><paramref name="PredecessorId"/> null means the first live cell is the one
+  ///     replaced; <paramref name="AnchorRoot"/> null means the session works in the
+  ///     workspace itself, which is every session but a group member's.</para>
+  ///     <para><paramref name="Supersedes"/> false starts a SIBLING: the new session arrives
+  ///     beside the ones already in the grid and retires nothing, which is what a workflow
+  ///     node, a model's own launch, and `/new` all do.</para></summary>
   /// <param name="PredecessorId">The session this launch retires, or null.</param>
   /// <param name="AnchorRoot">The checkout the session works in, or null for the workspace.</param>
   /// <param name="Supersedes">Whether this launch replaces a cell already in the grid.</param>
   private sealed record LaunchSlot(AgentId? PredecessorId, string? AnchorRoot,
       bool Supersedes = true);
 
-  /// <summary>Whether a launch replaces a cell already in the grid: true unless it is a launch
-  ///     that states otherwise, which is every launch but a workflow node's.</summary>
+  /// <summary>Whether a launch replaces a cell already in the grid: true unless the launch
+  ///     states otherwise.</summary>
   /// <param name="launch">The launch, or null for an ordinary one.</param>
   private static bool ReplacesACell(LaunchSlot? launch) => launch?.Supersedes ?? true;
 
   /// <summary>What a model's own launch tells the app about the cell it produces (issue
   ///     #338): the caption the caller named, and the model it asked to serve that agent.
   ///     <para>ITS PRESENCE IS THE SIBLING FLAG. A launch carries this and therefore supersedes
-  ///     no cell; a chain advance, a handoff, and `/new` pass null and keep retiring the agent
-  ///     they continue. One nullable value, so the two routes cannot disagree about which one
-  ///     they are.</para></summary>
+  ///     no cell; a chain advance and a handoff pass null and keep retiring the agent they
+  ///     continue. One nullable value, so the two routes cannot disagree about which one they
+  ///     are.</para></summary>
   /// <param name="Label">The caption the new cell shows, or null for the workspace name.</param>
   /// <param name="Choice">The model choice the launch named, or null to inherit the
   ///     workspace's own stored choice in full.</param>
@@ -2152,10 +2148,10 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     #338). A sibling retires no cell: it continues no session, so the caller keeps its
   ///     own card and transcript.
   ///     <para>EVERY OTHER ROUTE SUPERSEDES ONE: a chain advance names the step that just
-  ///     completed, and a handoff or `/new` names the session that asked. A caller that names
-  ///     none falls back to the tab's first LIVE cell, skipping an already-retired card - its
-  ///     container is gone, and retiring it again would report the wrong cell as the one this
-  ///     launch replaced.</para></summary>
+  ///     completed, and a handoff names the session that asked. A caller that names none falls
+  ///     back to the tab's first LIVE cell, skipping an already-retired card - its container is
+  ///     gone, and retiring it again would report the wrong cell as the one this launch
+  ///     replaced.</para></summary>
   /// <param name="tab">The tab the launch lands in.</param>
   /// <param name="options">The launch's own facts.</param>
   private static AgentCellViewModel? SupersededCell(AgentTabViewModel tab, AppendOptions options)
@@ -3130,6 +3126,32 @@ internal sealed partial class MainViewModel : ObservableObject
           ? path => imageStore.ResolveAsync(path).GetAwaiter().GetResult()
           : null;
 
+  /// <summary>Applies one stream event through the shell's own UI marshal, so the transcript
+  ///     mutation lands on the UI thread while a headless host's synchronous executor keeps the
+  ///     returned task completable. The task settles when the event is in the transcript.</summary>
+  /// <param name="viewModel">The view-model rendering the session the event belongs to.</param>
+  /// <param name="evt">The stream event to apply.</param>
+  private Task ApplyStreamEventOnUiThreadAsync(AgentSessionViewModel viewModel, UiStreamEvent evt)
+  {
+    ArgumentNullException.ThrowIfNull(viewModel);
+    TaskCompletionSource applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    _uiMarshal(() =>
+    {
+      try
+      {
+        viewModel.ApplyUiStreamEventAsync(evt).GetAwaiter().GetResult();
+        _ = applied.TrySetResult();
+      }
+#pragma warning disable CA1031 // Named decision: a sink fault is forwarded to the drain awaiter, never thrown on the UI thread.
+      catch (Exception ex)
+#pragma warning restore CA1031
+      {
+        _ = applied.TrySetException(ex);
+      }
+    });
+    return applied.Task;
+  }
+
   private AgentSessionViewModel BuildSessionViewModel(AgentSession session,
       WorkbenchViewModel workbench, Func<AgentSessionViewModel> currentViewModel,
       Action<string> updateStatusModel,
@@ -3157,8 +3179,7 @@ internal sealed partial class MainViewModel : ObservableObject
           // a synchronous executor, and a fresh dispatcher post here would leave the tab's own
           // UI-bound work (the language prompt's detection pass) queued on a loop nobody runs.
           UiMarshal = _uiMarshal,
-          UiStreamSink = _streamSink ?? (evt => currentViewModel()
-              .ApplyUiStreamEventOnUIThreadAsync(evt)),
+          UiStreamSink = _streamSink ?? (evt => ApplyStreamEventOnUiThreadAsync(currentViewModel(), evt)),
           Inbox = session.Inbox,
           ChildRuntime = session.ChildRuntime,
           StatusModelUpdater = updateStatusModel,

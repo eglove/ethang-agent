@@ -1116,22 +1116,16 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     return Task.CompletedTask;
   }
 
-  /// <summary>Runs the /new session command (issue #234): every refusal is a typed
-  ///     notice — nothing is coerced. Unwired seam: unavailable. Busy turn: refused
-  ///     (a new session must not race the running one for the tab). Missing prompt:
-  ///     refused with the usage line. Otherwise the shell's command delegate runs
-  ///     with the rest of the input as the prompt, announced by a notice first.</summary>
+  /// <summary>Runs the /new session command: every refusal is a typed notice — nothing is
+  ///     coerced. Unwired seam: unavailable. Missing prompt: refused with the usage line.
+  ///     Otherwise the shell's command delegate runs with the rest of the input as the
+  ///     prompt, announced by a notice first. A turn in flight in this session does not
+  ///     refuse it: the new agent starts beside this one and this one keeps running.</summary>
   private async Task RunNewSessionCommandAsync(string? args)
   {
     if (_newSessionCommand is null)
     {
       Transcript.AddNotice("The new-session command is unavailable in this session (no shell seam wired).");
-      return;
-    }
-
-    if (IsBusy)
-    {
-      Transcript.AddNotice("A turn is running — stop it before starting a new session (/new refuses while busy).");
       return;
     }
 
@@ -1170,10 +1164,10 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
 #pragma warning restore CA1031
   }
 
-  /// <summary>Runs one ! command: echoes a command entry, executes through the
-  ///     session's runner (persisting the run and appending the system message for the
-  ///     model), and lands the captured output as a local transcript entry. The
-  ///     command's output never enters the conversation; the system message does.</summary>
+  /// <summary>Runs one ! command: echoes a command entry, opens the output card, executes
+  ///     through the session's runner (persisting the run and appending the system message for
+  ///     the model), and streams the command's real output into the card as the process writes
+  ///     it. The command's output never enters the conversation; the system message does.</summary>
   private async Task RunCommandAsync(string command)
   {
     if (string.IsNullOrWhiteSpace(command))
@@ -1189,14 +1183,19 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     }
 
     Transcript.AddCommandRun(command);
-    Result<CommandRun> result = await _commandRunner.RunAsync(command, CancellationToken.None).ConfigureAwait(true);
+    CommandRunHandle card = Transcript.BeginCommandResult(command);
+    Result<CommandRun> result = await _commandRunner
+        .RunAsync(command, line => _uiMarshal(() => Transcript.AppendCommandOutput(card, line)),
+            CancellationToken.None)
+        .ConfigureAwait(true);
     if (!result.IsSuccess)
     {
+      Transcript.FailCommandResult(card, result.Error.Message);
       Transcript.AddNotice($"Error [{result.Error.Code}]: {result.Error.Message}");
       return;
     }
 
-    Transcript.AddCommandResult(result.Value);
+    Transcript.CompleteCommandResult(card, result.Value);
     // Full transparency: the conversation just gained the model-facing system line
     // for this run; the live transcript shows the SAME verbatim text (a resumed
     // session replays it as a system entry - live parity is the contract).

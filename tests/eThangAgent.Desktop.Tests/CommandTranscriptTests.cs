@@ -62,4 +62,61 @@ public class CommandTranscriptTests
     CommandResultEntry entry = Assert.IsType<CommandResultEntry>(transcript.Entries[^1]);
     Assert.Equal(timedOut || exitCode != 0, entry.TimedOut || entry.ExitCode != 0);
   }
+
+  /// <summary>The card lands when the command STARTS and grows as the process writes: the
+  ///     lines are in the card while the run is still going, and the exit code lands when it
+  ///     ends.</summary>
+  [Fact]
+  public void LiveCommandCard_ShowsLinesAsTheyArrive_ThenTheExitCode()
+  {
+    TranscriptViewModel transcript = new();
+    CommandRunHandle handle = transcript.BeginCommandResult("dotnet build");
+
+    transcript.AppendCommandOutput(handle, "restore done");
+    transcript.AppendCommandOutput(handle, "build failed");
+
+    CommandResultEntry live = Assert.IsType<CommandResultEntry>(transcript.Entries[^1]);
+    Assert.Contains("restore done", live.OutputDisplay, StringComparison.Ordinal);
+    Assert.Contains("build failed", live.OutputDisplay, StringComparison.Ordinal);
+    Assert.True(live.Running);
+
+    transcript.CompleteCommandResult(handle, new CommandRun(4, "dotnet build", 1, false,
+        "restore done\nbuild failed", DateTimeOffset.UtcNow));
+
+    CommandResultEntry done = Assert.IsType<CommandResultEntry>(transcript.Entries[^1]);
+    Assert.False(done.Running);
+    Assert.Equal(4, done.RunId);
+    Assert.Equal(1, done.ExitCode);
+    Assert.Contains("build failed", done.OutputDisplay, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void LiveCommandCard_BoundsTheDisplayedTail_AndSaysItTruncated()
+  {
+    TranscriptViewModel transcript = new();
+    CommandRunHandle handle = transcript.BeginCommandResult("big", tailLines: 3);
+
+    foreach (string line in new[] { "one", "two", "three", "four", "five" })
+    {
+      transcript.AppendCommandOutput(handle, line);
+    }
+
+    CommandResultEntry live = Assert.IsType<CommandResultEntry>(transcript.Entries[^1]);
+    Assert.True(live.Truncated);
+    Assert.Contains("five", live.OutputDisplay, StringComparison.Ordinal);
+    Assert.DoesNotContain("one", live.OutputDisplay, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void FailedCommandCard_StatesTheFailure()
+  {
+    TranscriptViewModel transcript = new();
+    CommandRunHandle handle = transcript.BeginCommandResult("boom");
+
+    transcript.FailCommandResult(handle, "no shell on this machine");
+
+    CommandResultEntry failed = Assert.IsType<CommandResultEntry>(transcript.Entries[^1]);
+    Assert.False(failed.Running);
+    Assert.Contains("no shell on this machine", failed.StatusLine, StringComparison.Ordinal);
+  }
 }

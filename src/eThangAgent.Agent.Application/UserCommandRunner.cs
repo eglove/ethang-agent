@@ -28,7 +28,8 @@ public sealed class UserCommandRunner(
   private readonly ICommandRunStore _store = store ?? throw new ArgumentNullException(nameof(store));
   private readonly Conversation? _conversation = conversation;
 
-  public async Task<Result<CommandRun>> RunAsync(string command, CancellationToken ct = default)
+  public async Task<Result<CommandRun>> RunAsync(string command, Action<string>? onOutputLine = null,
+      CancellationToken ct = default)
   {
     if (string.IsNullOrWhiteSpace(command))
     {
@@ -37,7 +38,8 @@ public sealed class UserCommandRunner(
     }
 
     Result<ShellRun> run = await _shell.RunAsync(
-        _workspaceRoot, command, TimeSpan.FromSeconds(DefaultTimeoutSeconds), ct).ConfigureAwait(false);
+        _workspaceRoot, command, TimeSpan.FromSeconds(DefaultTimeoutSeconds), onOutputLine, ct)
+        .ConfigureAwait(false);
     if (!run.IsSuccess)
     {
       return Result.Failure<CommandRun>(run.Error);

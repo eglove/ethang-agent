@@ -106,6 +106,7 @@ internal partial class AgentView : UserControl
 
     _wiredVm = vm;
     vm.Transcript.Entries.CollectionChanged += OnEntriesChanged;
+    vm.Transcript.TailGrew += OnTailGrew;
     vm.PropertyChanged += OnVmPropertyChanged;
 
     // Animated spinner parity with the terminal frame loop (~12 fps): an 80 ms timer
@@ -145,6 +146,7 @@ internal partial class AgentView : UserControl
     if (_wiredVm is not null)
     {
       _wiredVm.Transcript.Entries.CollectionChanged -= OnEntriesChanged;
+      _wiredVm.Transcript.TailGrew -= OnTailGrew;
       _wiredVm.PropertyChanged -= OnVmPropertyChanged;
       _wiredVm = null;
     }
@@ -218,6 +220,12 @@ internal partial class AgentView : UserControl
     _scrollToEndQueued = true;
     Dispatcher.UIThread.Post(FlushQueuedScrollToEnd, DispatcherPriority.Loaded);
   }
+
+  /// <summary>Keeps a growing command card's tail in view while the reader rests at the
+  ///     bottom: the card updates in place, so no collection change announces the new lines.</summary>
+  private void OnTailGrew() => OnEntriesChanged(null,
+      new System.Collections.Specialized.NotifyCollectionChangedEventArgs(
+          System.Collections.Specialized.NotifyCollectionChangedAction.Replace));
 
   /// <summary>Performs one queued auto-scroll after layout settles; coalesces the
   ///     burst of entries that can arrive inside one dispatcher turn.</summary>

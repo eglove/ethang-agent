@@ -12,10 +12,21 @@ internal sealed class FakeShellCommandAccess : IShellCommandAccess
   public string? Command { get; private set; }
   public Result<ShellRun> NextResult { get; set; } = Result.Success(new ShellRun(0, "", false));
 
-  public Task<Result<ShellRun>> RunAsync(string workingDirectory, string command, TimeSpan timeout, CancellationToken ct = default)
+  /// <summary>The lines the fake reports to the caller's callback before it returns, in order.</summary>
+  public List<string> StreamedLines { get; } = [];
+
+  public Task<Result<ShellRun>> RunAsync(string workingDirectory, string command, TimeSpan timeout,
+      Action<string>? onOutputLine = null, CancellationToken ct = default)
   {
+    _ = timeout;
+    _ = ct;
     AnchorDirectory = workingDirectory;
     Command = command;
+    foreach (string line in StreamedLines)
+    {
+      onOutputLine?.Invoke(line);
+    }
+
     return Task.FromResult(NextResult);
   }
 }
@@ -63,7 +74,7 @@ public sealed class UserCommandRunnerTests
   {
     (UserCommandRunner runner, FakeShellCommandAccess shell, FakeCommandRunStore _, Conversation _) = Make(@"C:\ws\demo");
 
-    _ = await runner.RunAsync("git status", TestContext.Current.CancellationToken);
+    _ = await runner.RunAsync("git status", ct: TestContext.Current.CancellationToken);
 
     Assert.Equal(@"C:\ws\demo", shell.AnchorDirectory);
     Assert.Equal("git status", shell.Command);
@@ -73,7 +84,7 @@ public sealed class UserCommandRunnerTests
   public async Task Run_PersistsRunWithAssignedId_AndReturnsIt()
   {
     (UserCommandRunner runner, FakeShellCommandAccess _, FakeCommandRunStore store, Conversation _) = Make();
-    _ = await runner.RunAsync("echo hi", TestContext.Current.CancellationToken);
+    _ = await runner.RunAsync("echo hi", ct: TestContext.Current.CancellationToken);
 
     _ = Assert.Single(store.GetRunsForTests());
   }
@@ -83,7 +94,7 @@ public sealed class UserCommandRunnerTests
   {
     (UserCommandRunner runner, FakeShellCommandAccess _, FakeCommandRunStore _, Conversation conversation) = Make();
 
-    _ = await runner.RunAsync("git status", TestContext.Current.CancellationToken);
+    _ = await runner.RunAsync("git status", ct: TestContext.Current.CancellationToken);
 
     Message message = Assert.Single(conversation.Messages);
     Assert.Equal(Role.System, message.Role);
@@ -99,7 +110,7 @@ public sealed class UserCommandRunnerTests
     (UserCommandRunner runner, FakeShellCommandAccess shell, FakeCommandRunStore _, Conversation conversation) = Make();
     shell.NextResult = Result.Success(new ShellRun(-1, "partial", TimedOut: true));
 
-    _ = await runner.RunAsync("long-running", TestContext.Current.CancellationToken);
+    _ = await runner.RunAsync("long-running", ct: TestContext.Current.CancellationToken);
 
     Assert.Contains("timed out", Assert.Single(conversation.Messages).Content, StringComparison.Ordinal);
   }
@@ -110,8 +121,23 @@ public sealed class UserCommandRunnerTests
     (UserCommandRunner runner, FakeShellCommandAccess shell, FakeCommandRunStore _, Conversation conversation) = Make();
     shell.NextResult = Result.Success(new ShellRun(7, "err", false));
 
-    _ = await runner.RunAsync("failing", TestContext.Current.CancellationToken);
+    _ = await runner.RunAsync("failing", ct: TestContext.Current.CancellationToken);
 
     Assert.Contains("exit code 7", Assert.Single(conversation.Messages).Content, StringComparison.Ordinal);
+  }
+
+  /// <summary>The runner hands the shell's lines straight to the caller's callback, in order,
+  ///     so a surface can show the output while the command is still running.</summary>
+  [Fact]
+  public async Task Run_ForwardsEachOutputLine_ToTheCallersCallback()
+  {
+    (UserCommandRunner runner, FakeShellCommandAccess shell, FakeCommandRunStore _, Conversation _) = Make();
+    shell.StreamedLines.AddRange(["one", "two", "three"]);
+    List<string> seen = [];
+
+    _ = await runner.RunAsync("echo hi", onOutputLine: seen.Add,
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.Equal(["one", "two", "three"], seen);
   }
 }

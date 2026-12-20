@@ -642,9 +642,18 @@ internal sealed class FakeSkillCatalog(string name) : ISkillCatalog
 ///     assert the line queues and rides the next turn.</summary>
 internal sealed class FakeCommandRunner : IUserCommandRunner
 {
-  public Task<Result<CommandRun>> RunAsync(string command, CancellationToken ct = default)
-      => Task.FromResult(Result.Success(new CommandRun(7, command, 0, false, "hi",
-          DateTimeOffset.UnixEpoch)));
+  /// <summary>How many commands this fake was asked to run.</summary>
+  public int Calls { get; private set; }
+
+  public Task<Result<CommandRun>> RunAsync(string command, Action<string>? onOutputLine = null,
+      CancellationToken ct = default)
+  {
+    _ = onOutputLine;
+    _ = ct;
+    Calls++;
+    return Task.FromResult(Result.Success(new CommandRun(7, command, 0, false, "hi",
+        DateTimeOffset.UnixEpoch)));
+  }
 }
 
 /// <summary>A turn runner that records invocation and answers 'in-process'. Any non-zero
