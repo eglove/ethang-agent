@@ -26,7 +26,7 @@
        together with an Avalonia release that supports it, and move the MTP
        extensions to the matching generation in the same change. -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="17.12.*" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="17.14.*" PrivateAssets="all" />
     <PackageReference Include="Microsoft.Testing.Extensions.HangDump" Version="1.9.*" PrivateAssets="all" />
     <!-- The retry extension, which supplies the retry-failed-tests option. A flaky test is a
          fact about the suite that a single run cannot tell apart from a broken one, and the
