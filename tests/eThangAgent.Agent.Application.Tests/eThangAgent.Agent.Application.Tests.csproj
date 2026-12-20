@@ -12,4 +12,8 @@
     <!-- Issue #366: the ceiling and the opt-in skip have one source of truth. -->
     <ProjectReference Include="../eThangAgent.TestSupport/eThangAgent.TestSupport.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The workflow doctrine test reads the GitHub workflow files as YAML rather than as text. -->
+    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+  </ItemGroup>
 </Project>

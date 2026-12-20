@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using YamlDotNet.RepresentationModel;
 
 namespace eThangAgent.Agent.Application.Tests;
 
@@ -774,4 +775,104 @@ public sealed partial class DoctrineTests
         + "the user's schema; use TemplateDatabase.Copy or a TestTempRoot path): "
         + string.Join("; ", violations));
   }
+
+  /// <summary>A Windows workflow step that reads an environment variable as a bare shell
+  ///     variable must declare bash: the default shell on a Windows runner is PowerShell, where
+  ///     an environment variable is <c>$env:NAME</c> and <c>$NAME</c> is an unset variable that
+  ///     expands to nothing. A release step that passed <c>--version "$VERSION"</c> to the pack
+  ///     tool under PowerShell handed it an empty version and failed the release.</summary>
+  [Fact]
+  public void WindowsWorkflowSteps_ReadingAnEnvironmentVariableAsAShellVariable_DeclareBash()
+  {
+    List<string> violations = [];
+    string directory = Path.Combine(RepoRoot(), ".github", "workflows");
+    foreach (string file in Directory.EnumerateFiles(directory, "*.yml").OrderBy(f => f, StringComparer.Ordinal))
+    {
+      string workflow = Path.GetFileName(file);
+      YamlMappingNode root = LoadWorkflow(file);
+      List<string> workflowEnvironment = [.. MappingKeys(root, "env")];
+      foreach ((string jobName, YamlMappingNode job) in MappingEntries(root, "jobs"))
+      {
+        violations.AddRange(JobViolations(workflow, jobName, job, workflowEnvironment));
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "a Windows workflow step reads an environment variable as a shell variable, which PowerShell "
+        + "expands to nothing (declare shell: bash or read $env:NAME): " + string.Join("; ", violations));
+  }
+
+  private static List<string> JobViolations(string workflow, string jobName, YamlMappingNode job,
+      List<string> workflowEnvironment)
+  {
+    List<string> violations = [];
+    string runner = Scalar(job, "runs-on") ?? string.Empty;
+    if (!runner.Contains("windows", StringComparison.OrdinalIgnoreCase))
+    {
+      return violations;
+    }
+
+    List<string> jobEnvironment = [.. workflowEnvironment, .. MappingKeys(job, "env")];
+    foreach (YamlMappingNode step in SequenceMappings(job, "steps"))
+    {
+      violations.AddRange(StepViolations(workflow, jobName, step, jobEnvironment));
+    }
+
+    return violations;
+  }
+
+  private static List<string> StepViolations(string workflow, string jobName, YamlMappingNode step,
+      List<string> jobEnvironment)
+  {
+    List<string> violations = [];
+    if (Scalar(step, "shell") is "bash" or "sh")
+    {
+      return violations;
+    }
+
+    string run = Scalar(step, "run") ?? string.Empty;
+    string stepName = Scalar(step, "name") ?? "unnamed";
+    foreach (string variable in jobEnvironment.Concat(MappingKeys(step, "env")))
+    {
+      string pattern = @"\$(?:\{" + Regex.Escape(variable) + @"\}|" + Regex.Escape(variable) + @"\b)";
+      if (Regex.IsMatch(run, pattern, RegexOptions.CultureInvariant))
+      {
+        violations.Add(workflow + " job '" + jobName + "' step '" + stepName
+            + "' reads $" + variable + " without shell: bash");
+      }
+    }
+
+    return violations;
+  }
+
+  private static YamlMappingNode LoadWorkflow(string file)
+  {
+    YamlStream stream = [];
+    using StringReader reader = new(File.ReadAllText(file));
+    stream.Load(reader);
+    return (YamlMappingNode)stream.Documents[0].RootNode;
+  }
+
+  private static YamlNode? Child(YamlMappingNode parent, string key)
+      => parent.Children.TryGetValue(new YamlScalarNode(key), out YamlNode? value) ? value : null;
+
+  private static string? Scalar(YamlMappingNode parent, string key)
+      => Child(parent, key) is YamlScalarNode scalar ? scalar.Value : null;
+
+  private static IEnumerable<string> MappingKeys(YamlMappingNode parent, string key)
+      => Child(parent, key) is YamlMappingNode mapping
+          ? mapping.Children.Keys.Select(node => ((YamlScalarNode)node).Value ?? string.Empty)
+          : [];
+
+  private static IEnumerable<(string Name, YamlMappingNode Node)> MappingEntries(YamlMappingNode parent, string key)
+      => Child(parent, key) is YamlMappingNode mapping
+          ? mapping.Children
+              .Where(entry => entry.Value is YamlMappingNode)
+              .Select(entry => (((YamlScalarNode)entry.Key).Value ?? string.Empty, (YamlMappingNode)entry.Value))
+          : [];
+
+  private static IEnumerable<YamlMappingNode> SequenceMappings(YamlMappingNode parent, string key)
+      => Child(parent, key) is YamlSequenceNode sequence
+          ? sequence.Children.OfType<YamlMappingNode>()
+          : [];
 }

@@ -51,6 +51,7 @@ jobs:
         run: dotnet publish src/eThangAgent.Desktop/eThangAgent.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/publish --nologo
 
       - name: Pack archive and winget manifests
+        shell: bash
         env:
           VERSION: ${{ steps.version.outputs.value }}
         run: dotnet run --project tools/eThangAgent.Release -c Release -- pack --publish dist/publish --out dist --version "$VERSION"
