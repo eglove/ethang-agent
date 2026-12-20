@@ -146,6 +146,26 @@ public class SkillsBootstrapTests
     _ = Assert.Throws<InvalidOperationException>(provider.Build);
   }
 
+  [Fact]
+  public void Build_NamesTheHarnessOriginRepository()
+  {
+    string output = Build();
+
+    Assert.Contains("Harness origin: ", output, StringComparison.Ordinal);
+    Assert.Contains("https://github.com/eglove/ethang-agent", output, StringComparison.Ordinal);
+    Assert.Contains(HarnessOrigin.RepositoryUrl, output, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Build_OriginNoticePrecedesTheAlreadyActiveNotice()
+  {
+    string output = Build();
+
+    int origin = output.IndexOf("Harness origin: ", StringComparison.Ordinal);
+    int notice = output.LastIndexOf("ALREADY ACTIVE", StringComparison.Ordinal);
+    Assert.True(origin >= 0 && notice > origin);
+  }
+
   private sealed class FixedStyle(CommitStyle style) : ICommitStyleProvider
   {
     public Task<Result<CommitStyle>> GetAsync(CancellationToken ct = default)

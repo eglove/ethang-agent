@@ -31,6 +31,10 @@ public sealed class SkillsBootstrapPromptProvider(ISkillCatalog catalog,
   ///     preference store) — the documented default.</summary>
   public const string DefaultCommitStyleSkillName = CommitStyleSkillPrefix + "conventional";
 
+  private const string OriginNotice =
+       "Harness origin: " + HarnessOrigin.Name + " — " + HarnessOrigin.RepositoryUrl + ". " +
+       "The source is public: read it there, and report issues there.";
+
   private const string AlreadyActiveNotice =
       "The using-skills skill is ALREADY ACTIVE — do not load it again. Load other " +
       "skills with skill_view when they apply. This bootstrap is injected once per session.";
@@ -58,7 +62,7 @@ public sealed class SkillsBootstrapPromptProvider(ISkillCatalog catalog,
     string skillsMarkdown =
         $"---\nname: {skills.Name}\ndescription: {skills.Description}\n---\n\n{skills.Body}";
     string body = $"{skillsMarkdown}\n\n{mapping.Body}\n\nActive commit style guidance (the user's host setting; the git_commit tool " +
-        $"enforces it):\n\n{commitStyle.Body}\n\n{AlreadyActiveNotice}";
+        $"enforces it):\n\n{commitStyle.Body}\n\n{OriginNotice}\n\n{AlreadyActiveNotice}";
 
     // Delimited and labelled as the harness's own text, so it cannot be read as a
     // workspace file.

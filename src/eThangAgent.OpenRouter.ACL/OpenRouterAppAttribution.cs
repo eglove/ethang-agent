@@ -1,3 +1,5 @@
+using eThangAgent.SharedKernel;
+
 namespace eThangAgent.OpenRouter.ACL;
 
 /// <summary>App attribution (https://openrouter.ai/docs/app-attribution): the three
@@ -8,8 +10,8 @@ namespace eThangAgent.OpenRouter.ACL;
 ///     Apply is idempotent: a second call never duplicates a header.</summary>
 public static class OpenRouterAppAttribution
 {
-  private const string Referer = "https://github.com/eglove/ethang-agent";
-  private const string Title = "eThang Agent";
+  private const string Referer = HarnessOrigin.RepositoryUrl;
+  private const string Title = HarnessOrigin.Name;
   private const string Categories = "programming-app";
 
   /// <summary>Stamps the attribution headers onto the client's default request
