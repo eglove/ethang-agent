@@ -188,6 +188,31 @@ jobs:
           }
           Write-Host 'No known-vulnerable NuGet packages.'
 
+      # GitHub's dependency-submission workflow restores EVERY project in the repository,
+      # including the probes and stubs the solution does not carry, so a package conflict in
+      # one of those fails there and nowhere else. The same restore runs here.
+      - name: Restore projects outside the solution
+        shell: pwsh
+        run: |
+          $inSolution = @{}
+          foreach ($node in ([xml](Get-Content eThangAgent.slnx -Raw)).SelectNodes('//Project')) {
+            $inSolution[(Resolve-Path $node.Path).Path] = $true
+          }
+          $outside = Get-ChildItem -Recurse -Filter *.csproj |
+            Where-Object {
+              $_.FullName -notmatch '\\(bin|obj|node_modules)\\' -and -not $inSolution.ContainsKey($_.FullName)
+            }
+          $failed = @()
+          foreach ($project in $outside) {
+            dotnet restore $project.FullName --nologo
+            if ($LASTEXITCODE -ne 0) { $failed += $project.FullName }
+          }
+          if ($failed.Count -gt 0) {
+            $failed | ForEach-Object { Write-Host "::error::restore failed: $_" }
+            exit 1
+          }
+          Write-Host "Restored $($outside.Count) project(s) outside the solution."
+
   # The workflows are the highest-privilege code in the repository: they hold the Cloudflare
   # deploy token, the winget token, and a PAT, and they can push commits. online-audits is off
   # because the online audits query the GitHub API and fail without an API token.
