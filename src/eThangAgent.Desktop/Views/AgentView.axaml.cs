@@ -191,12 +191,6 @@ internal partial class AgentView : UserControl
   ///     getter goes through Avalonia's VerifyAccess).</para></summary>
   private void OnEntriesChanged(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
   {
-    AgentSessionViewModel? vm = _wiredVm;
-    if (vm is null)
-    {
-      return;
-    }
-
     // Appends ADD entries; streamed deltas REPLACE the tail record while its block is
     // open. Both keep the tail in view while stuck - a stream must scroll as it
     // grows, not snap when the block closes. User-voice appends never scroll.
@@ -212,7 +206,20 @@ internal partial class AgentView : UserControl
       return;
     }
 
-    if (!vm.Transcript.Scroll.ShouldAutoScroll(isUserEntry: false))
+    QueueScrollToEndIfStuck();
+  }
+
+  /// <summary>Keeps a growing command card's tail in view while the reader rests at the
+  ///     bottom: the card updates in place, so no collection change announces the new lines.</summary>
+  private void OnTailGrew() => QueueScrollToEndIfStuck();
+
+  /// <summary>Queues one auto-scroll to the tail when the reader is resting at the bottom.
+  ///     Thread contract: callable from either thread, so it reads only the captured
+  ///     <see cref="_wiredVm"/> field and dispatcher-safe state.</summary>
+  private void QueueScrollToEndIfStuck()
+  {
+    AgentSessionViewModel? vm = _wiredVm;
+    if (vm is null || !vm.Transcript.Scroll.ShouldAutoScroll(isUserEntry: false))
     {
       return;
     }
@@ -220,12 +227,6 @@ internal partial class AgentView : UserControl
     _scrollToEndQueued = true;
     Dispatcher.UIThread.Post(FlushQueuedScrollToEnd, DispatcherPriority.Loaded);
   }
-
-  /// <summary>Keeps a growing command card's tail in view while the reader rests at the
-  ///     bottom: the card updates in place, so no collection change announces the new lines.</summary>
-  private void OnTailGrew() => OnEntriesChanged(null,
-      new System.Collections.Specialized.NotifyCollectionChangedEventArgs(
-          System.Collections.Specialized.NotifyCollectionChangedAction.Replace));
 
   /// <summary>Performs one queued auto-scroll after layout settles; coalesces the
   ///     burst of entries that can arrive inside one dispatcher turn.</summary>
