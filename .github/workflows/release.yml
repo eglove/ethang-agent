@@ -103,7 +103,7 @@ jobs:
         shell: bash
         run: |
           gh attestation download "dist/eThangAgent-${VERSION}-win-x64.zip" --repo "$GITHUB_REPOSITORY"
-          BUNDLE=$(ls sha256-*.jsonl | head -n 1)
+          BUNDLE=$(find . -maxdepth 1 -name 'sha256-*.jsonl' -print -quit)
           mv "$BUNDLE" "dist/eThangAgent-${VERSION}-win-x64.zip.intoto.jsonl"
           gh release upload "$GITHUB_REF_NAME" "dist/eThangAgent-${VERSION}-win-x64.zip.intoto.jsonl"
 
