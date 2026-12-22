@@ -465,9 +465,10 @@ jobs:
           foreach ($file in Get-ChildItem artifacts/ratchet/scores -Filter *.json) {
             $entry = Get-Content $file.FullName -Raw | ConvertFrom-Json
             $was = $baseline.projects.PSObject.Properties[$entry.project].Value
-            if ($null -eq $was -or $entry.score -gt $was) {
-              Write-Host "mutation baseline: $($entry.project) $was -> $($entry.score)"
-              $baseline.projects | Add-Member -NotePropertyName $entry.project -NotePropertyValue $entry.score -Force
+            $value = [math]::Floor([double]$entry.score)
+            if ($null -eq $was -or $value -gt $was) {
+              Write-Host "mutation baseline: $($entry.project) $was -> $value"
+              $baseline.projects | Add-Member -NotePropertyName $entry.project -NotePropertyValue ([int]$value) -Force
               $raised = $true
             }
           }
