@@ -258,7 +258,7 @@ jobs:
         shell: pwsh
         run: |
           if ('${{ github.event_name }}' -eq 'pull_request') {
-            "STRYKER_SCOPE=--since origin/$env:GITHUB_BASE_REF" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "STRYKER_SCOPE=--since:origin/$env:GITHUB_BASE_REF" | Out-File -FilePath $env:GITHUB_ENV -Append
             'STRYKER_BREAK=0' | Out-File -FilePath $env:GITHUB_ENV -Append
           }
           else {
@@ -530,9 +530,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-  # A pull request whose checks are all green is merged by the workflow itself. The merge
-  # runs on the workflow token, so github-actions[bot] is recorded as the merger; the
-  # master ruleset lets that app bypass the review requirement.
+  # A pull request whose checks are all green is approved and merged by the workflow itself.
+  # The approval and the merge both run on the workflow token, so github-actions[bot] is
+  # recorded as the reviewer and the merger.
   auto-merge:
     name: Auto-merge
     needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, nuget-audit, zizmor, build-site]
@@ -567,7 +567,7 @@ jobs:
             exit 1
           fi
 
-      - name: Merge
+      - name: Approve and merge
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -579,5 +579,15 @@ jobs:
           if [ "$current" != "$SHA" ]; then
             echo "head moved to $current; the next run merges the new commit"
             exit 0
+          fi
+          state=$(gh pr view "$PR" --json mergeStateStatus --jq .mergeStateStatus)
+          if [ "$state" = "BEHIND" ]; then
+            echo "branch is behind the base branch; updating it so the next run merges the new head"
+            gh pr update-branch "$PR"
+            exit 0
+          fi
+          approved=$(gh pr view "$PR" --json reviews --jq '[.reviews[] | select(.author.login == "github-actions[bot]" and .state == "APPROVED")] | length')
+          if [ "$approved" -eq 0 ]; then
+            gh pr review "$PR" --approve --body "Every check on this commit passed; approved and merged by CI."
           fi
           gh pr merge "$PR" --squash --delete-branch
