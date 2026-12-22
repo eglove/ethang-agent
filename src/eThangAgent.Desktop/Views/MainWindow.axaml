@@ -6,7 +6,7 @@
         x:Class="eThangAgent.Desktop.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="eThang Agent" Icon="/Assets/eThangAgent.png" Width="1000" Height="700"
-        WindowState="Maximized" Closing="OnWindowClosing">
+        WindowState="Maximized" Closing="OnWindowClosing" KeyDown="OnWindowKeyDown">
   <Window.Styles>
     <!-- Icons must sit centered in their buttons regardless of template
          defaults: target the presenter directly. -->
@@ -96,7 +96,7 @@
         <Button x:Name="CloseWorkspaceMenuItem" Classes="menu-item" DockPanel.Dock="Bottom"
                 Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"
-                Margin="0,2" Command="{Binding CloseWorkspaceCommand}"
+                Margin="0,2" Command="{Binding RequestCloseWorkspaceCommand}"
                 IsVisible="{Binding HasWorkspace}"
                 ToolTip.Tip="Close workspace — stop every agent and return to the launcher">
           <lucide:LucideIcon Kind="LogOut" Size="18"/>
@@ -270,5 +270,30 @@
            binds to a workspace, before any agent is open. -->
       <views:WorkspaceViewsView Grid.Row="2" DataContext="{Binding Workbench}"/>
     </Grid>
+
+    <!-- THE CLOSE-WORKSPACE CONFIRMATION: a modal layer over both columns, so the rail and the
+         tabs are unreachable while it is up. Cancel is the default action and Escape dismisses
+         it; only the Close workspace button runs the teardown. -->
+    <Border x:Name="CloseWorkspaceConfirmOverlay" Grid.Column="0" Grid.ColumnSpan="2"
+            IsVisible="{Binding IsCloseWorkspaceConfirmOpen}"
+            Background="#99000000">
+      <Border Background="#FF23232E" BorderBrush="#FF3A3A4A" BorderThickness="1"
+              CornerRadius="6" Padding="18" MaxWidth="420"
+              HorizontalAlignment="Center" VerticalAlignment="Center">
+        <StackPanel Spacing="12">
+          <TextBlock x:Name="CloseWorkspaceConfirmTitle" Text="Close this workspace?"
+                     FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
+          <TextBlock x:Name="CloseWorkspaceConfirmBody"
+                     Text="Every agent in this workspace will be stopped and any turn still running will be interrupted."
+                     FontSize="12.5" Opacity="0.85" TextWrapping="Wrap"/>
+          <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button x:Name="CancelCloseWorkspaceButton" Content="Cancel"
+                    Command="{Binding CancelCloseWorkspaceCommand}"/>
+            <Button x:Name="ConfirmCloseWorkspaceButton" Content="Close workspace"
+                    Command="{Binding CloseWorkspaceCommand}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
   </Grid>
 </Window>

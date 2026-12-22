@@ -1,6 +1,8 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
 using eThangAgent.Agent.Application.Sessions;
 using eThangAgent.AgentDomain;
 using eThangAgent.Desktop.ViewModels;
@@ -45,9 +47,32 @@ internal partial class MainWindow : Window
     vm.McpServersRequested += async (_, _) => await ShowMcpServersDialogAsync();
     vm.SkillsRequested += async (_, _) => await ShowSkillsDialogAsync();
     vm.LanguageServersRequested += async (_, languageId) => await ShowLanguageServersAsync(languageId);
-    // The rail's close-workspace entry runs the shell's teardown through its command; the
-    // announcement follows the teardown, so a host that reacts to it finds no agent running.
+    // The rail's close-workspace entry opens the confirmation; the confirmation's own button
+    // runs the shell's teardown, and the announcement follows the teardown, so a host that
+    // reacts to it finds no agent running.
     vm.WorkspaceClosed += (_, _) => CloseWorkspaceRequested?.Invoke(this, EventArgs.Empty);
+
+    // The confirmation opens with Cancel focused, so a stray Enter or Space dismisses it
+    // rather than running the teardown.
+    vm.PropertyChanged += (_, e) =>
+    {
+      if (e.PropertyName == nameof(MainViewModel.IsCloseWorkspaceConfirmOpen)
+          && vm.IsCloseWorkspaceConfirmOpen)
+      {
+        Dispatcher.UIThread.Post(() => CancelCloseWorkspaceButton.Focus());
+      }
+    };
+  }
+
+  /// <summary>Escape dismisses the close-workspace confirmation: the same cancel as the
+  ///     confirmation's own button, so the keyboard cannot confirm a teardown.</summary>
+  private void OnWindowKeyDown(object? sender, KeyEventArgs e)
+  {
+    if (e.Key == Key.Escape && _vm is { IsCloseWorkspaceConfirmOpen: true } vm)
+    {
+      vm.CancelCloseWorkspaceCommand.Execute(null);
+      e.Handled = true;
+    }
   }
 
   /// <summary>Raised when the user asks to close the workspace: every agent is torn down and the

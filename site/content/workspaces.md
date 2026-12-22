@@ -40,4 +40,4 @@ Global settings are available from the launcher. Workspace settings are availabl
 
 One window belongs to one workspace for its whole life. Launching the app for a directory that is already open focuses the existing window instead of opening a second writer for the same history. Different directories run in independent processes.
 
-Closing a workspace stops its agents and background loops, then returns to the launcher.
+Closing a workspace stops its agents and background loops, then returns to the launcher. The close-workspace button asks for confirmation first: nothing stops until you choose **Close workspace**, and **Cancel** or Escape leaves the workspace as it was.

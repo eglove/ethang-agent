@@ -55,7 +55,7 @@ A failed tool call does not end the turn. The error returns to the model as a to
 
 Each workspace has its own window and process. Opening a directory that is already open focuses its existing window. Opening a different directory starts a separate process.
 
-Closing a workspace returns its process to the launcher. Closing the launcher when no workspace is open exits the app.
+Closing a workspace asks for confirmation, then returns its process to the launcher. Closing the launcher when no workspace is open exits the app.
 
 ## Next steps
 

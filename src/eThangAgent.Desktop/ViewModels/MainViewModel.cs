@@ -523,10 +523,24 @@ internal sealed partial class MainViewModel : ObservableObject
 
   public IRelayCommand OpenSettingsCommand { get; }
 
-  /// <summary>The rail's close-workspace entry: tears every agent down and reports the teardown
+  /// <summary>The close-workspace teardown: tears every agent down and reports the teardown
   ///     finished through <see cref="WorkspaceClosed"/>, leaving the process alive. Disabled while
-  ///     no workspace is bound, because there is nothing to close.</summary>
+  ///     no workspace is bound, because there is nothing to close. The rail's entry asks for
+  ///     confirmation first; this command is what the confirmation's own button runs.</summary>
   public IAsyncRelayCommand CloseWorkspaceCommand { get; }
+
+  /// <summary>The rail's close-workspace entry: opens the confirmation instead of tearing the
+  ///     workspace down, so an accidental click costs a Cancel. Disabled while no workspace is
+  ///     bound, because there is nothing to close.</summary>
+  public IRelayCommand RequestCloseWorkspaceCommand { get; }
+
+  /// <summary>Dismisses the close-workspace confirmation without touching the workspace.</summary>
+  public IRelayCommand CancelCloseWorkspaceCommand { get; }
+
+  /// <summary>Whether the close-workspace confirmation is on screen. The rail's entry opens it,
+  ///     Cancel clears it, and the teardown clears it when it runs.</summary>
+  [ObservableProperty]
+  public partial bool IsCloseWorkspaceConfirmOpen { get; private set; }
 
   public IRelayCommand ChooseModelSettingsCommand { get; }
 
@@ -605,6 +619,8 @@ internal sealed partial class MainViewModel : ObservableObject
     OpenSessionsCommand = CreateOpenSessionsCommand();
     OpenSettingsCommand = CreateOpenSettingsCommand();
     CloseWorkspaceCommand = new AsyncRelayCommand(CloseWorkspaceAsync, () => HasWorkspace);
+    RequestCloseWorkspaceCommand = new RelayCommand(RequestCloseWorkspace, () => HasWorkspace);
+    CancelCloseWorkspaceCommand = new RelayCommand(() => IsCloseWorkspaceConfirmOpen = false);
     ChooseModelSettingsCommand = CreateChooseModelSettingsCommand();
     OpenMcpServersCommand = CreateOpenMcpServersCommand();
     OpenSkillsCommand = CreateOpenSkillsCommand();
@@ -4780,10 +4796,21 @@ internal sealed partial class MainViewModel : ObservableObject
   private Task CloseWorkspaceAsync() =>
       _closeWorkspaceTask ??= CloseWorkspaceCoreAsync();
 
+  /// <summary>Opens the close-workspace confirmation. Nothing is torn down until the
+  ///     confirmation's own button runs <see cref="CloseWorkspaceCommand"/>.</summary>
+  private void RequestCloseWorkspace()
+  {
+    if (HasWorkspace)
+    {
+      IsCloseWorkspaceConfirmOpen = true;
+    }
+  }
+
   /// <summary>The close-workspace walk: the teardown, then the one notification that it is
   ///     over. Reached once per shell, because every later request awaits this same task.</summary>
   private async Task CloseWorkspaceCoreAsync()
   {
+    IsCloseWorkspaceConfirmOpen = false;
     await ShutdownAllAsync().ConfigureAwait(true);
     WorkspaceClosed?.Invoke(this, EventArgs.Empty);
   }

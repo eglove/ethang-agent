@@ -75,12 +75,47 @@ public sealed class StartupShutdownModeTests
         "the close-workspace command must refuse a shell with no workspace");
   }
 
-  /// <summary>The rail's close-workspace click tears every agent down, announces the request
-  ///     once the teardown is over, and leaves the window open: returning to the launcher is the
-  ///     host's decision, and a window that closed itself would end the process under
-  ///     OnLastWindowClose.</summary>
+  /// <summary>The rail's close-workspace click asks before it tears anything down: the
+  ///     confirmation appears over the window and nothing stops until its own button is pressed.
+  ///     Cancel dismisses it and leaves every agent running.</summary>
   [AvaloniaFact]
-  public async Task CloseWorkspaceClick_AnnouncesAfterTheTeardown_AndLeavesTheWindowOpen()
+  public async Task CloseWorkspaceClick_AsksForConfirmation_BeforeAnyTeardown()
+  {
+    MainWindow window = WindowBoundTo(@"C:\work\alpha");
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+    MainViewModel vm = (MainViewModel)window.DataContext!;
+    _ = await vm.OpenAgentInWorkspaceAsync().ConfigureAwait(true);
+    Assert.NotEmpty(vm.Tabs);
+
+    int requested = 0;
+    window.CloseWorkspaceRequested += (_, _) => requested++;
+
+    Border overlay = window.GetControl<Border>("CloseWorkspaceConfirmOverlay");
+    Assert.False(overlay.IsVisible, "the confirmation must be hidden until the rail asks for it");
+
+    Click(window, window.GetControl<Button>("CloseWorkspaceMenuItem"));
+    Dispatcher.UIThread.RunJobs();
+
+    Assert.True(overlay.IsVisible, "the rail's close-workspace click must open the confirmation");
+    Assert.Equal(0, requested);
+    Assert.NotEmpty(vm.Tabs);
+
+    Click(window, window.GetControl<Button>("CancelCloseWorkspaceButton"));
+    Dispatcher.UIThread.RunJobs();
+
+    Assert.False(overlay.IsVisible, "Cancel must dismiss the confirmation");
+    Assert.Equal(0, requested);
+    Assert.NotEmpty(vm.Tabs);
+    Assert.True(window.IsVisible);
+  }
+
+  /// <summary>Confirming runs the teardown: every agent is torn down, the request is announced
+  ///     once the teardown is over, the confirmation closes, and the window stays open -
+  ///     returning to the launcher is the host's decision, and a window that closed itself
+  ///     would end the process under OnLastWindowClose.</summary>
+  [AvaloniaFact]
+  public async Task CloseWorkspaceConfirm_TearsDown_Announces_AndLeavesTheWindowOpen()
   {
     MainWindow window = WindowBoundTo(@"C:\work\alpha");
     window.Show();
@@ -97,20 +132,91 @@ public sealed class StartupShutdownModeTests
       announcedWithNothingRunning = vm.Tabs.Count == 0;
     };
 
-    // A REAL POINTER CLICK: raising Button.ClickEvent directly bypasses the template's own
-    // click handling, which is what invokes the bound command.
-    Button entry = window.GetControl<Button>("CloseWorkspaceMenuItem");
-    Point? center = entry.TranslatePoint(new Point(entry.Bounds.Width / 2, entry.Bounds.Height / 2), window);
-    Assert.True(center is not null, "the close-workspace entry must be laid out inside the window");
-    window.MouseDown(center.Value, MouseButton.Left);
-    window.MouseUp(center.Value, MouseButton.Left);
+    Click(window, window.GetControl<Button>("CloseWorkspaceMenuItem"));
+    Dispatcher.UIThread.RunJobs();
+    Click(window, window.GetControl<Button>("ConfirmCloseWorkspaceButton"));
     PumpUntil(() => requested == 1);
 
     Assert.Equal(1, requested);
     Assert.True(announcedWithNothingRunning,
         "the request must be announced only once every agent is torn down");
     Assert.Empty(vm.Tabs);
+    Assert.False(window.GetControl<Border>("CloseWorkspaceConfirmOverlay").IsVisible,
+        "the confirmation must close when the teardown runs");
     Assert.True(window.IsVisible, "closing the workspace must not close the window");
+  }
+
+  /// <summary>Escape is the Cancel button: it dismisses the confirmation and stops nothing.</summary>
+  [AvaloniaFact]
+  public async Task Escape_DismissesTheCloseWorkspaceConfirmation()
+  {
+    MainWindow window = WindowBoundTo(@"C:\work\alpha");
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+    MainViewModel vm = (MainViewModel)window.DataContext!;
+    _ = await vm.OpenAgentInWorkspaceAsync().ConfigureAwait(true);
+
+    int requested = 0;
+    window.CloseWorkspaceRequested += (_, _) => requested++;
+
+    Click(window, window.GetControl<Button>("CloseWorkspaceMenuItem"));
+    Dispatcher.UIThread.RunJobs();
+    Border overlay = window.GetControl<Border>("CloseWorkspaceConfirmOverlay");
+    Assert.True(overlay.IsVisible);
+
+    window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+    Dispatcher.UIThread.RunJobs();
+
+    Assert.False(overlay.IsVisible, "Escape must dismiss the confirmation");
+    Assert.Equal(0, requested);
+    Assert.NotEmpty(vm.Tabs);
+  }
+
+  /// <summary>The confirmation opens with Cancel focused, so a stray Enter or Space dismisses
+  ///     it instead of running the teardown.</summary>
+  [AvaloniaFact]
+  public void CloseWorkspaceConfirm_OpensWithCancelFocused()
+  {
+    MainWindow window = WindowBoundTo(@"C:\work\alpha");
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+    MainViewModel vm = (MainViewModel)window.DataContext!;
+
+    vm.RequestCloseWorkspaceCommand.Execute(null);
+    Dispatcher.UIThread.RunJobs();
+
+    Assert.True(window.GetControl<Button>("CancelCloseWorkspaceButton").IsFocused,
+        "the confirmation must open with Cancel focused");
+  }
+
+  /// <summary>The confirmation is a view-model state: the rail's request opens it, Cancel
+  ///     clears it, and the teardown clears it too, so a shell with no window still tracks it.</summary>
+  [AvaloniaFact]
+  public void CloseWorkspaceConfirm_IsStateOnTheShell()
+  {
+    MainViewModel shell = (MainViewModel)WindowBoundTo(@"C:\work\alpha").DataContext!;
+    Assert.False(shell.IsCloseWorkspaceConfirmOpen);
+
+    shell.RequestCloseWorkspaceCommand.Execute(null);
+    Assert.True(shell.IsCloseWorkspaceConfirmOpen);
+
+    shell.CancelCloseWorkspaceCommand.Execute(null);
+    Assert.False(shell.IsCloseWorkspaceConfirmOpen);
+
+    MainViewModel unbound = (MainViewModel)WindowBoundTo(null).DataContext!;
+    Assert.False(unbound.RequestCloseWorkspaceCommand.CanExecute(null),
+        "an unbound shell has nothing to close, so it must not ask");
+  }
+
+  /// <summary>A real pointer click on a button, centered inside the window: raising
+  ///     Button.ClickEvent directly bypasses the template's own click handling, which is what
+  ///     invokes the bound command.</summary>
+  private static void Click(MainWindow window, Button button)
+  {
+    Point? center = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), window);
+    Assert.True(center is not null, $"{button.Name} must be laid out inside the window");
+    window.MouseDown(center.Value, MouseButton.Left);
+    window.MouseUp(center.Value, MouseButton.Left);
   }
 
   /// <summary>Closing the window after the workspace was closed still closes it: the close
