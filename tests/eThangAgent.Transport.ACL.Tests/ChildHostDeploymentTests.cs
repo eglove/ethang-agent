@@ -35,6 +35,13 @@ public class ChildHostDeploymentTests
       string manifest = Path.Combine(staged, "eThangAgent.ChildHost.deps.json");
       Assert.True(File.Exists(manifest), "the staged output should carry the host's manifest before it is removed.");
       File.Delete(manifest);
+      // A deployment that cannot resolve its native assets has neither the manifest that
+      // names them nor the library itself: deleting only the manifest leaves the library
+      // discoverable beside the exe, so the host starts and the fault never happens.
+      foreach (string native in Directory.EnumerateFiles(staged, "*e_sqlite3*", SearchOption.AllDirectories))
+      {
+        File.Delete(native);
+      }
 
       (Result<string> result, List<RootTurnEvent> events) =
           await RunRootTurnAsync(Path.Combine(staged, "eThangAgent.ChildHost.exe")).ConfigureAwait(true);
