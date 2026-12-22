@@ -9,8 +9,8 @@ using eThangAgent.FileSystem.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
 using eThangAgent.TestSupport;
-using eThangAgent.ToolDomain.Mcp;
 using eThangAgent.ToolDomain;
+using eThangAgent.ToolDomain.Mcp;
 
 namespace eThangAgent.Desktop.Tests;
 

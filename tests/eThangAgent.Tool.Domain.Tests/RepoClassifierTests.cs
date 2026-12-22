@@ -22,7 +22,7 @@ public sealed class RepoClassifierTests
 
   private const string SkillMd = "---\nname: demo\ndescription: d\n---\nbody";
 
-  private const string PlaywrightMcpServerJson = """
+  private const string PlaywrightMcpServerJson = /*lang=json,strict*/ """
   {
     "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
     "name": "io.github.microsoft/playwright-mcp",
@@ -37,7 +37,7 @@ public sealed class RepoClassifierTests
   [Fact]
   public void RootSkillMd_WithPluginMetadata_IsOneSkill_AndAPluginNote()
   {
-    string root = Repo(("SKILL.md", SkillMd), ("plugin.json", "{\"name\":\"avoid-ai-writing\",\"version\":\"2.1.0\"}"));
+    string root = Repo(("SKILL.md", SkillMd), ("plugin.json", /*lang=json,strict*/ "{\"name\":\"avoid-ai-writing\",\"version\":\"2.1.0\"}"));
     Result<RepoArtifacts> r = RepoClassifier.Classify(root, null, "avoid-ai-writing");
     Assert.True(r.IsSuccess);
     Assert.Equal(["avoid-ai-writing"], r.Value.Skills.Select(s => s.Name));
@@ -75,7 +75,7 @@ public sealed class RepoClassifierTests
   {
     string root = Repo(
         ("server.json", PlaywrightMcpServerJson),
-        ("mcp.json", "{\"mcpServers\":{\"other\":{\"command\":\"node\",\"args\":[\"x\"]}}}"),
+        ("mcp.json", /*lang=json,strict*/ "{\"mcpServers\":{\"other\":{\"command\":\"node\",\"args\":[\"x\"]}}}"),
         ("skills/troubleshooting/SKILL.md", SkillMd));
     Result<RepoArtifacts> r = RepoClassifier.Classify(root, null, "chrome-devtools-mcp");
     Assert.True(r.IsSuccess);
@@ -88,7 +88,8 @@ public sealed class RepoClassifierTests
   public void McpJson_WithAPluginVariable_IsReportedUnresolvable()
   {
     string root = Repo(("mcp.json",
-        "{\"mcpServers\":{\"chrome-devtools\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"--prefix\",\"${PLUGIN_DATA}\",\"chrome-devtools-mcp@1.17.0\"]}}}"));
+                             /*lang=json,strict*/
+                             "{\"mcpServers\":{\"chrome-devtools\":{\"type\":\"stdio\",\"command\":\"npx\",\"args\":[\"--prefix\",\"${PLUGIN_DATA}\",\"chrome-devtools-mcp@1.17.0\"]}}}"));
     Result<RepoArtifacts> r = RepoClassifier.Classify(root, null, "chrome-devtools-mcp");
     Assert.True(r.IsSuccess);
     RepoMcpServer s = Assert.Single(r.Value.McpServers);

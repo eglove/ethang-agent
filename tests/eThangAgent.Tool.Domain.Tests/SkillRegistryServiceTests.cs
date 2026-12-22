@@ -1,7 +1,7 @@
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
-using eThangAgent.ToolDomain.Mcp;
 using eThangAgent.TestSupport;
+using eThangAgent.ToolDomain.Mcp;
 
 namespace eThangAgent.ToolDomain.Tests;
 
@@ -204,7 +204,7 @@ public sealed class SkillRegistryServiceTests : IDisposable
     Assert.False(Directory.Exists(Path.Combine(_globalDir, "alpha")));
   }
 
-  private const string ServerJson = """
+  private const string ServerJson = /*lang=json,strict*/ """
   {
     "name": "io.github.microsoft/playwright-mcp",
     "version": "0.0.88",
