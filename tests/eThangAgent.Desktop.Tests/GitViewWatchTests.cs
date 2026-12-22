@@ -69,6 +69,10 @@ public sealed class GitViewWatchTests : IDisposable
     public Task<Result<GitFilePatch>> GetCommitFilePatchAsync(
         string repoPath, string sha, string path, CancellationToken ct = default)
         => Task.FromResult(Result.Failure<GitFilePatch>(new DomainError("GitError", "unused")));
+
+    public Task<Result<GitBlame>> GetBlameAsync(
+        string repoPath, string path, CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new GitBlame([])));
   }
 
   private GitViewViewModel Build(IGitRepositoryAccess git) => new(_root, git, render => render());
@@ -215,6 +219,10 @@ public sealed class GitViewWatchTests : IDisposable
     public Task<Result<GitFilePatch>> GetCommitFilePatchAsync(
         string repoPath, string sha, string path, CancellationToken ct = default)
         => Task.FromResult(Result.Failure<GitFilePatch>(new DomainError("GitError", "unused")));
+
+    public Task<Result<GitBlame>> GetBlameAsync(
+        string repoPath, string path, CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new GitBlame([])));
   }
 
   [Fact]
@@ -258,6 +266,10 @@ public sealed class GitViewWatchTests : IDisposable
         string repoPath, string sha, string path, CancellationToken ct = default)
         => Task.FromResult(Result.Failure<GitFilePatch>(
             new DomainError("NotAGitRepository", $"Not a git repository: {repoPath}")));
+
+    public Task<Result<GitBlame>> GetBlameAsync(
+        string repoPath, string path, CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new GitBlame([])));
   }
 
   private static Task WaitForAsync(Func<bool> condition) => WaitForAsync(condition, TestCeiling.Value);

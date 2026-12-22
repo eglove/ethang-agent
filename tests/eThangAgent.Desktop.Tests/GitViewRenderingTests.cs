@@ -69,6 +69,10 @@ public sealed class GitViewRenderingTests
     public Task<Result<GitFilePatch>> GetCommitFilePatchAsync(
         string repoPath, string sha, string path, CancellationToken ct = default)
         => Task.FromResult(Patch);
+
+    public Task<Result<GitBlame>> GetBlameAsync(
+        string repoPath, string path, CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new GitBlame([])));
   }
 
   private static (Window Window, GitViewViewModel Vm) Show(FakeGit git,

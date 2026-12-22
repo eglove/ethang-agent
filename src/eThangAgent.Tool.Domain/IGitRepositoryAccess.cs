@@ -31,4 +31,7 @@ public interface IGitRepositoryAccess
   /// <summary>One file's patch as the commit changed it, against the commit's first parent.</summary>
   Task<Result<GitFilePatch>> GetCommitFilePatchAsync(
       string repoPath, string sha, string path, CancellationToken ct = default);
+
+  /// <summary>Line-by-line blame for one file, relative to the repository root.</summary>
+  Task<Result<GitBlame>> GetBlameAsync(string repoPath, string path, CancellationToken ct = default);
 }

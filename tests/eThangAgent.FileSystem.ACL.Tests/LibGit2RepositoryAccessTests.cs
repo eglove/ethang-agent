@@ -423,6 +423,27 @@ public sealed class LibGit2RepositoryAccessTests : IDisposable
     Assert.Equal("(detached)", r.Value);
   }
 
+  [Fact]
+  public async Task GetBlameAsync_ReportsEachLineWithItsCommitAndAuthor()
+  {
+    InitRepo();
+    Write("a.txt", "one\ntwo\n");
+    Commit first = CommitAll("init");
+    Write("a.txt", "one\nchanged\n");
+    Commit second = CommitAll("edit");
+
+    Result<GitBlame> r = await _access.GetBlameAsync(_root, "a.txt", TestContext.Current.CancellationToken);
+
+    Assert.True(r.IsSuccess, r.Error?.Message);
+    Assert.Equal(2, r.Value.Lines.Count);
+    Assert.Equal("one", r.Value.Lines[0].Text);
+    Assert.Equal(first.Sha, r.Value.Lines[0].Sha);
+    Assert.Equal("changed", r.Value.Lines[1].Text);
+    Assert.Equal(second.Sha, r.Value.Lines[1].Sha);
+    Assert.Equal(2, r.Value.Lines[1].LineNumber);
+    Assert.Equal("Test", r.Value.Lines[1].Author);
+  }
+
   /// <summary>The library refuses a repository whose directory another account owns - a
   ///     Windows directory owned by BUILTIN\Administrators is the ordinary case - and that
   ///     refusal is what the open path retries past. Every other library failure keeps its

@@ -174,6 +174,11 @@ public class WorkbenchLifetimeTests
       return Task.FromResult(Result.Failure<GitFilePatch>(
           new DomainError("GitError", "no patch")));
     }
+
+    public Task<Result<GitBlame>> GetBlameAsync(
+        string repoPath, string path, CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new GitBlame([])));
+
   }
 
   [Fact]

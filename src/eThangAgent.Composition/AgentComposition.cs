@@ -164,16 +164,19 @@ public static class AgentComposition
         .AddSingleton(ExecOptions.Default)
         .AddSingleton<IExecActivitySink>(_ => NullExecActivitySink.Instance)
         .AddSingleton<IWebAccess, HttpWebAccess>()
+        .AddSingleton<IHttpRequestAccess, HttpRequestAccess>()
         .AddSingleton<ISkillRegistryAccess, GitSkillRegistryAccess>()
         .AddSingleton<ISkillsShAccess, HttpSkillsShAccess>()
         .AddSingleton<IHtmlToMarkdown, HtmlAgilityMarkdownConverter>()
         .AddSingleton<IMarkdownNormalizer, MarkdigMarkdownNormalizer>()
         .AddSingleton<IDocxAccess, DirectDocxAccess>()
+        .AddSingleton<IStructuredDataAccess, StructuredDataAccess>()
         .AddSingleton<IPdfAccess, DirectPdfAccess>()
         .AddSingleton<IPptxAccess, DirectPptxAccess>()
         // The local rasterizer behind the compose_image tool: a scene document rendered to PNG
         // pixels inside this process. No provider, no model, no network.
-        .AddSingleton<IImageCompositionAccess, SkiaImageCompositionAccess>();
+        .AddSingleton<IImageCompositionAccess, SkiaImageCompositionAccess>()
+        .AddSingleton<IImageTransformAccess, SkiaImageTransformAccess>();
     return wired;
   }
 
@@ -250,6 +253,14 @@ public static class AgentComposition
               sp.GetRequiredService<IImageStore>(),
               new SessionImageInputCapability(sp)),
           "Draw an image from a list of shapes and save it as a PNG file."),
+      new AgentToolBinding(
+          new ImageTransformTool(Resolver(sp),
+              sp.GetRequiredService<IFileSystemAccess>(),
+              sp.GetRequiredService<IFileWriteAccess>(),
+              sp.GetRequiredService<IImageStore>(),
+              new SessionImageInputCapability(sp),
+              sp.GetRequiredService<IImageTransformAccess>()),
+          "Resize, crop, rotate, convert, or inspect one image (PNG or JPEG)."),
   ];
 
   /// <summary>The file-claim gate for edit/write: session-bound over the workspace's
@@ -350,6 +361,10 @@ public static class AgentComposition
               sp.GetRequiredService<ISqliteFileAccess>()),
           "Run one read-only SQL query against any SQLite file in the workspace."),
       new AgentToolBinding(
+          new DataQueryTool(ReadOnlyResolver(sp),
+              sp.GetRequiredService<IStructuredDataAccess>()),
+          "Query, validate, or pretty-print a JSON or YAML file."),
+      new AgentToolBinding(
           new SkillListTool(sp.GetRequiredService<ISkillCatalog>()),
           "List available skills."),
       new AgentToolBinding(
@@ -390,6 +405,10 @@ public static class AgentComposition
               sp.GetRequiredService<IGitQueryAccess>()),
           "Show branch and working-tree status."),
       new AgentToolBinding(
+          new GitHistoryTool(sp.GetRequiredService<IPathResolver>(),
+              sp.GetRequiredService<IGitRepositoryAccess>()),
+          "Read git history: commits, one commit's files and patch, or file blame."),
+      new AgentToolBinding(
           new WorkingDiffTool(sp.GetRequiredService<IPathResolver>(),
               sp.GetRequiredService<IGitQueryAccess>()),
           "Show staged/unstaged/all working-tree diff, bounded."),
@@ -417,6 +436,9 @@ public static class AgentComposition
           new WebFetchTool(sp.GetRequiredService<IWebAccess>(),
               sp.GetRequiredService<IHtmlToMarkdown>()),
           "Fetch a web page or resource over HTTP(S) and return readable text (HTML converted to markdown; other text verbatim)."),
+      new AgentToolBinding(
+          new HttpRequestTool(sp.GetRequiredService<IHttpRequestAccess>()),
+          "Send one HTTP(S) request with an explicit method, headers, and optional body."),
       new AgentToolBinding(
           new OpenRouterManagementTool(sp.GetRequiredService<IOpenRouterManagementAccess>()),
           "Manage OpenRouter provisioning keys through the OpenRouter Management API (list, create, get, update, delete, current)."),

@@ -66,6 +66,13 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
     return RunAsync(repoPath, repo => CommitFilePatch(repo, sha, path), ct);
   }
 
+  /// <inheritdoc />
+  public Task<Result<GitBlame>> GetBlameAsync(string repoPath, string path, CancellationToken ct = default)
+  {
+    ArgumentException.ThrowIfNullOrWhiteSpace(path);
+    return RunAsync(repoPath, repo => Blame(repo, path), ct);
+  }
+
   /// <summary>Runs one read against the repository under its gate, on a pool thread so a
   ///     caller on the UI thread is never blocked by the library's synchronous calls.</summary>
   private async Task<Result<T>> RunAsync<T>(string repoPath, Func<Repository, T> work, CancellationToken ct)
@@ -380,6 +387,31 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
         commit.Author.Name,
         commit.Author.When,
         files);
+  }
+
+  private static GitBlame Blame(Repository repo, string path)
+  {
+    BlameHunkCollection hunks = repo.Blame(path);
+    string fullPath = Path.Combine(repo.Info.WorkingDirectory, path);
+    string[] content = File.Exists(fullPath) ? File.ReadAllLines(fullPath) : [];
+    List<GitBlameLine> lines = [];
+    foreach (BlameHunk hunk in hunks)
+    {
+      for (int i = 0; i < hunk.LineCount; i++)
+      {
+        int index = hunk.FinalStartLineNumber + i;
+        string text = index < content.Length ? content[index] : string.Empty;
+        Commit? commit = hunk.FinalCommit;
+        lines.Add(new GitBlameLine(
+            commit?.Sha ?? string.Empty,
+            commit is null ? string.Empty : commit.Sha[..7],
+            hunk.FinalSignature?.Name ?? string.Empty,
+            index + 1,
+            text));
+      }
+    }
+
+    return new GitBlame(lines);
   }
 
   private static GitFilePatch WorkingFilePatch(Repository repo, GitPatchScope scope, string path)

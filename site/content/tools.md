@@ -19,6 +19,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | `find_files` | Find workspace files by name pattern |
 | `read_image` | Read a PNG or JPEG and attach it to the result |
 | `compose_image` | Draw a PNG from validated shapes and text |
+| `image_transform` | Resize, crop, rotate, convert, or inspect one image |
 
 ## Documents
 
@@ -33,6 +34,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | Tool | Purpose |
 | --- | --- |
 | `web_fetch` | Fetch an HTTP(S) resource as readable text |
+| `http_request` | Send an HTTP(S) request with an explicit method, headers, and body |
 | `mcp` | List, call, add, update, and remove MCP servers |
 | `lsp` | Navigate language-server symbols, references, implementations, and renames |
 | `computer` | Observe and control the desktop when the host enables it |
@@ -42,6 +44,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | Tool | Purpose |
 | --- | --- |
 | `git_status` | Show branch and working-tree status |
+| `git_history` | Read commits, one commit's files and patch, or file blame |
 | `working_diff` | Show staged, unstaged, or combined changes |
 | `git_commit` | Commit the index with a validated message |
 | `worktree` | List, create, or remove worktrees |
@@ -105,6 +108,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | --- | --- |
 | `db_schema` / `db_query` | Inspect the app database with read-only SQL |
 | `sqlite_query` | Query a workspace SQLite file read-only |
+| `data_query` | Query, validate, or pretty-print a JSON or YAML file |
 | `context_edit` | List, remove, shorten, or trim the current conversation's context |
 | `command_output` | Read output from a user-run `!` command |
 | `openrouter_management` | Manage OpenRouter provisioning keys |

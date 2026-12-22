@@ -81,6 +81,10 @@ public sealed class GitViewViewModelTests
       CommitPatchRequests.Add($"{sha}:{path}");
       return Task.FromResult(Patch);
     }
+
+    public Task<Result<GitBlame>> GetBlameAsync(
+        string repoPath, string path, CancellationToken ct = default)
+        => Task.FromResult(Result.Success(new GitBlame([])));
   }
 
   private static GitViewViewModel Build(FakeGit? git) => new(Workspace, git, render => render());
