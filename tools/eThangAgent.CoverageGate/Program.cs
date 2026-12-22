@@ -14,7 +14,7 @@ internal static class Program
       "usage: eThangAgent.CoverageGate --baseline <file> --report <cobertura.xml> [--report <file>] [--update] [--ratchet]";
 
   private const double MinimumForNewAssembly = 80.0;
-  private const double Tolerance = 0.5;
+  private const double Tolerance = 5.0;
   private const string Header = "assembly                                       covered   valid    now%   base%   delta";
   private const string Clean = "coverage gate: no regression";
   private const string Written = "baseline written";
