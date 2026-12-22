@@ -41,6 +41,37 @@ public sealed class WorkflowScriptApi(IWorkflowCallContext context, Cancellation
     return Convert<T>(value, stepId);
   }
 
+  /// <summary>Runs <paramref name="body"/> as the step <paramref name="id"/>, handing it the
+  ///     run's cancellation token so a body that waits can end when the run is cancelled.
+  ///     <para>A STEP BODY IS THE ONE PLACE A WAIT CAN LIVE: the token fires when the run is
+  ///     cancelled, so a wait that honors it ends with the run rather than outliving it. Pause
+  ///     is not delivered here - it lands at the next call boundary, never mid-call.</para></summary>
+  /// <typeparam name="T">The value's type.</typeparam>
+  /// <param name="id">The call's id.</param>
+  /// <param name="body">What the call does when it does not replay.</param>
+  public T Step<T>(string id, Func<CancellationToken, T> body)
+  {
+    ArgumentNullException.ThrowIfNull(body);
+    string stepId = Claim(id);
+    object? value = Run(() => _context.StepAsync(stepId,
+        () => Task.FromResult<object?>(body(_ct)), _ct));
+    return Convert<T>(value, stepId);
+  }
+
+  /// <summary>The asynchronous form of <c>Step&lt;T&gt;</c> that hands the body the run's
+  ///     cancellation token.</summary>
+  /// <typeparam name="T">The value's type.</typeparam>
+  /// <param name="id">The call's id.</param>
+  /// <param name="body">What the call does when it does not replay.</param>
+  public T Step<T>(string id, Func<CancellationToken, Task<T>> body)
+  {
+    ArgumentNullException.ThrowIfNull(body);
+    string stepId = Claim(id);
+    object? value = Run(() => _context.StepAsync(stepId,
+        async () => await body(_ct).ConfigureAwait(false), _ct));
+    return Convert<T>(value, stepId);
+  }
+
   /// <summary>The asynchronous form of <c>Step&lt;T&gt;</c>, for a body that awaits.
   ///     <para>IT IS THE SAME CHECKPOINT. The script-facing surface stays synchronous - the
   ///     harness awaits what the script asked for - so a body that awaits simply returns its task
@@ -81,6 +112,36 @@ public sealed class WorkflowScriptApi(IWorkflowCallContext context, Cancellation
     _ = Run(() => _context.StepAsync(stepId, async () =>
     {
       await body().ConfigureAwait(false);
+      return null;
+    }, _ct));
+  }
+
+  /// <summary>The void form of <c>Step&lt;T&gt;</c> that hands the body the run's cancellation
+  ///     token.</summary>
+  /// <param name="id">The call's id.</param>
+  /// <param name="body">What the call does when it does not replay.</param>
+  public void Step(string id, Action<CancellationToken> body)
+  {
+    ArgumentNullException.ThrowIfNull(body);
+    string stepId = Claim(id);
+    _ = Run(() => _context.StepAsync(stepId, () =>
+    {
+      body(_ct);
+      return Task.FromResult<object?>(null);
+    }, _ct));
+  }
+
+  /// <summary>The asynchronous void form of <c>Step&lt;T&gt;</c> that hands the body the run's
+  ///     cancellation token.</summary>
+  /// <param name="id">The call's id.</param>
+  /// <param name="body">What the call does when it does not replay.</param>
+  public void Step(string id, Func<CancellationToken, Task> body)
+  {
+    ArgumentNullException.ThrowIfNull(body);
+    string stepId = Claim(id);
+    _ = Run(() => _context.StepAsync(stepId, async () =>
+    {
+      await body(_ct).ConfigureAwait(false);
       return null;
     }, _ct));
   }

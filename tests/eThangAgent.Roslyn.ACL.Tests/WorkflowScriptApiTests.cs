@@ -80,6 +80,86 @@ public class WorkflowScriptApiTests
     Assert.True(ran);
   }
 
+  [Fact]
+  public void Step_HandsTheRunsTokenToItsBody()
+  {
+    using CancellationTokenSource run = new();
+    WorkflowScriptApi api = new(new StubContext(), run.Token);
+    CancellationToken seen = default;
+
+    _ = api.Step("one", token =>
+    {
+      seen = token;
+      return 1;
+    });
+
+    Assert.Equal(run.Token, seen);
+  }
+
+  [Fact]
+  public void AsyncStep_HandsTheRunsTokenToItsBody()
+  {
+    using CancellationTokenSource run = new();
+    WorkflowScriptApi api = new(new StubContext(), run.Token);
+    CancellationToken seen = default;
+
+    _ = api.Step("one", async token =>
+    {
+      await Task.Yield();
+      seen = token;
+      return 1;
+    });
+
+    Assert.Equal(run.Token, seen);
+  }
+
+  [Fact]
+  public void VoidStep_HandsTheRunsTokenToItsBody()
+  {
+    using CancellationTokenSource run = new();
+    WorkflowScriptApi api = new(new StubContext(), run.Token);
+    CancellationToken seen = default;
+
+    api.Step("one", token =>
+    {
+      seen = token;
+    });
+
+    Assert.Equal(run.Token, seen);
+  }
+
+  [Fact]
+  public void AsyncVoidStep_HandsTheRunsTokenToItsBody()
+  {
+    using CancellationTokenSource run = new();
+    WorkflowScriptApi api = new(new StubContext(), run.Token);
+    CancellationToken seen = default;
+
+    api.Step("one", async token =>
+    {
+      await Task.Yield();
+      seen = token;
+    });
+
+    Assert.Equal(run.Token, seen);
+  }
+
+  [Fact]
+  public void StepToken_CancelledByTheRun_IsObservedByTheBody()
+  {
+    using CancellationTokenSource run = new();
+    WorkflowScriptApi api = new(new StubContext(), run.Token);
+    bool cancelled = false;
+
+    api.Step("one", token =>
+    {
+      run.Cancel();
+      cancelled = token.IsCancellationRequested;
+    });
+
+    Assert.True(cancelled);
+  }
+
   /// <summary>A host that answers every call from the journal, so the surface's own contract is
   ///     what the test observes.</summary>
   private sealed class StubContext : IWorkflowCallContext

@@ -7,7 +7,7 @@ order: "05"
 
 A workflow is a C# script for a repeatable job. It can run commands, read files, call tools, and launch agent sessions. The harness records each checkpoint in a run journal, so you can inspect the run and resume it after a failure.
 
-Scripts execute with the workspace's normal rights. Add workflow directories in **App Settings** or **Workspace settings**; `workflow.scripts` lists what those directories contain.
+Scripts execute with the workspace's normal rights. Add workflow directories in **App Settings** or **Workspace settings**; `workflow.scripts` lists what those directories contain. A workspace can keep its own scripts in `.ethang/workflows` and register that directory in its workspace settings, so the scripts are versioned with the project.
 
 ## A small workflow
 
@@ -35,6 +35,7 @@ The leading comment block gives the catalog a name and description. Without a he
 | Call | Purpose |
 | --- | --- |
 | `Workflow.Step(id, body)` | Run a command, file operation, computation, or tool call and record its result |
+| `Workflow.Step(id, ct => body)` | The same checkpoint with the run's cancellation token handed to the body, for a body that waits |
 | `Workflow.Agent(id, prompt)` | Launch a session and record its final report |
 | `Workflow.Parallel(id, items, body, maxConcurrency)` | Run a body concurrently; any item failure fails the run after in-flight items settle |
 | `Workflow.ParallelSettled(...)` | Run a body concurrently and return a success or error outcome for every item |
@@ -45,6 +46,28 @@ The leading comment block gives the catalog a name and description. Without a he
 `Step`, `Agent`, `Parallel`, and `ParallelSettled` are checkpoints. Their ids must be unique within the script. `Value`, `Log`, and `Fail` do not create checkpoints.
 
 Use a `Step` for work the script can do directly. Use an `Agent` when the work needs model judgment, and include the context that session needs in its prompt.
+
+## Wait inside a step
+
+A wait belongs in a `Step`, not in a session that polls. The token overloads hand the body the run's cancellation token, which fires when the run is cancelled, so a wait ends with the run:
+
+```csharp
+var settled = Workflow.Step("watch", async ct =>
+{
+    while (true)
+    {
+        var view = Shell("gh", "run", "view", runId, "--json", "status", "--template", "{{.status}}");
+        if (view.Stdout.Trim() == "completed")
+        {
+            return true;
+        }
+
+        await Task.Delay(TimeSpan.FromSeconds(20), ct);
+    }
+});
+```
+
+Pause lands at the next call boundary and never mid-call, so a run waiting inside a step can be cancelled but not paused. Give the wait its own ceiling so a run that never settles fails with a reason.
 
 ## Keep replay deterministic
 

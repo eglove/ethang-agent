@@ -305,10 +305,11 @@ dist/
 .work/
 
 # The workspace's harness-facing directory. Everything in it is local state - the workspace
-# identity marker (issue #317) among it - EXCEPT the UI, which is authored content that
-# belongs to the project and is versioned with it.
+# identity marker (issue #317) among it - EXCEPT the UI and the workflow scripts, which are
+# authored content that belongs to the project and is versioned with it.
 .ethang/*
 !.ethang/ui/
+!.ethang/workflows/
 
 # Agent session state (ZCode harness)
 .zcode/
