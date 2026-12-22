@@ -40,6 +40,10 @@
          bump (which requires >= 2.0.0, so this pin introduces no version conflict).
          Analyzer-only: never a runtime dependency. -->
     <PackageReference Include="xunit.analyzers" Version="2.4.0" PrivateAssets="all" />
+    <!-- Property-based testing: a property states the contract for arbitrary input instead of
+         forty examples. Every test project inherits it, so a new property test needs no
+         package reference of its own. -->
+    <PackageReference Include="CsCheck" Version="5.0.2" />
   </ItemGroup>
 
   <ItemGroup>

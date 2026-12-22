@@ -5,10 +5,6 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
-    <!-- Property-based testing: a property states the contract for arbitrary input instead of
-         forty examples. Used for the pure, total surfaces - the argument parser, the ledger
-         reader, the freshness predicate, the cycle detector. -->
-    <PackageReference Include="CsCheck" Version="5.0.2" />
   </ItemGroup>
   <ItemGroup>
     <!-- Issue #366: the ceiling and the opt-in skip have one source of truth. -->
