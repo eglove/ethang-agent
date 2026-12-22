@@ -24,43 +24,18 @@ Security reports do not go in the issue tracker: follow [SECURITY.md](SECURITY.m
 
 ## Requirements for an acceptable change
 
-- **The build is green.** `dotnet build` succeeds with no warnings: the
-  repository treats every warning as an error.
-- **The tests pass.** Run the suite the way CI does:
+The conventions every change is held to are the README's [Development
+Conventions](README.md#development-conventions): the build, the three test
+commands, the coverage and mutation gates, formatting with `dotnet format`, the
+property and fuzz tests, the documentation site, and the rules about comments
+and the database. CI checks them on every pull request.
 
-  ```text
-  dotnet test --solution eThangAgent.Batch.slnf --max-parallel-test-modules 4 --retry-failed-tests 2
-  dotnet test tests/eThangAgent.Composition.Tests --retry-failed-tests 2
-  dotnet test tests/eThangAgent.Storage.ACL.Tests --retry-failed-tests 2
-  ```
+Two requirements are specific to a contribution:
 
-  A test that passes only on a retry is a flaky test, not a pass: make it
-  deterministic in the same change.
 - **New behavior has tests.** A change that adds or alters behavior adds or
   alters the tests that state it. A bug fix carries the test that would have
-  caught it.
-- **A property states the contract for arbitrary input.** The surfaces that
-  carry an invariant — path confinement, the read-only SQL backstop, the
-  atomic hunk applier, journal identity — are tested as properties rather than
-  examples.
-- **A surface that accepts arbitrary input is fuzzed.** A parser, resolver, or
-  validator fed by a caller or a model is exercised with FsCheck over generated
-  input — arbitrary strings included — rather than a table of examples, and the
-  generator widens when a class of input reaches the surface that it does not
-  yet produce. FsCheck is referenced by `tests/Directory.Build.props`, so a
-  fuzz test needs no package reference of its own.
-- **Formatting is mechanical.** `dotnet format eThangAgent.slnx` applies it and
-  `dotnet format eThangAgent.slnx --verify-no-changes --severity warn` verifies
-  it. `.editorconfig` is the coding standard for C#, and the analyzers run at
-  build time with every diagnostic escalated to an error.
-- **Comments describe code, never decisions.** A comment states what the code
-  does and what it guarantees. Why a design was chosen belongs in the change
-  that made it.
-- **The documentation follows the change.** A change that alters what the
-  harness does updates the pages under `site/content` in the same change.
-- **The database is the only artifact.** A change that would write a file to
-  the user's machine — a config file, a cache, a scratch file — is the wrong
-  design; state belongs in the application database.
+  caught it. A test that passes only on a retry is a flaky test, not a pass:
+  make it deterministic in the same change.
 - **Commits follow Conventional Commits.** `type(scope): description`, with a
   type from the fixed set (feat, fix, docs, style, refactor, perf, test, build,
   ci, chore, revert).

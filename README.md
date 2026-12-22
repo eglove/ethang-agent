@@ -16,7 +16,23 @@
 
 eThang Agent is an AI agent harness built with .NET and delivered through an Avalonia desktop application.
 
-This document is the project's constitution. It states what the project is for, how it is meant to be built, and the conventions every change is held to. It describes intent, never implementation: what the code contains, which designs were chosen, and how any subsystem works are answered by the code, which is the only source of truth for them.
+This document is the project's constitution. It states what the project is for, how it is meant to be built, and the conventions every change is held to. It describes intent, never implementation: what the code contains, which designs were chosen, and how any subsystem works are answered by the code, which is the only source of truth for them. The [glossary](#glossary) at the end defines the vocabulary it uses.
+
+## Documents
+
+Each document owns one subject; this one is the entry point.
+
+| Document | What it covers |
+| --- | --- |
+| [Contributing](CONTRIBUTING.md) | how a change is proposed, made, and merged |
+| [Governance](GOVERNANCE.md) | roles, decision making, and access continuity |
+| [Roadmap](ROADMAP.md) | where the work is now, and what the project will not do |
+| [Security policy](SECURITY.md) | how to report a vulnerability, and how to verify a release |
+| [Assurance case](ASSURANCE.md) | the security requirements, the threat model, the trust boundaries, and how each guarantee is checked |
+| [Privacy policy](PRIVACY.md) | what the application stores, and what leaves the machine |
+| [Code of conduct](CODE_OF_CONDUCT.md) | the standard for participation |
+| [License](LICENSE) | MIT |
+| [Documentation site](https://agent.ethang.dev) | the guide to using the harness |
 
 ## Overall Goal
 
@@ -186,12 +202,27 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
 - **Create tools as you work**: when something useful is missing, add a tool for it rather than working around the gap. Tools are the agent's first-class surface, and a missing capability is a missing tool, not a one-off script.
 - **Prefer tools over scripts**: one-off glue is what scripting is for. When the same or a similar script keeps being written across sessions — file probing, shell-out patterns, query shapes — that is a signal to promote the pattern into a tool with proper validation and format contracts. The model should spend its effort on decisions, not on re-deriving boilerplate.
 
-## Project
+## Glossary
 
-- [Contributing](CONTRIBUTING.md) — how a change is proposed, made, and merged.
-- [Governance](GOVERNANCE.md) — roles, decision making, and access continuity.
-- [Roadmap](ROADMAP.md) — what the project intends to do over the next year.
-- [Security policy](SECURITY.md) — how to report a vulnerability, the security requirements, and how to verify a release.
-- [Assurance case](ASSURANCE.md) — the threat model, the trust boundaries, and how each guarantee is checked.
-- [Code of conduct](CODE_OF_CONDUCT.md)
-- [License](LICENSE) — MIT.
+The vocabulary this document and the code share.
+
+- **Harness** — the application as a whole: the desktop window, the `ethang-agent` launcher, the conversation hosts it starts, and the domains and ACLs behind them. The harness decides what runs next; the model does the work it is handed.
+- **Workspace** — a directory the user opened. It is identified by its normalized path and nothing else, and opening one writes nothing into it.
+- **App database** — the SQLite database at `%LOCALAPPDATA%\eThangAgent\eThangAgent.db`, holding every record the harness keeps: conversations, workspaces, durable state, settings, credentials.
+- **Session** (also **agent**) — one conversation with a model in a workspace. A session runs one turn at a time and holds the grants it was given.
+- **Turn** — one message and everything that follows from it: model responses and tool calls until an answer or an error.
+- **Conversation host** (`eThangAgent.ChildHost`) — the process a session runs in, so a long turn does not block the desktop.
+- **Grant** — what a session is allowed to reach. A tool the session was not granted is not offered to the model and is refused if it is asked for.
+- **Tool** — a way for the model to read information or make a change, with an input contract. Invalid input comes back to the model as a tool result.
+- **Skill** — a procedure the harness loads for a task that matches it.
+- **Workflow** — a C# script for a repeatable job, whose harness calls are named checkpoints recorded in a run journal.
+- **Durable state** — workspace-scoped keys and values in the app database that outlive a conversation.
+- **Experiment ledger** — the record of the scientific loop's hypotheses, predictions, verdicts and observations, kept in durable state.
+- **Workspace UI** — a project-specific Avalonia panel in the workspace's `.ethang/ui`, compiled against the desktop's own assemblies.
+- **Session file** — a markdown file loaded into every session's context; the global one is `AGENTS.md`.
+- **Trusted directory** — an external root a workspace's tools may reach, approved in workspace settings.
+- **Domain** — a project that owns its models, its logic and its boundaries.
+- **Seam** — the interface a domain owns that an implementation behind it satisfies, so that implementation can be replaced.
+- **ACL (anti-corruption layer)** — the project that translates between a domain's language and an external system: a model provider, the file system, the shell, a document format.
+- **Capability** — something the operating system provides — a process, a file mutation, code loading, HTTP, native interop — that a domain reaches only through the ACL that owns it.
+- **DoctrineTests** — the tests that enforce the architecture rules: the capability boundary, the test tiers, the ceiling.

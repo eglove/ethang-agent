@@ -28,24 +28,9 @@ There is no bug bounty.
 
 ## Security requirements
 
-What the harness guarantees, and what a report is measured against:
-
-- **The model is untrusted input.** A prompt injection cannot escape the grants of a session,
-  reach outside the workspace, or run something the user did not give the session permission
-  to run.
-- **A session's grants bound every tool call.** A tool the session was not granted is not
-  offered to the model and is refused if it is asked for.
-- **A workspace is confined to its root.** A path that resolves outside the workspace is
-  refused, not clamped.
-- **Secrets are encrypted at rest.** Credentials are encrypted with Windows DPAPI at
-  current-user scope before they are written to the application database.
-- **Nothing leaves the machine except what the user configured.** No telemetry, no analytics,
-  no account.
-- **A release is verifiable.** Every release carries its checksum, its SBOM, and a build
-  provenance attestation bound to the workflow run and commit that produced it.
-
-The [assurance case](ASSURANCE.md) states the threat model, the trust boundaries, and how each
-guarantee is checked.
+What the harness guarantees, and what a report is measured against, is the
+[assurance case](ASSURANCE.md): the requirements themselves, the threat model, the trust
+boundaries, and how each guarantee is checked.
 
 ## Supported versions
 

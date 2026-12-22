@@ -1,22 +1,23 @@
 # Roadmap
 
 What the project intends to do over the next year, and what it does not intend
-to do. The README states the long-range direction; this page states where the
-work is going now.
+to do. The [README](README.md) states what the project is for and the direction
+it takes; this page states where the work is now.
 
-## Where the project is going
+## Where the work is
 
-- **A self-contained agent.** Conversations, sessions, state, and configuration
-  live in the application's own database. Opening a workspace writes nothing
-  into it.
-- **Any work is doable by any model.** Complex work is decomposed until none of
-  it requires smartness: skills for matched procedures, the scientific method
-  for non-trivial work, verification gates, and tool contracts that make the
-  next step obvious.
-- **Stakeholders, not developers.** The person directing the work states what
-  should be true; the harness figures out how to make it true.
-- **A verifiable release.** Every release carries its SBOM, its checksum, and a
-  build provenance attestation that anyone can verify offline.
+- **The winget package.** The release workflow emits the manifests for every
+  release. The first submission to `microsoft/winget-pkgs` is a pull request made
+  by hand; once its token is set, later releases update the package themselves.
+- **A workspace that carries its own tools.** `.ethang/ui` holds a project's own
+  interface and `.ethang/workflows` its own workflow scripts, both versioned with
+  the project and both reachable from workspace settings.
+- **A session without the window.** `ethang-agent --api` prints how another agent
+  starts the HTTP service and reads its OpenAPI document, so a local program can
+  open and drive a session.
+- **The documentation site.** `site/` is built and deployed from CI on every push
+  to a trunk branch, and a change that alters what the harness does updates it in
+  the same change.
 
 ## What the project will not do
 

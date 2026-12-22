@@ -23,6 +23,9 @@ and checked.
    and a build provenance attestation bound to the workflow run and commit
    that produced it.
 
+The [privacy policy](PRIVACY.md) states what the application stores and what
+leaves the machine.
+
 ## Threat model
 
 The adversary is anything the harness did not author: a model provider's
