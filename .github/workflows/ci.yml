@@ -492,7 +492,8 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add mutation-baseline.json coverage-baseline.json
-          if (git diff --cached --quiet) { Write-Host 'baselines unchanged'; exit 0 }
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) { Write-Host 'baselines unchanged'; exit 0 }
           git commit -m 'chore(ci): ratchet coverage and mutation baselines'
           git push origin "HEAD:$env:BRANCH"
           gh pr create --head $env:BRANCH --base master --title 'chore(ci): ratchet coverage and mutation baselines' --body 'The measured coverage and mutation scores rose above the checked-in baselines.'
