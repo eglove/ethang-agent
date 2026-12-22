@@ -11,6 +11,7 @@ using eThangAgent.Composition;
 using eThangAgent.ConversationDomain;
 using eThangAgent.Desktop.Shell;
 using eThangAgent.Desktop.Streaming;
+using eThangAgent.FileSystem.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 using eThangAgent.SharedKernel;
@@ -531,6 +532,9 @@ internal sealed partial class MainViewModel : ObservableObject
 
   public IRelayCommand OpenMcpServersCommand { get; }
 
+  /// <summary>The rail's skills entry: opens the skills dialog over this workspace's catalog.</summary>
+  public IRelayCommand OpenSkillsCommand { get; }
+
   /// <summary>Raised when the shell wants the Sessions dialog shown.</summary>
   public event EventHandler? SessionsRequested;
 
@@ -547,6 +551,9 @@ internal sealed partial class MainViewModel : ObservableObject
 
   /// <summary>Raised when the shell wants the MCP servers dialog shown (issue #106).</summary>
   public event EventHandler? McpServersRequested;
+
+  /// <summary>Raised when the shell wants the skills dialog shown.</summary>
+  public event EventHandler? SkillsRequested;
 
   /// <summary>Raised when a session's language-server prompt asks for the language-servers
   ///     page, carrying the language the prompt named first. The shell opens it.</summary>
@@ -600,6 +607,7 @@ internal sealed partial class MainViewModel : ObservableObject
     CloseWorkspaceCommand = new AsyncRelayCommand(CloseWorkspaceAsync, () => HasWorkspace);
     ChooseModelSettingsCommand = CreateChooseModelSettingsCommand();
     OpenMcpServersCommand = CreateOpenMcpServersCommand();
+    OpenSkillsCommand = CreateOpenSkillsCommand();
     ToggleResourceDetailsCommand = new RelayCommand(() => IsResourceDetailsOpen = !IsResourceDetailsOpen);
 
     InitializeProviders(options);
@@ -711,6 +719,11 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <summary>The MCP entry: gated on a bound workspace (the server list is the workspace's).</summary>
   private RelayCommand CreateOpenMcpServersCommand() => new(
       () => McpServersRequested?.Invoke(this, EventArgs.Empty),
+      () => HasWorkspace);
+
+  /// <summary>The skills entry: gated on a bound workspace (the catalog is the workspace's).</summary>
+  private RelayCommand CreateOpenSkillsCommand() => new(
+      () => SkillsRequested?.Invoke(this, EventArgs.Empty),
       () => HasWorkspace);
 
   /// <summary>Seeds the provider surface: the configured providers (from the settings
@@ -4132,6 +4145,32 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     claiming the catalog is unavailable when it is merely unscoped.</para></summary>
   public Func<CancellationToken, Task<Result<IReadOnlyList<SessionCatalogEntry>>>>? SessionCatalogLoader
       => _sessionCatalog is null ? null : ct => _sessionCatalog.ListAsync(WorkspaceRoot, ct);
+
+  /// <summary>The skills dialog's surface: the catalog the model reads, the configured
+  ///     directories it reads them from (global and workspace, enabled entries only), and the
+  ///     registry access a removal goes through. Null when no workspace is bound.
+  ///     <para>THE CATALOG IS BUILT HERE rather than taken from a session's container, so the
+  ///     dialog opens with no agent running and still shows the skills the next agent will
+  ///     have.</para></summary>
+  public async Task<(ISkillCatalog Catalog, IReadOnlyList<SkillDirectory> Directories, ISkillRegistryAccess Registry)?>
+      LoadSkillsSurfaceAsync()
+  {
+    if (WorkspaceRoot is not { } root)
+    {
+      return null;
+    }
+
+    IReadOnlyList<SessionFileEntry> global = await GetGlobalSkillDirectoriesAsync();
+    IReadOnlyList<SessionFileEntry> workspace = await GetWorkspaceSkillDirectoriesAsync(root);
+    List<SkillDirectory> directories =
+    [
+        .. global.Where(e => e.Enabled).Select(e => new SkillDirectory(e.Path, SkillDirectoryScope.Global)),
+        .. workspace.Where(e => e.Enabled).Select(e => new SkillDirectory(e.Path, SkillDirectoryScope.Workspace)),
+    ];
+    ISkillCatalog catalog = new CompositeSkillCatalog(
+        new EmbeddedSkillCatalog(), new DirectorySkillSource(), directories);
+    return (catalog, directories, new GitSkillRegistryAccess());
+  }
 
   /// <summary>The MCP seams the dialog reads (issue #106): the store the dialog's form writes
   ///     through, the SHARED pooled access its status view reads (the same object the

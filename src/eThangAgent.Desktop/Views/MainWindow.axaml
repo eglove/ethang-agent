@@ -78,6 +78,14 @@
                 ToolTip.Tip="MCP Servers — configured servers and their live state">
           <lucide:LucideIcon Kind="Plug" Size="18"/>
         </Button>
+        <Button x:Name="SkillsMenuItem" Classes="menu-item" DockPanel.Dock="Top"
+                Width="40" Height="34" Padding="0"
+                HorizontalAlignment="Center"
+                Margin="0,2" Command="{Binding OpenSkillsCommand}"
+                IsVisible="{Binding HasWorkspace}"
+                ToolTip.Tip="Skills — built-in and installed skills">
+          <lucide:LucideIcon Kind="Sparkles" Size="18"/>
+        </Button>
         <Button x:Name="SettingsMenuItem" Classes="menu-item" DockPanel.Dock="Bottom"
                 Width="40" Height="34" Padding="0"
                 HorizontalAlignment="Center"

@@ -43,6 +43,7 @@ internal partial class MainWindow : Window
     vm.SettingsRequested += async (_, _) => await ShowSettingsDialogAsync();
     vm.ModelSettingsRequested += async (_, _) => await ShowModelSettingsDialogAsync();
     vm.McpServersRequested += async (_, _) => await ShowMcpServersDialogAsync();
+    vm.SkillsRequested += async (_, _) => await ShowSkillsDialogAsync();
     vm.LanguageServersRequested += async (_, languageId) => await ShowLanguageServersAsync(languageId);
     // The rail's close-workspace entry runs the shell's teardown through its command; the
     // announcement follows the teardown, so a host that reacts to it finds no agent running.
@@ -289,6 +290,26 @@ internal partial class MainWindow : Window
 
     (IMcpServerStore store, IMcpServerAccess access, string workspaceId) = loader();
     McpServersWindow dialog = new(new McpServersViewModel(store, access, workspaceId));
+    await dialog.ShowDialog(this);
+  }
+
+  /// <summary>Shows the skills dialog over this workspace's catalog: the built-in skills and
+  ///     the ones installed into the configured directories, with a removal for the installed
+  ///     ones. A shell bound to no workspace has no catalog to show and says so.</summary>
+  private async Task ShowSkillsDialogAsync()
+  {
+    if (_vm is not { } vm)
+    {
+      return; // design-time / headless shell without a view-model
+    }
+
+    if (await vm.LoadSkillsSurfaceAsync() is not { } surface)
+    {
+      await ShowOpenFailedAsync("This shell is not bound to a workspace, so it has no skills to show.");
+      return;
+    }
+
+    SkillsWindow dialog = new(new SkillsViewModel(surface.Catalog, surface.Directories, surface.Registry));
     await dialog.ShowDialog(this);
   }
 
