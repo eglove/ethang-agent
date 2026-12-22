@@ -184,3 +184,13 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
 - **Performance**: hot paths go through in-process hosting where possible and per-call process spawns are avoided. Stream over loading: read the requested range, then account for the whole. Prefer event-driven flow to polling, and keep steady-state memory small — don't hold what you're not using.
 - **Create tools as you work**: when something useful is missing, add a tool for it rather than working around the gap. Tools are the agent's first-class surface, and a missing capability is a missing tool, not a one-off script.
 - **Prefer tools over scripts**: one-off glue is what scripting is for. When the same or a similar script keeps being written across sessions — file probing, shell-out patterns, query shapes — that is a signal to promote the pattern into a tool with proper validation and format contracts. The model should spend its effort on decisions, not on re-deriving boilerplate.
+
+## Project
+
+- [Contributing](CONTRIBUTING.md) — how a change is proposed, made, and merged.
+- [Governance](GOVERNANCE.md) — roles, decision making, and access continuity.
+- [Roadmap](ROADMAP.md) — what the project intends to do over the next year.
+- [Security policy](SECURITY.md) — how to report a vulnerability, the security requirements, and how to verify a release.
+- [Assurance case](ASSURANCE.md) — the threat model, the trust boundaries, and how each guarantee is checked.
+- [Code of conduct](CODE_OF_CONDUCT.md)
+- [License](LICENSE) — MIT.

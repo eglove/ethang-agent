@@ -26,6 +26,27 @@ bug.
 
 There is no bug bounty.
 
+## Security requirements
+
+What the harness guarantees, and what a report is measured against:
+
+- **The model is untrusted input.** A prompt injection cannot escape the grants of a session,
+  reach outside the workspace, or run something the user did not give the session permission
+  to run.
+- **A session's grants bound every tool call.** A tool the session was not granted is not
+  offered to the model and is refused if it is asked for.
+- **A workspace is confined to its root.** A path that resolves outside the workspace is
+  refused, not clamped.
+- **Secrets are encrypted at rest.** Credentials are encrypted with Windows DPAPI at
+  current-user scope before they are written to the application database.
+- **Nothing leaves the machine except what the user configured.** No telemetry, no analytics,
+  no account.
+- **A release is verifiable.** Every release carries its checksum, its SBOM, and a build
+  provenance attestation bound to the workflow run and commit that produced it.
+
+The [assurance case](ASSURANCE.md) states the threat model, the trust boundaries, and how each
+guarantee is checked.
+
 ## Supported versions
 
 The latest release is the only supported version. Fixes ship as a new release; older versions
@@ -51,3 +72,22 @@ Out of scope:
   to that project.
 - Anything that requires your API keys, your Windows account, or write access to the machine
   you run the harness on.
+
+## Verifying a release
+
+Every release publishes `eThangAgent-<version>-win-x64.zip`, its `.sha256` checksum, the
+`sbom.cdx.json` software bill of materials, and `eThangAgent-<version>-win-x64.zip.intoto.jsonl`,
+the build provenance attestation for the archive. Verify the archive before running it:
+
+```powershell
+gh attestation verify eThangAgent-<version>-win-x64.zip --repo eglove/ethang-agent
+```
+
+or compare its SHA-256 with the published checksum:
+
+```powershell
+Get-FileHash eThangAgent-<version>-win-x64.zip -Algorithm SHA256
+Get-Content eThangAgent-<version>-win-x64.zip.sha256
+```
+
+The installer (`install.ps1`) verifies the checksum before it extracts the archive.
