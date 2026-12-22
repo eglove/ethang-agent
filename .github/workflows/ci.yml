@@ -529,3 +529,55 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+  # A pull request whose checks are all green is merged by the workflow itself. The merge
+  # runs on the workflow token, so github-actions[bot] is recorded as the merger; the
+  # master ruleset lets that app bypass the review requirement.
+  auto-merge:
+    name: Auto-merge
+    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, nuget-audit, zizmor, build-site]
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+
+    steps:
+      # MegaLinter and CodeQL are separate workflows and may still be running when the
+      # jobs above finish, so the merge waits for every other check run on the head
+      # commit and refuses to merge if any of them failed.
+      - name: Wait for every other check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 240); do
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" > runs.json
+            pending=$(jq '[.[].check_runs[] | select(.name != "Auto-merge") | select(.status != "completed")] | length' runs.json)
+            if [ "$pending" -eq 0 ]; then break; fi
+            sleep 20
+          done
+          jq -r '.[].check_runs[] | select(.name != "Auto-merge") | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")) | "\(.name): \(.status) \(.conclusion)"' runs.json > failed.txt
+          if [ -s failed.txt ]; then
+            cat failed.txt
+            exit 1
+          fi
+
+      - name: Merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          current=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          if [ "$current" != "$SHA" ]; then
+            echo "head moved to $current; the next run merges the new commit"
+            exit 0
+          fi
+          gh pr merge "$PR" --squash --delete-branch
