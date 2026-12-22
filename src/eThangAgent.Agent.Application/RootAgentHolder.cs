@@ -31,6 +31,8 @@ public sealed record RootDependencies(
     // The catalog lookup the pressure phase plans a prune against. Null (legacy wiring,
     // tests) falls back to the configured model's own window.
     IContextWindowSource? WindowSource = null,
+    // The session's trifecta gate. Null (legacy wiring, tests) builds one for the holder.
+    TrifectaGate? Trifecta = null,
     // Context providers the runtime asks for the turn's instructions and tools - the skill
     // surface above all. Null (legacy wiring, tests) asks none, so the request carries exactly
     // the harness prompt and the advertised tool surface.
@@ -59,6 +61,7 @@ public sealed class RootAgentHolder(
   private readonly RootDependencies? _dependencies = dependencies;
   private readonly string? _sessionId = sessionId;
   private readonly Func<string?>? _sessionIdSource = sessionIdSource;
+  private readonly TrifectaGate _trifecta = dependencies?.Trifecta ?? new TrifectaGate();
 
   /// <summary>The durable session identity stamped onto every provider request, resolved
   ///     at build time: the explicit id when given, else the lazily-resolved source
@@ -132,6 +135,7 @@ public sealed class RootAgentHolder(
       ModelWalk = _dependencies?.ModelWalk,
       WindowSource = _dependencies?.WindowSource,
       ContextProviders = ContextProviders(),
+      Trifecta = _trifecta,
     };
   }
 

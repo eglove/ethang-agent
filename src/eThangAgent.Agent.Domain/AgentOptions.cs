@@ -98,4 +98,10 @@ public sealed record AgentOptions
   ///     provider's function straight through, because the harness's registry never holds it.
   ///     </para></summary>
   public IReadOnlyList<AIContextProvider>? ContextProviders { get; init; }
+
+  /// <summary>The session's trifecta gate: untrusted content, private data and the outbound
+  ///     channel, tracked across the session's turns. Null (legacy wiring, tests) builds a
+  ///     fresh gate for the agent, which still refuses on the same rule within one turn.
+  ///     </summary>
+  public TrifectaGate? Trifecta { get; init; }
 }

@@ -113,3 +113,9 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | `command_output` | Read output from a user-run `!` command |
 | `openrouter_management` | Manage OpenRouter provisioning keys |
 | `cycle_check` | Detect dependency cycles in a supplied construction graph |
+
+## Outbound gate
+
+A session that has read untrusted content (a fetched page, an MCP result, a community skill) and private data (the app database, an arbitrary SQLite file, the screen, a file outside the workspace) may not make an outbound call: `web_fetch`, `http_request`, `mcp`, and `exec` are refused with `Error [TrifectaGate]` and the refusal says so. The combination is the vulnerability, so it is refused rather than prompted around.
+
+To grant the outbound channel for the session, quote the URL you want reached in a message — `@"https://example.com"`. The grant lasts for the session; a new session starts without it.

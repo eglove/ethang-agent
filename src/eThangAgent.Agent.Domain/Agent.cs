@@ -532,7 +532,8 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     _servingModelId = Config.ModelId;
     using TurnModelClient client = ModelSeam(state, callbacks);
     PolicyFunctionInvoker invoker = new(
-        _repeatGuard, _tools, grants: null, callbacks, new TurnCallRecorder(this, state, callbacks));
+        _repeatGuard, _tools, grants: null, callbacks, new TurnCallRecorder(this, state, callbacks),
+        options?.Trifecta);
     // THE HISTORY SEAM IS THE CONVERSATION: the runtime reports each model call's messages to
     // this provider, which appends what the conversation does not already carry. Persistence is
     // the conversation's own transcript subscription, so no store is passed here.

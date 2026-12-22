@@ -383,8 +383,15 @@ public sealed class RootRunHost : IDisposable
       return;
     }
 
+    TrifectaGate? trifecta = Services.GetService(typeof(TrifectaGate)) as TrifectaGate;
     foreach (string path in paths)
     {
+      if (TrifectaGate.IsOutboundGrant(path))
+      {
+        trifecta?.GrantOutbound();
+        continue;
+      }
+
       grants.Grant(path);
     }
   }

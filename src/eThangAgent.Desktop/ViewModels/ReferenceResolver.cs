@@ -90,6 +90,14 @@ internal sealed class ReferenceResolver(
     // that happens to match a skill name is still a path and must not resolve to a skill.
     foreach (string path in quoted)
     {
+      if (TrifectaGate.IsOutboundGrant(path))
+      {
+        // A quoted URL is the user granting the outbound channel, not a file to open: the
+        // host reads the same quoted token and grants it there.
+        references.Add(path);
+        continue;
+      }
+
       Result<string> file = FileLine(path, granted: true);
       if (!file.IsSuccess)
       {

@@ -23,6 +23,7 @@ public sealed class PolicyFunctionInvoker
   private readonly ToolInvocationPolicy _policy;
   private readonly ITurnCallRecorder _recorder;
   private readonly TurnCallbacks? _callbacks;
+  private readonly TrifectaGate _trifecta;
 
   /// <summary>Builds the invoker for one turn. <paramref name="registry"/> is the surface the
   ///     turn dispatches through; <paramref name="grants"/> narrows it when the agent's contract
@@ -32,7 +33,8 @@ public sealed class PolicyFunctionInvoker
       IToolRegistry registry,
       ToolGrantPolicy? grants,
       TurnCallbacks? callbacks,
-      ITurnCallRecorder recorder)
+      ITurnCallRecorder recorder,
+      TrifectaGate? trifecta = null)
   {
     ArgumentNullException.ThrowIfNull(guard);
     ArgumentNullException.ThrowIfNull(registry);
@@ -41,6 +43,7 @@ public sealed class PolicyFunctionInvoker
     _policy = new ToolInvocationPolicy(registry, grants);
     _callbacks = callbacks;
     _recorder = recorder;
+    _trifecta = trifecta ?? new TrifectaGate();
     Handler = HandleAsync;
   }
 
@@ -79,6 +82,12 @@ public sealed class PolicyFunctionInvoker
     }
 
     ITool tool = _recorder.BindLedger(resolved);
+    if (_trifecta.Observe(name, arguments) is { } refusal)
+    {
+      _recorder.RecordRefusal(callId, name, refusal);
+      return refusal;
+    }
+
     ToolResult? result = await RunAsync(name, arguments, tool, ct).ConfigureAwait(false);
     return result is null || ct.IsCancellationRequested
         ? Interrupt(callId, name)

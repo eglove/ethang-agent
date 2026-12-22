@@ -1021,6 +1021,7 @@ public static class AgentComposition
             sp.GetRequiredService<IToolRegistry>(),
             dependencies: new RootDependencies(
                 SystemPrompt: sp.GetRequiredService<ISystemPromptProvider>(),
+                Trifecta: sp.GetRequiredService<TrifectaGate>(),
                 TranscriptSink: sp.GetRequiredService<RootTranscriptSink>(),
                 // The session's one image store: a server-side image tool's artifact is
                 // persisted and NAMED by its absolute path, so the user sees the picture and
@@ -1168,7 +1169,8 @@ public static class AgentComposition
         // that names an external path as @"...". It rides every container because the tools
         // resolve paths in the HOST, so the host needs the same set the app filled - which is
         // why the app carries it on the turn rather than leaving it behind.
-        .AddSingleton<SessionPathGrants>();
+        .AddSingleton<SessionPathGrants>()
+        .AddSingleton<TrifectaGate>();
   }
 
   /// <summary>Registers the IN-PROCESS runtime as this container's <see cref="IAgentRuntime"/>.
