@@ -232,6 +232,33 @@ internal static class Program
     await File.WriteAllTextAsync(outPath, json, Encoding.UTF8).ConfigureAwait(false);
     await Console.Out.WriteLineAsync($"wrote {rows.Count} row(s) to {outPath}").ConfigureAwait(false);
     await PrintScoreAsync(rows).ConfigureAwait(false);
+    await PrintHistoryAsync(rows).ConfigureAwait(false);
+  }
+
+  /// <summary>Records this run's score and prints the delta against the previous run of the
+  ///     same prompt set on the same model: the number a recorded prediction is checked
+  ///     against.</summary>
+  private static async Task PrintHistoryAsync(List<EvalRow> rows)
+  {
+    if (rows.Count == 0)
+    {
+      return;
+    }
+
+    string model = Environment.GetEnvironmentVariable(ModelVariable) ?? "unknown";
+    string promptsPath = Path.Combine(AppContext.BaseDirectory, "prompts.json");
+    string fingerprint = EvalHistory.PromptSetFingerprint(promptsPath);
+    int correct = rows.Count(row => row.Correct);
+    EvalHistory.Score? previous = EvalHistory.RecordAndCompare(model, fingerprint, correct, rows.Count);
+    if (previous is null)
+    {
+      await Console.Out.WriteLineAsync($"history: first run of this prompt set on {model}").ConfigureAwait(false);
+      return;
+    }
+
+    double delta = Math.Round((100.0 * correct / rows.Count) - previous.Percent, 1);
+    await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
+        $"history: previous {previous.Correct}/{previous.Total} ({previous.Percent}%) on {previous.RunAt}, delta {delta:+0.0;-0.0;0.0} points")).ConfigureAwait(false);
   }
 
   /// <summary>Runs ONE prompt in a fresh anchored session, disposes the session, and then
@@ -271,7 +298,7 @@ internal static class Program
       string? evalModel = Environment.GetEnvironmentVariable(ModelVariable);
       if (!string.IsNullOrWhiteSpace(evalModel) && session.Preferences is not null)
       {
-        session.Preferences.ModelId = evalModel;
+        session.Preferences.ModelIds = [evalModel];
       }
       Result<string> result;
       try
