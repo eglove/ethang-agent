@@ -34,8 +34,9 @@ ADDITIONAL_EXCLUDED_DIRECTORIES:
 # against the files on disk and cannot know them.
 SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: "site/"
 
-# GitHub answers 404 to anonymous non-browser requests for a repository's /stargazers page.
-SPELL_LYCHEE_ARGUMENTS: "--exclude 'stargazers$'"
+# GitHub answers 404 to anonymous non-browser requests for a repository's /stargazers page,
+# and redirects an anonymous request for the private advisory form to its login page.
+SPELL_LYCHEE_ARGUMENTS: "--exclude 'stargazers$' --exclude 'security/advisories/new$'"
 
 # The site's stylesheet uses Tailwind's at-rules and its index.html is a shell whose title the
 # framework writes per page, so the stock CSS and HTML linters have nothing to judge there.
