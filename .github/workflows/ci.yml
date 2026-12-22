@@ -100,7 +100,9 @@ jobs:
           dotnet-version: 11.0.x
 
       - name: Build
-        run: dotnet build tests/eThangAgent.Composition.Tests/eThangAgent.Composition.Tests.csproj -c Release --nologo
+        run: |
+          dotnet build tests/eThangAgent.Composition.Tests/eThangAgent.Composition.Tests.csproj -c Release --nologo
+          dotnet build src/eThangAgent.ChildHost/eThangAgent.ChildHost.csproj -c Release --nologo
 
       - name: Restore tools
         run: dotnet tool restore
