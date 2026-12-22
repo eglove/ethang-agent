@@ -65,6 +65,34 @@ public sealed class SkillsViewModelTests
     Assert.False(vm.UninstallCommand.CanExecute(null));
   }
 
+  [Fact]
+  public async Task Load_NamesTheSource_WhenAnInstallationRecordExists()
+  {
+    string dir = TestTempRoot.CreateDirectory("skills-vm-source").FullName;
+    string folder = Path.Combine(dir, "alpha");
+    SkillsViewModel vm = new(
+        new FakeSkillCatalog([Installed("alpha", folder)]),
+        [new SkillDirectory(dir, SkillDirectoryScope.Workspace)],
+        new FakeRegistryAccess(),
+        new FakeInstallationStore("alpha", "owner/repo"));
+    await vm.LoadAsync();
+    SkillRow row = vm.Skills.Single();
+    Assert.Contains("installed from owner/repo", row.Detail, StringComparison.Ordinal);
+  }
+
+  private sealed class FakeInstallationStore(string name, string address) : ISkillInstallationStore
+  {
+    public Task<Result<IReadOnlyList<SkillInstallation>>> ListAsync(string? workspaceId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<SkillInstallation>>(
+            [new SkillInstallation("skill", name, "workspace", workspaceId, null, address, "model", DateTimeOffset.UtcNow)]));
+
+    public Task<Result<bool>> RecordAsync(SkillInstallation installation, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+
+    public Task<Result<bool>> RemoveAsync(string kind, string name, string? workspaceId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+  }
+
   private sealed class FakeSkillCatalog(List<SkillDefinition> skills) : ISkillCatalog
   {
     public void Remove(string name) => _ = skills.RemoveAll(s => s.Name == name);

@@ -42,7 +42,7 @@ public class SkillRegistryE2ETests
           registryAccess, skillsSh, catalog,
           () => "workspace",
           () => [new SkillDirectory(target, SkillDirectoryScope.Workspace)],
-          new NoMcpAccess());
+          new NoMcpAccess(), new SkillRegistryProvenance(new NoInstallationStore(), "ws-1"));
       watcher.Start();
       try
       {
@@ -166,6 +166,18 @@ public class SkillRegistryE2ETests
   }
   /// <summary>The fixture repository carries no MCP server; this stub answers every add
   ///     with a failure so an unexpected one would surface rather than pass silently.</summary>
+  private sealed class NoInstallationStore : ISkillInstallationStore
+  {
+    public Task<Result<IReadOnlyList<SkillInstallation>>> ListAsync(string? workspaceId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success<IReadOnlyList<SkillInstallation>>([]));
+
+    public Task<Result<bool>> RecordAsync(SkillInstallation installation, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+
+    public Task<Result<bool>> RemoveAsync(string kind, string name, string? workspaceId, CancellationToken ct = default) =>
+        Task.FromResult(Result.Success(true));
+  }
+
   private sealed class NoMcpAccess : IMcpServerAccess
   {
     public Task<McpOutcome> ExecuteAsync(McpCommand command, CancellationToken ct = default) =>

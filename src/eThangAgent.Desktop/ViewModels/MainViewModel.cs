@@ -4152,8 +4152,8 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     <para>THE CATALOG IS BUILT HERE rather than taken from a session's container, so the
   ///     dialog opens with no agent running and still shows the skills the next agent will
   ///     have.</para></summary>
-  public async Task<(ISkillCatalog Catalog, IReadOnlyList<SkillDirectory> Directories, ISkillRegistryAccess Registry)?>
-      LoadSkillsSurfaceAsync()
+  public async Task<(ISkillCatalog Catalog, IReadOnlyList<SkillDirectory> Directories, ISkillRegistryAccess Registry,
+      ISkillInstallationStore? Installations)?> LoadSkillsSurfaceAsync()
   {
     if (WorkspaceRoot is not { } root)
     {
@@ -4169,7 +4169,11 @@ internal sealed partial class MainViewModel : ObservableObject
     ];
     ISkillCatalog catalog = new CompositeSkillCatalog(
         new EmbeddedSkillCatalog(), new DirectorySkillSource(), directories);
-    return (catalog, directories, new GitSkillRegistryAccess());
+    ISkillInstallationStore? installations = FirstService<AppDatabase>(SelectedTab?.LiveContainer?.Services,
+        _workspaceServices?.Provider) is { } database
+            ? new SqliteSkillInstallationStore(database)
+            : null;
+    return (catalog, directories, new GitSkillRegistryAccess(), installations);
   }
 
   /// <summary>The MCP seams the dialog reads (issue #106): the store the dialog's form writes

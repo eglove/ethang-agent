@@ -141,13 +141,13 @@ public class SkillRegistryToolTests
       Tool = new SkillRegistryTool(new SkillRegistryService(
           Registry.AsAccess(), _skillsSh.AsAccess(), new FakeCatalog().AsCatalog(),
           () => "workspace", () => [new SkillDirectory(dir, SkillDirectoryScope.Workspace)],
-          new FakeMcpAccess().AsAccess()));
+          new FakeMcpAccess().AsAccess(), new SkillRegistryProvenance(new FakeInstallationStore(), "ws-1")));
     }
 
     internal static SkillRegistryService MakeServiceOnly(ISkillsShAccess access, IReadOnlyList<string> dirs) =>
         new(new FakeRegistryAccess().AsAccess(), access, new FakeCatalog().AsCatalog(), () => "workspace",
             () => [.. dirs.Select(d => new SkillDirectory(d, SkillDirectoryScope.Workspace))],
-            new FakeMcpAccess().AsAccess());
+            new FakeMcpAccess().AsAccess(), new SkillRegistryProvenance(new FakeInstallationStore(), "ws-1"));
 
     public void Dispose()
     {

@@ -309,7 +309,8 @@ internal partial class MainWindow : Window
       return;
     }
 
-    SkillsWindow dialog = new(new SkillsViewModel(surface.Catalog, surface.Directories, surface.Registry));
+    SkillsWindow dialog = new(new SkillsViewModel(surface.Catalog, surface.Directories, surface.Registry,
+        surface.Installations));
     await dialog.ShowDialog(this);
   }
 

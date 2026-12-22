@@ -30,15 +30,23 @@ public sealed record SkillInstallReport(
 /// authoritative), then promote
 /// into the resolved target directory. The running hot-reload watcher
 /// announces the change with no wiring here.</summary>
+/// <summary>Where the registry writes its provenance records and which workspace they belong
+///     to. Grouped so the service's constructor stays within the parameter budget the rest of
+///     the harness holds to.</summary>
+public sealed record SkillRegistryProvenance(ISkillInstallationStore Store, string WorkspaceId);
+
 public sealed class SkillRegistryService(
     ISkillRegistryAccess registry,
     ISkillsShAccess skillsSh,
     ISkillCatalog catalog,
     Func<string?> defaultTargetResolver,
     Func<IReadOnlyList<SkillDirectory>> configuredDirectoriesResolver,
-    IMcpServerAccess mcpAccess)
+    IMcpServerAccess mcpAccess,
+    SkillRegistryProvenance provenance)
 {
   private const long MaxScanFileBytes = 1024 * 1024;
+
+  private readonly string? _workspaceId = string.IsNullOrWhiteSpace(provenance.WorkspaceId) ? null : provenance.WorkspaceId;
 
   /// <summary>What the skill half of one install produced: the directory promoted into (empty
   ///     when the repository carried no skill) and the advisory findings it was confirmed past.</summary>
@@ -87,14 +95,27 @@ public sealed class SkillRegistryService(
   /// exactly one hit removes it, two hits are ambiguous, zero is not found.</summary>
   public async Task<Result<string>> UninstallAsync(string skillName, string? explicitTarget, CancellationToken ct = default)
   {
-    if (explicitTarget is not null)
+    Result<string> removed = explicitTarget is not null
+        ? await RemoveFromScopeAsync(skillName, explicitTarget, ct).ConfigureAwait(false)
+        : await RemoveFromAnyScopeAsync(skillName, ct).ConfigureAwait(false);
+    if (removed.IsSuccess)
     {
-      string dir = ResolveTargetDirOrNull(explicitTarget);
-      return dir.Length == 0
-          ? NoTarget()
-          : await RemoveExactAsync(Path.Combine(dir, skillName), ct).ConfigureAwait(false);
+      await ForgetAsync(skillName, explicitTarget, ct).ConfigureAwait(false);
     }
 
+    return removed;
+  }
+
+  private async Task<Result<string>> RemoveFromScopeAsync(string skillName, string scope, CancellationToken ct)
+  {
+    string dir = ResolveTargetDirOrNull(scope);
+    return dir.Length == 0
+        ? NoTarget()
+        : await RemoveExactAsync(Path.Combine(dir, skillName), ct).ConfigureAwait(false);
+  }
+
+  private async Task<Result<string>> RemoveFromAnyScopeAsync(string skillName, CancellationToken ct)
+  {
     IReadOnlyList<SkillDirectory> dirs = configuredDirectoriesResolver();
     List<string> hits = [.. dirs.Select(d => Path.Combine(d.Path, skillName)).Where(Directory.Exists)];
     return hits.Count switch
@@ -106,6 +127,39 @@ public sealed class SkillRegistryService(
           $"'{skillName}' exists in multiple configured directories: {string.Join("; ", hits)}. Name the target directory explicitly.")),
     };
   }
+
+  /// <summary>Records what one install landed: every skill promoted and every MCP server
+  ///     added, with the address it came from. Best effort by design - a record that could not
+  ///     be written is provenance lost, never an install undone.</summary>
+  private async Task RecordAsync(SkillAddress address, RepoArtifacts artifacts,
+      IReadOnlyList<string> installedSkills, IReadOnlyList<string> installedServers,
+      string targetDirectory, string scope, CancellationToken ct)
+  {
+    DateTimeOffset now = DateTimeOffset.UtcNow;
+    foreach (string name in installedSkills)
+    {
+      _ = await provenance.Store.RecordAsync(new SkillInstallation("skill", name, scope, ScopeWorkspaceId(scope),
+          Path.Combine(targetDirectory, name), address.Raw, "model", now), ct).ConfigureAwait(false);
+    }
+
+    foreach (string name in installedServers)
+    {
+      _ = await provenance.Store.RecordAsync(new SkillInstallation("mcp", name, scope, ScopeWorkspaceId(scope),
+          TargetPath: null, address.Raw, "model", now), ct).ConfigureAwait(false);
+    }
+
+    _ = artifacts;
+  }
+
+  /// <summary>Drops the provenance of one removed skill. A record that is not there is not an
+  ///     error, and a store failure never fails the removal that already happened.</summary>
+  private async Task ForgetAsync(string skillName, string? scope, CancellationToken ct)
+  {
+    string? owner = scope == "global" ? null : _workspaceId;
+    _ = await provenance.Store.RemoveAsync("skill", skillName, owner, ct).ConfigureAwait(false);
+  }
+
+  private string? ScopeWorkspaceId(string scope) => scope == "workspace" ? _workspaceId : null;
 
   public async Task<Result<IReadOnlyList<SkillsShEntry>>> SearchAsync(string query, CancellationToken ct = default)
   {
@@ -144,6 +198,8 @@ public sealed class SkillRegistryService(
 
       (List<string> servers, List<string> failures) = await AddServersAsync(artifacts, scope ?? "global", ct).ConfigureAwait(false);
       List<string> installed = [.. artifacts.Skills.Select(s => s.Name)];
+      await RecordAsync(address, artifacts, installed, servers, installedSkills.Value.TargetDirectory,
+          scope ?? "global", ct).ConfigureAwait(false);
       return installed.Count == 0 && servers.Count == 0 && failures.Count > 0
           ? Result.Failure<SkillInstallReport>(new DomainError("InstallFailed",
               "Nothing was installed:\n" + string.Join("\n", failures)))

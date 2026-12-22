@@ -53,6 +53,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
   public DbSet<RecentWorkspaceRow> RecentWorkspaces => Set<RecentWorkspaceRow>();
 
+  public DbSet<SkillInstallationRow> SkillInstallations => Set<SkillInstallationRow>();
+
   public DbSet<StateEventRow> StateEvents => Set<StateEventRow>();
 
   public DbSet<StateKeyRow> StateKeys => Set<StateKeyRow>();
@@ -86,6 +88,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
     ConfigureWorkflowRunTables(modelBuilder);
     ConfigureWorkflowStepTables(modelBuilder);
     ConfigureMcpTables(modelBuilder);
+    ConfigureSkillInstallationTable(modelBuilder);
     ConfigureAppTables(modelBuilder);
     ConfigureCommandTables(modelBuilder);
     ConfigureWorkspaceIdentityTable(modelBuilder);
@@ -323,6 +326,27 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
       _ = entity.HasOne(d => d.Run).WithMany(p => p.WorkflowNodes)
               .HasForeignKey(d => d.RunId)
               .OnDelete(DeleteBehavior.ClientSetNull);
+    });
+  }
+
+  private static void ConfigureSkillInstallationTable(ModelBuilder modelBuilder)
+  {
+    _ = modelBuilder.Entity<SkillInstallationRow>(entity =>
+    {
+      _ = entity.ToTable("skill_installations");
+
+      _ = entity.HasIndex(e => new { e.Kind, e.Name, e.WorkspaceId }, "ux_skill_installations_artifact")
+              .IsUnique();
+
+      _ = entity.Property(e => e.Id).HasColumnName("id");
+      _ = entity.Property(e => e.InstalledAt).HasColumnName("installed_at");
+      _ = entity.Property(e => e.InstalledBy).HasColumnName("installed_by");
+      _ = entity.Property(e => e.Kind).HasColumnName("kind");
+      _ = entity.Property(e => e.Name).HasColumnName("name");
+      _ = entity.Property(e => e.Scope).HasColumnName("scope");
+      _ = entity.Property(e => e.SourceAddress).HasColumnName("source_address");
+      _ = entity.Property(e => e.TargetPath).HasColumnName("target_path");
+      _ = entity.Property(e => e.WorkspaceId).HasColumnName("workspace_id");
     });
   }
 

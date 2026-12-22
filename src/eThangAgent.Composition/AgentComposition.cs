@@ -469,6 +469,8 @@ public static class AgentComposition
         .AddSingleton<ISettingsAccess>(sp => new PreferenceSettingsAccess(
             sp.GetRequiredService<IAppPreferenceStore>(),
             sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot))
+        .AddSingleton<ISkillInstallationStore>(sp => new SqliteSkillInstallationStore(
+            sp.GetRequiredService<AppDatabase>()))
         .AddSingleton<ISelfDatabaseAccess, SqliteSelfDatabaseAccess>()
         .AddSingleton<ISqliteFileAccess, SqliteFileAccess>()
         // MCP dispatch (issue #104): the config store over the app database, the SDK
@@ -1804,5 +1806,8 @@ public static class AgentComposition
           sp.GetRequiredService<ISkillCatalog>(),
           () => settings.SkillRegistryDefaultTarget,
           () => sp.GetRequiredService<ResolvedSkillDirectories>().List,
-          sp.GetRequiredService<IMcpServerAccess>());
+          sp.GetRequiredService<IMcpServerAccess>(),
+          new SkillRegistryProvenance(
+              sp.GetRequiredService<ISkillInstallationStore>(),
+              sp.GetRequiredService<IWorkspaceContext>().WorkspaceId));
 }

@@ -20,6 +20,7 @@ public sealed class SkillRegistryServiceTests : IDisposable
   private readonly FakeSkillsSh _skillsSh = new();
   private readonly FakeCatalog _catalog = new();
   private readonly FakeMcpAccess _mcp = new();
+  private readonly FakeInstallationStore _installations = new();
 
   public SkillRegistryServiceTests()
   {
@@ -71,7 +72,8 @@ public sealed class SkillRegistryServiceTests : IDisposable
           : [dir];
     }
 
-    return new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => defaultTarget, Dirs, _mcp.AsAccess());
+    return new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => defaultTarget, Dirs,
+        _mcp.AsAccess(), new SkillRegistryProvenance(_installations, "ws-1"));
   }
 
   private static SkillAddress Addr(string raw)
@@ -214,12 +216,37 @@ public sealed class SkillRegistryServiceTests : IDisposable
   """;
 
   [Fact]
+  public async Task Install_RecordsProvenance_ForSkillsAndServers()
+  {
+    _registry.StageRepo("o/r",
+        ("server.json", ServerJson),
+        ("skills/troubleshooting/SKILL.md", "---\nname: troubleshooting\ndescription: d\n---\nbody"));
+    _mcp.Succeed("playwright-mcp");
+    Result<SkillInstallReport> r = await MakeService().InstallAsync(
+        Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess, r.IsSuccess ? string.Empty : r.Error.Message);
+    Assert.Contains(_installations.Recorded, i => i.Kind == "skill" && i.Name == "troubleshooting"
+        && i.SourceAddress == "o/r" && i.WorkspaceId == "ws-1" && i.Scope == "workspace");
+    Assert.Contains(_installations.Recorded, i => i.Kind == "mcp" && i.Name == "playwright-mcp"
+        && i.SourceAddress == "o/r" && i.WorkspaceId == "ws-1");
+  }
+
+  [Fact]
+  public async Task Uninstall_ForgetsTheProvenanceRecord()
+  {
+    _registry.StageSkills("o/r", ("alpha", "b"));
+    _ = await MakeService().InstallAsync(Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
+    _ = await MakeService().UninstallAsync("alpha", "workspace", TestContext.Current.CancellationToken);
+    Assert.Contains(_installations.Removed, r => r.Kind == "skill" && r.Name == "alpha" && r.WorkspaceId == "ws-1");
+  }
+
+  [Fact]
   public async Task Install_ServerJsonRepo_AddsTheServer_WithNoSkillDirectoryNeeded()
   {
     _registry.StageRepo("o/r", ("server.json", ServerJson));
     _mcp.Succeed("playwright-mcp");
     SkillRegistryService svc = new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(),
-        () => null, () => [], _mcp.AsAccess());
+        () => null, () => [], _mcp.AsAccess(), new SkillRegistryProvenance(_installations, "ws-1"));
     Result<SkillInstallReport> r = await svc.InstallAsync(
         Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
     Assert.True(r.IsSuccess, r.IsSuccess ? string.Empty : r.Error.Message);
@@ -291,7 +318,8 @@ public sealed class SkillRegistryServiceTests : IDisposable
   public async Task Install_NoTargetAnywhere_FailsNoTarget()
   {
     _registry.StageSkills("o/r", ("alpha", "b"));
-    SkillRegistryService svc = new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => null, () => [], _mcp.AsAccess());
+    SkillRegistryService svc = new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => null, () => [],
+        _mcp.AsAccess(), new SkillRegistryProvenance(_installations, "ws-1"));
     Result<SkillInstallReport> r = await svc.InstallAsync(
         Addr("o/r"), null, false, false, TestContext.Current.CancellationToken);
     Assert.False(r.IsSuccess);
@@ -503,6 +531,31 @@ internal sealed class FakeRegistryAccess
   }
 }
 
+
+
+/// <summary>In-memory installation record store: the provenance the pipeline writes is what
+///     the registry tests observe.</summary>
+internal sealed class FakeInstallationStore : ISkillInstallationStore
+{
+  public List<SkillInstallation> Recorded { get; } = [];
+
+  public List<(string Kind, string Name, string? WorkspaceId)> Removed { get; } = [];
+
+  public Task<Result<IReadOnlyList<SkillInstallation>>> ListAsync(string? workspaceId, CancellationToken ct = default) =>
+      Task.FromResult(Result.Success<IReadOnlyList<SkillInstallation>>([.. Recorded]));
+
+  public Task<Result<bool>> RecordAsync(SkillInstallation installation, CancellationToken ct = default)
+  {
+    Recorded.Add(installation);
+    return Task.FromResult(Result.Success(true));
+  }
+
+  public Task<Result<bool>> RemoveAsync(string kind, string name, string? workspaceId, CancellationToken ct = default)
+  {
+    Removed.Add((kind, name, workspaceId));
+    return Task.FromResult(Result.Success(true));
+  }
+}
 
 /// <summary>Fake MCP access: records every AddServer and answers with a canned outcome per
 ///     server name, so the registry pipeline's MCP half is observable without a process.</summary>

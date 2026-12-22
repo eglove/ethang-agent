@@ -14,7 +14,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261222015204_AddBackgroundAgentLinks";
+    public override string LastMigrationId => "20261222025805_AddSkillInstallations";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -470,6 +470,59 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsDescending();
 
                 b.ToTable("recent_workspaces");
+            });
+
+        modelBuilder.Entity("eThangAgent.Storage.ACL.Ef.SkillInstallationRow", b =>
+            {
+                b.Property<int>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("INTEGER")
+                    .HasColumnName("id");
+
+                b.Property<string>("InstalledAt")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("installed_at");
+
+                b.Property<string>("InstalledBy")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("installed_by");
+
+                b.Property<string>("Kind")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("kind");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("name");
+
+                b.Property<string>("Scope")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("scope");
+
+                b.Property<string>("SourceAddress")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("source_address");
+
+                b.Property<string>("TargetPath")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("target_path");
+
+                b.Property<string>("WorkspaceId")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("workspace_id");
+
+                b.HasKey("Id");
+
+                b.HasIndex(new[] { "Kind", "Name", "WorkspaceId" }, "ux_skill_installations_artifact")
+                    .IsUnique();
+
+                b.ToTable("skill_installations");
             });
 
         modelBuilder.Entity("eThangAgent.Storage.ACL.Ef.StateEventRow", b =>

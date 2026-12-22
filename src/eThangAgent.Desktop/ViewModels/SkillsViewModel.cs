@@ -11,11 +11,14 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     whether it can be removed. A built-in skill ships with the app and cannot be.
 ///     <para>FOLDER IS THE SKILL'S OWN DIRECTORY for a file skill and null for a built-in, so
 ///     the row's removability and the removal itself are the same fact.</para></summary>
-internal sealed record SkillRow(string Name, string Description, string Source, string Location, string? Folder)
+internal sealed record SkillRow(string Name, string Description, string Source, string Location,
+    string? Folder, string? InstalledFrom = null)
 {
   public bool CanUninstall => Folder is not null;
 
-  public string Detail => $"{Source} - {Location}";
+  public string Detail => InstalledFrom is null
+      ? $"{Source} - {Location}"
+      : $"{Source} - {Location} - installed from {InstalledFrom}";
 }
 
 /// <summary>The skills dialog: every skill the harness can see - the built-ins that ship with
@@ -28,6 +31,7 @@ internal sealed partial class SkillsViewModel : ObservableObject
   private readonly ISkillCatalog _catalog;
   private readonly IReadOnlyList<SkillDirectory> _directories;
   private readonly ISkillRegistryAccess _registry;
+  private readonly ISkillInstallationStore? _installations;
 
   public ObservableCollection<SkillRow> Skills { get; } = [];
 
@@ -55,11 +59,12 @@ internal sealed partial class SkillsViewModel : ObservableObject
   };
 
   public SkillsViewModel(ISkillCatalog catalog, IReadOnlyList<SkillDirectory> directories,
-      ISkillRegistryAccess registry)
+      ISkillRegistryAccess registry, ISkillInstallationStore? installations = null)
   {
     _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
     _directories = directories ?? throw new ArgumentNullException(nameof(directories));
     _registry = registry ?? throw new ArgumentNullException(nameof(registry));
+    _installations = installations;
     LoadCommand = new AsyncRelayCommand(LoadAsync);
     UninstallCommand = new AsyncRelayCommand(UninstallAsync, () => Selected is { CanUninstall: true });
   }
@@ -85,11 +90,13 @@ internal sealed partial class SkillsViewModel : ObservableObject
         return;
       }
 
+      Dictionary<string, string> sources = await InstallationSourcesAsync();
       Skills.Clear();
       foreach (SkillDefinition skill in listed.Value.OrderBy(s => s.Name, StringComparer.Ordinal))
       {
         Skills.Add(new SkillRow(skill.Name, skill.Description, SourceLabel(skill.Source),
-            LocationOf(skill), skill.Source == SkillSource.File ? skill.Origin : null));
+            LocationOf(skill), skill.Source == SkillSource.File ? skill.Origin : null,
+            sources.TryGetValue(skill.Name, out string? from) ? from : null));
       }
 
       OnPropertyChanged(nameof(SummaryText));
@@ -118,6 +125,30 @@ internal sealed partial class SkillsViewModel : ObservableObject
     }
 
     await LoadAsync();
+  }
+
+  /// <summary>The recorded source address per skill name. A store that is absent or fails is
+  ///     no provenance to show, never a reason to fail the list.</summary>
+  private async Task<Dictionary<string, string>> InstallationSourcesAsync()
+  {
+    Dictionary<string, string> sources = [];
+    if (_installations is null)
+    {
+      return sources;
+    }
+
+    Result<IReadOnlyList<SkillInstallation>> records = await _installations.ListAsync(null);
+    if (!records.IsSuccess)
+    {
+      return sources;
+    }
+
+    foreach (SkillInstallation record in records.Value.Where(i => i.Kind == "skill"))
+    {
+      sources[record.Name] = record.SourceAddress;
+    }
+
+    return sources;
   }
 
   private static string SourceLabel(SkillSource source) =>
