@@ -11,7 +11,7 @@ namespace eThangAgent.CoverageGate;
 internal static class Program
 {
   private const string Usage =
-      "usage: eThangAgent.CoverageGate --baseline <file> --report <cobertura.xml> [--report <file>] [--update]";
+      "usage: eThangAgent.CoverageGate --baseline <file> --report <cobertura.xml> [--report <file>] [--update] [--ratchet]";
 
   private const double MinimumForNewAssembly = 80.0;
   private const double Tolerance = 0.005;
@@ -55,18 +55,54 @@ internal static class Program
     Write(Header);
     PrintRows(coverage, baseline);
     List<string> regressions = Regressions(coverage, baseline);
-    if (regressions.Count == 0)
+    if (regressions.Count > 0)
+    {
+      foreach (string regression in regressions)
+      {
+        Console.Error.WriteLine($"coverage regression: {regression}");
+      }
+
+      return 1;
+    }
+
+    if (options.Ratchet)
+    {
+      return ApplyRatchet(options.Baseline, coverage, baseline);
+    }
+
+    Write(Clean);
+    return 0;
+  }
+
+  /// <summary>Raises each assembly's baseline to the measured value when the measurement is
+  ///     higher, leaving assemblies the report does not name as they are. Writes nothing when
+  ///     no baseline rises.</summary>
+  private static int ApplyRatchet(
+      string path,
+      Dictionary<string, Coverage> coverage,
+      Dictionary<string, double> baseline)
+  {
+    Dictionary<string, double> raised = new(baseline, StringComparer.Ordinal);
+    bool changed = false;
+    foreach (KeyValuePair<string, Coverage> entry in coverage)
+    {
+      double now = Math.Round(entry.Value.Percent, 2);
+      if (!raised.TryGetValue(entry.Key, out double was) || now > was + Tolerance)
+      {
+        raised[entry.Key] = now;
+        changed = true;
+      }
+    }
+
+    if (!changed)
     {
       Write(Clean);
       return 0;
     }
 
-    foreach (string regression in regressions)
-    {
-      Console.Error.WriteLine($"coverage regression: {regression}");
-    }
-
-    return 1;
+    WriteBaseline(path, raised);
+    Console.WriteLine($"{Written}: {path} ({raised.Count} assemblies)");
+    return 0;
   }
 
   private static void PrintRows(Dictionary<string, Coverage> coverage, Dictionary<string, double> baseline)
@@ -137,46 +173,62 @@ internal static class Program
 
   private static bool TryParse(string[] args, out Options options)
   {
-    options = new Options(string.Empty, [], false);
-    string baseline = string.Empty;
-    List<string> reports = [];
-    bool update = false;
+    options = new Options(string.Empty, [], false, false);
+    Parsed parsed = new();
     int index = 0;
     while (index < args.Length)
     {
-      string argument = args[index];
-      bool hasValue = index + 1 < args.Length;
-      if (string.Equals(argument, "--baseline", StringComparison.Ordinal) && hasValue)
+      if (!TryTake(args, ref index, parsed))
       {
-        baseline = args[index + 1];
-        index += 2;
-        continue;
+        return false;
       }
-
-      if (string.Equals(argument, "--report", StringComparison.Ordinal) && hasValue)
-      {
-        reports.Add(args[index + 1]);
-        index += 2;
-        continue;
-      }
-
-      if (string.Equals(argument, "--update", StringComparison.Ordinal))
-      {
-        update = true;
-        index++;
-        continue;
-      }
-
-      return false;
     }
 
-    if (baseline.Length == 0 || (!update && reports.Count == 0))
+    if (parsed.Baseline.Length == 0 || (!parsed.Update && parsed.Reports.Count == 0))
     {
       return false;
     }
 
-    options = new Options(baseline, reports, update);
+    options = new Options(parsed.Baseline, parsed.Reports, parsed.Update, parsed.Ratchet);
     return true;
+  }
+
+  private static bool TryTake(string[] args, ref int index, Parsed parsed)
+  {
+    string argument = args[index];
+    bool hasValue = index + 1 < args.Length;
+    switch (argument)
+    {
+      case "--baseline" when hasValue:
+        parsed.Baseline = args[index + 1];
+        index += 2;
+        return true;
+      case "--report" when hasValue:
+        parsed.Reports.Add(args[index + 1]);
+        index += 2;
+        return true;
+      case "--update":
+        parsed.Update = true;
+        index++;
+        return true;
+      case "--ratchet":
+        parsed.Ratchet = true;
+        index++;
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  private sealed class Parsed
+  {
+    public string Baseline { get; set; } = string.Empty;
+
+    public List<string> Reports { get; } = [];
+
+    public bool Update { get; set; }
+
+    public bool Ratchet { get; set; }
   }
 
   private static bool TryReadCoverage(
@@ -332,15 +384,19 @@ internal static class Program
   }
 
   private static void WriteBaseline(string path, Dictionary<string, Coverage> coverage)
+      => WriteBaseline(
+          path,
+          coverage
+              .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+              .ToDictionary(pair => pair.Key, pair => Math.Round(pair.Value.Percent, 2), StringComparer.Ordinal));
+
+  private static void WriteBaseline(string path, Dictionary<string, double> assemblies)
   {
-    Dictionary<string, double> assemblies = coverage
-        .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-        .ToDictionary(pair => pair.Key, pair => Math.Round(pair.Value.Percent, 2), StringComparer.Ordinal);
     string json = JsonSerializer.Serialize(new BaselineFile(assemblies), BaselineJson);
     File.WriteAllText(path, json + Environment.NewLine);
   }
 
-  private sealed record Options(string Baseline, IReadOnlyList<string> Reports, bool Update);
+  private sealed record Options(string Baseline, IReadOnlyList<string> Reports, bool Update, bool Ratchet);
 
   private sealed record BaselineFile(Dictionary<string, double> Assemblies);
 

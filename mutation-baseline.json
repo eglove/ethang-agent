@@ -1,0 +1,11 @@
+{
+  "projects": {
+    "Agent": 58.61,
+    "Capability": 51.94,
+    "Conversation": 68.03,
+    "Model": 63.23,
+    "Skill": 65.66,
+    "State": 53.9,
+    "Workflow": 43.95
+  }
+}

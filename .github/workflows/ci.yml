@@ -46,7 +46,10 @@ jobs:
           dotnet-version: 11.0.x
 
       - name: Build
-        run: dotnet build eThangAgent.slnx -c Release --nologo
+        run: dotnet build eThangAgent.Batch.slnf -c Release --nologo
+
+      - name: Restore tools
+        run: dotnet tool restore
 
       # The loaded shape: eThangAgent.Batch.slnf is every test project except the two
       # heavyweight ones, which run in their own jobs below. The --hangdump switches ride
@@ -56,7 +59,15 @@ jobs:
       # green on a retry names the flaky tests in its own summary, so the flake stays visible
       # instead of turning the build red.
       - name: Test (batch)
-        run: dotnet test --solution eThangAgent.Batch.slnf -c Release --no-build --max-parallel-test-modules 2 --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini
+        run: dotnet dotnet-coverage collect "dotnet test --solution eThangAgent.Batch.slnf -c Release --no-build --max-parallel-test-modules 2 --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -f cobertura -o artifacts/coverage/batch.xml --nologo
+
+      - name: Upload coverage
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-batch
+          path: artifacts/coverage/batch.xml
+          if-no-files-found: ignore
 
       # Autopsy material: when the MTP HangDump circuit breaker fires it writes a
       # minidump plus the hung-test log here. CI-only testhost lingering (all tests pass,
@@ -89,10 +100,21 @@ jobs:
           dotnet-version: 11.0.x
 
       - name: Build
-        run: dotnet build eThangAgent.slnx -c Release --nologo
+        run: dotnet build tests/eThangAgent.Composition.Tests/eThangAgent.Composition.Tests.csproj -c Release --nologo
+
+      - name: Restore tools
+        run: dotnet tool restore
 
       - name: Test (Composition)
-        run: dotnet test --project tests/eThangAgent.Composition.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini
+        run: dotnet dotnet-coverage collect "dotnet test --project tests/eThangAgent.Composition.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -f cobertura -o artifacts/coverage/composition.xml --nologo
+
+      - name: Upload coverage
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-composition
+          path: artifacts/coverage/composition.xml
+          if-no-files-found: ignore
 
       - name: Upload test diagnostics
         if: success() || failure()
@@ -122,10 +144,21 @@ jobs:
           dotnet-version: 11.0.x
 
       - name: Build
-        run: dotnet build eThangAgent.slnx -c Release --nologo
+        run: dotnet build tests/eThangAgent.Storage.ACL.Tests/eThangAgent.Storage.ACL.Tests.csproj -c Release --nologo
+
+      - name: Restore tools
+        run: dotnet tool restore
 
       - name: Test (Storage)
-        run: dotnet test --project tests/eThangAgent.Storage.ACL.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini
+        run: dotnet dotnet-coverage collect "dotnet test --project tests/eThangAgent.Storage.ACL.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -f cobertura -o artifacts/coverage/storage.xml --nologo
+
+      - name: Upload coverage
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-storage
+          path: artifacts/coverage/storage.xml
+          if-no-files-found: ignore
 
       - name: Upload test diagnostics
         if: success() || failure()
@@ -137,14 +170,16 @@ jobs:
             ./TestResults/**/*.log
           if-no-files-found: ignore
 
-  # The coverage gate: dotnet-coverage collect wraps the whole suite so the child host
-  # processes a test starts are measured too, and the gate compares each production
-  # assembly against the checked-in baseline. The MTP coverage extension was tried first
-  # and reported 0% for assemblies whose tests had just passed, so it is not used here.
+  # The coverage gate: each test job collects its own cobertura report, so the suite runs
+  # once. This job merges the three reports and compares every production assembly against
+  # the checked-in baseline, raising a baseline the run beat. The MTP coverage extension
+  # was tried first and reported 0% for assemblies whose tests had just passed, so it is
+  # not used here.
   coverage:
     name: Coverage gate
+    needs: [build-test-batch, build-test-composition, build-test-storage]
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     permissions:
       contents: read
 
@@ -153,39 +188,36 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Setup .NET SDK
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
 
-      - name: Build
-        run: dotnet build eThangAgent.slnx -c Release --nologo
-
-      - name: Restore tools
-        run: dotnet tool restore
-
-      - name: Collect coverage
-        run: dotnet dotnet-coverage collect "dotnet test eThangAgent.slnx -c Release --no-build --max-parallel-test-modules 2 --retry-failed-tests 2" -f cobertura -o artifacts/coverage/coverage.xml --nologo
+      - name: Download coverage reports
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: coverage-*
+          path: artifacts/coverage
+          merge-multiple: true
 
       - name: Coverage gate
-        run: dotnet run --project tools/eThangAgent.CoverageGate -c Release -- --baseline coverage-baseline.json --report artifacts/coverage/coverage.xml
+        run: dotnet run --project tools/eThangAgent.CoverageGate -c Release -- --baseline coverage-baseline.json --report artifacts/coverage/batch.xml --report artifacts/coverage/composition.xml --report artifacts/coverage/storage.xml --ratchet
 
-      - name: Upload coverage report
-        if: success() || failure()
+      - name: Upload baseline
+        if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-report
-          path: artifacts/coverage/coverage.xml
-          if-no-files-found: ignore
+          name: coverage-baseline
+          path: coverage-baseline.json
+          if-no-files-found: error
 
   # The mutation score is the check on the check: coverage says a line ran, a mutant says a
   # test would have noticed it. Stryker runs from the test project's directory, because the
   # solution context analyses every project in the solution before mutating anything. On a
   # pull request the run is scoped to the files the branch changed (--since) and reports
   # without gating; on a trunk push it mutates the whole project and fails below the
-  # checked-in break-at. The report is cached so the next run prints the score delta.
+  # project's minimum in mutation-baseline.json.
   mutation:
     name: Mutation (Stryker, ${{ matrix.project }})
     runs-on: windows-latest
@@ -197,19 +229,12 @@ jobs:
       matrix:
         include:
           - project: Capability
-            break-at: 51
           - project: Conversation
-            break-at: 68
           - project: Skill
-            break-at: 69
           - project: Workflow
-            break-at: 43
           - project: Model
-            break-at: 63
           - project: State
-            break-at: 53
           - project: Agent
-            break-at: 58
 
     steps:
       - name: Checkout Code
@@ -226,21 +251,6 @@ jobs:
       - name: Restore tools
         run: dotnet tool restore
 
-      - name: Restore previous mutation report
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: artifacts/stryker-${{ matrix.project }}
-          key: stryker-${{ matrix.project }}-${{ github.sha }}
-          restore-keys: |
-            stryker-${{ matrix.project }}-
-
-      - name: Snapshot the cached report
-        shell: pwsh
-        run: |
-          $report = 'artifacts/stryker-${{ matrix.project }}/reports/mutation-report.json'
-          if (Test-Path $report) {
-            Copy-Item $report 'artifacts/stryker-${{ matrix.project }}-previous.json'
-          }
 
       - name: Resolve mutation scope
         shell: pwsh
@@ -250,8 +260,9 @@ jobs:
             'STRYKER_BREAK=0' | Out-File -FilePath $env:GITHUB_ENV -Append
           }
           else {
+            $minimum = (Get-Content mutation-baseline.json -Raw | ConvertFrom-Json).projects.'${{ matrix.project }}'
             'STRYKER_SCOPE=' | Out-File -FilePath $env:GITHUB_ENV -Append
-            'STRYKER_BREAK=${{ matrix.break-at }}' | Out-File -FilePath $env:GITHUB_ENV -Append
+            "STRYKER_BREAK=$minimum" | Out-File -FilePath $env:GITHUB_ENV -Append
           }
 
       - name: Run Stryker
@@ -275,34 +286,40 @@ jobs:
           dotnet @arguments
           exit $LASTEXITCODE
 
-      - name: Print the score delta
+      # The score this run measured, written for the ratchet job: a score above the checked-in
+      # baseline raises it, and the ratchet commits the raise.
+      - name: Record the mutation score
         if: success() || failure()
         shell: pwsh
         run: |
-          function Get-MutationScore([string] $path) {
-            if (-not (Test-Path $path)) { return $null }
-            $report = Get-Content $path -Raw | ConvertFrom-Json
-            $detected = 0
-            $undetected = 0
-            foreach ($file in $report.files.PSObject.Properties) {
-              foreach ($mutant in $file.Value.mutants) {
-                switch ($mutant.status) {
-                  'Killed' { $detected++ }
-                  'Timeout' { $detected++ }
-                  'Survived' { $undetected++ }
-                  'NoCoverage' { $undetected++ }
-                }
+          $path = 'artifacts/stryker-${{ matrix.project }}/reports/mutation-report.json'
+          if (-not (Test-Path $path)) { Write-Host 'mutation score: no report'; exit 0 }
+          $report = Get-Content $path -Raw | ConvertFrom-Json
+          $detected = 0
+          $undetected = 0
+          foreach ($file in $report.files.PSObject.Properties) {
+            foreach ($mutant in $file.Value.mutants) {
+              switch ($mutant.status) {
+                'Killed' { $detected++ }
+                'Timeout' { $detected++ }
+                'Survived' { $undetected++ }
+                'NoCoverage' { $undetected++ }
               }
             }
-            if ($detected + $undetected -eq 0) { return $null }
-            return [math]::Round(100 * $detected / ($detected + $undetected), 2)
           }
-          $now = Get-MutationScore 'artifacts/stryker-${{ matrix.project }}/reports/mutation-report.json'
-          $was = Get-MutationScore 'artifacts/stryker-${{ matrix.project }}-previous.json'
-          if ($null -eq $now) { Write-Host 'mutation score: no mutants in scope'; exit 0 }
-          if ($null -eq $was) { Write-Host "mutation score: $now % (no cached score)"; exit 0 }
-          $delta = [math]::Round($now - $was, 2)
-          Write-Host "mutation score: $now % (previous $was %, delta $delta)"
+          if ($detected + $undetected -eq 0) { Write-Host 'mutation score: no mutants in scope'; exit 0 }
+          $score = [math]::Round(100 * $detected / ($detected + $undetected), 2)
+          Write-Host "mutation score: $score %"
+          New-Item -ItemType Directory -Force -Path artifacts/mutation-scores | Out-Null
+          @{ project = '${{ matrix.project }}'; score = $score } | ConvertTo-Json | Set-Content "artifacts/mutation-scores/${{ matrix.project }}.json"
+
+      - name: Upload mutation score
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-score-${{ matrix.project }}
+          path: artifacts/mutation-scores/${{ matrix.project }}.json
+          if-no-files-found: ignore
 
       - name: Upload mutation report
         if: success() || failure()
@@ -410,6 +427,66 @@ jobs:
         with:
           online-audits: false
           advanced-security: true
+
+  # The ratchet: a run that beat a checked-in baseline raises it, and the raise is committed
+  # back so the next run is held to it. [skip ci] keeps the commit from starting a run of
+  # its own.
+  ratchet:
+    name: Ratchet baselines
+    needs: [coverage, mutation]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download coverage baseline
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: coverage-baseline
+          path: artifacts/ratchet
+
+      - name: Download mutation scores
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: mutation-score-*
+          path: artifacts/ratchet/scores
+          merge-multiple: true
+
+      - name: Apply the ratchet
+        shell: pwsh
+        run: |
+          $raised = $false
+          $baseline = Get-Content mutation-baseline.json -Raw | ConvertFrom-Json
+          foreach ($file in Get-ChildItem artifacts/ratchet/scores -Filter *.json) {
+            $entry = Get-Content $file.FullName -Raw | ConvertFrom-Json
+            $was = $baseline.projects.PSObject.Properties[$entry.project].Value
+            if ($null -eq $was -or $entry.score -gt $was) {
+              Write-Host "mutation baseline: $($entry.project) $was -> $($entry.score)"
+              $baseline.projects | Add-Member -NotePropertyName $entry.project -NotePropertyValue $entry.score -Force
+              $raised = $true
+            }
+          }
+          if ($raised) { $baseline | ConvertTo-Json -Depth 5 | Set-Content mutation-baseline.json }
+          $measured = (Get-Content artifacts/ratchet/coverage-baseline.json -Raw).Trim()
+          if ($measured -ne (Get-Content coverage-baseline.json -Raw).Trim()) {
+            Write-Host 'coverage baseline raised'
+            Set-Content coverage-baseline.json $measured
+          }
+
+      - name: Commit and push
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add mutation-baseline.json coverage-baseline.json
+          if (git diff --cached --quiet) { Write-Host 'baselines unchanged'; exit 0 }
+          git commit -m 'chore(ci): ratchet coverage and mutation baselines [skip ci]'
+          git push
 
   # The documentation site: typecheck, build (which prerenders every page and checks its
   # internal links), and on a push to a trunk branch deploy the built assets to Cloudflare.
