@@ -444,6 +444,48 @@ public sealed class LibGit2RepositoryAccessTests : IDisposable
     Assert.Equal("Test", r.Value.Lines[1].Author);
   }
 
+  /// <summary>Disposing the access while a read is in flight must not dispose the handle
+  ///     libgit2 is using: the read either finishes against the handle or is refused as
+  ///     disposed, and the process never touches a released handle.</summary>
+  [Fact]
+  public async Task Dispose_WhileAReadIsInFlight_LeavesTheHandleAliveUntilTheReadEnds()
+  {
+    InitRepo();
+    for (int i = 0; i < 200; i++)
+    {
+      Write($"bulk/f{i}.txt", $"content {i}\n");
+    }
+
+    _ = CommitAll("bulk");
+
+    for (int i = 0; i < 10; i++)
+    {
+      using LibGit2RepositoryAccess access = new();
+      Task<Result<GitRepositorySnapshot>> read = access.GetSnapshotAsync(_root, TestContext.Current.CancellationToken);
+      access.Dispose();
+
+      try
+      {
+        Result<GitRepositorySnapshot> r = await read.ConfigureAwait(true);
+        Assert.True(r.IsSuccess, r.Error?.Message);
+      }
+      catch (ObjectDisposedException)
+      {
+        // The read had not reached the handle before the access was disposed.
+      }
+    }
+  }
+
+  [Fact]
+  public async Task GetSnapshotAsync_AfterDispose_IsRefused()
+  {
+    InitRepo();
+    LibGit2RepositoryAccess access = new();
+    access.Dispose();
+
+    _ = await Assert.ThrowsAsync<ObjectDisposedException>(() => access.GetSnapshotAsync(_root, TestContext.Current.CancellationToken));
+  }
+
   /// <summary>The library refuses a repository whose directory another account owns - a
   ///     Windows directory owned by BUILTIN\Administrators is the ordinary case - and that
   ///     refusal is what the open path retries past. Every other library failure keeps its

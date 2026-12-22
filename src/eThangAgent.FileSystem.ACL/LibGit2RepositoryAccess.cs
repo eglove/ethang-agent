@@ -24,7 +24,7 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
   private static readonly Lock OwnershipGate = new();
 
   private readonly ConcurrentDictionary<string, Slot> _slots = new(StringComparer.OrdinalIgnoreCase);
-  private bool _disposed;
+  private int _disposed;
 
   /// <inheritdoc />
   public Task<Result<GitRepositorySnapshot>> GetSnapshotAsync(string repoPath, CancellationToken ct = default)
@@ -78,12 +78,13 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
   private async Task<Result<T>> RunAsync<T>(string repoPath, Func<Repository, T> work, CancellationToken ct)
   {
     ArgumentException.ThrowIfNullOrWhiteSpace(repoPath);
-    ObjectDisposedException.ThrowIf(_disposed, this);
+    ObjectDisposedException.ThrowIf(IsDisposed, this);
     string key = Path.GetFullPath(repoPath);
     Slot slot = _slots.GetOrAdd(key, static _ => new Slot());
     await slot.Gate.WaitAsync(ct).ConfigureAwait(false);
     try
     {
+      ObjectDisposedException.ThrowIf(IsDisposed, this);
       return await Task.Run(() => Execute(slot, key, repoPath, work), ct).ConfigureAwait(false);
     }
     finally
@@ -618,17 +619,28 @@ public sealed class LibGit2RepositoryAccess : IGitRepositoryAccess, IDisposable
   private static GitFileState StateOf(ChangeKind kind)
       => ChangeStates.GetValueOrDefault(kind, GitFileState.Modified);
 
+  private bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+
   public void Dispose()
   {
-    if (_disposed)
+    if (Interlocked.Exchange(ref _disposed, 1) != 0)
     {
       return;
     }
 
-    _disposed = true;
     foreach (Slot slot in _slots.Values)
     {
-      slot.Repository?.Dispose();
+      slot.Gate.Wait();
+      try
+      {
+        slot.Repository?.Dispose();
+        slot.Repository = null;
+      }
+      finally
+      {
+        _ = slot.Gate.Release();
+      }
+
       slot.Gate.Dispose();
     }
 
