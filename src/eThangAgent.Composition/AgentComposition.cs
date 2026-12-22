@@ -367,6 +367,9 @@ public static class AgentComposition
       new AgentToolBinding(
           sp.GetRequiredService<SkillInvokeTool>(),
           "Invoke a named catalog skill on the user's behalf (including manual skills)."),
+      new AgentToolBinding(
+          new SettingsTool(sp.GetRequiredService<ISettingsAccess>()),
+          "Read and change session files, skill directories, and workflow directories."),
   ];
 
   /// <summary>Context and git tool bindings: the experiment ledger, context edit,
@@ -461,6 +464,11 @@ public static class AgentComposition
             sp.GetRequiredService<AppDatabase>()))
         .AddSingleton<IAppPreferenceStore>(sp => new SqliteAppPreferenceStore(
             sp.GetRequiredService<AppDatabase>()))
+        // The settings seam: the model's door to the preference lists the user edits in the
+        // Settings dialogs, over the same store and the same keys those dialogs write.
+        .AddSingleton<ISettingsAccess>(sp => new PreferenceSettingsAccess(
+            sp.GetRequiredService<IAppPreferenceStore>(),
+            sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot))
         .AddSingleton<ISelfDatabaseAccess, SqliteSelfDatabaseAccess>()
         .AddSingleton<ISqliteFileAccess, SqliteFileAccess>()
         // MCP dispatch (issue #104): the config store over the app database, the SDK
