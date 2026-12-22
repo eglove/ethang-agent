@@ -20,9 +20,9 @@ This document is the project's constitution. It states what the project is for, 
 
 ## Overall Goal
 
-eThang Agent exists to make model quality stop mattering.
+eThang Agent is an agent for stakeholders. Anyone who can state what should be true can use it, and everyone who uses it becomes a stakeholder in the outcome.
 
-The harness is not a developer tool. It is a stakeholder tool: anyone who can state what should be true can use it, and everyone who uses it becomes a stakeholder in the outcome. Implementation details — decomposition, tool selection, sequencing, verification, recovery — belong to the harness and the model, not to the person directing the work.
+The harness is not a developer tool. Implementation details — decomposition, tool selection, sequencing, verification, recovery — belong to the harness and the model, not to the person directing the work. The harness exists so that which model does that work stops mattering.
 
 Three commitments follow:
 
