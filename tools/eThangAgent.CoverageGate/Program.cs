@@ -15,6 +15,7 @@ internal static class Program
 
   private const double MinimumForNewAssembly = 80.0;
   private const double Tolerance = 5.0;
+  private const double LineTolerance = 5.0;
   private const string Header = "assembly                                       covered   valid    now%   base%   delta";
   private const string Clean = "coverage gate: no regression";
   private const string Written = "baseline written";
@@ -87,7 +88,7 @@ internal static class Program
     foreach (KeyValuePair<string, Coverage> entry in coverage)
     {
       double now = Math.Round(entry.Value.Percent, 2);
-      if (!raised.TryGetValue(entry.Key, out double was) || now > was + Tolerance)
+      if (!raised.TryGetValue(entry.Key, out double was) || IsImprovement(was, now, entry.Value.Valid))
       {
         raised[entry.Key] = now;
         changed = true;
@@ -116,7 +117,7 @@ internal static class Program
       string delta = baseline.TryGetValue(entry.Key, out double previous)
           ? (now - previous).ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture)
           : "-";
-      string note = Note(entry.Key, now, baseline);
+      string note = Note(entry.Key, now, entry.Value.Valid, baseline);
       Console.WriteLine(
           $"{entry.Key,-46} {entry.Value.Covered,8} {entry.Value.Valid,7} {now,7:F2} {was,7} {delta,7}{note}");
     }
@@ -129,14 +130,14 @@ internal static class Program
 
   private static void Write(string text) => Console.WriteLine(text);
 
-  private static string Note(string assembly, double now, Dictionary<string, double> baseline)
+  private static string Note(string assembly, double now, int valid, Dictionary<string, double> baseline)
   {
     string note = string.Empty;
     if (!baseline.TryGetValue(assembly, out double was))
     {
       note = now < MinimumForNewAssembly ? "  BELOW MINIMUM" : "  new";
     }
-    else if (now - was < -Tolerance)
+    else if (IsRegression(was, now, valid))
     {
       note = "  REGRESSION";
     }
@@ -152,7 +153,7 @@ internal static class Program
       double now = entry.Value.Percent;
       if (baseline.TryGetValue(entry.Key, out double was))
       {
-        if (now - was < -Tolerance)
+        if (IsRegression(was, now, entry.Value.Valid))
         {
           regressions.Add($"{entry.Key}: {Format(was)}% -> {Format(now)}%");
         }
@@ -170,6 +171,17 @@ internal static class Program
   }
 
   private static string Format(double value) => value.ToString("F2", CultureInfo.InvariantCulture);
+
+  /// <summary>A drop counts as a regression only when it is both more than
+  ///     <see cref="Tolerance"/> percentage points and more than <see cref="LineTolerance"/>
+  ///     covered lines: a small assembly moves several points on a line or two of
+  ///     instrumentation noise.</summary>
+  private static bool IsRegression(double was, double now, int valid) =>
+      was - now > Tolerance && (was - now) / 100.0 * valid > LineTolerance;
+
+  /// <summary>An improvement raises the baseline only when it clears the same two bounds.</summary>
+  private static bool IsImprovement(double was, double now, int valid) =>
+      now - was > Tolerance && (now - was) / 100.0 * valid > LineTolerance;
 
   private static bool TryParse(string[] args, out Options options)
   {
