@@ -4,6 +4,7 @@ using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.StateDomain;
 using eThangAgent.ToolDomain;
+using eThangAgent.ToolDomain.Verification;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Composition.Tests;
@@ -45,6 +46,12 @@ public class RefutationStoreTests
     _ = await ledger.AppendAsync(Ledger,
         "prediction 1 (hypothesis 1): a no-op rewrite fires Changed \u2014 falsified by: touch f.txt",
         null, TestContext.Current.CancellationToken).ConfigureAwait(false);
+
+    // The falsifying check must have been run in this session: the verdict is refused
+    // otherwise. Seed the session's command ledger with the check the prediction names.
+    IVerificationLedger verification = services.GetRequiredService<IVerificationLedger>();
+    verification.Append(new ShellExecutionRecord(["touch", "f.txt"], 0,
+        DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
 
     // The tool is reached the way the model reaches it - through the capability registry's
     // `experiment` action - so this pins the whole production path: the registration, the

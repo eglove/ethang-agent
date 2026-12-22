@@ -378,7 +378,9 @@ public static class AgentComposition
   [
       new AgentToolBinding(
           new ExperimentTool(sp.GetRequiredService<IExperimentLedgerStore>(),
-              sp.GetRequiredService<IRefutationStore>(), sp.GetRequiredService<IRefutationStampSource>()),
+              sp.GetRequiredService<IRefutationStore>(), sp.GetRequiredService<IRefutationStampSource>(),
+              sp.GetRequiredService<IVerificationLedger>(),
+              sp.GetRequiredService<ISessionExperimentSlugs>()),
           "Record the scientific loop's hypotheses, predictions, verdicts, observations, conclusions, and skips."),
       new AgentToolBinding(
           new ContextEditTool(sp.GetRequiredService<IConversationContextService>()),
@@ -395,7 +397,8 @@ public static class AgentComposition
           new GitCommitTool(sp.GetRequiredService<IPathResolver>(),
               sp.GetRequiredService<IGitCommitAccess>(),
               sp.GetRequiredService<ICommitStyleProvider>(),
-              sp.GetRequiredService<VerificationGate>()),
+              sp.GetRequiredService<VerificationGate>(),
+              sp.GetRequiredService<ExperimentGate>()),
           "Commit the current index with a validated conventional or gitmoji message."),
       new AgentToolBinding(
           new WorktreeTool(sp.GetRequiredService<IPathResolver>(),
@@ -1048,7 +1051,8 @@ public static class AgentComposition
                 sp.GetRequiredService<RootAgentResolver>()),
             verification: new VerificationCollaborators(
                 sp.GetRequiredService<VerificationGate>(),
-                ChangedFilesResolver(sp))))
+                ChangedFilesResolver(sp)),
+            experimentGate: sp.GetRequiredService<ExperimentGate>()))
         .AddSingleton<IConversationContextService>(sp => new ConversationContextServiceAdapter(sp.GetRequiredService<Conversation>()))
         // The end-of-turn append shares the container's sink, so its skip boundary IS what
         // the continuous write already persisted.
@@ -1106,6 +1110,10 @@ public static class AgentComposition
         .AddSingleton(sp => new VerificationGate(
             sp.GetRequiredService<IVerificationLedger>(),
             settings.VerificationGateEnabled))
+        .AddSingleton<ISessionExperimentSlugs, SessionExperimentSlugs>()
+        .AddSingleton(sp => new ExperimentGate(
+            sp.GetRequiredService<IExperimentLedgerStore>(),
+            sp.GetRequiredService<ISessionExperimentSlugs>()))
         .AddSingleton<SkillDirectoriesCarrier>()
         .AddSingleton(_ => new ResolvedSkillDirectories(ResolveSkillDirectoriesFromSettings(settings)))
         // The agent runtime's skill surface: the configured directories, advertised in the

@@ -38,6 +38,10 @@ An experiment ledger records what was tried and what the evidence showed. Each n
 
 A later session can read the ledger instead of repeating a failed approach or losing the reasoning behind a decision.
 
+A prediction names the exact command that would refute it. A confirmed or refuted verdict requires that command to have been run in the session: the tool refuses a verdict whose check it cannot find in the session's command ledger, whatever the command's exit code. A verdict whose check never ran is refused as `FalsifyingCheckNotRun`.
+
+A turn that ends with an open prediction in a ledger the session wrote to carries a note naming it, and a commit made while one is open carries a warning. Both are advisory: the turn continues and the commit proceeds.
+
 ## Claims and verification
 
 `state.transition` attaches a claim and its evidence to a transition between states. The evidence is stored when the claim is made; it is not run at that moment.

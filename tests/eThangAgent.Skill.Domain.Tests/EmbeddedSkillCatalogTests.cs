@@ -12,7 +12,7 @@ public class EmbeddedSkillCatalogTests
       "commit-style-conventional", "commit-style-gitmoji",
         "commit-style-none", "dispatching-parallel-agents", "ethang-tools-mapping",
         "experiment-driven-development",
-        "finishing-a-development-branch", "plan",
+        "finishing-a-development-branch", "plan", "property-based-testing",
         "receiving-code-review", "requesting-code-review", "reviewing-workflows", "scientific-method",
         "systematic-debugging",
         "test-driven-development", "using-git-worktrees", "using-skills",

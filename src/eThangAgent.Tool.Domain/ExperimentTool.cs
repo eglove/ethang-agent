@@ -1,4 +1,5 @@
 using eThangAgent.SharedKernel;
+using eThangAgent.ToolDomain.Verification;
 
 namespace eThangAgent.ToolDomain;
 
@@ -21,13 +22,23 @@ namespace eThangAgent.ToolDomain;
 ///     searched for it would find a record whose evidence lives in a ledger that never judged
 ///     it. If the second write fails the verdict still stands (it is the record of the
 ///     experiment) and the failure is REPORTED in the annotation line, never swallowed: a
-///     silent drop would leave a session believing a shared finding exists.</para></summary>
+///     silent drop would leave a session believing a shared finding exists.</para>
+///     <para>A CONFIRMED OR REFUTED VERDICT MUST NAME A CHECK THIS SESSION RAN. The prediction
+///     already carries the command that would refute it (<c>falsifiedBy</c>), and the session
+///     already keeps a ledger of every command it ran, so the verdict is tied to that record:
+///     the falsifying check must match a run in this session, any exit code. A refutation is
+///     often a command that failed, so the rule is "it ran", never "it exited 0". An
+///     inconclusive verdict carries no such requirement, and a check that ran in another
+///     session does not count - the run ledger is per session.</para></summary>
 public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStore refutations,
-    IRefutationStampSource stamps) : ITool
+    IRefutationStampSource stamps, IVerificationLedger verification,
+    ISessionExperimentSlugs touched) : ITool
 {
   private readonly IExperimentLedgerStore _store = store ?? throw new ArgumentNullException(nameof(store));
   private readonly IRefutationStore _refutations = refutations ?? throw new ArgumentNullException(nameof(refutations));
   private readonly IRefutationStampSource _stamps = stamps ?? throw new ArgumentNullException(nameof(stamps));
+  private readonly IVerificationLedger _verification = verification ?? throw new ArgumentNullException(nameof(verification));
+  private readonly ISessionExperimentSlugs _touched = touched ?? throw new ArgumentNullException(nameof(touched));
 
   public ToolDefinition Definition { get; } = new(
       "experiment",
@@ -41,7 +52,10 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
       "would refute the prediction), and id naming an existing hypothesis. record-verdict " +
       "requires id naming an existing prediction, verdict exactly confirmed, refuted, or " +
       "inconclusive, and evidence (required and non-empty for confirmed and refuted, optional " +
-      "for inconclusive); a prediction takes exactly one verdict. record-observation, " +
+      "for inconclusive); a prediction takes exactly one verdict. For confirmed and refuted, the " +
+      "prediction's falsifying check must have been run in this session: the session's command " +
+      "ledger must hold a run whose command line matches falsifiedBy (any exit code), otherwise " +
+      "the verdict is refused with FalsifyingCheckNotRun. record-observation, " +
       "record-conclusion, and record-skip require text. record-skip takes an optional id naming " +
       "an existing prediction (the skip closes it); without id the skip is a bare operator " +
       "escape that closes nothing. list requires only slug and prints " +
@@ -52,8 +66,9 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
       "finish-gate check. <M> counts predictions carrying neither a verdict nor a skip. Every recording " +
       "action prints one annotation line: '[experiment] <kind> <id> recorded in " +
       "sci.<slug>/ledger'. Unknown ids fail with HypothesisNotFound or PredictionNotFound; a " +
-      "second verdict on one prediction fails with PredictionAlreadyJudged. Errors begin with " +
-      "`Error [Code]:`.",
+      "second verdict on one prediction fails with PredictionAlreadyJudged; a confirmed or " +
+      "refuted verdict whose falsifying check has not been run in this session fails with " +
+      "FalsifyingCheckNotRun. Errors begin with `Error [Code]:`.",
       [
           new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
           new ToolParameter("action", ToolParameterType.Text,
@@ -68,7 +83,8 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
               "record-hypothesis, record-prediction, record-observation, record-conclusion, " +
               "record-skip: the record's text (single line)."),
           new ToolParameter("falsifiedBy", ToolParameterType.Text,
-              "record-prediction only: the exact command whose output would refute the prediction."),
+              "record-prediction only: the exact command whose output would refute the prediction. " +
+              "A confirmed or refuted verdict requires this command to have been run in this session."),
           new ToolParameter("evidence", ToolParameterType.Text,
               "record-verdict only: the concrete evidence (command + observed output); required " +
               "for confirmed and refuted, optional for inconclusive."),
@@ -150,6 +166,11 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
     }
 
     ToolResult appended = await AppendAsync(key, line.Value, ct).ConfigureAwait(false);
+    if (!appended.IsError)
+    {
+      _touched.Touch(input.Slug);
+    }
+
     return appended.IsError || !IsRefutation(input, line.Value)
       ? appended
       : await ShareRefutationAsync(input, records, appended, ct).ConfigureAwait(false);
@@ -227,7 +248,7 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
 
   /// <summary>Validates the call against the loaded records and renders the exact ledger
   ///     line. A failure here means nothing is appended.</summary>
-  private static Result<RecordedLine> BuildLine(ExperimentInput input, IReadOnlyList<ExperimentRecord> records)
+  private Result<RecordedLine> BuildLine(ExperimentInput input, IReadOnlyList<ExperimentRecord> records)
   {
     return input.Action switch
     {
@@ -279,10 +300,12 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
         $"{ExperimentLedger.FalsifiedByMarker}{input.FalsifiedBy}"));
   }
 
-  private static Result<RecordedLine> VerdictLine(ExperimentInput input, IReadOnlyList<ExperimentRecord> records)
+  private Result<RecordedLine> VerdictLine(ExperimentInput input, IReadOnlyList<ExperimentRecord> records)
   {
     int predictionId = input.Id!.Value;
-    if (!ExperimentLedger.Contains(records, ExperimentRecordKind.Prediction, predictionId))
+    ExperimentRecord? prediction = records.FirstOrDefault(
+        r => r.Kind == ExperimentRecordKind.Prediction && r.Id == predictionId);
+    if (prediction is null)
     {
       return Result.Failure<RecordedLine>(new DomainError("PredictionNotFound",
           $"No prediction with id {predictionId} in this ledger. A verdict must name an " +
@@ -297,6 +320,12 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
           "record further observations, or a conclusion, instead."));
     }
 
+    if (input.Verdict is ExperimentVerdict.Confirmed or ExperimentVerdict.Refuted
+        && CheckFalsifyingRun(prediction, predictionId) is { } refusal)
+    {
+      return refusal;
+    }
+
     int id = ExperimentLedger.NextId(records, ExperimentRecordKind.Verdict);
     string word = VerdictWord(input.Verdict!.Value);
     string text = input.Evidence is { } evidence
@@ -304,6 +333,35 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
       : $"verdict {id} (prediction {predictionId}): {word}";
     return Result.Success(RecordedLine.Of(ExperimentRecordKind.Verdict, id, text));
   }
+
+  /// <summary>The falsifying-check refusal for a confirmed or refuted verdict, or null when the
+  ///     prediction's check was run in this session. The rule is "the command ran", any exit
+  ///     code: a refutation is often a command that failed.</summary>
+  private Result<RecordedLine>? CheckFalsifyingRun(ExperimentRecord prediction, int predictionId)
+  {
+    string? check = ExperimentLedger.FalsifyingCheckOf(prediction);
+    IReadOnlyList<ShellExecutionRecord> runs = _verification.Snapshot();
+    return check is null
+      ? NoFalsifyingCheck(predictionId)
+      : RefusalOrNull(check, predictionId, runs);
+  }
+
+  private static Result<RecordedLine>? RefusalOrNull(string check, int predictionId,
+      IReadOnlyList<ShellExecutionRecord> runs) =>
+      FalsifyingCheck.WasRun(check, runs) ? null : FalsifyingCheckNotRun(check, predictionId, runs);
+
+  private static Result<RecordedLine> NoFalsifyingCheck(int predictionId) =>
+      Result.Failure<RecordedLine>(new DomainError("FalsifyingCheckNotRun",
+          $"Prediction {predictionId} carries no falsifying check in this ledger, so a verdict " +
+          "cannot be tied to a run. Record a new prediction naming the command that would " +
+          "refute it, or record an inconclusive verdict."));
+
+  private static Result<RecordedLine> FalsifyingCheckNotRun(string check, int predictionId,
+      IReadOnlyList<ShellExecutionRecord> runs) =>
+      Result.Failure<RecordedLine>(new DomainError("FalsifyingCheckNotRun",
+          $"Prediction {predictionId}'s falsifying check \"{check}\" has not been run in " +
+          $"this session. {FalsifyingCheck.Describe(runs)} Run the check, then record the " +
+          "verdict."));
 
   private static Result<RecordedLine> SimpleLine(ExperimentInput input, IReadOnlyList<ExperimentRecord> records,
       ExperimentRecordKind kind)

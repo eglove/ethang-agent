@@ -29,9 +29,12 @@ public class ScientificLoopE2ETests
 
     // Step 1: one hypothesis, one prediction naming the check that would refute it, then
     // the listing the finish gate reads. The prediction is OPEN here, so the gate blocks.
+    // The falsifying check is a real command the session runs: a confirmed or refuted
+    // verdict requires the prediction's check to appear in the session's command ledger.
     string openProgram = """
+        var check = Shell("dotnet", "--version");
         var hypothesis = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "record-hypothesis", slug = "e2e-loop", text = "The finish gate reads the ledger's open-prediction count." });
-        var prediction = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "record-prediction", slug = "e2e-loop", id = 1, text = "A recorded verdict closes the prediction.", falsifiedBy = "experiment list still reports 1 open prediction(s)" });
+        var prediction = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "record-prediction", slug = "e2e-loop", id = 1, text = "A recorded verdict closes the prediction.", falsifiedBy = "dotnet --version" });
         var open = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "list", slug = "e2e-loop" });
         return hypothesis + "|" + prediction + "|" + open;
         """;
@@ -39,7 +42,7 @@ public class ScientificLoopE2ETests
     // Step 2: the verdict, the listing again (the gate now passes), then a verdict against
     // an id that does not exist — refused, and the ledger gains nothing.
     string closeProgram = """
-        var verdict = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "record-verdict", slug = "e2e-loop", id = 1, verdict = "confirmed", evidence = "dotnet test --filter-class ScientificLoopE2ETests -> passed" });
+        var verdict = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "record-verdict", slug = "e2e-loop", id = 1, verdict = "confirmed", evidence = "dotnet --version -> exited 0" });
         var closed = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "list", slug = "e2e-loop" });
         var refused = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "record-verdict", slug = "e2e-loop", id = 99, verdict = "refuted", evidence = "nothing to refute" });
         var after = Tools.Invoke("experiment", new { timeoutSeconds = 60, action = "list", slug = "e2e-loop" });

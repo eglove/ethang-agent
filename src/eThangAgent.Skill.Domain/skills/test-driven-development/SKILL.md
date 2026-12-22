@@ -211,6 +211,10 @@ When writing or changing any test, follow these rules to keep tests honest:
 - Keep test-only code in test utilities, out of production classes
 - Understand a dependency's side effects before mocking it
 
+**A contract over all inputs is a property, not an example.** When the behavior must hold for
+every input - a parser, a round-trip, an invariant - the failing test is a property test: use
+the `property-based-testing` skill beside the example test, which names the one case.
+
 ## Predictions people get wrong
 
 Each row is a prediction that feels true and is not. The right column says what the

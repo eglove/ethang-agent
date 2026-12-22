@@ -80,10 +80,24 @@ internal static class ExperimentLedger
   internal static bool Contains(IReadOnlyList<ExperimentRecord> records, ExperimentRecordKind kind, int id) =>
       records.Any(r => r.Kind == kind && r.Id == id);
 
+  /// <summary>The predictions carrying neither a verdict nor a skip — exactly the records the
+  ///     finish gate reads.</summary>
+  internal static IReadOnlyList<ExperimentRecord> OpenPredictionRecords(IReadOnlyList<ExperimentRecord> records) =>
+      [.. records.Where(r => r.Kind == ExperimentRecordKind.Prediction && !IsClosed(records, r.Id))];
+
   /// <summary>The number of predictions carrying neither a verdict nor a skip —
   ///     exactly the number the finish gate reads.</summary>
   internal static int OpenPredictions(IReadOnlyList<ExperimentRecord> records) =>
-      records.Count(r => r.Kind == ExperimentRecordKind.Prediction && !IsClosed(records, r.Id));
+      OpenPredictionRecords(records).Count;
+
+  /// <summary>The falsifying check a prediction names: the text after the marker, or null when
+  ///     the record carries none.</summary>
+  internal static string? FalsifyingCheckOf(ExperimentRecord prediction)
+  {
+    ArgumentNullException.ThrowIfNull(prediction);
+    int at = prediction.Text.IndexOf(FalsifiedByMarker, StringComparison.Ordinal);
+    return at < 0 ? null : prediction.Text[(at + FalsifiedByMarker.Length)..].Trim();
+  }
 
   private static bool IsClosed(IReadOnlyList<ExperimentRecord> records, int predictionId) =>
       records.Any(r => r.Kind is ExperimentRecordKind.Verdict or ExperimentRecordKind.Skip &&

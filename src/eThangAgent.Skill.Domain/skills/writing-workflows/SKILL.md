@@ -151,7 +151,9 @@ achievable. Everything else is the session's to decide.
 - **Examples** — a concrete input and its expected result, one per interesting case, including
   the awkward ones: empty, boundary, failure.
 - **Behaviors** — named, ordered statements of what the system must do.
-- **Acceptance criteria** — what a check would observe when the behavior is true.
+- **Acceptance criteria** — what a check would observe when the behavior is true. A criterion
+  that quantifies over inputs ("for every input, ...") is a property - the `property-based-testing`
+  skill carries it.
 - **Architecture** — exact file paths, and the names and shapes of anything one step hands to
   another.
 - **Exact values** — version floors, dependency limits, naming and copy rules, verbatim.

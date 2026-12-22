@@ -42,7 +42,7 @@ public class CellFactTests
 
     AgentCellViewModel cell = await Shell.WaitForCellAsync(tab, agent);
 
-    Assert.True(cell.IsFinished, "a settle that preceded the cell must still finish it");
+    await WaitUntilAsync(() => cell.IsFinished, "a settle that preceded the cell must still finish it");
     await WaitUntilAsync(() => cell.HasReport);
     Assert.Equal("too short a run to see.", cell.Report);
   }
@@ -194,7 +194,9 @@ public class CellFactTests
   /// <summary>Waits for an observable outcome rather than a fixed delay, so a slow machine
   ///     cannot turn a correct implementation into a red test.</summary>
   /// <param name="condition">The outcome to wait for.</param>
-  private static async Task WaitUntilAsync(Func<bool> condition)
+  /// <param name="message">The assertion message when the outcome never arrives.</param>
+  private static async Task WaitUntilAsync(Func<bool> condition,
+      string message = "the expected outcome never arrived.")
   {
     DateTimeOffset deadline = DateTimeOffset.UtcNow + TestCeiling.Value;
     while (!condition() && DateTimeOffset.UtcNow < deadline)
@@ -203,7 +205,7 @@ public class CellFactTests
           .ConfigureAwait(true);
     }
 
-    Assert.True(condition(), "the expected outcome never arrived.");
+    Assert.True(condition(), message);
   }
 
   /// <summary>The composed shell plus the stream and the store it resolves, so every test goes

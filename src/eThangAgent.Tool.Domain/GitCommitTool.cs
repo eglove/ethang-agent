@@ -4,17 +4,20 @@ using eThangAgent.ToolDomain.Verification;
 namespace eThangAgent.ToolDomain;
 
 public sealed class GitCommitTool(IPathResolver resolver, IGitCommitAccess commits,
-    ICommitStyleProvider styleProvider, VerificationGate? gate = null)
+    ICommitStyleProvider styleProvider, VerificationGate? gate = null,
+    ExperimentGate? experimentGate = null)
     : ITool, IWorkspaceScopedTool
 {
   private readonly IPathResolver _resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
   private readonly IGitCommitAccess _commits = commits ?? throw new ArgumentNullException(nameof(commits));
   private readonly ICommitStyleProvider _styleProvider = styleProvider ?? throw new ArgumentNullException(nameof(styleProvider));
   private readonly VerificationGate? _gate = gate;
+  private readonly ExperimentGate? _experimentGate = experimentGate;
 
   /// <inheritdoc />
   public ITool RootedAt(string workspaceRoot)
-      => new GitCommitTool(new WorkspacePathResolver(workspaceRoot), _commits, _styleProvider, _gate);
+      => new GitCommitTool(new WorkspacePathResolver(workspaceRoot), _commits, _styleProvider, _gate,
+          _experimentGate);
 
   public ToolDefinition Definition { get; } = new(
       "git_commit",
@@ -34,7 +37,9 @@ public sealed class GitCommitTool(IPathResolver resolver, IGitCommitAccess commi
       "committed message exactly as committed. Before committing, the verification gate may " +
       "append a final line starting with `[warning] verification gate:` when tracked or untracked " +
       "files changed after the newest command that exited 0; the commit still proceeds, and you " +
-      "should run whatever verifies this work before claiming completion. " +
+      "should run whatever verifies this work before claiming completion. The experiment gate may " +
+      "append a line starting with `[warning] experiment gate:` when this session left a " +
+      "prediction without a verdict; the commit still proceeds. " +
       "Errors begin with `Error [Code]:`.",
       [
           new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
@@ -116,6 +121,10 @@ public sealed class GitCommitTool(IPathResolver resolver, IGitCommitAccess commi
       }
     }
 
+    string? experimentWarning = _experimentGate is null
+        ? null
+        : await _experimentGate.WarningLineAsync(ct).ConfigureAwait(false);
+
     if (files is not null)
     {
       Result<bool> staged = await _commits.StageAsync(repoRoot, files, ct).ConfigureAwait(false);
@@ -140,6 +149,11 @@ public sealed class GitCommitTool(IPathResolver resolver, IGitCommitAccess commi
     if (gateWarning is not null)
     {
       content += gateWarning + "\n";
+    }
+
+    if (experimentWarning is not null)
+    {
+      content += experimentWarning + "\n";
     }
 
     return new ToolResult(content, false);

@@ -36,9 +36,9 @@ observation into a search for confirmation. The order matters more than the spee
 
 | Task type | Loop legs | Carrying skills |
 | --- | --- | --- |
-| Debugging | observe -> hypothesize -> experiment -> report | `systematic-debugging` (full loop), `test-driven-development` (failing test = prediction), `verification-before-completion` (report) |
+| Debugging | observe -> hypothesize -> experiment -> report | `systematic-debugging` (full loop), `test-driven-development` (failing test = prediction), `property-based-testing` (a contract over all inputs), `verification-before-completion` (report) |
 | Feature work | spec -> workflow -> execute -> review -> finish | `plan` (observation — the task's question and what the user already knows, stated to them before any work), `writing-workflows` (predictions = acceptance criteria, each with its falsifying check), `reviewing-workflows` (external verdict on the document, before implementation), `experiment-driven-development` (experiments), `requesting-code-review` + `receiving-code-review` (external verdicts), `finishing-a-development-branch` (conclusions + ledger gate) |
-| Refactoring | invariants -> transform -> verify | `test-driven-development` (property tests as predictions), `verification-before-completion` |
+| Refactoring | invariants -> transform -> verify | `property-based-testing` (the invariant as a prediction), `test-driven-development` (the example test), `verification-before-completion` |
 | Research | question -> claim -> evidence | claim-evidence form (below) |
 | Document writing | claims with evidence only | `writing` skill + claims-with-evidence rule (below) |
 | Trivial work | none | no loop; gate, don't mandate |

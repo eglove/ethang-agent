@@ -48,6 +48,7 @@ Skipping any step leaves the claim resting on something other than verification
 | Regression test works | Red-green cycle verified | Test passes once |
 | Agent completed | VCS diff shows changes | Agent reports "success" |
 | Requirements met | Line-by-line checklist | Tests passing |
+| Property holds for all inputs | Property test run: N cases, no counterexample | One example passing |
 
 ## Loop checks — signals a verdict is being stated without evidence
 

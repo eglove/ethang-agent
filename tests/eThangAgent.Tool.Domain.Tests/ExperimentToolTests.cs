@@ -1,4 +1,5 @@
 using eThangAgent.SharedKernel;
+using eThangAgent.ToolDomain.Verification;
 
 namespace eThangAgent.ToolDomain.Tests;
 
@@ -8,12 +9,14 @@ public class ExperimentToolTests
 {
   private const string Key = "sci.alpha/ledger";
 
-  private static (ExperimentTool Tool, FakeExperimentLedgerStore Store) MakeTool(string? ledger = null)
+  private static (ExperimentTool Tool, FakeExperimentLedgerStore Store) MakeTool(string? ledger = null,
+      params string[] ranCommands)
   {
     FakeExperimentLedgerStore store = ledger is null
         ? new FakeExperimentLedgerStore()
         : new FakeExperimentLedgerStore(Key, ledger);
-    return (new ExperimentTool(store, new FakeRefutationStore(), new FakeRefutationStampSource()), store);
+    return (new ExperimentTool(store, new FakeRefutationStore(), new FakeRefutationStampSource(),
+        new FakeVerificationLedger(ranCommands), new SessionExperimentSlugs()), store);
   }
 
   private static Task<ToolResult> RunAsync(ExperimentTool tool, string json) =>
@@ -24,7 +27,7 @@ public class ExperimentToolTests
   [Fact]
   public async Task Record_AllSixKinds_AppendsDocumentedLinesInOrder()
   {
-    (ExperimentTool? tool, FakeExperimentLedgerStore? store) = MakeTool();
+    (ExperimentTool? tool, FakeExperimentLedgerStore? store) = MakeTool(null, "dotnet test --filter Slow");
 
     ToolResult hypothesis = await RunAsync(tool,
         /*lang=json,strict*/
@@ -831,7 +834,8 @@ public class ExperimentToolTests
         "hypothesis 1: The watcher sees a no-op rewrite.\n"
         + "prediction 1 (hypothesis 1): a no-op rewrite fires Changed \u2014 falsified by: touch f.txt");
     FakeRefutationStore refutations = new();
-    ExperimentTool shared = new(store, refutations, new FakeRefutationStampSource());
+    ExperimentTool shared = new(store, refutations, new FakeRefutationStampSource(),
+        new FakeVerificationLedger("touch f.txt"), new SessionExperimentSlugs());
 
     ToolResult result = await RunAsync(shared,
         /*lang=json,strict*/
@@ -860,7 +864,8 @@ public class ExperimentToolTests
     (ExperimentTool _, FakeExperimentLedgerStore? store) = MakeTool(
         "hypothesis 1: H\nprediction 1 (hypothesis 1): P \u2014 falsified by: cmd");
     FakeRefutationStore refutations = new();
-    ExperimentTool tool = new(store, refutations, new FakeRefutationStampSource());
+    ExperimentTool tool = new(store, refutations, new FakeRefutationStampSource(),
+        new FakeVerificationLedger("cmd"), new SessionExperimentSlugs());
 
     ToolResult confirmed = await RunAsync(tool,
         /*lang=json,strict*/
@@ -878,7 +883,8 @@ public class ExperimentToolTests
   {
     (ExperimentTool _, FakeExperimentLedgerStore? store) = MakeTool("hypothesis 1: H");
     FakeRefutationStore refutations = new();
-    ExperimentTool tool = new(store, refutations, new FakeRefutationStampSource());
+    ExperimentTool tool = new(store, refutations, new FakeRefutationStampSource(),
+        new FakeVerificationLedger(), new SessionExperimentSlugs());
 
     ToolResult result = await RunAsync(tool,
         /*lang=json,strict*/
@@ -902,7 +908,8 @@ public class ExperimentToolTests
     {
       WriteFailure = new DomainError("VersionConflict", "the row moved"),
     };
-    ExperimentTool tool = new(store, refutations, new FakeRefutationStampSource());
+    ExperimentTool tool = new(store, refutations, new FakeRefutationStampSource(),
+        new FakeVerificationLedger("cmd"), new SessionExperimentSlugs());
 
     ToolResult result = await RunAsync(tool,
         /*lang=json,strict*/
@@ -951,6 +958,126 @@ public class ExperimentToolTests
     Assert.StartsWith("refutations/", RefutationRecord.KeyFor("alpha", 3), StringComparison.Ordinal);
   }
 
+  // ---- Group 13: a confirmed or refuted verdict must name a check this session ran ----
+
+  [Fact]
+  public async Task RecordVerdict_Confirmed_CheckNotRun_FalsifyingCheckNotRun_NoAppend()
+  {
+    (ExperimentTool? tool, FakeExperimentLedgerStore? store) = MakeTool(
+        "hypothesis 1: H\nprediction 1 (hypothesis 1): P \u2014 falsified by: dotnet test --filter Slow");
+
+    ToolResult result = await RunAsync(tool,
+        /*lang=json,strict*/
+        """{"timeoutSeconds":120,"action":"record-verdict","slug":"alpha","id":1,"verdict":"confirmed","evidence":"it held"}""");
+
+    Assert.True(result.IsError);
+    Assert.StartsWith("Error [FalsifyingCheckNotRun]:", result.Content, StringComparison.Ordinal);
+    Assert.Contains("dotnet test --filter Slow", result.Content, StringComparison.Ordinal);
+    Assert.Contains("No command has been run in this session.", result.Content, StringComparison.Ordinal);
+    Assert.Empty(store.AppendCalls);
+  }
+
+  [Fact]
+  public async Task RecordVerdict_Confirmed_OtherCommandRan_RefusedAndNamesWhatRan()
+  {
+    (ExperimentTool? tool, FakeExperimentLedgerStore? store) = MakeTool(
+        "hypothesis 1: H\nprediction 1 (hypothesis 1): P \u2014 falsified by: dotnet test --filter Slow",
+        "dotnet build");
+
+    ToolResult result = await RunAsync(tool,
+        /*lang=json,strict*/
+        """{"timeoutSeconds":120,"action":"record-verdict","slug":"alpha","id":1,"verdict":"confirmed","evidence":"it held"}""");
+
+    Assert.True(result.IsError);
+    Assert.StartsWith("Error [FalsifyingCheckNotRun]:", result.Content, StringComparison.Ordinal);
+    Assert.Contains("Commands this session ran: \"dotnet build\".", result.Content, StringComparison.Ordinal);
+    Assert.Empty(store.AppendCalls);
+  }
+
+  [Fact]
+  public async Task RecordVerdict_Refuted_CheckRanWithNonZeroExit_Accepted()
+  {
+    // A refutation is often a command that failed, so the rule is "it ran", any exit code.
+    FakeExperimentLedgerStore store = new(Key,
+        "hypothesis 1: H\nprediction 1 (hypothesis 1): P \u2014 falsified by: dotnet test --filter Slow");
+    FakeVerificationLedger verification = new();
+    verification.Append(new ShellExecutionRecord(["dotnet", "test", "--filter", "Slow"], 1,
+        DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch));
+    ExperimentTool tool = new(store, new FakeRefutationStore(), new FakeRefutationStampSource(),
+        verification, new SessionExperimentSlugs());
+
+    ToolResult result = await RunAsync(tool,
+        /*lang=json,strict*/
+        """{"timeoutSeconds":120,"action":"record-verdict","slug":"alpha","id":1,"verdict":"refuted","evidence":"test failed as predicted"}""");
+
+    Assert.False(result.IsError, result.Content);
+    Assert.Equal("verdict 1 (prediction 1): refuted \u2014 test failed as predicted",
+        Assert.Single(store.AppendCalls).Text);
+  }
+
+  [Fact]
+  public async Task RecordVerdict_CheckRan_ProseAroundTheCommand_Accepted()
+  {
+    (ExperimentTool? tool, FakeExperimentLedgerStore? store) = MakeTool(
+        "hypothesis 1: H\nprediction 1 (hypothesis 1): P \u2014 falsified by: run dotnet test --filter Slow and watch it fail",
+        "dotnet test --filter Slow");
+
+    ToolResult result = await RunAsync(tool,
+        /*lang=json,strict*/
+        """{"timeoutSeconds":120,"action":"record-verdict","slug":"alpha","id":1,"verdict":"confirmed","evidence":"it held"}""");
+
+    Assert.False(result.IsError, result.Content);
+    _ = Assert.Single(store.AppendCalls);
+  }
+
+  [Fact]
+  public async Task RecordVerdict_CheckNotRun_CommandInsideLongerWord_Refused()
+  {
+    (ExperimentTool? tool, FakeExperimentLedgerStore? store) = MakeTool(
+        "hypothesis 1: H\nprediction 1 (hypothesis 1): P \u2014 falsified by: results",
+        "ls");
+
+    ToolResult result = await RunAsync(tool,
+        /*lang=json,strict*/
+        """{"timeoutSeconds":120,"action":"record-verdict","slug":"alpha","id":1,"verdict":"confirmed","evidence":"it held"}""");
+
+    Assert.True(result.IsError);
+    Assert.StartsWith("Error [FalsifyingCheckNotRun]:", result.Content, StringComparison.Ordinal);
+    Assert.Empty(store.AppendCalls);
+  }
+
+  [Fact]
+  public async Task RecordVerdict_Inconclusive_CheckNotRun_Accepted()
+  {
+    (ExperimentTool? tool, FakeExperimentLedgerStore? store) = MakeTool(
+        "hypothesis 1: H\nprediction 1 (hypothesis 1): P \u2014 falsified by: dotnet test --filter Slow");
+
+    ToolResult result = await RunAsync(tool,
+        /*lang=json,strict*/
+        """{"timeoutSeconds":120,"action":"record-verdict","slug":"alpha","id":1,"verdict":"inconclusive"}""");
+
+    Assert.False(result.IsError, result.Content);
+    _ = Assert.Single(store.AppendCalls);
+  }
+
+  [Fact]
+  public async Task RecordVerdict_Refuted_CheckNotRun_WritesNoRefutation()
+  {
+    (ExperimentTool _, FakeExperimentLedgerStore? store) = MakeTool(
+        "hypothesis 1: H\nprediction 1 (hypothesis 1): P \u2014 falsified by: cmd");
+    FakeRefutationStore refutations = new();
+    ExperimentTool tool = new(store, refutations, new FakeRefutationStampSource(),
+        new FakeVerificationLedger(), new SessionExperimentSlugs());
+
+    ToolResult result = await RunAsync(tool,
+        /*lang=json,strict*/
+        """{"timeoutSeconds":120,"action":"record-verdict","slug":"alpha","id":1,"verdict":"refuted","evidence":"ev"}""");
+
+    Assert.True(result.IsError);
+    Assert.StartsWith("Error [FalsifyingCheckNotRun]:", result.Content, StringComparison.Ordinal);
+    Assert.Empty(refutations.Calls);
+    Assert.Empty(store.AppendCalls);
+  }
   private static int CountOccurrences(string haystack, string needle)
   {
     int count = 0;
@@ -1002,6 +1129,26 @@ public class ExperimentToolTests
     }
   }
 
+  /// <summary>The session's command ledger, seeded with the command lines a test expects the
+  ///     session to have run. Each line becomes one run with exit code 0; a test that needs a
+  ///     non-zero exit appends its own record.</summary>
+  private sealed class FakeVerificationLedger : IVerificationLedger
+  {
+    private readonly List<ShellExecutionRecord> _records = [];
+
+    public FakeVerificationLedger(params string[] ranCommands)
+    {
+      foreach (string line in ranCommands)
+      {
+        _records.Add(new ShellExecutionRecord([.. line.Split(' ', StringSplitOptions.RemoveEmptyEntries)],
+            0, DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch));
+      }
+    }
+
+    public void Append(ShellExecutionRecord record) => _records.Add(record);
+
+    public IReadOnlyList<ShellExecutionRecord> Snapshot() => [.. _records];
+  }
   private sealed class FakeExperimentLedgerStore : IExperimentLedgerStore
   {
     private readonly Dictionary<string, string> _keys = [];

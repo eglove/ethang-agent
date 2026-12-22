@@ -2,6 +2,7 @@ using eThangAgent.AgentDomain;
 using eThangAgent.ConversationDomain;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
+using eThangAgent.ToolDomain;
 using eThangAgent.ToolDomain.Verification;
 using Ag = eThangAgent.AgentDomain.Agent;
 
@@ -36,13 +37,15 @@ public class SendMessageCommandHandler(
     Conversation? conversation = null,
     IAgentInbox? inbox = null,
     RootTurnServices? rootTurn = null,
-    VerificationCollaborators? verification = null)
+    VerificationCollaborators? verification = null,
+    ExperimentGate? experimentGate = null)
 {
   private readonly Ag? _agent = agent;
   private readonly Conversation? _conversation = conversation;
   private readonly IAgentInbox? _inbox = inbox;
   private readonly RootTurnServices? _rootTurn = rootTurn;
   private readonly VerificationCollaborators? _verification = verification;
+  private readonly ExperimentGate? _experimentGate = experimentGate;
 
   public async Task<Result<string>> Handle(SendMessageCommand command,
       TurnCallbacks? callbacks = null,
@@ -81,6 +84,7 @@ public class SendMessageCommandHandler(
     }
 
     ApplyVerificationGate(callbacks);
+    await ApplyExperimentGateAsync(callbacks, ct).ConfigureAwait(false);
     return result;
   }
 
@@ -96,6 +100,25 @@ public class SendMessageCommandHandler(
 
     string? nudge = gate.NudgeLine(collaborators.ChangedFilesResolver());
     if (nudge is null || _conversation is null)
+    {
+      return;
+    }
+
+    _conversation.AddSystemMessage(nudge);
+    callbacks?.OnSystemMessage?.Invoke(nudge);
+  }
+
+  /// <summary>Gate C: one bounded experiment nudge per turn when this session left a prediction
+  ///     without a verdict. Absent means byte-identical legacy behavior.</summary>
+  private async Task ApplyExperimentGateAsync(TurnCallbacks? callbacks, CancellationToken ct)
+  {
+    if (_experimentGate is null || _conversation is null)
+    {
+      return;
+    }
+
+    string? nudge = await _experimentGate.NudgeLineAsync(ct).ConfigureAwait(false);
+    if (nudge is null)
     {
       return;
     }

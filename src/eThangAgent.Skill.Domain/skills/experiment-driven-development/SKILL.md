@@ -97,6 +97,11 @@ Record with the `experiment` tool. Its actions are `record-hypothesis`, `record-
 Parameters are `slug`, `id`, `text`, `falsifiedBy`, `verdict`, and `evidence` - the tool rejects
 unknown keys strictly.
 
+`falsifiedBy` is the exact command whose output would refute the prediction, and a confirmed or
+refuted verdict requires that command to have been run in this session: the tool refuses a
+verdict whose check it cannot find in the session's command ledger. Run the check, then record
+the verdict - a verdict whose check never ran is FalsifyingCheckNotRun.
+
 The ledger is the recovery map: the commits it names exist in git even when a session's context no
 longer remembers creating them. Append one line at a time with `state.append` (CAS by design: pass
 `expectedVersion` when resuming after a conflict report; on VersionConflict re-get, reconcile,

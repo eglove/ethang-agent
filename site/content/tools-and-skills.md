@@ -15,7 +15,7 @@ The [tool catalog](/docs/tools) groups the available tools by task. Host setting
 
 ## Skills
 
-A skill contains instructions for a kind of task. Debugging, test-driven development, writing, verification, and other skills give the model a procedure to follow instead of asking it to invent one for every task.
+A skill contains instructions for a kind of task. Debugging, test-driven development, property-based testing, writing, verification, and other skills give the model a procedure to follow instead of asking it to invent one for every task.
 
 Skills can ship with the harness, apply to every workspace, or belong to one workspace. When a task matches a skill, the model loads it before relying on it. You can also name a skill explicitly; a named skill loads even when it was not listed automatically.
 
@@ -52,6 +52,8 @@ Trusted directories are the exception: approving access to a directory outside t
 Non-trivial work follows a scientific loop: observe the current state, form a hypothesis, make a prediction, test it, analyze the result, and report the evidence. Different tasks use different parts of that loop. A bug fix needs a failing reproduction and a passing check; documentation needs claims supported by their sources.
 
 Verification is part of the work. A claim that a fix passed needs a real build, test, or other check behind it.
+
+A claim that must hold for every input is a property: the property-based-testing skill states it as a prediction and lets a generator search for the counterexample, in whatever test framework the project already uses.
 
 ## Prefer a mechanical check
 

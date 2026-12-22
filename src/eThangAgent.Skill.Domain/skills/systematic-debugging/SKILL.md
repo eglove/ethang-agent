@@ -179,6 +179,8 @@ the previous one is done.
    - One-off test script if no framework
    - The test comes before the fix
    - Use the `test-driven-development` skill for writing proper failing tests
+   - If the bug was found by one example, generalize it to the property that would have caught
+     it - use the `property-based-testing` skill
 
 2. **Implement Single Fix**
    - Address the root cause identified
