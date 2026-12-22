@@ -4,6 +4,7 @@
 [![CodeQL](https://github.com/eglove/ethang-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/codeql.yml)
 [![MegaLinter](https://github.com/eglove/ethang-agent/actions/workflows/mega-linter.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/mega-linter.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/eglove/ethang-agent/badge)](https://scorecard.dev/viewer/?uri=github.com/eglove/ethang-agent)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18580/badge)](https://www.bestpractices.dev/projects/18580)
 [![Release](https://github.com/eglove/ethang-agent/actions/workflows/release.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/release.yml)
 
 [![Latest release](https://img.shields.io/github/v/release/eglove/ethang-agent)](https://github.com/eglove/ethang-agent/releases/latest)
