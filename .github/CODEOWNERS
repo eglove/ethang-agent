@@ -1,0 +1,3 @@
+# Every path belongs to the repository maintainer, so requiring code owner review
+# puts the maintainer's approval on every pull request.
+* @eglove

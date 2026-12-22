@@ -93,6 +93,20 @@ jobs:
             --title "$GITHUB_REF_NAME" \
             --generate-notes
 
+      # The attestation lives in GitHub's attestation store. Copying the bundle onto the
+      # release puts the provenance beside the archive it describes, where anyone can
+      # verify it offline with `gh attestation verify`.
+      - name: Attach provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.value }}
+        shell: bash
+        run: |
+          gh attestation download "dist/eThangAgent-${VERSION}-win-x64.zip" --repo "$GITHUB_REPOSITORY"
+          BUNDLE=$(find . -maxdepth 1 -name 'sha256-*.jsonl' -print -quit)
+          mv "$BUNDLE" "dist/eThangAgent-${VERSION}-win-x64.zip.intoto.jsonl"
+          gh release upload "$GITHUB_REF_NAME" "dist/eThangAgent-${VERSION}-win-x64.zip.intoto.jsonl"
+
       # Runs only once the package exists in microsoft/winget-pkgs and the
       # WINGET_TOKEN secret is set. The first submission is a manual pull
       # request built from the manifests artifact above.

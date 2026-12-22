@@ -2,7 +2,7 @@
 
 **Applies to:** eThang Agent, the desktop application, the `ethang-agent` command, and the
 conversation hosts it starts.
-**Source:** https://github.com/eglove/ethang-agent
+**Source:** <https://github.com/eglove/ethang-agent>
 
 ## Reporting a vulnerability
 
@@ -25,6 +25,12 @@ bug.
 - Please hold your own write-up until the fix has been released.
 
 There is no bug bounty.
+
+## Security requirements
+
+What the harness guarantees, and what a report is measured against, is the
+[assurance case](ASSURANCE.md): the requirements themselves, the threat model, the trust
+boundaries, and how each guarantee is checked.
 
 ## Supported versions
 
@@ -51,3 +57,22 @@ Out of scope:
   to that project.
 - Anything that requires your API keys, your Windows account, or write access to the machine
   you run the harness on.
+
+## Verifying a release
+
+Every release publishes `eThangAgent-<version>-win-x64.zip`, its `.sha256` checksum, the
+`sbom.cdx.json` software bill of materials, and `eThangAgent-<version>-win-x64.zip.intoto.jsonl`,
+the build provenance attestation for the archive. Verify the archive before running it:
+
+```powershell
+gh attestation verify eThangAgent-<version>-win-x64.zip --repo eglove/ethang-agent
+```
+
+or compare its SHA-256 with the published checksum:
+
+```powershell
+Get-FileHash eThangAgent-<version>-win-x64.zip -Algorithm SHA256
+Get-Content eThangAgent-<version>-win-x64.zip.sha256
+```
+
+The installer (`install.ps1`) verifies the checksum before it extracts the archive.

@@ -10,6 +10,13 @@ DISABLE_LINTERS:
   - SPELL_CSPELL # Spell-checking flags domain terms and proper nouns across docs/code
   - ACTION_ZIZMOR # Audits query the GitHub API (401 Unauthorized without a runner token) - cannot function in CI
   - REPOSITORY_DEVSKIM
+  # C# is formatted by .editorconfig and `dotnet format`, which CI verifies; csharpier
+  # formats the same files to a different layout.
+  - CSHARP_CSHARPIER
+  # yamllint and v8r check the workflows; prettier rewrites them.
+  - YAML_PRETTIER
+  # markdownlint checks the documents; the table formatter only pads them.
+  - MARKDOWN_MARKDOWN_TABLE_FORMATTER
   # The documentation site is its own TypeScript project: its CI job typechecks it with the
   # Effect language service and builds it, so the embedded TypeScript linters - which have no
   # config in this repo and would impose a foreign style - are off.
@@ -27,12 +34,12 @@ ADDITIONAL_EXCLUDED_DIRECTORIES:
 # against the files on disk and cannot know them.
 SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: "site/"
 
-# GitHub answers 404 to anonymous non-browser requests for a repository's /stargazers page.
-SPELL_LYCHEE_ARGUMENTS: "--exclude 'stargazers$'"
+# GitHub answers 404 to anonymous non-browser requests for a repository's /stargazers page,
+# and redirects an anonymous request for the private advisory form to its login page.
+SPELL_LYCHEE_ARGUMENTS: "--exclude 'stargazers$' --exclude 'security/advisories/new$'"
 
 # The site's stylesheet uses Tailwind's at-rules and its index.html is a shell whose title the
 # framework writes per page, so the stock CSS and HTML linters have nothing to judge there.
 CSS_STYLELINT_FILTER_REGEX_EXCLUDE: "site/"
 HTML_DJLINT_FILTER_REGEX_EXCLUDE: "site/"
 HTML_HTMLHINT_FILTER_REGEX_EXCLUDE: "site/"
-

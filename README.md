@@ -16,7 +16,23 @@
 
 eThang Agent is an AI agent harness built with .NET and delivered through an Avalonia desktop application.
 
-This document is the project's constitution. It states what the project is for, how it is meant to be built, and the conventions every change is held to. It describes intent, never implementation: what the code contains, which designs were chosen, and how any subsystem works are answered by the code, which is the only source of truth for them.
+This document is the project's constitution. It states what the project is for, how it is meant to be built, and the conventions every change is held to. It describes intent, never implementation: what the code contains, which designs were chosen, and how any subsystem works are answered by the code, which is the only source of truth for them. The [glossary](#glossary) at the end defines the vocabulary it uses.
+
+## Documents
+
+Each document owns one subject; this one is the entry point.
+
+| Document | What it covers |
+| --- | --- |
+| [Contributing](CONTRIBUTING.md) | how a change is proposed, made, and merged |
+| [Governance](GOVERNANCE.md) | roles, decision making, and access continuity |
+| [Roadmap](ROADMAP.md) | where the work is now, and what the project will not do |
+| [Security policy](SECURITY.md) | how to report a vulnerability, and how to verify a release |
+| [Assurance case](ASSURANCE.md) | the security requirements, the threat model, the trust boundaries, and how each guarantee is checked |
+| [Privacy policy](PRIVACY.md) | what the application stores, and what leaves the machine |
+| [Code of conduct](CODE_OF_CONDUCT.md) | the standard for participation |
+| [License](LICENSE) | MIT |
+| [Documentation site](https://agent.ethang.dev) | the guide to using the harness |
 
 ## Overall Goal
 
@@ -111,14 +127,14 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
 - **Test selection**: the runner is Microsoft.Testing.Platform, not VSTest. `dotnet test --filter` is rejected — use `--filter-class`, `--filter-method`, `--filter-trait`, or `--filter-query`.
 - **The fast loop is a documented command**: the suite is split by trait, and the split is what makes an edit cheap. A test that starts a process, opens a listener, or builds a composed container carries `[Trait("Category", "Process")]`; everything else does not, so the fast command is a negative filter over the whole solution:
 
-  ```
+  ```text
   dotnet test eThangAgent.slnx --max-parallel-test-modules 4 --filter-not-trait Category=Process
   ```
 
   Measured on a 24-core machine with the build warm: 7,659 tests in 31 s, against 4 m 15 s for the whole suite. The tier is a boundary, not a label of convenience — a process test that lacks the trait runs on every edit, and a pure test that carries it silently stops running in the fast loop at all. `DoctrineTests` rejects both directions, so the boundary cannot drift: adding a test that spawns something fails the build until it is tagged, and tagging a test that spawns nothing fails it too.
 - **The loaded shape is a documented command**: the suite runs as three commands, and CI runs each as its own job. `eThangAgent.Batch.slnf` is every test project except the two heavyweight ones, which run on their own so they stop competing with the other 24 modules for the machine:
 
-  ```
+  ```text
   dotnet test --solution eThangAgent.Batch.slnf --max-parallel-test-modules 4
   dotnet test tests/eThangAgent.Composition.Tests
   dotnet test tests/eThangAgent.Storage.ACL.Tests
@@ -127,7 +143,7 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
   Module parallelism is pinned explicitly rather than left at the platform default, so the load a test's ceiling has to survive is a property of the harness instead of a guess inside each test. **The pinned count is the machine's core count, never a constant:** every module here spawns child host processes of its own, so four modules on a four-core runner is eight-way oversubscription, and the symptom is a different process-spawning test timing out on each run. Measured on a 24-core machine, the whole suite in one process costs 2m 34s; the split's longest command is the batch, at 2m 32s, and Composition costs 2m 21s and Storage 12s on their own. The gain is not the arithmetic — three processes sharing one saturated machine measured no faster than one — it is that each command runs on its own runner in CI, where the two heavyweight projects stop competing with 24 other modules for cores. `DoctrineTests` holds the filter to the solution, so a new test project cannot join the suite without joining one of the three commands.
 - **Every test command runs with retries, and a retry that passes is a defect to fix**: `--retry-failed-tests 2` is part of the documented commands, supplied by the `Microsoft.Testing.Extensions.Retry` package `tests/Directory.Build.props` references. A single run cannot tell a flaky test from a broken one — both report one failure — and the two have opposite fixes: a broken test needs the code under it repaired, a flaky test needs the race inside the test removed. The retry is what separates them. A run that goes green on a retry names the flaky tests in its own summary, and those names are the work: green on retry is not a pass, it is a report of a race, and the test is made deterministic in the same change rather than left to be retried forever.
 
-  ```
+  ```text
   dotnet test --solution eThangAgent.Batch.slnf --max-parallel-test-modules <cores> --retry-failed-tests 2
   dotnet test tests/eThangAgent.Composition.Tests --retry-failed-tests 2
   dotnet test tests/eThangAgent.Storage.ACL.Tests --retry-failed-tests 2
@@ -136,13 +152,14 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
   A retry reruns only the failures, so a suite that is green on its first attempt costs nothing extra. `--retry-failed-tests-max-tests` bounds the rerun for the case where one change breaks many tests at once, which is the case where retrying is pure delay.
 - **The check on the check is a number, and it ratchets.** Coverage says a line ran; a mutation score says a test would have noticed. Each test job collects its own coverage with `dotnet-coverage collect`, and the gate fails an assembly that drops below `coverage-baseline.json` (a new assembly must clear the 80% minimum); Stryker mutates the domain projects and fails a trunk push below the project's minimum in `mutation-baseline.json`, scoped to the changed files on a pull request. Both run only in CI, and both ratchet: a run that measures higher raises the baseline, and a trunk run commits the raise back, so the number only ever goes up. Both are regenerated by hand the same way:
 
-  ```
+  ```text
   dotnet dotnet-coverage collect "dotnet test eThangAgent.slnx --no-build" -f cobertura -o artifacts/coverage/coverage.xml
   dotnet run --project tools/eThangAgent.CoverageGate -- --baseline coverage-baseline.json --report artifacts/coverage/coverage.xml
   dotnet stryker --project eThangAgent.State.Domain.csproj -t mtp   # from tests/eThangAgent.State.Domain.Tests
   ```
 
 - **A property states the contract for arbitrary input.** CsCheck is referenced by `tests/Directory.Build.props`, so every test project inherits it: a property test needs no package reference of its own. The surfaces that carry an invariant — path confinement, the read-only SQL backstop, the atomic hunk applier, journal identity — are properties rather than examples.
+- **A surface that accepts arbitrary input is fuzzed.** FsCheck is referenced by `tests/Directory.Build.props` alongside CsCheck, so a fuzz test needs no package reference either. A path, URL, SQL statement, document, or tool argument that a caller or a model supplies is exercised by a property over generated input — arbitrary strings as well as structured ones — and not by a table of examples. The generator widens whenever a class of input reaches the surface that it does not yet produce: a property that only replays cases someone wrote down is an example test with a generator attached.
 
 - **A command is budgeted so a hang is visible**: every build, test, or format invocation is
   given a bounded time budget, and the budget is set from the documented measurements above
@@ -184,3 +201,28 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
 - **Performance**: hot paths go through in-process hosting where possible and per-call process spawns are avoided. Stream over loading: read the requested range, then account for the whole. Prefer event-driven flow to polling, and keep steady-state memory small — don't hold what you're not using.
 - **Create tools as you work**: when something useful is missing, add a tool for it rather than working around the gap. Tools are the agent's first-class surface, and a missing capability is a missing tool, not a one-off script.
 - **Prefer tools over scripts**: one-off glue is what scripting is for. When the same or a similar script keeps being written across sessions — file probing, shell-out patterns, query shapes — that is a signal to promote the pattern into a tool with proper validation and format contracts. The model should spend its effort on decisions, not on re-deriving boilerplate.
+
+## Glossary
+
+The vocabulary this document and the code share.
+
+- **Harness** — the application as a whole: the desktop window, the `ethang-agent` launcher, the conversation hosts it starts, and the domains and ACLs behind them. The harness decides what runs next; the model does the work it is handed.
+- **Workspace** — a directory the user opened. It is identified by its normalized path and nothing else, and opening one writes nothing into it.
+- **App database** — the SQLite database at `%LOCALAPPDATA%\eThangAgent\eThangAgent.db`, holding every record the harness keeps: conversations, workspaces, durable state, settings, credentials.
+- **Session** (also **agent**) — one conversation with a model in a workspace. A session runs one turn at a time and holds the grants it was given.
+- **Turn** — one message and everything that follows from it: model responses and tool calls until an answer or an error.
+- **Conversation host** (`eThangAgent.ChildHost`) — the process a session runs in, so a long turn does not block the desktop.
+- **Grant** — what a session is allowed to reach. A tool the session was not granted is not offered to the model and is refused if it is asked for.
+- **Tool** — a way for the model to read information or make a change, with an input contract. Invalid input comes back to the model as a tool result.
+- **Skill** — a procedure the harness loads for a task that matches it.
+- **Workflow** — a C# script for a repeatable job, whose harness calls are named checkpoints recorded in a run journal.
+- **Durable state** — workspace-scoped keys and values in the app database that outlive a conversation.
+- **Experiment ledger** — the record of the scientific loop's hypotheses, predictions, verdicts and observations, kept in durable state.
+- **Workspace UI** — a project-specific Avalonia panel in the workspace's `.ethang/ui`, compiled against the desktop's own assemblies.
+- **Session file** — a markdown file loaded into every session's context; the global one is `AGENTS.md`.
+- **Trusted directory** — an external root a workspace's tools may reach, approved in workspace settings.
+- **Domain** — a project that owns its models, its logic and its boundaries.
+- **Seam** — the interface a domain owns that an implementation behind it satisfies, so that implementation can be replaced.
+- **ACL (anti-corruption layer)** — the project that translates between a domain's language and an external system: a model provider, the file system, the shell, a document format.
+- **Capability** — something the operating system provides — a process, a file mutation, code loading, HTTP, native interop — that a domain reaches only through the ACL that owns it.
+- **DoctrineTests** — the tests that enforce the architecture rules: the capability boundary, the test tiers, the ceiling.

@@ -1,0 +1,46 @@
+# Contributing to eThang Agent
+
+eThang Agent is built in the open under the MIT license. Bug reports, fixes,
+documentation corrections, and proposals are welcome through GitHub issues and
+pull requests.
+
+## Before you start
+
+Open an issue for anything that changes behavior, adds a tool or a skill, or
+touches the release pipeline. A small fix — a typo, a failing test, a broken
+link — can go straight to a pull request.
+
+Security reports do not go in the issue tracker: follow [SECURITY.md](SECURITY.md).
+
+## The change process
+
+1. Open an issue describing what should be true and why.
+2. Branch or fork, and make the change.
+3. Open a pull request. CI builds the solution, runs the test suite, the
+   coverage gate, the mutation gate, the NuGet audit, CodeQL, MegaLinter, and
+   the documentation site build.
+4. A pull request is merged by the workflow once every check on it is green.
+   It is squashed, so one pull request is one commit on `master`.
+
+## Requirements for an acceptable change
+
+The conventions every change is held to are the README's [Development
+Conventions](README.md#development-conventions): the build, the three test
+commands, the coverage and mutation gates, formatting with `dotnet format`, the
+property and fuzz tests, the documentation site, and the rules about comments
+and the database. CI checks them on every pull request.
+
+Two requirements are specific to a contribution:
+
+- **New behavior has tests.** A change that adds or alters behavior adds or
+  alters the tests that state it. A bug fix carries the test that would have
+  caught it. A test that passes only on a retry is a flaky test, not a pass:
+  make it deterministic in the same change.
+- **Commits follow Conventional Commits.** `type(scope): description`, with a
+  type from the fixed set (feat, fix, docs, style, refactor, perf, test, build,
+  ci, chore, revert).
+
+## License
+
+By contributing, you agree that your contributions are licensed under the
+[MIT License](LICENSE).
