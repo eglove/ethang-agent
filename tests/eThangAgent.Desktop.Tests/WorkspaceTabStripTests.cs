@@ -41,8 +41,8 @@ public class WorkspaceTabStripTests
   /// <summary>Every view the workspace offers has a tab, and the strip renders all of them.
   ///     <para>THE COUNT IS ASSERTED, not just the presence of one: a strip that silently
   ///     dropped a tab would leave a view unreachable with nothing on screen saying so.</para>
-  ///     <para>THE UI VIEW IS THE ONE A WORKSPACE OFFERS ONLY WHEN IT AUTHORED A UI, and this
-  ///     fixture authored none, so the strip carries every other view and no UI tab.</para>
+  ///     <para>THE UI TAB IS ALWAYS THERE, first in the strip: this fixture authored no UI, so
+  ///     that tab shows its placeholder page rather than being absent.</para>
   ///     </summary>
   [AvaloniaFact]
   public void TheStrip_RendersATabForEveryWorkspaceView()
@@ -53,9 +53,31 @@ public class WorkspaceTabStripTests
         .First(c => c.Name == "WorkspaceTabStrip");
     Assert.True(strip.IsEffectivelyVisible, "the tab strip must render");
     Assert.Equal(shell.Workbench!.Tabs.Count, strip.ItemCount);
-    WorkspaceView[] offered =
-        [.. Enum.GetValues<WorkspaceView>().Where(view => view != WorkspaceView.Ui)];
+    WorkspaceView[] offered = [.. Enum.GetValues<WorkspaceView>()];
     Assert.Equal(offered, shell.Workbench.Tabs.Select(item => item.View));
+    window.Close();
+  }
+
+  /// <summary>The UI tab opens the placeholder page when the workspace authored no UI: the page
+  ///     says what the tab is for and names the skill that carries the contract, so the tab
+  ///     reads as empty rather than broken.</summary>
+  [AvaloniaFact]
+  public void ClickingTheUiTab_WithNoWorkspaceUi_ShowsThePlaceholder()
+  {
+    (MainWindow window, MainViewModel shell, AgentTabViewModel _) = Show();
+
+    Button ui = window.GetVisualDescendants().OfType<Button>()
+        .First(b => b.Tag is WorkspaceView.Ui);
+    ui.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    Dispatcher.UIThread.RunJobs();
+
+    Assert.Equal(WorkspaceView.Ui, shell.Workbench!.SelectedView);
+    Border placeholder = window.GetVisualDescendants().OfType<Border>()
+        .First(b => b.Name == "UiPlaceholder");
+    Assert.True(placeholder.IsEffectivelyVisible,
+        "the UI tab must show the placeholder page when the workspace authored no UI");
+    Assert.Contains(placeholder.GetVisualDescendants().OfType<TextBlock>(),
+        text => text.Text?.Contains("workspace-ui", StringComparison.Ordinal) == true);
     window.Close();
   }
 

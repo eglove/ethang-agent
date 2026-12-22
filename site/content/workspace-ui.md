@@ -29,7 +29,7 @@ public sealed class WorkspaceUi : IWorkspaceUiEntry
 
 The harness compiles `Main.cs` and every other `.cs` file under `.ethang/ui`, excluding `bin` and `obj`. One public type must implement `IWorkspaceUiEntry`; none or more than one is refused.
 
-The **UI** tab appears when `Main.cs` exists and disappears when you remove it. Saving a change recompiles and replaces the control without restarting the desktop. Compiler errors appear in the panel.
+The **UI** tab is always in the strip. Until `Main.cs` exists it shows a placeholder page; creating the file puts your control there without a restart, and removing it brings the placeholder back. Saving a change recompiles and replaces the control. Compiler errors appear in the panel.
 
 ## Read and act through the context
 

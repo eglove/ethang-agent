@@ -7,10 +7,9 @@ using eThangAgent.WorkspaceUi.ACL;
 namespace eThangAgent.Desktop.Tests;
 
 /// <summary>The workspace's own UI as a tab in the strip.
-///     <para>THE TAB EXISTS BECAUSE THE WORKSPACE AUTHORED ONE. A workspace with no
-///     <c>.ethang/ui</c> carries no UI tab at all, so the strip never offers a control that
-///     cannot load - and the tab follows the entry file, so a UI written while the window is
-///     open gets its tab without the window being reopened.</para></summary>
+///     <para>THE TAB IS ALWAYS IN THE STRIP. A workspace with no <c>.ethang/ui</c> shows the
+///     placeholder page on it rather than a blank pane, and the page gives way to the control
+///     the moment the entry file exists - without the window being reopened.</para></summary>
 public sealed class WorkspaceUiTabTests : IDisposable
 {
   // Named decision (CA2000): every view built here is handed to the workbench, which owns it
@@ -35,11 +34,11 @@ public sealed class WorkspaceUiTabTests : IDisposable
     }
   }
 
-  /// <summary>A workspace that authored a UI opens its strip on it.</summary>
+  /// <summary>The UI tab is the first tab whether or not the workspace authored a UI.
+  ///     </summary>
   [Fact]
-  public async Task Tabs_WhenTheWorkspaceHasAUi_PutsItFirst()
+  public async Task Tabs_AlwaysCarryTheUiTabFirst()
   {
-    _ = WriteUi();
     await using WorkspaceUiViewModel ui = Ui();
     using WorkbenchViewModel workbench = Build(ui);
 
@@ -48,39 +47,80 @@ public sealed class WorkspaceUiTabTests : IDisposable
     Assert.Equal("UI", first.Title);
   }
 
-  /// <summary>A workspace with no UI carries no UI tab, and the agent grid stays first.
-  ///     </summary>
+  /// <summary>A workspace that authored a UI puts the same tab first, with the agents behind
+  ///     it.</summary>
   [Fact]
-  public async Task Tabs_WhenTheWorkspaceHasNoUi_CarriesNoUiTab()
+  public async Task Tabs_WhenTheWorkspaceHasAUi_PutsItFirst()
   {
+    _ = WriteUi();
     await using WorkspaceUiViewModel ui = Ui();
     using WorkbenchViewModel workbench = Build(ui);
 
-    Assert.DoesNotContain(workbench.Tabs, tab => tab.View == WorkspaceView.Ui);
-    Assert.Equal(WorkspaceView.Agents, workbench.Tabs[0].View);
+    Assert.Equal(WorkspaceView.Ui, workbench.Tabs[0].View);
+    Assert.Equal(WorkspaceView.Agents, workbench.Tabs[1].View);
   }
 
-  /// <summary>The point of the watch: a UI written while the window is open gets its tab
-  ///     without the window being reopened.</summary>
+  /// <summary>With no entry file the tab shows the placeholder page and the status line says
+  ///     nothing: there is no UI to compile and nothing to complain about.</summary>
   [Fact]
-  public async Task Tabs_WhenTheUiIsCreated_AppearWithoutARestart()
+  public async Task Ui_WhenTheWorkspaceHasNoUi_ShowsThePlaceholder()
   {
     await using WorkspaceUiViewModel ui = Ui();
     using WorkbenchViewModel workbench = Build(ui);
-    Assert.DoesNotContain(workbench.Tabs, tab => tab.View == WorkspaceView.Ui);
+
+    Assert.False(ui.HasUi);
+    Assert.True(ui.ShowsPlaceholder);
+    Assert.False(ui.HasPage);
+    Assert.Equal(string.Empty, ui.Status);
+  }
+
+  /// <summary>Selecting the UI tab with no UI compiles nothing: there is no source to compile.
+  ///     </summary>
+  [Fact]
+  public async Task Select_WhenTheWorkspaceHasNoUi_CompilesNothing()
+  {
+    int resolved = 0;
+    await using WorkspaceUiViewModel ui = Ui(() =>
+    {
+      resolved++;
+      return Result.Failure<WorkspaceUiContext>(
+          new DomainError("NotLoaded", "a test compiles no UI."));
+    });
+    using WorkbenchViewModel workbench = Build(ui);
+
+    workbench.Select(WorkspaceView.Ui);
+    Assert.Equal(0, resolved);
+    Assert.True(ui.ShowsPlaceholder);
+  }
+
+  /// <summary>The point of the watch: a UI written while the window is open replaces the
+  ///     placeholder without the window being reopened, and the open tab loads it.</summary>
+  [Fact]
+  public async Task Ui_WhenTheEntryFileIsCreated_LoadsUnderTheOpenTab()
+  {
+    int resolved = 0;
+    await using WorkspaceUiViewModel ui = Ui(() =>
+    {
+      resolved++;
+      return Result.Failure<WorkspaceUiContext>(
+          new DomainError("NotLoaded", "a test compiles no UI."));
+    });
+    using WorkbenchViewModel workbench = Build(ui);
+    workbench.Select(WorkspaceView.Ui);
     Task appeared = NextPresenceAsync(ui);
 
     _ = WriteUi();
 
     await appeared.ConfigureAwait(true);
-    Assert.Equal(WorkspaceView.Ui, workbench.Tabs[0].View);
+    Assert.True(ui.HasUi);
+    Assert.False(ui.ShowsPlaceholder);
+    Assert.Equal(1, resolved);
   }
 
-  /// <summary>A UI deleted under an open tab takes its tab with it, and a view that was
-  ///     showing it falls back to the agents rather than to a control that cannot load.
-  ///     </summary>
+  /// <summary>A UI deleted under an open tab keeps the tab and returns to the placeholder: the
+  ///     view is still the UI's, it just has nothing to show.</summary>
   [Fact]
-  public async Task Tabs_WhenTheUiIsRemoved_DisappearAndFallBackToTheAgents()
+  public async Task Ui_WhenTheEntryFileIsRemoved_KeepsTheTabAndReturnsToThePlaceholder()
   {
     string entry = WriteUi();
     await using WorkspaceUiViewModel ui = Ui();
@@ -91,8 +131,11 @@ public sealed class WorkspaceUiTabTests : IDisposable
     File.Delete(entry);
 
     await removed.ConfigureAwait(true);
-    Assert.DoesNotContain(workbench.Tabs, tab => tab.View == WorkspaceView.Ui);
-    Assert.Equal(WorkspaceView.Agents, workbench.SelectedView);
+    Assert.Contains(workbench.Tabs, tab => tab.View == WorkspaceView.Ui);
+    Assert.Equal(WorkspaceView.Ui, workbench.SelectedView);
+    Assert.True(ui.ShowsPlaceholder);
+    Assert.False(ui.HasPage);
+    Assert.Equal(string.Empty, ui.Status);
   }
 
   /// <summary>Selecting the UI tab is what compiles it, and only then.</summary>
@@ -208,6 +251,4 @@ public sealed class WorkspaceUiTabTests : IDisposable
       return ValueTask.CompletedTask;
     }
   }
-
-#pragma warning restore CA2000
 }

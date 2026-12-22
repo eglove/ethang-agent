@@ -278,9 +278,9 @@ internal static class DesktopHost
         session.Services.GetService<IAgentEvents>(),
         session.Services.GetService<AgentSupervisorRegistry>());
 
-    // THE WORKSPACE'S OWN UI, WHEN IT AUTHORED ONE. The view-model watches the entry file and
-    // compiles nothing until the UI tab is opened, so a workspace without a UI pays one shallow
-    // directory watch and its strip carries no UI tab at all.
+    // THE WORKSPACE'S OWN UI. The view-model watches the entry file and compiles nothing until
+    // the UI tab is opened, so a workspace without a UI pays one shallow directory watch and its
+    // UI tab shows the placeholder page.
     // THE SHELL'S ACTING SEAMS ARE INSTALLED AFTER THE SHELL EXISTS: the UI's context is
     // resolved only when its tab is first opened, so the carrier is filled in between.
     WorkspaceUiHostCarrier uiHost = new();

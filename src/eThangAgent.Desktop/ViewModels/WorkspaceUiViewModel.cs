@@ -21,6 +21,9 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   ///     that writes several files compiles once rather than once per file.</summary>
   private static readonly TimeSpan ChangeSettle = TimeSpan.FromMilliseconds(500);
 
+  /// <summary>What the header says while the UI is being built.</summary>
+  private const string Starting = "Starting the workspace UI\u2026";
+
   private readonly string _workspaceRoot;
   private readonly Func<Result<WorkspaceUiContext>> _context;
   private readonly Action<Action> _marshal;
@@ -58,6 +61,7 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
     _marshal = marshal ?? (action => Avalonia.Threading.Dispatcher.UIThread.Post(action));
     _presence = new WorkspaceUiPresenceWatcher(workspaceRoot);
     HasUi = _presence.Present;
+    Status = _presence.Present ? Starting : string.Empty;
     _presence.Changed += OnPresenceChanged;
     _presence.Start();
   }
@@ -68,18 +72,25 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
   public partial Control? Content { get; private set; }
 
   /// <summary>What the tab says while there is no control: that it is starting, or why it
-  ///     could not be built.</summary>
+  ///     could not be built. Empty when there is nothing to report, which is the case for a
+  ///     workspace with no UI to compile.</summary>
   [ObservableProperty]
-  public partial string Status { get; private set; } = "Starting the workspace UI\u2026";
+  public partial string Status { get; private set; } = string.Empty;
 
   /// <summary>Whether the UI is on screen, so the tab can show its status instead.</summary>
   public bool HasPage => Content is not null;
 
   /// <summary>Whether the workspace authors a UI right now: the entry file exists. The tab
-  ///     strip follows this, so a UI written while the window is open gets its tab without the
-  ///     window being reopened, and one deleted under an open tab takes the tab with it.</summary>
+  ///     follows this, so a UI written while the window is open is compiled and shown without
+  ///     the window being reopened, and one deleted under an open tab gives way to the
+  ///     placeholder.</summary>
   [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(ShowsPlaceholder))]
   public partial bool HasUi { get; private set; }
+
+  /// <summary>Whether the tab shows the placeholder page: the workspace has no entry file, so
+  ///     there is no control to show and the tab says what it is for instead.</summary>
+  public bool ShowsPlaceholder => !HasUi;
 
   /// <summary>Compiles the UI and builds its control, once, and shows it.
   ///     <para>THE FIRST SELECTION IS THE LOAD. Every later selection is a no-op, so moving
@@ -95,7 +106,6 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
 
     if (!HasUi)
     {
-      Status = "This workspace has no UI: it needs a .ethang/ui/Main.cs.";
       return Task.CompletedTask;
     }
 
@@ -209,8 +219,8 @@ internal sealed partial class WorkspaceUiViewModel : ObservableObject, IAsyncDis
       return;
     }
 
+    Status = present ? Starting : string.Empty;
     HasUi = present;
-    Status = "Starting the workspace UI\u2026";
     if (!present)
     {
       _ = StopAsync();

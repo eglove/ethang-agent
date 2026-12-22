@@ -20,8 +20,9 @@ output is not the UI's source.
 - `.ethang` is the workspace's harness-facing directory: authored content, versioned with the
   project and reviewed with it. The harness reads `ui/` out of it and nothing else, and opening
   a workspace writes nothing into it.
-- A UI tab appears in the workspace's tab strip as soon as `Main.cs` exists - no restart - and
-  disappears when the file is removed.
+- The workspace's tab strip always carries a UI tab, first in the strip. With no `Main.cs`
+  it shows a placeholder page; creating the file puts the control there at once - no restart -
+  and removing it brings the placeholder back.
 - The UI defines exactly one public class implementing `IWorkspaceUiEntry`. The harness creates
   it and asks it for the control the tab shows.
 

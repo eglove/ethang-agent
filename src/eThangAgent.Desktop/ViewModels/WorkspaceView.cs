@@ -10,9 +10,9 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     <para>EVERY MEMBER IS A VIEW A READER CAN OPEN.</para></summary>
 internal enum WorkspaceView
 {
-  /// <summary>The workspace's own interface, when it authored one. It is the FIRST tab because
-  ///     it is the workspace's face: a workspace that built itself a UI opens on the thing it
-  ///     built, and the agents that maintain it are one click away.</summary>
+  /// <summary>The workspace's own interface. It is the FIRST tab because it is the
+  ///     workspace's face, and it carries the placeholder page when the workspace authored no
+  ///     UI: the agents that maintain the workspace are one click away.</summary>
   Ui,
 
   /// <summary>The agent grid: every agent this workspace is running, one cell each.</summary>

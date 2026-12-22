@@ -32,6 +32,10 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     Database = database ?? DatabaseViewViewModel.CreateUnavailable();
     Tabs =
     [
+      // THE WORKSPACE'S OWN UI IS THE FIRST TAB WHETHER OR NOT THE WORKSPACE AUTHORED ONE: the
+      // tab is where the workspace's interface lives, and one with no .ethang/ui shows the
+      // page that says what the tab is for and how to build one.
+      new WorkspaceTabStripItem(WorkspaceView.Ui, "UI", "This workspace's own interface, built against the desktop"),
       new WorkspaceTabStripItem(WorkspaceView.Agents, "Agents", "The agents running in this workspace"),
       new WorkspaceTabStripItem(WorkspaceView.Workflows, "Workflows", "Workflows, their runs, and the selected run's log"),
       new WorkspaceTabStripItem(WorkspaceView.Ledger, "Ledger", "The scientific-method ledger: what this workspace has learned"),
@@ -39,15 +43,6 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       new WorkspaceTabStripItem(WorkspaceView.Files, "Files", "The workspace's file tree, search, and file viewers"),
       new WorkspaceTabStripItem(WorkspaceView.Database, "Database", "The app's own database: tables, rows, and read-only queries"),
     ];
-
-    // THE WORKSPACE'S OWN UI COMES FIRST, and only when the workspace authored one: a tab that
-    // exists for every workspace would offer a page that cannot load. The tab is added and
-    // removed as the entry file comes and goes, so a UI written while the window is open gets
-    // its tab without the window being reopened.
-    if (ui is { HasUi: true })
-    {
-      Tabs.Insert(0, UiTab());
-    }
 
     ui?.PropertyChanged += OnUiChanged;
 
@@ -73,15 +68,15 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
   ///     selected file's viewer, refreshed by a watch over the workspace root.</summary>
   public FilesViewViewModel Files { get; }
 
-  /// <summary>This workspace's own UI, or null when it authored none.</summary>
+  /// <summary>This workspace's own UI, or null when the host wired none. The tab is in the
+  ///     strip either way: with no UI the tab shows the placeholder page.</summary>
   public WorkspaceUiViewModel? Ui { get; }
 
   /// <summary>The app's own database: the object list, the selected object's rows, and the
   ///     read-only query box. Read-only by construction - it has no writer to offer.</summary>
   public DatabaseViewViewModel Database { get; }
 
-  /// <summary>Every tab the strip shows, in the order it shows them. Observable, because
-  ///     the workspace's own UI tab appears and disappears with the entry file.</summary>
+  /// <summary>Every tab the strip shows, in the order it shows them.</summary>
   public ObservableCollection<WorkspaceTabStripItem> Tabs { get; }
 
   /// <summary>The currently selected view.</summary>
@@ -170,12 +165,9 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
     }
   }
 
-  /// <summary>The UI the workspace authors, as a tab in the strip.</summary>
-  /// <returns>The tab.</returns>
-  private static WorkspaceTabStripItem UiTab() =>
-      new(WorkspaceView.Ui, "UI", "This workspace's own interface, built against the desktop");
-
-  /// <summary>Follows the workspace's UI as it appears and disappears.</summary>
+  /// <summary>Follows the workspace's UI as it appears and disappears: a UI written under an
+  ///     open tab is compiled and shown at once, and one whose entry file goes away leaves the
+  ///     placeholder behind on the same tab.</summary>
   private void OnUiChanged(object? sender, PropertyChangedEventArgs e)
   {
     if (e.PropertyName != nameof(WorkspaceUiViewModel.HasUi))
@@ -183,27 +175,9 @@ internal sealed partial class WorkbenchViewModel : ObservableObject, IDisposable
       return;
     }
 
-    SyncUiTab();
-  }
-
-  /// <summary>Adds the UI tab when the workspace authors a UI and removes it when it stops
-  ///     authoring one. A tab that was showing a UI that went away falls back to the agents,
-  ///     because the view it named no longer exists.</summary>
-  private void SyncUiTab()
-  {
-    WorkspaceTabStripItem? tab = Tabs.FirstOrDefault(item => item.View == WorkspaceView.Ui);
-    bool authored = Ui is { HasUi: true };
-    if (authored && tab is null)
+    if (Ui is { HasUi: true } && SelectedView == WorkspaceView.Ui)
     {
-      Tabs.Insert(0, UiTab());
-    }
-    else if (!authored && tab is not null)
-    {
-      _ = Tabs.Remove(tab);
-      if (SelectedView == WorkspaceView.Ui)
-      {
-        Select(WorkspaceView.Agents);
-      }
+      _ = Ui.ActivateAsync();
     }
   }
 

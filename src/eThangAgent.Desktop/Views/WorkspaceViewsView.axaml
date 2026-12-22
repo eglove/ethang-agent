@@ -13,8 +13,8 @@
   <Panel IsVisible="{Binding !IsAgentsSelected, Mode=OneWay, FallbackValue=False}">
     <!-- THE WORKSPACE'S OWN UI. The pane hosts the control the workspace's own source
          built, compiled against the assemblies this window already runs and handed the
-         workspace's seams directly. It exists only when the workspace authored a
-         .ethang/ui, and it compiles nothing until the tab is selected. -->
+         workspace's seams directly. A workspace with no .ethang/ui shows the placeholder
+         page there, and nothing compiles until the tab is selected. -->
     <Panel x:Name="WorkspaceUiPane"
            IsVisible="{Binding IsUiSelected, Mode=OneWay}">
       <views:WorkspaceUiView DataContext="{Binding Ui}"/>

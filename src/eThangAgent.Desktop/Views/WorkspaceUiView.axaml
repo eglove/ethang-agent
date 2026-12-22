@@ -5,13 +5,15 @@
              x:DataType="vm:WorkspaceUiViewModel">
   <!-- THE WORKSPACE'S OWN INTERFACE. The control is built by the workspace's own source and
        placed straight into this pane: it is an Avalonia control in the window's tree, not a
-       page in a browser, so it reads the harness's seams directly. -->
+       page in a browser, so it reads the harness's seams directly. A workspace with no
+       .ethang/ui/Main.cs shows the placeholder page instead of a blank pane. -->
   <DockPanel>
     <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="8,6,8,4">
       <TextBlock Text="UI" FontWeight="SemiBold" Opacity="0.8" VerticalAlignment="Center"/>
       <TextBlock x:Name="UiStatusText" Text="{Binding Status}" Margin="10,0,0,0"
                  VerticalAlignment="Center" FontSize="11.5" Opacity="0.7"
-                 TextWrapping="Wrap"/>
+                 TextWrapping="Wrap"
+                 IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
       <Button DockPanel.Dock="Right" HorizontalAlignment="Right" Padding="8,2"
               FontSize="11.5" Command="{Binding ReloadCommand}"
               IsVisible="{Binding HasPage}"
@@ -19,6 +21,23 @@
         <TextBlock Text="Reload"/>
       </Button>
     </DockPanel>
-    <ContentControl x:Name="UiPane" Content="{Binding Content}"/>
+    <Panel>
+      <ContentControl x:Name="UiPane" Content="{Binding Content}"/>
+      <!-- THE PLACEHOLDER PAGE: what the tab is for and how to get one. Shown whenever the
+           workspace has no entry file, which includes a host that wired no UI view-model at
+           all, so the pane is never blank. -->
+      <Border x:Name="UiPlaceholder"
+              IsVisible="{Binding ShowsPlaceholder, FallbackValue=True}">
+        <StackPanel MaxWidth="620" Spacing="10" Margin="24"
+                    VerticalAlignment="Center" HorizontalAlignment="Center">
+          <TextBlock Text="This workspace has no UI yet" FontSize="16" FontWeight="SemiBold"
+                     TextAlignment="Center" Opacity="0.85"/>
+          <TextBlock TextWrapping="Wrap" TextAlignment="Center" Opacity="0.7" FontSize="13"
+                     Text="A workspace can carry its own interface: C# source in .ethang/ui/Main.cs that the harness compiles into a control shown in this tab. The control is handed the workspace's own services - git, workflows, ledger, state, files, and agents - directly, so it reads and acts through the same seams the desktop's own views use."/>
+          <TextBlock TextWrapping="Wrap" TextAlignment="Center" Opacity="0.7" FontSize="13"
+                     Text="Load the workspace-ui skill for the entry-point contract and the full API, then ask an agent in this workspace to build the panel."/>
+        </StackPanel>
+      </Border>
+    </Panel>
   </DockPanel>
 </UserControl>

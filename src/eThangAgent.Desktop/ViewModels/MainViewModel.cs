@@ -56,8 +56,8 @@ internal sealed record MainViewModelOptions
   ///     construction, so every surface downstream compares one spelling of one directory.</summary>
   public string? WorkspaceRoot { get; init; }
 
-  /// <summary>This workspace's own UI, when it authored one. Null = the workspace has no
-  ///     <c>.ethang/ui</c>, so the strip carries no UI tab at all.</summary>
+  /// <summary>This workspace's own UI. Null = the host wired no UI view-model, so the UI
+  ///     tab shows its placeholder page and nothing is compiled.</summary>
   public WorkspaceUiViewModel? WorkspaceUi { get; init; }
 
   /// <summary>Builds the bound workspace's own services — the seams its views and dialogs read
@@ -3270,7 +3270,8 @@ internal sealed partial class MainViewModel : ObservableObject
           path => OpenFileAsync(path)),
       BuildFilesView(services, workspaceRoot),
       BuildWorkspaceLedgerView(services),
-      // The workspace's own UI: present only when the workspace authored one.
+      // The workspace's own UI, or null when the host wired none: the tab shows its
+      // placeholder page either way.
       WorkspaceUi,
       // The app's own database: read-only, over the same seam the db_query tool uses.
       new DatabaseViewViewModel(
