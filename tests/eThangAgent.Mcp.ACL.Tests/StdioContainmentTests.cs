@@ -57,6 +57,33 @@ public class StdioContainmentTests
     }
   }
 
+
+  // ---- launch command resolution: a .cmd shim starts by bare name ----
+
+  [Fact]
+  public async Task Spawn_Starts_A_Cmd_Shim_By_Bare_Name()
+  {
+    string dir = TestTempRoot.CreateDirectory("mcp-shim-spawn").FullName;
+    await File.WriteAllTextAsync(Path.Combine(dir, "ethang-stub.cmd"),
+        "@echo off\r\n\"" + StubExe + "\" %*\r\n", TestContext.Current.CancellationToken).ConfigureAwait(true);
+    string previousPath = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+    Environment.SetEnvironmentVariable("PATH", dir + Path.PathSeparator + previousPath);
+    SdkMcpClientSessionFactory factory = new();
+    try
+    {
+      McpServerConfig config = new(1, "shim", McpTransport.Stdio, "ethang-stub", "[]", "{}", "{}", null,
+          McpApprovalState.Approved, null, DateTimeOffset.UtcNow);
+      McpConnectResult result = await factory.ConnectAsync(config, TestContext.Current.CancellationToken).ConfigureAwait(true);
+      ContainedStdioSession session = AssertSuccess(result);
+      await session.DisposeAsync().ConfigureAwait(true);
+    }
+    finally
+    {
+      Environment.SetEnvironmentVariable("PATH", previousPath);
+      await factory.DisposeAsync().ConfigureAwait(true);
+    }
+  }
+
   // ---- B2: kill-on-close Job Object ----
 
   [Fact]

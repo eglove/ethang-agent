@@ -24,6 +24,26 @@ public class SdkMcpClientSessionFactoryTests
       2, name, McpTransport.Http, url, "[]", "{}", headersJson, null,
       McpApprovalState.Approved, null, DateTimeOffset.UtcNow);
 
+
+  // ---- launch command resolution (Windows PATHEXT) ----
+
+  [Fact]
+  public void ResolveLaunchCommand_Finds_A_Cmd_Shim_By_Bare_Name()
+  {
+    string dir = TestTempRoot.CreateDirectory("mcp-shim").FullName;
+    string shim = Path.Combine(dir, "npx.cmd");
+    File.WriteAllText(shim, "@echo off");
+    string resolved = SdkMcpClientSessionFactory.ResolveLaunchCommand("npx", [dir], ".COM;.EXE;.BAT;.CMD");
+    Assert.Equal(shim, resolved, ignoreCase: true);
+  }
+
+  [Fact]
+  public void ResolveLaunchCommand_Leaves_An_Unresolvable_Command_Verbatim()
+  {
+    string dir = TestTempRoot.CreateDirectory("mcp-noshim").FullName;
+    Assert.Equal("npx", SdkMcpClientSessionFactory.ResolveLaunchCommand("npx", [dir], ".COM;.EXE;.BAT;.CMD"));
+  }
+
   // ---- option builders (pure functions over the config) ----
 
   [Fact]

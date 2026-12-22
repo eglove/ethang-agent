@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using eThangAgent.ToolDomain;
 using eThangAgent.ToolDomain.Mcp;
 using eThangAgent.Windows.ACL;
 using ModelContextProtocol.Client;
@@ -26,6 +27,18 @@ public sealed class SdkMcpClientSessionFactory : IMcpClientSessionPool, IAsyncDi
   ///     (the reaping tests hold the object, whose HasExited/WaitForExitAsync stay
   ///     valid after the process dies). Null in production.</summary>
   internal Action<Process>? TestServerProcessSpawned { get; set; }
+
+  /// <summary>The file the operating system would start for one launch command: a bare name
+  ///     is resolved across the supplied directories in PATHEXT order, so a command published
+  ///     as a .cmd shim can be started at all. An unresolvable command is returned verbatim, so
+  ///     the spawn failure names what the caller configured.</summary>
+  internal static string ResolveLaunchCommand(string command, IEnumerable<string> pathDirectories, string? pathext) =>
+      ExecutableResolution.Resolve(command, pathDirectories, pathext) ?? command;
+
+  /// <summary>The parent process's PATH directories, in order.</summary>
+  private static string[] PathDirectories() =>
+      (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+          .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries);
 
   /// <summary>Builds the stdio transport options for one server config: command,
   ///     args, name, and the environment allowlist (defaults + configured, never the
@@ -249,7 +262,7 @@ public sealed class SdkMcpClientSessionFactory : IMcpClientSessionPool, IAsyncDi
   {
     ProcessStartInfo psi = new()
     {
-      FileName = options.Command,
+      FileName = ResolveLaunchCommand(options.Command, PathDirectories(), Environment.GetEnvironmentVariable("PATHEXT")),
       UseShellExecute = false,
       CreateNoWindow = true,
       RedirectStandardInput = true,
