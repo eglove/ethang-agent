@@ -85,6 +85,7 @@
   <Project Path="tests/eThangAgent.Cli.Tests/eThangAgent.Cli.Tests.csproj" />
   <Project Path="tests/eThangAgent.Installer.Tests/eThangAgent.Installer.Tests.csproj" />
   <Folder Name="/tools/">
+    <Project Path="tools/eThangAgent.CoverageGate/eThangAgent.CoverageGate.csproj" />
     <Project Path="tools/eThangAgent.Release/eThangAgent.Release.csproj" />
   </Folder>
 </Solution>

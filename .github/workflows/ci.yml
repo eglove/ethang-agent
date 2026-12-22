@@ -137,6 +137,164 @@ jobs:
             ./TestResults/**/*.log
           if-no-files-found: ignore
 
+  # The coverage gate: dotnet-coverage collect wraps the whole suite so the child host
+  # processes a test starts are measured too, and the gate compares each production
+  # assembly against the checked-in baseline. The MTP coverage extension was tried first
+  # and reported 0% for assemblies whose tests had just passed, so it is not used here.
+  coverage:
+    name: Coverage gate
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Build
+        run: dotnet build eThangAgent.slnx -c Release --nologo
+
+      - name: Restore tools
+        run: dotnet tool restore
+
+      - name: Collect coverage
+        run: dotnet dotnet-coverage collect "dotnet test eThangAgent.slnx -c Release --no-build --max-parallel-test-modules 2 --retry-failed-tests 2" -f cobertura -o artifacts/coverage/coverage.xml --nologo
+
+      - name: Coverage gate
+        run: dotnet run --project tools/eThangAgent.CoverageGate -c Release -- --baseline coverage-baseline.json --report artifacts/coverage/coverage.xml
+
+      - name: Upload coverage report
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: artifacts/coverage/coverage.xml
+          if-no-files-found: ignore
+
+  # The mutation score is the check on the check: coverage says a line ran, a mutant says a
+  # test would have noticed it. Stryker runs from the test project's directory, because the
+  # solution context analyses every project in the solution before mutating anything. On a
+  # pull request the run is scoped to the files the branch changed (--since) and reports
+  # without gating; on a trunk push it mutates the whole project and fails below the
+  # checked-in break-at. The report is cached so the next run prints the score delta.
+  mutation:
+    name: Mutation (Stryker, ${{ matrix.project }})
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - project: Capability
+            break-at: 51
+          - project: Conversation
+            break-at: 68
+          - project: Skill
+            break-at: 69
+          - project: Workflow
+            break-at: 43
+          - project: Model
+            break-at: 63
+          - project: State
+            break-at: 53
+          - project: Agent
+            break-at: 58
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Restore tools
+        run: dotnet tool restore
+
+      - name: Restore previous mutation report
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: artifacts/stryker-${{ matrix.project }}
+          key: stryker-${{ matrix.project }}-${{ github.sha }}
+          restore-keys: |
+            stryker-${{ matrix.project }}-
+
+      - name: Snapshot the cached report
+        shell: pwsh
+        run: |
+          $report = 'artifacts/stryker-${{ matrix.project }}/reports/mutation-report.json'
+          if (Test-Path $report) {
+            Copy-Item $report 'artifacts/stryker-${{ matrix.project }}-previous.json'
+          }
+
+      - name: Resolve mutation scope
+        shell: pwsh
+        run: |
+          if ('${{ github.event_name }}' -eq 'pull_request') {
+            'STRYKER_SCOPE=--since origin/${{ github.base_ref }}' | Out-File -FilePath $env:GITHUB_ENV -Append
+            'STRYKER_BREAK=0' | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+          else {
+            'STRYKER_SCOPE=' | Out-File -FilePath $env:GITHUB_ENV -Append
+            'STRYKER_BREAK=${{ matrix.break-at }}' | Out-File -FilePath $env:GITHUB_ENV -Append
+          }
+
+      - name: Run Stryker
+        working-directory: tests/eThangAgent.${{ matrix.project }}.Domain.Tests
+        run: dotnet stryker --project eThangAgent.${{ matrix.project }}.Domain.csproj -t mtp -r Json -r ClearText -O ${{ github.workspace }}/artifacts/stryker-${{ matrix.project }} --skip-version-check --break-on-initial-test-failure --break-at $env:STRYKER_BREAK --threshold-low $env:STRYKER_BREAK --threshold-high 80 $env:STRYKER_SCOPE
+
+      - name: Print the score delta
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          function Get-MutationScore([string] $path) {
+            if (-not (Test-Path $path)) { return $null }
+            $report = Get-Content $path -Raw | ConvertFrom-Json
+            $detected = 0
+            $undetected = 0
+            foreach ($file in $report.files.PSObject.Properties) {
+              foreach ($mutant in $file.Value.mutants) {
+                switch ($mutant.status) {
+                  'Killed' { $detected++ }
+                  'Timeout' { $detected++ }
+                  'Survived' { $undetected++ }
+                  'NoCoverage' { $undetected++ }
+                }
+              }
+            }
+            if ($detected + $undetected -eq 0) { return $null }
+            return [math]::Round(100 * $detected / ($detected + $undetected), 2)
+          }
+          $now = Get-MutationScore 'artifacts/stryker-${{ matrix.project }}/reports/mutation-report.json'
+          $was = Get-MutationScore 'artifacts/stryker-${{ matrix.project }}-previous.json'
+          if ($null -eq $now) { Write-Host 'mutation score: no mutants in scope'; exit 0 }
+          if ($null -eq $was) { Write-Host "mutation score: $now % (no cached score)"; exit 0 }
+          $delta = [math]::Round($now - $was, 2)
+          Write-Host "mutation score: $now % (previous $was %, delta $delta)"
+
+      - name: Upload mutation report
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-${{ matrix.project }}
+          path: artifacts/stryker-${{ matrix.project }}/reports/mutation-report.json
+          if-no-files-found: ignore
+
   # Known-vulnerable NuGet packages, direct and transitive. dotnet package list exits 0 even
   # when it reports a finding, so the JSON is parsed and the step fails on any entry.
   nuget-audit:
@@ -191,7 +349,7 @@ jobs:
       # GitHub's dependency-submission workflow restores EVERY project in the repository,
       # including the probes and stubs the solution does not carry, so a package conflict in
       # one of those fails there and nowhere else. The same restore runs here.
-      - name: Restore projects outside the solution
+      - name: Build projects outside the solution
         shell: pwsh
         run: |
           $inSolution = @{}
@@ -204,14 +362,14 @@ jobs:
             }
           $failed = @()
           foreach ($project in $outside) {
-            dotnet restore $project.FullName --nologo
+            dotnet build $project.FullName -c Release --nologo
             if ($LASTEXITCODE -ne 0) { $failed += $project.FullName }
           }
           if ($failed.Count -gt 0) {
-            $failed | ForEach-Object { Write-Host "::error::restore failed: $_" }
+            $failed | ForEach-Object { Write-Host "::error::build failed: $_" }
             exit 1
           }
-          Write-Host "Restored $($outside.Count) project(s) outside the solution."
+          Write-Host "Built $($outside.Count) project(s) outside the solution."
 
   # The workflows are the highest-privilege code in the repository: they hold the Cloudflare
   # deploy token, the winget token, and a PAT, and they can push commits. online-audits is off

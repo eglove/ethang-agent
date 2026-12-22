@@ -120,6 +120,16 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
   ```
 
   A retry reruns only the failures, so a suite that is green on its first attempt costs nothing extra. `--retry-failed-tests-max-tests` bounds the rerun for the case where one change breaks many tests at once, which is the case where retrying is pure delay.
+- **The check on the check is a number, and it ratchets.** Coverage says a line ran; a mutation score says a test would have noticed. CI collects coverage with `dotnet-coverage collect` over the whole suite and fails an assembly that drops below `coverage-baseline.json` (a new assembly must clear the 80% minimum); Stryker mutates the domain projects and fails a trunk push below its checked-in break-at, scoped to the changed files on a pull request. Both run only in CI, and both are re-baselined deliberately by regenerating the baseline in the same change that earns it:
+
+  ```
+  dotnet dotnet-coverage collect "dotnet test eThangAgent.slnx --no-build" -f cobertura -o artifacts/coverage/coverage.xml
+  dotnet run --project tools/eThangAgent.CoverageGate -- --baseline coverage-baseline.json --report artifacts/coverage/coverage.xml
+  dotnet stryker --project eThangAgent.State.Domain.csproj -t mtp   # from tests/eThangAgent.State.Domain.Tests
+  ```
+
+- **A property states the contract for arbitrary input.** CsCheck is referenced by `tests/Directory.Build.props`, so every test project inherits it: a property test needs no package reference of its own. The surfaces that carry an invariant — path confinement, the read-only SQL backstop, the atomic hunk applier, journal identity — are properties rather than examples.
+
 - **A command is budgeted so a hang is visible**: every build, test, or format invocation is
   given a bounded time budget, and the budget is set from the documented measurements above
   rather than from a wish not to be interrupted. A single test project gets a few minutes; the

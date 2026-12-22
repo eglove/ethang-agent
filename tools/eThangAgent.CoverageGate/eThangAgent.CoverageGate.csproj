@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>eThangAgent.CoverageGate</AssemblyName>
+    <RootNamespace>eThangAgent.CoverageGate</RootNamespace>
+  </PropertyGroup>
+</Project>
