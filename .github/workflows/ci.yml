@@ -256,7 +256,24 @@ jobs:
 
       - name: Run Stryker
         working-directory: tests/eThangAgent.${{ matrix.project }}.Domain.Tests
-        run: dotnet stryker --project eThangAgent.${{ matrix.project }}.Domain.csproj -t mtp -r Json -r ClearText -O ${{ github.workspace }}/artifacts/stryker-${{ matrix.project }} --skip-version-check --break-on-initial-test-failure --break-at $env:STRYKER_BREAK --threshold-low $env:STRYKER_BREAK --threshold-high 80 $env:STRYKER_SCOPE
+        shell: pwsh
+        run: |
+          $arguments = @(
+            'stryker'
+            '--project', 'eThangAgent.${{ matrix.project }}.Domain.csproj'
+            '-t', 'mtp'
+            '-r', 'Json'
+            '-r', 'ClearText'
+            '-O', '${{ github.workspace }}/artifacts/stryker-${{ matrix.project }}'
+            '--skip-version-check'
+            '--break-on-initial-test-failure'
+            '--break-at', $env:STRYKER_BREAK
+            '--threshold-low', $env:STRYKER_BREAK
+            '--threshold-high', '80'
+          )
+          if ($env:STRYKER_SCOPE) { $arguments += $env:STRYKER_SCOPE.Split(' ') }
+          dotnet @arguments
+          exit $LASTEXITCODE
 
       - name: Print the score delta
         if: success() || failure()
