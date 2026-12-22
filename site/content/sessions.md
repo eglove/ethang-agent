@@ -21,9 +21,13 @@ The interrupt action stops the current turn. The session remains open, and its t
 
 ## Add another agent
 
-The **+** control adds another session in the workspace. A model can also launch a sibling agent with `agent.launch`. That agent starts with the prompt it was given, inherits nothing from the caller's conversation, and appears in a cell beside the caller.
+The **+** control adds another session in the workspace. A model can also launch an agent with `agent.launch`, and the launch states where the new agent goes.
 
-Each launch creates another session and host process. Use separate agents for independent work that benefits from a separate context.
+- **Beside you** (`requestedBy: "user"`): you asked for the agent, so it opens as a cell next to yours and you can see and steer it.
+- **In the background** (`requestedBy: "self"`): the model started the agent on its own initiative. It gets no cell, and its spend rolls into the statusline cost of the agent that started it — while the work runs and after the session is reopened.
+- **In your place**: at a context ceiling the agent hands its work to a successor, which takes over the cell the handoff came from. The old conversation stays on record in **Sessions**.
+
+A launched agent starts with the prompt it was given and inherits nothing from the caller's conversation. Each launch creates another session and host process. Use separate agents for independent work that benefits from a separate context.
 
 A workspace UI can also start a background agent with no cell or tab. See [Workspace UI context](/docs/workspace-ui-context) for that API.
 

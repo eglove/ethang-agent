@@ -234,11 +234,17 @@ public static class ExecGuide
         the user's "+"    a person adds a cell by hand
         agent.launch      you start a SIBLING agent in your own workspace
 
-        Tools.Invoke("agent.launch", new { timeoutSeconds = 30, prompt = "audit the retry path" })
+        Tools.Invoke("agent.launch", new { timeoutSeconds = 30, prompt = "audit the retry path", requestedBy = "self" })
         → id=<guid> status=running
 
+    WHERE IT GOES IS 'requestedBy', WHICH IS REQUIRED: "user" when the user asked for this
+    agent (it opens as a cell beside yours, exactly as /new does), "self" when you are starting
+    it on your own initiative (it runs in the BACKGROUND with no cell, and its spend rolls into
+    your own statusline cost). At a context handoff pass "self": the harness replaces your cell
+    with the new agent's.
+
     A SIBLING, NOT A SUBORDINATE. The agent that call starts is a peer, recorded as nobody's:
-    it carries no owner and no nesting fact, it runs in YOUR workspace and appears as a cell beside yours. It is indistinguishable from a cell the user opened by hand
+    it carries no owner and no nesting fact, it runs in YOUR workspace. It is indistinguishable from a cell the user opened by hand
     apart from its creation time, its label, and its prompt.
     Nothing it produces is reported back to you, and you supervise neither its work nor its turn.
 
@@ -251,7 +257,7 @@ public static class ExecGuide
     returns.
 
     Optional 'label' names the cell it gets, which is how a caller that starts several agents
-    keeps them apart; optional 'model' serves that agent, and omitting it inherits this
+    keeps them apart; optional 'choice' serves that agent, and omitting it inherits this
     workspace's choice. There is no spawn tool and no fan-out, nothing caps an agent by nesting,
     and no launch turns one agent into many: starting one CREATES AN AGENT, which is all it is.
 

@@ -17,6 +17,10 @@ namespace eThangAgent.Storage.ACL;
 ///     carrying its id. Cross-session attribution now belongs to the CHAIN, which owns a step's
 ///     session (<c>chain_steps.session_id</c>) and is priced by <c>SqliteChainSessionCostSource</c>.
 ///     </para>
+///     <para>THE ONE ROLLUP IS THE BACKGROUND AGENT'S: a session the model started on its own
+///     initiative runs with no cell, and its spend counts toward the statusline of the agent
+///     that started it. That link is <c>background_agents</c>, walked transitively, and it is
+///     the only cross-session attribution a session summary performs.</para>
 ///     <para>THE CONSEQUENCE FOR HISTORY IS STATED RATHER THAN HIDDEN: rows written by a
 ///     pre-#334 child agent are attributed to that child's own id, so a historical root
 ///     session's summary no longer includes its old children's spend. The rows are still there
@@ -395,14 +399,28 @@ public sealed class SqliteUsageQueries(AppDatabase database) : IUsageQueries
     return tally;
   }
 
+  /// <summary>One session's usage rows: its own, plus the rows of every session linked to it
+  ///     as a background agent, walked transitively so a background agent's own background
+  ///     agents reach the statusline that started the work.
+  ///     <para>THE WALK IS A RECURSIVE CTE OVER background_agents, and UNION rather than UNION
+  ///     ALL makes a cycle terminate instead of looping.</para></summary>
+  private const string SessionUsageSql =
+      @"WITH RECURSIVE tree(id) AS (
+          SELECT @root
+          UNION
+          SELECT b.agent_session_id FROM background_agents b JOIN tree t ON b.parent_session_id = t.id
+        )
+        SELECT e.payload_json AS ""PayloadJson""
+        FROM agent_events e
+        JOIN tree t ON e.agent_id = t.id
+        WHERE e.type = 'usage'
+        ORDER BY e.id;";
+
   private static async Task<List<UsageRow>> ReadRowsAsync(AppDbContext context, string rootId,
       CancellationToken ct)
   {
-    List<string> payloads = await context.AgentEvents
-        .AsNoTracking()
-        .Where(row => row.Type == "usage" && row.AgentId == rootId)
-        .OrderBy(row => row.Id)
-        .Select(row => row.PayloadJson)
+    List<string> payloads = await context.Database
+        .SqlQueryRaw<string>(SessionUsageSql, new SqliteParameter("@root", rootId))
         .ToListAsync(ct).ConfigureAwait(false);
     List<UsageRow> rows = [];
     foreach (string payload in payloads)

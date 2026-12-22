@@ -270,12 +270,51 @@ internal sealed class StatusViewModel(string modelId, string effort) : INotifyPr
   {
     ArgumentNullException.ThrowIfNull(row);
     _usage.Add(row);
+    UsageRecorded?.Invoke(row);
     RenderUsage();
     if (row.ServedModelId is { Length: > 0 } served
         && string.Equals(row.CallClass, MainLoopCallClass, StringComparison.Ordinal))
     {
       ModelId = served;
     }
+  }
+
+  /// <summary>Raised for every call added to this statusline's tally, whether it was this
+  ///     session's own call or a background agent's rolled-up one.
+  ///     <para>THE SHELL SUBSCRIBES A BACKGROUND AGENT'S STATUSLINE TO THE REQUESTING CELL'S,
+  ///     so a background agent's own background agents reach the visible cell through the same
+  ///     event, each row carried up once per level.</para></summary>
+  public event Action<UsageRow>? UsageRecorded;
+
+  /// <summary>Whether this statusline's spend includes at least one background agent, so the
+  ///     hover breakdown says what the number covers.</summary>
+  private bool _includesBackground;
+
+  /// <summary>Notes that this statusline's spend includes a background agent. Idempotent: the
+  ///     breakdown states the fact once however many agents it covers.</summary>
+  public void NoteBackgroundAgent()
+  {
+    if (_includesBackground)
+    {
+      return;
+    }
+
+    _includesBackground = true;
+    RenderUsage();
+  }
+
+  /// <summary>Adds one background agent's call to this statusline's tally.
+  ///     <para>IT NEVER MOVES <see cref="ModelId"/>: the background agent's model is not the
+  ///     model this session is served by, and a bar that renamed itself to the background
+  ///     agent's model would claim a serving model that never served this conversation.</para>
+  ///     </summary>
+  /// <param name="row">The call the background agent recorded.</param>
+  public void AddBackgroundUsage(UsageRow row)
+  {
+    ArgumentNullException.ThrowIfNull(row);
+    _usage.Add(row);
+    UsageRecorded?.Invoke(row);
+    RenderUsage();
   }
 
   /// <summary>Re-renders both cost strings from the accumulator.</summary>
@@ -302,10 +341,11 @@ internal sealed class StatusViewModel(string modelId, string effort) : INotifyPr
     string estimates = totals.EstimatedCalls > 0
         ? $" · {totals.EstimatedCalls} estimated call(s)"
         : "";
+    string background = _includesBackground ? " · includes background agents" : "";
     CostBreakdownText = $"{FormatTokens((int)Math.Min(totals.TotalTokens, int.MaxValue))} tokens "
         + $"({FormatTokens((int)Math.Min(totals.InputTokens, int.MaxValue))} in · "
         + $"{FormatTokens((int)Math.Min(totals.OutputTokens, int.MaxValue))} out) · "
-        + $"{totals.Calls} call(s){unpriced}{estimates}";
+        + $"{totals.Calls} call(s){unpriced}{estimates}{background}";
   }
 
   /// <summary>Formats a cost: cents and below keep four decimals so a single cheap call is

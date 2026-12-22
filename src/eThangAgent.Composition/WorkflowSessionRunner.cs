@@ -43,7 +43,8 @@ public sealed class WorkflowSessionRunner : IWorkflowSessionRunner, IDisposable
   {
     ArgumentNullException.ThrowIfNull(request);
     Result<AgentId> started = await _launch
-        .StartAsync(new AgentLaunchRequest(request.Prompt, request.Label, request.Choice), ct)
+        .StartAsync(new AgentLaunchRequest(request.Prompt, AgentLaunchPlacement.Background,
+            request.Label, request.Choice), ct)
         .ConfigureAwait(false);
     if (!started.IsSuccess)
     {

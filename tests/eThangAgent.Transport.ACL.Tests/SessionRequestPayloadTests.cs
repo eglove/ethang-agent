@@ -36,8 +36,43 @@ public class SessionRequestPayloadTests
         .OrderBy(n => n, StringComparer.Ordinal)];
 
     Assert.Equal(
-        ["Choice", "Label", "Prompt", "RequestId", "SiblingOfWorkspaceId"],
+        ["Choice", "Label", "Placement", "Prompt", "RequestId", "WorkspaceId"],
         members);
+  }
+
+  /// <summary>WHERE THE NEW SESSION GOES TRAVELS AS ITS OWN MEMBER: a sibling cell, the
+  ///     background, or in place of the requesting cell. The workspace scopes both the sibling
+  ///     and the background placement, so both carry it.</summary>
+  [Fact]
+  public void SessionRequestPayload_CarriesThePlacementAndTheWorkspace()
+  {
+    SessionRequestPayload payload = new("req-3", "go")
+    {
+      WorkspaceId = "ws-alpha",
+      Placement = SessionRequestPlacements.Background,
+    };
+
+    string json = JsonSerializer.Serialize(payload);
+    SessionRequestPayload? parsed = JsonSerializer.Deserialize<SessionRequestPayload>(json);
+
+    Assert.NotNull(parsed);
+    Assert.Equal(payload, parsed);
+    Assert.Equal("ws-alpha", parsed.WorkspaceId);
+    Assert.Equal("background", parsed.Placement);
+  }
+
+  /// <summary>A CHAIN LAUNCH NAMES NO PLACEMENT: it continues the session that asked, which is
+  ///     the shape the wire carried before placements existed, so its serialized form is
+  ///     unchanged.</summary>
+  [Fact]
+  public void SessionRequestPayload_WithoutAPlacement_OmitsItFromTheWire()
+  {
+    SessionRequestPayload payload = new("req-4", "go");
+
+    string json = JsonSerializer.Serialize(payload);
+
+    Assert.DoesNotContain("Placement", json, StringComparison.Ordinal);
+    Assert.DoesNotContain("WorkspaceId", json, StringComparison.Ordinal);
   }
 
   /// <summary>A SESSION-REQUEST CARRIES A PROMPT AND NOTHING ELSE: the serialized form is the

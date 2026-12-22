@@ -134,6 +134,7 @@ public static class WorkspaceComposition
         .AddSingleton(sp => sp.GetRequiredService<IMcpServerAccessProvider>()
             .ForWorkspace(sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
         .AddSingleton<IUsageQueries, SqliteUsageQueries>()
+        .AddSingleton<IBackgroundAgentLinks, SqliteBackgroundAgentLinks>()
         // The Database view reads the app's own database through the same read-only seam the
         // db_query tool uses, so the view works with no agent open and has no write path.
         .AddSingleton<ISelfDatabaseAccess, SqliteSelfDatabaseAccess>()

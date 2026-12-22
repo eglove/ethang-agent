@@ -14,7 +14,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261220034612_AddWatchdogEventWorkspace";
+    public override string LastMigrationId => "20261222015204_AddBackgroundAgentLinks";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -181,6 +181,29 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Key");
 
                 b.ToTable("app_preferences");
+            });
+
+        modelBuilder.Entity("eThangAgent.Storage.ACL.Ef.BackgroundAgentRow", b =>
+            {
+                b.Property<string>("AgentSessionId")
+                    .HasColumnType("TEXT")
+                    .HasColumnName("agent_session_id");
+
+                b.Property<string>("CreatedAt")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("created_at");
+
+                b.Property<string>("ParentSessionId")
+                    .IsRequired()
+                    .HasColumnType("TEXT")
+                    .HasColumnName("parent_session_id");
+
+                b.HasKey("AgentSessionId");
+
+                b.HasIndex(new[] { "ParentSessionId" }, "ix_background_agents_parent");
+
+                b.ToTable("background_agents");
             });
 
         modelBuilder.Entity("eThangAgent.Storage.ACL.Ef.CommandRunRow", b =>

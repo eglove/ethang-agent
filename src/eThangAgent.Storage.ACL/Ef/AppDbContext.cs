@@ -33,6 +33,8 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
 
   public DbSet<AgentMessageRow> AgentMessages => Set<AgentMessageRow>();
 
+  public DbSet<BackgroundAgentRow> BackgroundAgents => Set<BackgroundAgentRow>();
+
   public DbSet<AppPreferenceRow> AppPreferences => Set<AppPreferenceRow>();
 
   public DbSet<CommandRunRow> CommandRuns => Set<CommandRunRow>();
@@ -114,6 +116,15 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
       _ = entity.Property(e => e.TaskPrompt).HasColumnName("task_prompt");
       _ = entity.Property(e => e.Title).HasColumnName("title");
       _ = entity.Property(e => e.WorkspaceId).HasColumnName("workspace_id");
+    });
+    _ = modelBuilder.Entity<BackgroundAgentRow>(entity =>
+    {
+      _ = entity.ToTable("background_agents");
+      _ = entity.HasKey(e => e.AgentSessionId);
+      _ = entity.HasIndex(e => e.ParentSessionId, "ix_background_agents_parent");
+      _ = entity.Property(e => e.AgentSessionId).HasColumnName("agent_session_id");
+      _ = entity.Property(e => e.ParentSessionId).HasColumnName("parent_session_id");
+      _ = entity.Property(e => e.CreatedAt).HasColumnName("created_at");
     });
     _ = modelBuilder.Entity<AgentEventRow>(entity =>
     {

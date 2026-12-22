@@ -52,7 +52,7 @@ public class AgentLaunchCapabilityTests
     AgentCapabilityProvider provider = Make(launcher);
 
     CapabilityInvocationResult result = await Launch(provider,
-        """{"prompt":"audit the retry path"}""");
+        """{"prompt":"audit the retry path","requestedBy":"self"}""");
 
     Assert.False(result.IsError, result.Content);
     Assert.Equal($"id={created} status=running", result.Content);
@@ -68,7 +68,7 @@ public class AgentLaunchCapabilityTests
     AgentCapabilityProvider provider = Make(launcher);
 
     _ = await Launch(provider,
-        "{\"prompt\":\"review the diff\",\"label\":\"reviewer\",\"choice\":{\"models\":[\"prov/m\"]}}");
+        "{\"prompt\":\"review the diff\",\"requestedBy\":\"user\",\"label\":\"reviewer\",\"choice\":{\"models\":[\"prov/m\"]}}");
 
     AgentLaunchRequest sent = Assert.Single(launcher.Requests);
     Assert.Equal("review the diff", sent.Prompt);
@@ -76,7 +76,7 @@ public class AgentLaunchCapabilityTests
     Assert.NotNull(sent.Choice);
     Assert.Equal(["prov/m"], sent.Choice.Entries!.Select(entry => entry.ModelId));
     string[] members = [.. typeof(AgentLaunchRequest).GetProperties().Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal)];
-    Assert.Equal(["Choice", "IsLaunchable", "Label", "Prompt"], members);
+    Assert.Equal(["Choice", "IsLaunchable", "Label", "Placement", "Prompt"], members);
   }
 
   [Fact]
@@ -86,7 +86,7 @@ public class AgentLaunchCapabilityTests
     AgentCapabilityProvider provider = Make(launcher);
 
     _ = await Launch(provider,
-        "{\"prompt\":\"go\",\"choice\":{\"models\":[\"prov/m\"],\"variant\":\"Nitro\",\"retention\":\"SafetyRetention\",\"effort\":\"High\",\"temperature\":0.2}}");
+        "{\"prompt\":\"go\",\"requestedBy\":\"self\",\"choice\":{\"models\":[\"prov/m\"],\"variant\":\"Nitro\",\"retention\":\"SafetyRetention\",\"effort\":\"High\",\"temperature\":0.2}}");
 
     AgentLaunchRequest sent = Assert.Single(launcher.Requests);
     Assert.NotNull(sent.Choice);
@@ -102,7 +102,7 @@ public class AgentLaunchCapabilityTests
     FakeLauncher launcher = new();
     AgentCapabilityProvider provider = Make(launcher);
 
-    _ = await Launch(provider, "{\"prompt\":\"go\"}");
+    _ = await Launch(provider, "{\"prompt\":\"go\",\"requestedBy\":\"self\"}");
 
     AgentLaunchRequest sent = Assert.Single(launcher.Requests);
     Assert.Null(sent.Label);
@@ -110,9 +110,9 @@ public class AgentLaunchCapabilityTests
   }
 
   [Theory]
-  [InlineData("{\"prompt\":\"go\",\"choice\":\"prov/m\"}")]
-  [InlineData("{\"prompt\":\"go\",\"choice\":{\"models\":[\"a\"],\"temperaturee\":0.2}}")]
-  [InlineData("{\"prompt\":\"go\",\"choice\":{\"variant\":\"Turbo\"}}")]
+  [InlineData("{\"prompt\":\"go\",\"requestedBy\":\"self\",\"choice\":\"prov/m\"}")]
+  [InlineData("{\"prompt\":\"go\",\"requestedBy\":\"self\",\"choice\":{\"models\":[\"a\"],\"temperaturee\":0.2}}")]
+  [InlineData("{\"prompt\":\"go\",\"requestedBy\":\"self\",\"choice\":{\"variant\":\"Turbo\"}}")]
   public async Task Launch_WithAnInvalidChoice_IsRefused_AndStartsNothing(string json)
   {
     FakeLauncher launcher = new();
@@ -166,7 +166,7 @@ public class AgentLaunchCapabilityTests
         "no live turn is connected to carry the session-request to the app."));
     AgentCapabilityProvider provider = Make(launcher);
 
-    CapabilityInvocationResult result = await Launch(provider, """{"prompt":"go"}""");
+    CapabilityInvocationResult result = await Launch(provider, """{"prompt":"go","requestedBy":"self"}""");
 
     Assert.True(result.IsError);
     Assert.Equal("Error [SessionRequestUnreachable]: no live turn is connected to carry the session-request to the app.",
@@ -178,7 +178,7 @@ public class AgentLaunchCapabilityTests
   [Fact]
   public async Task Launch_WithNoPortWired_FailsLaunchUnavailable()
   {
-    CapabilityInvocationResult result = await Launch(Make(launcher: null), """{"prompt":"go"}""");
+    CapabilityInvocationResult result = await Launch(Make(launcher: null), """{"prompt":"go","requestedBy":"self"}""");
 
     Assert.True(result.IsError);
     Assert.StartsWith("Error [LaunchUnavailable]:", result.Content, StringComparison.Ordinal);
@@ -190,7 +190,7 @@ public class AgentLaunchCapabilityTests
     ActionDescriptor launch = Assert.Single(Make(new FakeLauncher()).Actions,
         a => a.Name == "launch");
 
-    Assert.Equal(["prompt"], launch.RequiredParameters);
+    Assert.Equal(["prompt", "requestedBy"], launch.RequiredParameters);
     Assert.Contains("SIBLING", launch.Description, StringComparison.Ordinal);
     // Issue #338 F3: the output contract states a status the action actually renders. A launch
     // creates a session and its host; it touches no admission gate, so there is no queued state

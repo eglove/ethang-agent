@@ -118,4 +118,49 @@ public class SessionCostStatusTests
 
     Assert.Equal("$12.35", status.CostDisplay);
   }
+
+  /// <summary>A BACKGROUND AGENT'S SPEND ROLLS INTO THE REQUESTING AGENT'S STATUSLINE, and it
+  ///     never renames the model that statusline shows: the background agent's model is not
+  ///     the model this session is served by.</summary>
+  [Fact]
+  public void BackgroundUsage_AddsToTheCost_AndLeavesTheModelAlone()
+  {
+    StatusViewModel status = new("m", "Model default");
+    status.NoteBackgroundAgent();
+
+    status.AddBackgroundUsage(
+        Row(1000, 100, 900, 0.000002m, 0.0000002m, 0.000004m) with { ServedModelId = "other/model" });
+
+    Assert.Equal("~$0.0008", status.CostDisplay);
+    Assert.Equal("m", status.ModelId);
+    Assert.Contains("includes background agents", status.CostBreakdownText, StringComparison.Ordinal);
+  }
+
+  /// <summary>THE ROLLUP IS TRANSITIVE BY THE SAME EVENT: a background agent's own background
+  ///     agent reaches the visible cell because the rolled-up row raises the same event the
+  ///     forwarding listens to.</summary>
+  [Fact]
+  public void BackgroundUsage_RaisesTheSameEventTheForwardingListensTo()
+  {
+    StatusViewModel status = new("m", "Model default");
+    List<UsageRow> forwarded = [];
+    status.UsageRecorded += forwarded.Add;
+    UsageRow row = Row(10, 1, null, 0.1m, null, 0.1m);
+
+    status.AddBackgroundUsage(row);
+
+    Assert.Same(row, Assert.Single(forwarded));
+  }
+
+  [Fact]
+  public void OwnUsage_RaisesTheSameEvent()
+  {
+    StatusViewModel status = new("m", "Model default");
+    List<UsageRow> forwarded = [];
+    status.UsageRecorded += forwarded.Add;
+
+    status.AddUsage(Row(10, 1, null, 0.1m, null, 0.1m));
+
+    _ = Assert.Single(forwarded);
+  }
 }

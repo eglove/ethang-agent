@@ -34,6 +34,18 @@ public sealed class WireAgentLaunchPort(SessionRequestChannel channel, string wo
       ? throw new ArgumentException("workspaceId must be non-empty.", nameof(workspaceId))
       : workspaceId;
 
+  /// <summary>The wire name of a placement, which is the one vocabulary the app reads.
+  ///     <para>EVERY VALUE IS MAPPED EXPLICITLY: a placement this port does not know is a
+  ///     wiring fault rather than a launch silently placed as something else.</para></summary>
+  /// <param name="placement">Where the launch puts the agent.</param>
+  private static string WirePlacement(AgentLaunchPlacement placement) => placement switch
+  {
+    AgentLaunchPlacement.Cell => SessionRequestPlacements.Sibling,
+    AgentLaunchPlacement.Background => SessionRequestPlacements.Background,
+    AgentLaunchPlacement.Replace => SessionRequestPlacements.Replace,
+    _ => throw new ArgumentOutOfRangeException(nameof(placement), placement, "Unknown launch placement."),
+  };
+
   /// <inheritdoc />
   public async Task<Result<AgentId>> StartAsync(AgentLaunchRequest request, CancellationToken ct = default)
   {
@@ -51,7 +63,11 @@ public sealed class WireAgentLaunchPort(SessionRequestChannel channel, string wo
     SessionRequestPayload payload = new(Guid.NewGuid().ToString("N"),
         Prompt: request.Prompt)
     {
-      SiblingOfWorkspaceId = _workspaceId,
+      // A REPLACEMENT NAMES NO WORKSPACE: it lands where the requesting agent is, so the app
+      // answers it in the requesting tab. A sibling and a background agent are placed by
+      // workspace, which is the caller's own.
+      WorkspaceId = request.Placement is AgentLaunchPlacement.Replace ? null : _workspaceId,
+      Placement = WirePlacement(request.Placement),
       Label = request.Label,
       Choice = request.Choice is { } choice ? ModelChoiceJson.Serialize(choice) : null,
     };

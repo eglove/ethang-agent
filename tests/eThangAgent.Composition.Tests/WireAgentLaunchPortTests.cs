@@ -32,7 +32,8 @@ public class WireAgentLaunchPortTests
     string newSessionId = Guid.NewGuid().ToString("D");
 
     Task<Result<AgentId>> pending = port.StartAsync(
-        new AgentLaunchRequest("audit the retry path"), TestContext.Current.CancellationToken);
+        new AgentLaunchRequest("audit the retry path", AgentLaunchPlacement.Background),
+        TestContext.Current.CancellationToken);
     SessionRequestPayload sent = JsonSerializer.Deserialize<SessionRequestPayload>(Assert.Single(emitted))!;
     channel.Complete(sent.RequestId, Result.Success(newSessionId));
 
@@ -51,18 +52,60 @@ public class WireAgentLaunchPortTests
     (WireAgentLaunchPort port, SessionRequestChannel channel, List<string> emitted) = Make();
 
     Task<Result<AgentId>> pending = port.StartAsync(
-        new AgentLaunchRequest("go", Label: "auditor", Choice: ModelChoice.For("prov/m")),
+        new AgentLaunchRequest("go", AgentLaunchPlacement.Cell, Label: "auditor",
+            Choice: ModelChoice.For("prov/m")),
         TestContext.Current.CancellationToken);
     string raw = Assert.Single(emitted);
     SessionRequestPayload sent = JsonSerializer.Deserialize<SessionRequestPayload>(raw)!;
     channel.Complete(sent.RequestId, Result.Success(Guid.NewGuid().ToString("D")));
     _ = await pending.ConfigureAwait(true);
 
-    Assert.Equal(Workspace, sent.SiblingOfWorkspaceId);
+    Assert.Equal(Workspace, sent.WorkspaceId);
+    Assert.Equal(SessionRequestPlacements.Sibling, sent.Placement);
     Assert.Equal("auditor", sent.Label);
     Assert.Equal(/*lang=json,strict*/ "{\"Models\":[\"prov/m\"]}", sent.Choice);
     Assert.DoesNotContain("parent", raw, StringComparison.OrdinalIgnoreCase);
     Assert.DoesNotContain("depth", raw, StringComparison.OrdinalIgnoreCase);
+  }
+
+  /// <summary>A MODEL'S OWN LAUNCH NAMES THE BACKGROUND: the app opens a session with no
+  ///     cell and rolls its spend into the requesting agent's statusline.</summary>
+  [Fact]
+  public async Task StartAsync_ModelStartedTheAgent_EmitsABackgroundPlacement()
+  {
+    (WireAgentLaunchPort port, SessionRequestChannel channel, List<string> emitted) = Make();
+
+    Task<Result<AgentId>> pending = port.StartAsync(
+        new AgentLaunchRequest("go", AgentLaunchPlacement.Background),
+        TestContext.Current.CancellationToken);
+    SessionRequestPayload sent = JsonSerializer.Deserialize<SessionRequestPayload>(Assert.Single(emitted))!;
+    channel.Complete(sent.RequestId, Result.Success(Guid.NewGuid().ToString("D")));
+    _ = await pending.ConfigureAwait(true);
+
+    Assert.Equal(SessionRequestPlacements.Background, sent.Placement);
+    Assert.Equal(Workspace, sent.WorkspaceId);
+  }
+
+  /// <summary>A HANDOFF REPLACES THE CELL THAT ASKED, so it names no workspace: the app answers
+  ///     it in the requesting tab and puts the successor where the requester was.</summary>
+  [Fact]
+  public async Task StartAsync_HandoffTurn_EmitsAReplacePlacement_AndNamesNoWorkspace()
+  {
+    (WireAgentLaunchPort port, SessionRequestChannel channel, List<string> emitted) = Make();
+
+    using (HandoffLedger.Push())
+    {
+      HandoffLedger.Current!.RequestHandoff();
+      Task<Result<AgentId>> pending = port.StartAsync(
+          new AgentLaunchRequest("finish the parser", AgentLaunchPlacement.Replace),
+          TestContext.Current.CancellationToken);
+      SessionRequestPayload sent = JsonSerializer.Deserialize<SessionRequestPayload>(Assert.Single(emitted))!;
+      channel.Complete(sent.RequestId, Result.Success(Guid.NewGuid().ToString("D")));
+      _ = await pending.ConfigureAwait(true);
+
+      Assert.Equal(SessionRequestPlacements.Replace, sent.Placement);
+      Assert.Null(sent.WorkspaceId);
+    }
   }
 
   [Fact]
@@ -72,7 +115,8 @@ public class WireAgentLaunchPortTests
     WireAgentLaunchPort port = new(new SessionRequestChannel(), Workspace);
 
     Result<AgentId> started = await port
-        .StartAsync(new AgentLaunchRequest("go"), TestContext.Current.CancellationToken)
+        .StartAsync(new AgentLaunchRequest("go", AgentLaunchPlacement.Background),
+            TestContext.Current.CancellationToken)
         .WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken)
         .ConfigureAwait(true);
 
@@ -86,7 +130,8 @@ public class WireAgentLaunchPortTests
     (WireAgentLaunchPort port, SessionRequestChannel _, List<string> emitted) = Make();
 
     Result<AgentId> started = await port
-        .StartAsync(new AgentLaunchRequest("  "), TestContext.Current.CancellationToken)
+        .StartAsync(new AgentLaunchRequest("  ", AgentLaunchPlacement.Background),
+            TestContext.Current.CancellationToken)
         .ConfigureAwait(true);
 
     Assert.False(started.IsSuccess);
@@ -100,7 +145,8 @@ public class WireAgentLaunchPortTests
     (WireAgentLaunchPort port, SessionRequestChannel channel, List<string> emitted) = Make();
 
     Task<Result<AgentId>> pending = port.StartAsync(
-        new AgentLaunchRequest("go"), TestContext.Current.CancellationToken);
+        new AgentLaunchRequest("go", AgentLaunchPlacement.Background),
+        TestContext.Current.CancellationToken);
     SessionRequestPayload sent = JsonSerializer.Deserialize<SessionRequestPayload>(Assert.Single(emitted))!;
     channel.Complete(sent.RequestId, Result.Failure<string>(new DomainError("TabClosed", "gone")));
 
@@ -115,7 +161,8 @@ public class WireAgentLaunchPortTests
     (WireAgentLaunchPort port, SessionRequestChannel channel, List<string> emitted) = Make();
 
     Task<Result<AgentId>> pending = port.StartAsync(
-        new AgentLaunchRequest("go"), TestContext.Current.CancellationToken);
+        new AgentLaunchRequest("go", AgentLaunchPlacement.Background),
+        TestContext.Current.CancellationToken);
     SessionRequestPayload sent = JsonSerializer.Deserialize<SessionRequestPayload>(Assert.Single(emitted))!;
     channel.Complete(sent.RequestId, Result.Success("not-a-guid"));
 

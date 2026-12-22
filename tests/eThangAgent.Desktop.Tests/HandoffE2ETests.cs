@@ -62,14 +62,14 @@ public class HandoffE2ETests
       """;
 
   /// <summary>THE HANDOFF, AS THE USER SEES IT: the ceiling is crossed, the model calls
-  ///     <c>agent.launch</c> with its handoff, and TWO cells exist - the one that ran, whose
-  ///     transcript ends with the handoff line, and the successor, whose first turn is the
-  ///     launch prompt and whose agent is live.
-  ///     <para>THE CELL COUNT IS WAITED FOR, NOT RACED (the brief's trap): the launch is
-  ///     ANSWERED before the cell is appended, so a test that only awaited the turn would read
-  ///     one cell and call a correct launch a missing one.</para></summary>
+  ///     <c>agent.launch</c> with its handoff, and ONE cell exists - the successor, standing
+  ///     where the agent that handed off stood, whose first turn is the launch prompt and whose
+  ///     agent is live. The old card leaves the grid; its session record stays in the store.
+  ///     <para>THE CELL IS WAITED FOR, NOT RACED (the brief's trap): the launch is ANSWERED
+  ///     before the cell is swapped in, so a test that only awaited the turn would read the
+  ///     caller's cell and call a correct launch a missing one.</para></summary>
   [AvaloniaFact]
-  public async Task CeilingCrossed_ModelLaunches_ProducesTwoCells_AndTheOldTranscriptEndsWithTheHandoffLine()
+  public async Task CeilingCrossed_ModelLaunches_ReplacesTheCallersCellWithTheSuccessor()
   {
 #pragma warning disable CA2007 // 'await using' cannot carry ConfigureAwait.
     await using E2E.HostHarness host = new();
@@ -105,27 +105,28 @@ public class HandoffE2ETests
 
       await RunTurnAsync(tab.ViewModel, "start the migration", TestCeiling.Value).ConfigureAwait(true);
 
-      // TWO CELLS: the caller keeps its own, and the successor arrives beside it.
+      // ONE CELL: the successor takes the caller's place, and the old card leaves the grid.
       AgentCellViewModel successor = await WaitForSuccessorAsync(tab, callerId, TestCeiling.Value)
           .ConfigureAwait(true);
-      Assert.Equal(2, tab.Cells.Count);
-      AgentCellViewModel caller = tab.FindCell(callerId)!;
-      Assert.Same(caller, tab.Cells[0]);
+      Assert.Same(successor, Assert.Single(tab.Cells));
+      Assert.Null(tab.FindCell(callerId));
       Assert.NotEqual(callerId, successor.RootId);
 
-      // THE OLD CELL'S TRANSCRIPT ENDS WITH THE HANDOFF LINE: the launch call and its result
-      // stay visible above it, so the record of what happened is readable rather than replaced.
-      Assert.Equal(HandoffLines.HandoffLaunchedText, LoopVoiceText(caller.ViewModel.Transcript.Entries[^1]));
-      Assert.Contains(caller.ViewModel.Transcript.Entries,
-          entry => LoopVoiceText(entry) == HandoffInstruction.Text);
+      // THE OLD SESSION IS STILL ON RECORD: its card left the grid, not the store.
+      Result<AgentRecord> handedOff = await successor.Container!.Services
+          .GetRequiredService<IAgentStore>().GetAsync(callerId, TestContext.Current.CancellationToken)
+          .ConfigureAwait(true);
+      Assert.True(handedOff.IsSuccess, handedOff.Error?.Message);
 
       // THE SUCCESSOR'S FIRST TURN IS THE LAUNCH PROMPT, and its agent is live.
       Assert.Equal("continue the migration",
           Assert.Single(successor.ViewModel.Transcript.Entries.OfType<UserMessageEntry>()).Text);
-      Result<AgentRecord> record = await successor.Container!.Services.GetRequiredService<IAgentStore>()
+      Result<AgentRecord> record = await successor.Container.Services.GetRequiredService<IAgentStore>()
           .GetAsync(successor.RootId, TestContext.Current.CancellationToken).ConfigureAwait(true);
       Assert.True(record.IsSuccess, record.Error?.Message);
-      Assert.Equal(AgentStatus.Running, record.Value.Status);
+      // LIVE, NOT FAILED: the turn may already have settled under load, and what this pins is
+      // that the successor's agent exists and is not a refusal.
+      Assert.NotEqual(AgentStatus.Failed, record.Value.Status);
 
       // NO PROVIDER CALL CAME FROM THE HARNESS. Two facts state it: no request carries a
       // summarizer contract, and the count is bounded by the iterations the two agents make -
@@ -205,7 +206,8 @@ public class HandoffE2ETests
   /// <summary>The program a handoff turn runs: the one act the narrowed surface exposes.
   ///     </summary>
   private static string LaunchProgram(string prompt) =>
-      "var launched = Tools.Invoke(\"launch\", new { timeoutSeconds = 120, prompt = \"" + prompt + "\" });\n"
+      "var launched = Tools.Invoke(\"launch\", new { timeoutSeconds = 120, prompt = \"" + prompt
+      + "\", requestedBy = \"self\" });\n"
       + "return launched;";
 
   /// <summary>A scripted tool call carrying a token report, so the next iteration's pressure
@@ -313,7 +315,10 @@ public class HandoffE2ETests
     while (DateTimeOffset.UtcNow < deadline)
     {
       Dispatcher.UIThread.RunJobs();
-      AgentCellViewModel? added = tab.Cells.FirstOrDefault(cell => cell.RootId != callerId);
+      // THE CELL IS NOT THE WHOLE APPEND: the cell lands before its first turn is submitted, so
+      // a poll that stopped at the cell could read an empty transcript under load.
+      AgentCellViewModel? added = tab.Cells.FirstOrDefault(cell => cell.RootId != callerId
+          && cell.ViewModel.Transcript.Entries.OfType<UserMessageEntry>().Any());
       if (added is not null)
       {
         return added;

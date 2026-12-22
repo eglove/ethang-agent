@@ -1843,7 +1843,7 @@ internal sealed partial class MainViewModel : ObservableObject
       if (Grid is { } grid)
       {
         _ = await AppendSessionAsync(grid, resumed.Value, Tabs.IndexOf(grid), prompt: null,
-            new AppendOptions(Supersedes: false)).ConfigureAwait(true);
+            new AppendOptions(Placement: CellPlacement.Append)).ConfigureAwait(true);
         return Result.Success(grid);
       }
 
@@ -1979,7 +1979,8 @@ internal sealed partial class MainViewModel : ObservableObject
       }
 
       return Result.Success(await AppendSessionAsync(tab, created.Value, index, prompt,
-          new AppendOptions(PredecessorId: predecessorId, Supersedes: ReplacesACell(launch),
+          new AppendOptions(PredecessorId: predecessorId,
+              Placement: ReplacesACell(launch) ? CellPlacement.Supersede : CellPlacement.Append,
               Label: label)));
     }
     finally
@@ -2132,17 +2133,33 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     combine into a shape no route means.</para></summary>
   /// <param name="PredecessorId">The session this launch supersedes, or null when the caller
   ///     names none and the tab's first live cell is the one replaced.</param>
-  /// <param name="Launch">The presentation a model's own launch names (issue #338). PRESENT
-  ///     MEANS SIBLING: that launch supersedes nothing and retires no cell.</param>
-  /// <param name="Supersedes">Whether this launch replaces an agent already in the grid. False
-  ///     for a resume, which brings a session BACK beside the ones there rather than continuing
-  ///     one of them.</param>
+  /// <param name="Placement">Where the cell goes: appended beside the agents already there
+  ///     with the predecessor's card retired, appended with nothing retired, or in place of the
+  ///     predecessor's card.</param>
+  /// <param name="Launch">The presentation a model's own launch names (issue #338).</param>
   /// <param name="Label">The caption the new cell shows, or null for the workspace name.
   ///     <para>SEPARATE FROM <paramref name="Launch"/> ON PURPOSE: a launch's presentation also
   ///     means 'this supersedes nothing', and a plan step's session supersedes the step before
   ///     it. Folding a caption into that member would silently stop the retirement.</para></param>
   private sealed record AppendOptions(AgentId? PredecessorId = null,
-      AgentLaunchPresentation? Launch = null, bool Supersedes = true, string? Label = null);
+      CellPlacement Placement = CellPlacement.Supersede,
+      AgentLaunchPresentation? Launch = null, string? Label = null);
+
+  /// <summary>Where a launch puts the cell it starts.</summary>
+  private enum CellPlacement
+  {
+    /// <summary>A new cell at the end of the grid, retiring nothing: a sibling, `/new`, a
+    ///     resume, and the '+' control.</summary>
+    Append,
+
+    /// <summary>A new cell at the end of the grid, with the predecessor's card kept as a
+    ///     finished record: a chain advance.</summary>
+    Supersede,
+
+    /// <summary>The new cell takes the predecessor's place and the predecessor's card leaves
+    ///     the grid: a context handoff.</summary>
+    Replace,
+  }
 
   /// <summary>The cell this launch supersedes, or null when it supersedes nothing (issue
   ///     #338). A sibling retires no cell: it continues no session, so the caller keeps its
@@ -2155,7 +2172,7 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="tab">The tab the launch lands in.</param>
   /// <param name="options">The launch's own facts.</param>
   private static AgentCellViewModel? SupersededCell(AgentTabViewModel tab, AppendOptions options)
-    => options.Launch is not null || !options.Supersedes
+    => options.Placement is CellPlacement.Append
         ? null
         : NamedOrFirstLive(tab, options.PredecessorId);
 
@@ -2236,13 +2253,17 @@ internal sealed partial class MainViewModel : ObservableObject
     freshVm.Transcript.Restore(session.Conversation.Messages);
 
     // THE NEW SESSION GETS ITS OWN CELL (issue #332), whichever route started it: a chain step,
-    // a model's own launch, and `/new` all append. The session that was there keeps its cell and
+    // a sibling launch, and `/new` all append, and the session that was there keeps its cell and
     // its transcript, so the grid accumulates the record of what ran instead of morphing one
-    // cell through every agent the workspace has ever had.
-    _ = tab.AddCell(session, freshVm, options.Label ?? options.Launch?.Label);
+    // cell through every agent the workspace has ever had. A CONTEXT HANDOFF IS THE ONE
+    // EXCEPTION: its successor takes the place of the cell it ends.
+    string? caption = options.Label ?? options.Launch?.Label;
+    bool cardReplaced = options.Placement is CellPlacement.Replace && retiredCell is not null;
+    PlaceCell(tab, retiredCell, cardReplaced, session, freshVm, caption);
+
     AttachTabWiring(session, tab, freshVm);
 
-    await RetireSupersededAsync(tab, retiredCell);
+    await RetireSupersededAsync(tab, retiredCell, cardReplaced).ConfigureAwait(true);
 
     if (!string.IsNullOrWhiteSpace(prompt))
     {
@@ -2255,6 +2276,24 @@ internal sealed partial class MainViewModel : ObservableObject
     return new StartedSession(tab, session.RootId);
   }
 
+  /// <summary>Puts the new session's cell in the grid: in place of the cell this launch
+  ///     replaces, or appended at the end.
+  ///     <para>THE HANDOFF IS THE ONE ROUTE THAT REPLACES A CARD (see
+  ///     <see cref="AgentTabViewModel.ReplaceCell"/>); every other route appends beside the
+  ///     agents already there.</para></summary>
+  /// <param name="tab">The tab the cell lands in.</param>
+  /// <param name="retiredCell">The cell this launch supersedes, or null when it supersedes none.
+  ///     </param>
+  /// <param name="replaces">Whether the predecessor's card leaves the grid.</param>
+  /// <param name="session">The session this app owns and just started.</param>
+  /// <param name="sessionVm">The view-model rendering that session.</param>
+  /// <param name="caption">The caption the cell shows, or null for the workspace name.</param>
+  private static void PlaceCell(AgentTabViewModel tab, AgentCellViewModel? retiredCell,
+      bool replaces, AgentSession session, AgentSessionViewModel sessionVm, string? caption)
+      => _ = replaces && retiredCell is not null
+          ? tab.ReplaceCell(retiredCell, session, sessionVm, caption)
+          : tab.AddCell(session, sessionVm, caption);
+
   /// <summary>Finishes the card of the session this launch supersedes (issue #332), or does
   ///     nothing when it supersedes none - a model's own sibling launch (issue #338).
   ///     <para>THE CARD IS FINISHED AND STOPS NAMING ITS CONTAINER (D7): it stays in the grid
@@ -2263,14 +2302,21 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     session.</para></summary>
   /// <param name="tab">The tab the launch landed in.</param>
   /// <param name="retiredCell">The cell being superseded, or null when nothing is.</param>
-  private async Task RetireSupersededAsync(AgentTabViewModel tab, AgentCellViewModel? retiredCell)
+  /// <param name="cardReplaced">Whether the card already left the grid, which is the handoff's
+  ///     placement: it is not marked finished because nothing renders it any more.</param>
+  private async Task RetireSupersededAsync(AgentTabViewModel tab, AgentCellViewModel? retiredCell,
+      bool cardReplaced = false)
   {
     if (retiredCell is not { Container: { } closing } cell)
     {
       return;
     }
 
-    tab.RetireCell(cell);
+    if (!cardReplaced)
+    {
+      tab.RetireCell(cell);
+    }
+
     await CloseSupersededSessionAsync(cell.ViewModel, closing);
   }
 
@@ -2504,15 +2550,30 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
-    // A MODEL'S OWN LAUNCH IS A SIBLING AND TAKES NO TAB SLOT (issue #338): it continues no
-    // session, so it neither waits for this tab's turn nor retires a cell, and the pending-
-    // replacement gate below - which exists to stop two REPLACEMENTS racing for one tab slot -
-    // does not apply to it. Answering it here keeps a launch independent of whatever else this
-    // tab happens to be doing.
-    if (request.SiblingOfWorkspaceId is { Length: > 0 })
+    // WHERE THE NEW SESSION GOES IS THE REQUEST'S OWN FACT: a sibling opens beside the caller,
+    // a background agent opens no cell at all, and a replacement - the context handoff that
+    // ends the requesting agent - takes its cell's place. A request naming no placement is a
+    // chain launch, which continues the session that asked and keeps its card.
+    // NEITHER A SIBLING NOR A BACKGROUND AGENT TAKES A TAB SLOT: neither retires a cell, so the
+    // pending-replacement gate below - which exists to stop two REPLACEMENTS racing for one tab
+    // slot - does not apply to them, and answering them here keeps a launch independent of
+    // whatever else this tab happens to be doing.
+    string? placement = EffectivePlacement(request.Placement,
+        requestingSessionId is { } requester && IsBackgroundSession(tab, requester));
+    switch (placement)
     {
-      await AnswerSiblingLaunchAsync(tab, request, requestingSessionId).ConfigureAwait(true);
-      return;
+      case SessionRequestPlacements.Sibling:
+        await AnswerSiblingLaunchAsync(tab, request, requestingSessionId).ConfigureAwait(true);
+        return;
+      case SessionRequestPlacements.Background:
+        await AnswerBackgroundLaunchAsync(tab, request, requestingSessionId).ConfigureAwait(true);
+        return;
+      case null or SessionRequestPlacements.Replace:
+        break;
+      default:
+        Answer(channel, request, failure: new DomainError("SessionRequestUnknownPlacement",
+            "this request named placement '" + placement + "', which this build does not know; no session was started."));
+        return;
     }
 
     // A CHAIN LAUNCH IS NOT GATED BY ANOTHER CHAIN LAUNCH (D2): a group starts its members at the
@@ -2559,8 +2620,8 @@ internal sealed partial class MainViewModel : ObservableObject
     // The swap waits for the CURRENT turn to go idle. A handoff request is emitted BEFORE
     // the host settles its turn, so swapping now would dispose the container the running
     // turn is still writing through.
-    await WaitForIdleAndReplaceAsync(tab, created.Value, request, requestingSessionId)
-        .ConfigureAwait(true);
+    await WaitForIdleAndReplaceAsync(tab, created.Value, request, requestingSessionId,
+        replaces: placement == SessionRequestPlacements.Replace).ConfigureAwait(true);
   }
 
   /// <summary>Answers a model's own launch (issue #338): starts a SIBLING agent and appends
@@ -2611,10 +2672,11 @@ internal sealed partial class MainViewModel : ObservableObject
     // THE WORKSPACE IS CHECKED BEFORE ANYTHING IS CREATED. A request naming a workspace this
     // tab does not own cannot be placed here without guessing, and a guessed placement is a
     // cell in the wrong workspace - which reads as a launch that went somewhere else.
-    if (!tab.OwnsWorkspace(request.SiblingOfWorkspaceId!))
+    if (request.WorkspaceId is not { Length: > 0 } workspace
+        || !tab.OwnsWorkspace(workspace))
     {
       Answer(channel, request, failure: new DomainError("SessionRequestWrongWorkspace",
-          "this launch named workspace '" + request.SiblingOfWorkspaceId
+          "this launch named workspace '" + request.WorkspaceId
           + "', which the tab that received it does not own; no agent was started."));
       return;
     }
@@ -2655,8 +2717,8 @@ internal sealed partial class MainViewModel : ObservableObject
     try
     {
       _ = await AppendSessionAsync(tab, created.Value, Tabs.IndexOf(tab), request.Prompt,
-          new AppendOptions(Launch: new AgentLaunchPresentation(request.Label,
-              parsedChoice.Value)))
+          new AppendOptions(Placement: CellPlacement.Append,
+              Launch: new AgentLaunchPresentation(request.Label, parsedChoice.Value)))
           .ConfigureAwait(true);
     }
     // Named decision (CA1031): the launch is already answered, so a presentation fault must
@@ -2670,6 +2732,216 @@ internal sealed partial class MainViewModel : ObservableObject
       await DisposeOrphanedSessionAsync(created.Value).ConfigureAwait(true);
     }
   }
+
+  /// <summary>Answers a launch that runs in the BACKGROUND: a session of its own with no cell,
+  ///     registered on the tab as detached, whose spend rolls into the requesting agent's
+  ///     statusline.
+  ///     <para>IT WAITS FOR NOTHING, like a sibling: the launch is emitted from inside the
+  ///     caller's turn, and a background agent takes no cell, so nothing is disposed and no
+  ///     turn has to go idle first.</para>
+  ///     <para>THE NEW SESSION IS RELEASED WHEN ITS TURN SETTLES: a background agent is one
+  ///     turn's work, and a host process kept open per question is a cost the machine pays for
+  ///     every question asked. Its record stays in the store, so agent.status and agent.result
+  ///     keep answering for it.</para>
+  ///     <para>Must run on the UI thread.</para></summary>
+  /// <param name="tab">The tab the request was raised from.</param>
+  /// <param name="request">The launch, as the host sent it.</param>
+  /// <param name="requestingSessionId">The session whose turn raised the launch, or null when
+  ///     the caller cannot name it. It decides which host receives the answer AND which cell's
+  ///     statusline the new agent's spend rolls into.</param>
+  private async Task AnswerBackgroundLaunchAsync(AgentTabViewModel tab, SessionRequestPayload request,
+      AgentId? requestingSessionId)
+  {
+    ArgumentNullException.ThrowIfNull(tab);
+    ArgumentNullException.ThrowIfNull(request);
+    AgentSessionViewModel requestingVm = SessionViewModelOf(tab, requestingSessionId);
+    IRootTurnChannel? channel = requestingVm.RootTurnChannel;
+    if (channel is null)
+    {
+      requestingVm.AddSystemNotice("Error [SessionRequestUnroutable]: this session has no host channel; no agent was started.");
+      return;
+    }
+
+    if (_shuttingDown)
+    {
+      Answer(channel, request, failure: new DomainError("ShellClosing",
+          "the app is shutting down; no agent was started."));
+      return;
+    }
+
+    // THE WORKSPACE IS CHECKED BEFORE ANYTHING IS CREATED, for the reason the sibling path
+    // states: a background agent placed by guessing lands in a workspace the caller is not
+    // working in.
+    if (request.WorkspaceId is not { Length: > 0 } workspace || !tab.OwnsWorkspace(workspace))
+    {
+      Answer(channel, request, failure: new DomainError("SessionRequestWrongWorkspace",
+          "this launch named workspace '" + request.WorkspaceId
+          + "', which the tab that received it does not own; no agent was started."));
+      return;
+    }
+
+    Result<ModelChoice?> parsedChoice = ParseChoice(request.Choice);
+    if (!parsedChoice.IsSuccess)
+    {
+      Answer(channel, request, failure: parsedChoice.Error);
+      return;
+    }
+
+    Result<AgentSession> created;
+    try
+    {
+      created = await CreateSiblingAsync(tab, request).ConfigureAwait(true);
+    }
+    // Named decision (CA1031): the caller is a tool with a budget, not a stack - a launch
+    // fault must be ANSWERED, never thrown into the event pump.
+#pragma warning disable CA1031, S2486 // Do not catch general exception types
+    catch (Exception ex)
+#pragma warning restore CA1031, S2486
+    {
+      created = Result.Failure<AgentSession>(new DomainError("SessionLaunchFailed",
+          "the background agent could not be started: " + ex.Message));
+    }
+
+    if (!created.IsSuccess)
+    {
+      Answer(channel, request, failure: created.Error);
+      return;
+    }
+
+    // ANSWER BEFORE STARTING: the id is what the blocked tool is waiting for, and the container
+    // exists and its root row is persisted, so a later fault cannot invalidate the answer.
+    Answer(channel, request, sessionId: created.Value.RootId.ToString());
+
+    try
+    {
+      await StartBackgroundAgentAsync(tab, created.Value, request, requestingVm, parsedChoice.Value)
+          .ConfigureAwait(true);
+    }
+    // Named decision (CA1031): the launch is already answered, so a start fault must surface as
+    // a notice - there is no tool left to report to.
+#pragma warning disable CA1031 // Do not catch general exception types
+    catch (Exception ex)
+#pragma warning restore CA1031
+    {
+      requestingVm.AddSystemNotice(
+          "Error [SessionStartFailed]: the background agent could not be started: " + ex.Message);
+      await DisposeOrphanedSessionAsync(created.Value).ConfigureAwait(true);
+    }
+  }
+
+  /// <summary>Wires one background session: its view-model, its spend rollup into the
+  ///     requesting agent's statusline, its persisted rollup link, its registration on the tab
+  ///     and its first turn.</summary>
+  /// <param name="tab">The tab the session belongs to.</param>
+  /// <param name="session">The session just built.</param>
+  /// <param name="request">The launch, whose prompt becomes the first turn.</param>
+  /// <param name="requestingVm">The requesting agent's view-model: the cell whose statusline
+  ///     the new agent's spend rolls into.</param>
+  /// <param name="choice">The model choice the launch named, or null to inherit.</param>
+  private async Task StartBackgroundAgentAsync(AgentTabViewModel tab, AgentSession session,
+      SessionRequestPayload request, AgentSessionViewModel requestingVm, ModelChoice? choice)
+  {
+    WorkbenchViewModel workbench = tab.Workbench;
+    AgentSessionViewModel? cellVmRef = null;
+    AgentSessionViewModel cellVm = BuildSessionViewModel(session, workbench,
+        () => cellVmRef ??
+            throw new InvalidOperationException("session view-model not initialized"),
+        id => cellVmRef!.Status.ModelId = id,
+        () => tab);
+    cellVmRef = cellVm;
+    session.NoticeSink = message => _uiMarshal(() => cellVmRef?.AddSystemNotice(message));
+    session.DeliverPendingNotices();
+    await RestorePinnedModelAsync(session, cellVm).ConfigureAwait(true);
+    await RestoreSessionPreferencesAsync(session, cellVm).ConfigureAwait(true);
+    ApplyLaunchChoice(session, cellVm, new AgentLaunchPresentation(request.Label, choice));
+    await cellVm.SeedUsageAsync().ConfigureAwait(true);
+    cellVm.Transcript.Restore(session.Conversation.Messages);
+
+    // THE SPEND ROLLS UP, LIVE: every call this agent records lands in the requesting agent's
+    // statusline, and a background agent's own background agents reach it the same way - the
+    // rollup raises the same event it listens to, so the chain carries each row up once.
+    cellVm.Status.UsageRecorded += requestingVm.Status.AddBackgroundUsage;
+    requestingVm.Status.NoteBackgroundAgent();
+    await RecordBackgroundLinkAsync(session, requestingVm, session.RootId).ConfigureAwait(true);
+
+    // REGISTERED BEFORE THE TURN FIRES, so a settlement that arrives at once always resolves
+    // the view-model.
+    tab.AttachDetachedSession(session.RootId, cellVm);
+    _sessionOpened?.Invoke(session);
+    _ = cellVm.SubmitAsync(request.Prompt);
+    _ = ReleaseBackgroundAgentAsync(tab, session, cellVm);
+  }
+
+  /// <summary>Records the link that makes a background agent's spend roll into the requesting
+  ///     session's statusline after a reopen, so the number a user sees does not drop when the
+  ///     requesting session is closed and opened again.
+  ///     <para>BEST EFFORT: a container wired no link store (a headless stub) simply records
+  ///     nothing, and the live rollup still applies for as long as the requesting cell is
+  ///     open.</para></summary>
+  /// <param name="session">The background session, whose container owns the store.</param>
+  /// <param name="requestingVm">The requesting agent's view-model, whose session is the link's
+  ///     parent.</param>
+  /// <param name="agentSessionId">The background agent's session id.</param>
+  private static async Task RecordBackgroundLinkAsync(AgentSession session,
+      AgentSessionViewModel requestingVm, AgentId agentSessionId)
+  {
+    if (session.Services.GetService<IBackgroundAgentLinks>() is not { } links)
+    {
+      return;
+    }
+
+#pragma warning disable CA1031 // Named decision: a rollup link must never fail the launch.
+    try
+    {
+      _ = await links.RecordAsync(requestingVm.SessionId.ToString(), agentSessionId.ToString())
+          .ConfigureAwait(true);
+    }
+    catch
+    {
+      // Swallowed deliberately: see the named decision above.
+    }
+#pragma warning restore CA1031
+  }
+
+  /// <summary>Releases one background agent when its turn settles: the tab forgets it and its
+  ///     container is disposed, which kills its host process. Best effort - a faulted turn is
+  ///     already surfaced in the transcript, and the release must still happen.</summary>
+  /// <param name="tab">The tab the session was registered on.</param>
+  /// <param name="session">The session to release.</param>
+  /// <param name="viewModel">Its view-model, whose turn is awaited.</param>
+  private static async Task ReleaseBackgroundAgentAsync(AgentTabViewModel tab, AgentSession session,
+      AgentSessionViewModel viewModel)
+  {
+#pragma warning disable CA1031 // Named decision: a faulted turn must not skip the release.
+    try
+    {
+      await viewModel.WaitForTurnAsync().ConfigureAwait(true);
+    }
+    catch
+    {
+      // Swallowed deliberately: see the named decision above.
+    }
+#pragma warning restore CA1031
+    tab.DetachDetachedSession(session.RootId);
+    await DisposeOrphanedSessionAsync(session).ConfigureAwait(true);
+  }
+
+  /// <summary>The placement a request actually lands with: a background agent has no cell to
+  ///     sit beside or to replace, so every launch it raises runs in the background too, linked
+  ///     to the same visible parent.</summary>
+  /// <param name="placement">The placement the request named, or null for a chain launch.</param>
+  /// <param name="requesterIsBackground">Whether the requesting session runs without a cell.
+  ///     </param>
+  private static string? EffectivePlacement(string? placement, bool requesterIsBackground)
+      => requesterIsBackground && placement is not null
+          ? SessionRequestPlacements.Background
+          : placement;
+
+  /// <summary>Whether a session runs in this tab without a cell (a background agent).</summary>
+  /// <param name="tab">The tab to resolve the session in.</param>
+  /// <param name="sessionId">The session to resolve.</param>
+  private static bool IsBackgroundSession(AgentTabViewModel tab, AgentId sessionId)
+      => tab.FindCell(sessionId) is null && tab.FindDetachedViewModel(sessionId) is not null;
 
   /// <summary>Creates the session a model's launch asked for (issue #338): plain, in this
   ///     tab's workspace and provider.
@@ -2729,7 +3001,7 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     wait — it may have been closed, and a pending replacement for a gone tab must not
   ///     resurrect it.</summary>
   private async Task WaitForIdleAndReplaceAsync(AgentTabViewModel tab, AgentSession session,
-      SessionRequestPayload request, AgentId? requestingSessionId)
+      SessionRequestPayload request, AgentId? requestingSessionId, bool replaces)
   {
     // THE REQUESTING SESSION'S OWN CELL (issue #329): the turn that emitted the request is the
     // one that must finish, and it is not the tab's primary once a chain step has its own cell.
@@ -2766,7 +3038,9 @@ internal sealed partial class MainViewModel : ObservableObject
       // finished record this launch continues from. A caller that cannot name it falls back to
       // the tab's first live cell inside the append.
       _ = await AppendSessionAsync(tab, session, index, request.Prompt,
-          new AppendOptions(PredecessorId: requestingSessionId)).ConfigureAwait(true);
+          new AppendOptions(PredecessorId: requestingSessionId,
+              Placement: replaces ? CellPlacement.Replace : CellPlacement.Supersede))
+          .ConfigureAwait(true);
     }
     // Named decision (CA1031): a failed replacement surfaces as a notice — the turn is
     // already over and there is no tool left to report to.

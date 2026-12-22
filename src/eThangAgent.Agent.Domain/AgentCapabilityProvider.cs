@@ -100,23 +100,28 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
             [
                 new ActionParameter("id", ActionParameterTypes.StringType, "GUID string of the agent."),
             ]),
-       new("launch", "Start a new agent in your own workspace, as a sibling of you.",
+       new("launch", "Start a new agent in your own workspace: beside you when the user asked for it, in the background when you start it yourself.",
              """
-             Starts one agent: a session of its own, in YOUR workspace, seeded with 'prompt' as its first turn, and shown as a cell beside yours. Returns its id at once and returns - this is not a delegation and not a join.
+             Starts one agent: a session of its own, in YOUR workspace, seeded with 'prompt' as its first turn. Returns its id at once and returns - this is not a delegation and not a join.
+             WHERE IT GOES IS 'requestedBy', WHICH IS REQUIRED:
+             - "user": the user asked for this agent. It opens as a cell beside yours, exactly as /new does, so the user can see it and steer it.
+             - "self": you are starting this agent on your own initiative. It runs in the BACKGROUND with no cell - nothing appears in the grid - and its spend rolls into your own statusline cost.
+             During a context handoff pass "self": the harness replaces your cell with the new agent's, so the work continues in the same place. "user" is refused there, because the handoff is the harness's act rather than the user asking for an agent.
              The agent it starts is a SIBLING, not a subordinate. Nothing records it as yours: it carries no owner, no ancestor reference, and no nesting fact of any kind, and it is indistinguishable from an agent the user opened by hand apart from its creation time, its label, and its prompt. There is no fan-out, and nothing caps an agent by nesting.
              Optional 'label' is the caption its cell shows (default: the workspace name). Optional 'choice' is the model choice that serves that agent: a JSON object with any of 'models' (an ordered array of model ids, or of {"ModelId":"...","Provider":"..."} entries), 'variant' (Standard|Nitro|Floor|CacheFloor|Cheapest), 'retention' (ZeroDataRetention|SafetyRetention|RetentionAndTraining), 'effort' (Max|ExtraHigh|High|Medium|Low|Minimal|None), 'temperature', 'maxTokens', 'topP', 'topK', 'frequencyPenalty', 'presencePenalty', 'repetitionPenalty', 'minP', 'topA', 'seed', 'verbosity' (low|medium|high|xhigh|max), 'parallelToolCalls', and 'providerSettings'. Omit 'choice' - or any member of it - to inherit this workspace's own choice: a member you state overrides that member and nothing else, so naming only a model keeps the workspace's routing variant, retention tier, effort, and sampling knobs.
              HOW TO FOLLOW IT: agent.status projects its current state and agent.result returns its report once it settles. Both are your own later acts; nothing joins on the agent you started. agent.resume addresses a run inside THIS host and cannot address the host a launched agent runs in, so it is not available on the id this action returns.
              WORKFLOW NODES ARE THE HARNESS'S TO LAUNCH. workflow.start begins a run and the harness launches one session per session node, so you do not start a node's agent yourself. Use this action for work that is not a workflow node, or for a second pair of eyes on your own node — a review of work you just finished, an investigation you cannot do inside your node. The prompt carries the whole assignment: a launched agent inherits nothing from you.
              Output contract:
              id=<id> status=running
-             Fails: InvalidActionInput (empty 'prompt'), LaunchUnavailable (this host wired no session-start seam), and the app's own typed refusal verbatim (SessionRequestUnreachable when no live turn can carry the request - never a hang).
+             Fails: InvalidActionInput (empty 'prompt', missing or unknown 'requestedBy'), LaunchUnavailable (this host wired no session-start seam), and the app's own typed refusal verbatim (SessionRequestUnreachable when no live turn can carry the request - never a hang).
              """,
              [
                  new ActionParameter("prompt", ActionParameterTypes.StringType, "Required. The new agent's first turn. Non-empty."),
+                 new ActionParameter("requestedBy", ActionParameterTypes.StringType, "Required. \"user\" when the user asked for this agent (a cell beside yours), \"self\" when you are starting it on your own initiative (the background: no cell, and its spend rolls into your statusline). During a context handoff pass \"self\": the harness replaces your cell."),
                  new ActionParameter("label", ActionParameterTypes.StringType, "Optional. The caption its cell shows. Defaults to the workspace name."),
                  new ActionParameter("choice", ActionParameterTypes.ObjectType, "Optional. The model choice object that serves the new agent; omit to inherit this workspace's choice. Stated members override the workspace's choice; unstated members keep it."),
              ],
-             ["prompt"]),
+             ["prompt", "requestedBy"]),
   ];
 
   private delegate Task<CapabilityInvocationResult> ActionHandler(string json, CancellationToken ct);
@@ -434,7 +439,7 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
   private static string? LaunchObjectArgs(JsonElement root, out AgentLaunchRequest? request)
   {
     request = null;
-    return RejectUnknown(root, "prompt", "label", "choice") is { } unknownError
+    return RejectUnknown(root, "prompt", "requestedBy", "label", "choice") is { } unknownError
         ? unknownError
         : LaunchRequestOf(root, out request);
   }
@@ -464,8 +469,47 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
       return choiceError;
     }
 
-    request = new AgentLaunchRequest(prompt, OptionalValue(root, "label"), choice);
+    if (RequestedBy(root, out AgentLaunchPlacement placement) is { } requesterError)
+    {
+      return requesterError;
+    }
+
+    request = new AgentLaunchRequest(prompt, placement, OptionalValue(root, "label"), choice);
     return null;
+  }
+
+  /// <summary>The required 'requestedBy' member, mapped onto where the agent goes: the user
+  ///     asking for an agent puts it beside the caller, the model starting one on its own
+  ///     initiative puts it in the background, and a handoff replaces the caller's own cell.
+  ///     <para>NO DEFAULT: a launch that does not say who asked would silently choose a cell
+  ///     or the background on the user's behalf, so it is refused and the model states it.
+  ///     </para>
+  ///     <para>A HANDOFF IS NOT THE USER ASKING: the harness replaces the caller's cell, so
+  ///     'user' contradicts the turn and is refused rather than quietly placed in the
+  ///     background.</para></summary>
+  private static string? RequestedBy(JsonElement root, out AgentLaunchPlacement placement)
+  {
+    placement = AgentLaunchPlacement.Background;
+    if (!root.TryGetProperty("requestedBy", out JsonElement element)
+        || element.ValueKind is not JsonValueKind.String)
+    {
+      return "'requestedBy' is required: \"user\" when the user asked for this agent, \"self\" when you are starting it on your own initiative.";
+    }
+
+    bool handoff = HandoffLedger.Current is { IsHandoffTurn: true };
+    switch (element.GetString())
+    {
+      case "user" when handoff:
+        return "a context handoff replaces your cell with the new agent's; the user did not ask for an agent, so pass requestedBy \"self\"";
+      case "user":
+        placement = AgentLaunchPlacement.Cell;
+        return null;
+      case "self":
+        placement = handoff ? AgentLaunchPlacement.Replace : AgentLaunchPlacement.Background;
+        return null;
+      default:
+        return "'requestedBy' must be \"user\" or \"self\"";
+    }
   }
 
   /// <summary>The optional 'choice' member: a model choice document parsed through the one

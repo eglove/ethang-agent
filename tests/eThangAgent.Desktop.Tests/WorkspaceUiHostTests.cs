@@ -23,7 +23,8 @@ public sealed class WorkspaceUiHostTests
       return Task.FromResult(Result.Success(new AgentId(Guid.NewGuid())));
     });
 
-    Result<AgentId> started = await host.StartAsync(new AgentLaunchRequest("   "),
+    Result<AgentId> started = await host.StartAsync(
+        new AgentLaunchRequest("   ", AgentLaunchPlacement.Background),
         TestContext.Current.CancellationToken);
 
     Assert.False(started.IsSuccess);
@@ -45,7 +46,8 @@ public sealed class WorkspaceUiHostTests
     });
 
     Result<AgentId> started = await host.StartAsync(
-        new AgentLaunchRequest("score these postings", "scoring", ModelChoice.For("openai/gpt")),
+        new AgentLaunchRequest("score these postings", AgentLaunchPlacement.Background,
+            "scoring", ModelChoice.For("openai/gpt")),
         TestContext.Current.CancellationToken);
 
     Assert.True(started.IsSuccess, started.IsSuccess ? string.Empty : started.Error.Message);

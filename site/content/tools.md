@@ -61,7 +61,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 
 | Tool | Purpose |
 | --- | --- |
-| `agent.launch` | Start a sibling agent in the same workspace |
+| `agent.launch` | Start an agent: a cell beside you, a background agent, or the successor that replaces you at a context handoff |
 | `agent.status` | Read an agent's current state and recent activity |
 | `agent.result` | Read a settled agent's final report |
 | `agent.resume` | Resume a settled agent with another message |

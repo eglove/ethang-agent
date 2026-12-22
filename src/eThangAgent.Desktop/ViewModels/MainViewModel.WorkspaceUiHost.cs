@@ -231,11 +231,11 @@ internal sealed partial class MainViewModel
     }
 
     if (WorkspaceRoot is not { } workspaceRoot
-        || !string.Equals(request.SiblingOfWorkspaceId, WorkspaceIdentity.For(workspaceRoot),
+        || !string.Equals(request.WorkspaceId, WorkspaceIdentity.For(workspaceRoot),
             StringComparison.Ordinal))
     {
       Answer(channel, request, failure: new DomainError("SessionRequestWrongWorkspace",
-          "this launch named workspace '" + request.SiblingOfWorkspaceId
+          "this launch named workspace '" + request.WorkspaceId
           + "', which this background session does not own; no agent was started."));
       return;
     }
@@ -248,7 +248,8 @@ internal sealed partial class MainViewModel
     }
 
     Result<AgentId> launched = await LaunchBackgroundAgentAsync(
-        new AgentLaunchRequest(request.Prompt, request.Label, choice.Value),
+        new AgentLaunchRequest(request.Prompt, AgentLaunchPlacement.Background, request.Label,
+            choice.Value),
         CancellationToken.None).ConfigureAwait(true);
     if (launched.IsSuccess)
     {
@@ -433,7 +434,8 @@ internal sealed partial class MainViewModel
         host.Services.GetRequiredService<IAgentStore>(), FindBackgroundViewModel);
     WorkflowRunner runner = new(graph, store, carrier,
         (brief, label, choice) => LaunchBackgroundAgentAsync(
-            new AgentLaunchRequest(brief, label, choice), CancellationToken.None),
+            new AgentLaunchRequest(brief, AgentLaunchPlacement.Background, label, choice),
+        CancellationToken.None),
         settled);
     IDisposable facts = events.Subscribe(new WorkflowAdvanceSubscriber(
         (runId, change) => _ = AdvanceWorkflowAsync(runner, runId, change)));

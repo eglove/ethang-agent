@@ -491,6 +491,10 @@ public static class AgentComposition
         // writes, on the read-only connection. A session's spend is the rows carrying its
         // own agent id; cross-session attribution belongs to the chain's step session.
         .AddSingleton<IUsageQueries, SqliteUsageQueries>()
+        // The rollup link a background agent leaves behind: the write half of the statusline
+        // rollup above, so a background agent's spend counts toward the requesting session's
+        // statusline after a reopen.
+        .AddSingleton<IBackgroundAgentLinks, SqliteBackgroundAgentLinks>()
         .AddSingleton<ICommitStyleProvider, AppPreferenceCommitStyleProvider>()
         // Content-true workspace snapshots (issue #283): the exec change report and the
         // completion gate's freshness check both ask 'is the tree the same as it was'.

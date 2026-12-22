@@ -224,10 +224,10 @@ internal sealed partial class AgentTabViewModel : ObservableObject
 
   /// <summary>Adds a cell for a session this app OWNS (issue #307 D2). The cell is appended,
   ///     so the grid's existing cells keep their positions.
-  ///     <para>EVERY SESSION THIS APP STARTS IN A TAB COMES THROUGH HERE (issue #332): a model's
-  ///     own launch and `/new` both append, because both start an agent beside the one that was
-  ///     there rather than restarting that one in place. The "+" control comes through here too
-  ///     (issue #333), superseding nothing.</para>
+  ///     <para>EVERY CELL THAT ARRIVES BESIDE THE ONES ALREADY THERE COMES THROUGH HERE (issue
+  ///     #332): a sibling launch, `/new`, and the "+" control (issue #333) all append, because
+  ///     each starts an agent beside the one that was there rather than restarting that one in
+  ///     place. A context handoff comes through <see cref="ReplaceCell"/> instead.</para>
   ///     <para>NOTHING HERE SELECTS OR SCROLLS (D2): the cell arrives at the end of the row and
   ///     the user clicks into it. A handoff that arrived mid-task is exactly the case where
   ///     stealing the view would be worst.</para></summary>
@@ -244,6 +244,44 @@ internal sealed partial class AgentTabViewModel : ObservableObject
     lock (_cellsGate)
     {
       Cells.Add(cell);
+    }
+
+    return cell;
+  }
+
+  /// <summary>Puts a new cell where an existing one stands: the successor takes the replaced
+  ///     cell's position and the replaced card leaves the grid.
+  ///     <para>THIS IS THE CONTEXT HANDOFF'S PLACEMENT ALONE. Every other route keeps the
+  ///     earlier agent's card as a finished record (issue #332), because the grid is the record
+  ///     of what ran. A handoff is the one route whose earlier conversation is finished by
+  ///     design - its context is full and it handed the work over - so its card is noise in the
+  ///     place the work continues, and the user sees the new agent where the old one was.
+  ///     </para>
+  ///     <para>THE REPLACED CELL IS DETACHED, NOT STOPPED: the caller tears its session down
+  ///     after the swap, and this method is the grid's half of that.</para></summary>
+  /// <param name="replaced">The cell the successor takes the place of.</param>
+  /// <param name="session">The session this app owns and just started.</param>
+  /// <param name="sessionVm">The view-model rendering that session.</param>
+  /// <param name="label">The caption the cell shows, or null for the workspace name.</param>
+  public AgentCellViewModel ReplaceCell(AgentCellViewModel replaced, AgentSession session,
+      AgentSessionViewModel sessionVm, string? label = null)
+  {
+    ArgumentNullException.ThrowIfNull(replaced);
+    AgentCellViewModel cell = new(session, sessionVm, label);
+    cell.PropertyChanged += OnCellPropertyChanged;
+    replaced.PropertyChanged -= OnCellPropertyChanged;
+    replaced.Detach();
+    lock (_cellsGate)
+    {
+      int index = Cells.IndexOf(replaced);
+      if (index < 0)
+      {
+        Cells.Add(cell);
+      }
+      else
+      {
+        Cells[index] = cell;
+      }
     }
 
     return cell;

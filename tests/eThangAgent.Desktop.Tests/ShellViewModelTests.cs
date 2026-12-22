@@ -828,7 +828,8 @@ public class ShellViewModelTests
     await vm.HandleSessionRequestAsync(tab,
         new SessionRequestPayload("req-sibling", "audit the retry path")
         {
-          SiblingOfWorkspaceId = tab.WorkspaceId,
+          WorkspaceId = tab.WorkspaceId,
+          Placement = SessionRequestPlacements.Sibling,
           Label = "auditor",
         }).ConfigureAwait(true);
 
@@ -858,7 +859,8 @@ public class ShellViewModelTests
     await vm.HandleSessionRequestAsync(tab,
         new SessionRequestPayload("req-sibling", "audit the retry path")
         {
-          SiblingOfWorkspaceId = tab.WorkspaceId,
+          WorkspaceId = tab.WorkspaceId,
+          Placement = SessionRequestPlacements.Sibling,
         }).ConfigureAwait(true);
 
     // The carrier the sibling will hand its host, read through the production codec, is the whole

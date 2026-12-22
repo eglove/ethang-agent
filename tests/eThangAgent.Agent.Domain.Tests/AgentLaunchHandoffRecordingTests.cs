@@ -41,7 +41,7 @@ public class AgentLaunchHandoffRecordingTests
 
       CapabilityInvocationResult result = await provider.InvokeAsync("launch",
           /*lang=json,strict*/
-          """{"prompt":"finish the parser"}""", TestContext.Current.CancellationToken);
+          """{"prompt":"finish the parser","requestedBy":"self"}""", TestContext.Current.CancellationToken);
 
       Assert.False(result.IsError, result.Content);
       Assert.Equal(created, ledger.Launched);
@@ -60,7 +60,7 @@ public class AgentLaunchHandoffRecordingTests
 
       CapabilityInvocationResult result = await provider.InvokeAsync("launch",
           /*lang=json,strict*/
-          """{"prompt":"audit the retry path"}""", TestContext.Current.CancellationToken);
+          """{"prompt":"audit the retry path","requestedBy":"self"}""", TestContext.Current.CancellationToken);
 
       Assert.False(result.IsError, result.Content);
       Assert.Equal($"id={created} status=running", result.Content);

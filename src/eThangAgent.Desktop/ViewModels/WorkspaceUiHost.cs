@@ -106,7 +106,8 @@ internal sealed class WorkspaceUiHost : IWorkspaceUiHost, IAgentLaunchCommand,
     }
 
     Result<AgentId> launched = await _launch(
-        new AgentLaunchRequest(turn.Prompt, turn.Label, turn.Choice), ct).ConfigureAwait(false);
+        new AgentLaunchRequest(turn.Prompt, AgentLaunchPlacement.Background, turn.Label,
+            turn.Choice), ct).ConfigureAwait(false);
     return launched.IsSuccess
         ? await _settle(launched.Value, ct).ConfigureAwait(false)
         : Result.Failure<WorkspaceUiAgentOutcome>(launched.Error);
