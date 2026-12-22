@@ -246,7 +246,7 @@ jobs:
         shell: pwsh
         run: |
           if ('${{ github.event_name }}' -eq 'pull_request') {
-            'STRYKER_SCOPE=--since origin/${{ github.base_ref }}' | Out-File -FilePath $env:GITHUB_ENV -Append
+            "STRYKER_SCOPE=--since origin/$env:GITHUB_BASE_REF" | Out-File -FilePath $env:GITHUB_ENV -Append
             'STRYKER_BREAK=0' | Out-File -FilePath $env:GITHUB_ENV -Append
           }
           else {
