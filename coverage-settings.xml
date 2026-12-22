@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compiled XAML declares types whose names carry control characters, which no XML
+     report can represent. The .axaml sources are excluded from the report for that reason;
+     the code-behind beside them is measured. -->
+<Configuration>
+  <CodeCoverage>
+    <Sources>
+      <Exclude>
+        <Source>.*\.axaml$</Source>
+      </Exclude>
+    </Sources>
+  </CodeCoverage>
+</Configuration>

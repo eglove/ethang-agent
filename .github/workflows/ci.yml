@@ -59,7 +59,7 @@ jobs:
       # green on a retry names the flaky tests in its own summary, so the flake stays visible
       # instead of turning the build red.
       - name: Test (batch)
-        run: dotnet dotnet-coverage collect "dotnet test --solution eThangAgent.Batch.slnf -c Release --no-build --max-parallel-test-modules 2 --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -f cobertura -o artifacts/coverage/batch.xml --nologo
+        run: dotnet dotnet-coverage collect "dotnet test --solution eThangAgent.Batch.slnf -c Release --no-build --max-parallel-test-modules 2 --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -s coverage-settings.xml -f cobertura -o artifacts/coverage/batch.xml --nologo
 
       - name: Upload coverage
         if: success() || failure()
@@ -106,7 +106,7 @@ jobs:
         run: dotnet tool restore
 
       - name: Test (Composition)
-        run: dotnet dotnet-coverage collect "dotnet test --project tests/eThangAgent.Composition.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -f cobertura -o artifacts/coverage/composition.xml --nologo
+        run: dotnet dotnet-coverage collect "dotnet test --project tests/eThangAgent.Composition.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -s coverage-settings.xml -f cobertura -o artifacts/coverage/composition.xml --nologo
 
       - name: Upload coverage
         if: success() || failure()
@@ -150,7 +150,7 @@ jobs:
         run: dotnet tool restore
 
       - name: Test (Storage)
-        run: dotnet dotnet-coverage collect "dotnet test --project tests/eThangAgent.Storage.ACL.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -f cobertura -o artifacts/coverage/storage.xml --nologo
+        run: dotnet dotnet-coverage collect "dotnet test --project tests/eThangAgent.Storage.ACL.Tests -c Release --no-build --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -s coverage-settings.xml -f cobertura -o artifacts/coverage/storage.xml --nologo
 
       - name: Upload coverage
         if: success() || failure()
