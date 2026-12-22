@@ -78,10 +78,17 @@
                  Text="{Binding StatusLine, Mode=OneWay}" Opacity="0.6"/>
     </DockPanel>
 
-    <Grid ColumnDefinitions="300,*,1.1*">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="300" MinWidth="160"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*" MinWidth="200"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="1.1*" MinWidth="200"/>
+      </Grid.ColumnDefinitions>
       <!-- LEFT: the scripts the configured directories hold and the workflow definitions. -->
       <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
-              Padding="0,0,10,0" Margin="0,0,10,0">
+              Padding="0,0,10,0">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
             <!-- A load failure renders here, never as an empty pane. -->
@@ -146,7 +153,10 @@
       </Border>
 
       <!-- MIDDLE: the open workflow's runs, and the selected run's graph. -->
-      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*" Margin="0,0,12,0">
+      <GridSplitter Grid.Column="1" Width="6" ResizeDirection="Columns"
+                    VerticalAlignment="Stretch" Background="Transparent"/>
+
+      <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*" Margin="0,0,12,0">
         <TextBlock Grid.Row="0" Text="{Binding SelectedTitle, Mode=OneWay}" FontWeight="SemiBold"
                    TextWrapping="Wrap" Margin="0,0,0,6"
                    IsVisible="{Binding HasSelection, Mode=OneWay}"/>
@@ -230,7 +240,10 @@
       </Grid>
 
       <!-- RIGHT: the selected run's log above, the workflow's script below. -->
-      <Grid Grid.Column="2" RowDefinitions="*,Auto,*">
+      <GridSplitter Grid.Column="3" Width="6" ResizeDirection="Columns"
+                    VerticalAlignment="Stretch" Background="Transparent"/>
+
+      <Grid Grid.Column="4" RowDefinitions="*,Auto,*">
         <Grid Grid.Row="0" RowDefinitions="Auto,Auto,*">
           <TextBlock Grid.Row="0" Text="LOG" FontWeight="SemiBold" Opacity="0.8" FontSize="10.5"
                      Margin="0,0,0,4"

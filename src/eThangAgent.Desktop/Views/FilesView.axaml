@@ -43,10 +43,15 @@
                          Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
                          IsVisible="{Binding HasNotice, Mode=OneWay}"/>
 
-    <Grid ColumnDefinitions="320,Auto,*">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="320" MinWidth="160"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*" MinWidth="240"/>
+      </Grid.ColumnDefinitions>
       <!-- LEFT: the search box and what it lists, or the tree when the box is empty. -->
       <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
-              Padding="0,0,10,0" Margin="0,0,10,0">
+              Padding="0,0,10,0">
         <DockPanel>
           <TextBox DockPanel.Dock="Top" Text="{Binding SearchQuery, Mode=TwoWay}"
                    PlaceholderText="Search file names and contents" FontSize="12"
@@ -160,6 +165,9 @@
           </Panel>
         </DockPanel>
       </Border>
+
+      <GridSplitter Grid.Column="1" Width="6" ResizeDirection="Columns"
+                    VerticalAlignment="Stretch" Background="Transparent"/>
 
       <!-- RIGHT: the selected file, shown by the viewer its type calls for. Its own context
            menu names the file on screen, so the same four actions are one right-click away

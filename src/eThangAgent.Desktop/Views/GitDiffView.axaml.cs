@@ -26,6 +26,7 @@ internal partial class GitDiffView : UserControl
     _editor = this.FindControl<TextEditor>("DiffEditor");
     if (_editor is not null)
     {
+      EditorPresentation.Apply(_editor);
       _highlighting = ScriptHighlighting.InstallForExtension(_editor, extension: null);
       _editor.TextArea.LeftMargins.Add(_gutter);
       _editor.TextArea.TextView.BackgroundRenderers.Add(_background);

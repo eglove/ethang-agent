@@ -26,6 +26,7 @@ internal partial class CellValueWindow : Window
     _editor = this.FindControl<TextEditor>("ValueEditor");
     if (_editor is not null)
     {
+      EditorPresentation.Apply(_editor);
       _highlighting = ScriptHighlighting.InstallForExtension(_editor, vm.LanguageExtension);
       _editor.Text = vm.Text;
     }

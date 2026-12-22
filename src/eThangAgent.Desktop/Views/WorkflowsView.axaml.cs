@@ -30,6 +30,7 @@ internal partial class WorkflowsView : UserControl
     _scriptEditor = this.FindControl<TextEditor>("WorkflowScriptEditor");
     if (_scriptEditor is not null)
     {
+      EditorPresentation.Apply(_scriptEditor);
       _highlighting = ScriptHighlighting.Install(_scriptEditor);
     }
 

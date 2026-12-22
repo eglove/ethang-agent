@@ -43,6 +43,7 @@ internal partial class DatabaseView : UserControl
     _grid = this.FindControl<DataGrid>("ResultGrid");
     if (_editor is not null)
     {
+      EditorPresentation.Apply(_editor);
       _highlighting = ScriptHighlighting.InstallForExtension(_editor, "sql");
       _editor.TextArea.TextEntered += OnQueryTextEntered;
       _editor.TextArea.KeyDown += OnQueryKeyDown;

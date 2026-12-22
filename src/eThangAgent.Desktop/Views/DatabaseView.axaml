@@ -62,10 +62,15 @@
       </Border>
     </DockPanel>
 
-    <Grid ColumnDefinitions="260,*">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="260" MinWidth="140"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*" MinWidth="240"/>
+      </Grid.ColumnDefinitions>
       <!-- LEFT: every table and view, with its row count. -->
       <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
-              Padding="0,0,10,0" Margin="0,0,10,0">
+              Padding="0,0,10,0">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
             <!-- A load failure renders here, never as an empty pane. -->
@@ -94,8 +99,11 @@
         </ScrollViewer>
       </Border>
 
+      <GridSplitter Grid.Column="1" Width="6" ResizeDirection="Columns"
+                    VerticalAlignment="Stretch" Background="Transparent"/>
+
       <!-- RIGHT: what the grid is showing, the last query's error, and the rows. -->
-      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
+      <Grid Grid.Column="2" RowDefinitions="Auto,Auto,*">
         <DockPanel Grid.Row="0" Margin="0,0,0,4">
           <Button x:Name="LoadMoreButton" DockPanel.Dock="Right" Content="Load more"
                   Padding="8,2" FontSize="11" Click="OnLoadMoreClick"

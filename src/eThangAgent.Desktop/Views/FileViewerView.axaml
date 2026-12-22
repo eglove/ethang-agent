@@ -62,13 +62,16 @@
                  IsVisible="{Binding IsLoading, Mode=OneWay}"/>
 
       <!-- SOURCE TEXT: read-only, with the grammar for the file's extension installed by the
-           code-behind, which also scrolls to the line a search result named. -->
-      <edit:TextEditor x:Name="FileEditor" IsReadOnly="True" WordWrap="False"
-                       FontFamily="Consolas, Courier New" FontSize="11"
-                       Background="#1E1E2A" Foreground="#B9C2D4"
-                       HorizontalScrollBarVisibility="Auto"
-                       VerticalScrollBarVisibility="Auto"
-                       IsVisible="{Binding IsText, Mode=OneWay}"/>
+           code-behind, which also scrolls to the line a search result named. The border carries
+           the editor's own background, so the inset around the editor is part of the pane. -->
+      <Border Background="#1E1E2A" Padding="8,6" IsVisible="{Binding IsText, Mode=OneWay}">
+        <edit:TextEditor x:Name="FileEditor" IsReadOnly="True" WordWrap="False"
+                         ShowLineNumbers="True" LineNumbersForeground="#6A7385"
+                         FontFamily="Consolas, Courier New" FontSize="11"
+                         Background="#1E1E2A" Foreground="#B9C2D4"
+                         HorizontalScrollBarVisibility="Auto"
+                         VerticalScrollBarVisibility="Auto"/>
+      </Border>
 
       <!-- MARKDOWN: rendered as formatted text. -->
       <ScrollViewer IsVisible="{Binding IsMarkdown, Mode=OneWay}"
@@ -126,7 +129,12 @@
 
       <!-- POWERPOINT: the deck's slides on the left, the selected slide's shapes and notes on
            the right. -->
-      <Grid ColumnDefinitions="240,Auto,*" IsVisible="{Binding IsPptx, Mode=OneWay}">
+      <Grid IsVisible="{Binding IsPptx, Mode=OneWay}">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="240" MinWidth="120"/>
+          <ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="*" MinWidth="200"/>
+        </Grid.ColumnDefinitions>
         <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto"
                       HorizontalScrollBarVisibility="Disabled">
           <ItemsControl ItemsSource="{Binding PptxSlides, Mode=OneWay}">
@@ -143,32 +151,36 @@
           </ItemsControl>
         </ScrollViewer>
 
-        <Border Grid.Column="1" Width="1" Background="#22FFFFFF" Margin="10,0"/>
+        <GridSplitter Grid.Column="1" Width="6" ResizeDirection="Columns"
+                      VerticalAlignment="Stretch" Background="Transparent"/>
 
-        <DockPanel Grid.Column="2">
-          <TextBlock DockPanel.Dock="Top" Text="{Binding PptxSlideLabel, Mode=OneWay}"
-                     FontWeight="SemiBold" FontSize="11.5" Opacity="0.8" Margin="0,0,0,6"/>
-          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Margin="0,0,12,12">
-              <ItemsControl ItemsSource="{Binding PptxShapes, Mode=OneWay}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="vm:PptxShapeRowViewModel">
-                    <StackPanel Margin="0,0,0,8">
-                      <TextBlock Text="{Binding Kind}" FontSize="10" Opacity="0.55"/>
-                      <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="12.5"/>
-                    </StackPanel>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
+        <Border Grid.Column="2" BorderBrush="#22FFFFFF" BorderThickness="1,0,0,0"
+                Padding="10,0,0,0">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="{Binding PptxSlideLabel, Mode=OneWay}"
+                       FontWeight="SemiBold" FontSize="11.5" Opacity="0.8" Margin="0,0,0,6"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="0,0,12,12">
+                <ItemsControl ItemsSource="{Binding PptxShapes, Mode=OneWay}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:PptxShapeRowViewModel">
+                      <StackPanel Margin="0,0,0,8">
+                        <TextBlock Text="{Binding Kind}" FontSize="10" Opacity="0.55"/>
+                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="12.5"/>
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
 
-              <TextBlock Text="Speaker notes" FontSize="10" Opacity="0.55" Margin="0,4,0,2"
-                         IsVisible="{Binding PptxNotes, Mode=OneWay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-              <SelectableTextBlock Text="{Binding PptxNotes, Mode=OneWay}" TextWrapping="Wrap"
-                                   FontSize="12" Opacity="0.85"
-                                   IsVisible="{Binding PptxNotes, Mode=OneWay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-            </StackPanel>
-          </ScrollViewer>
-        </DockPanel>
+                <TextBlock Text="Speaker notes" FontSize="10" Opacity="0.55" Margin="0,4,0,2"
+                           IsVisible="{Binding PptxNotes, Mode=OneWay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                <SelectableTextBlock Text="{Binding PptxNotes, Mode=OneWay}" TextWrapping="Wrap"
+                                     FontSize="12" Opacity="0.85"
+                                     IsVisible="{Binding PptxNotes, Mode=OneWay, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
       </Grid>
     </Panel>
   </DockPanel>

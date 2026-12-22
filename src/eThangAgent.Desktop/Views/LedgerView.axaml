@@ -43,10 +43,15 @@
                  Text="{Binding StatusLine, Mode=OneWay}" Opacity="0.6"/>
     </DockPanel>
 
-    <Grid ColumnDefinitions="300,*">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="300" MinWidth="160"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*" MinWidth="240"/>
+      </Grid.ColumnDefinitions>
       <!-- LEFT: the workspace's ledgers, each with its open-prediction count. -->
       <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
-              Padding="0,0,10,0" Margin="0,0,10,0">
+              Padding="0,0,10,0">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel>
             <!-- A load failure renders here, never as an empty pane. -->
@@ -76,8 +81,11 @@
         </ScrollViewer>
       </Border>
 
+      <GridSplitter Grid.Column="1" Width="6" ResizeDirection="Columns"
+                    VerticalAlignment="Stretch" Background="Transparent"/>
+
       <!-- RIGHT: the open ledger's records, newest first and verbatim. -->
-      <Grid Grid.Column="1" RowDefinitions="Auto,*">
+      <Grid Grid.Column="2" RowDefinitions="Auto,*">
         <StackPanel Grid.Row="0" Margin="0,0,0,6" IsVisible="{Binding HasSelection, Mode=OneWay}">
           <TextBlock Text="{Binding SelectedSlug, Mode=OneWay}" FontWeight="SemiBold" FontSize="13"
                      TextWrapping="Wrap"/>

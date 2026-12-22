@@ -88,10 +88,15 @@
                          Foreground="#FFB454" TextWrapping="Wrap" Margin="0,0,0,6"
                          IsVisible="{Binding EmptyReason, Converter={x:Static ObjectConverters.IsNotNull}}"/>
 
-    <Grid ColumnDefinitions="320,Auto,*">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="320" MinWidth="160"/>
+        <ColumnDefinition Width="Auto"/>
+        <ColumnDefinition Width="*" MinWidth="240"/>
+      </Grid.ColumnDefinitions>
       <!-- LEFT: the changes / history switch and the list it selects. -->
       <Border Grid.Column="0" BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
-              Padding="0,0,10,0" Margin="0,0,10,0">
+              Padding="0,0,10,0">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
             <Button Classes="mode-tab" Classes.selected="{Binding IsChangesMode, Mode=OneWay}"
@@ -156,28 +161,33 @@
         </DockPanel>
       </Border>
 
-      <!-- MIDDLE: the selected commit's changed files. Collapsed in the changes mode, where
-           the left column already lists files. -->
-      <Border Grid.Column="1" Width="260" IsVisible="{Binding IsHistoryMode, Mode=OneWay}"
-              BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
-              Padding="0,0,10,0" Margin="0,0,10,0">
-        <DockPanel>
-          <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6"
-                      IsVisible="{Binding HasCommitSelection, Mode=OneWay}">
-            <TextBlock Text="{Binding CommitHeading, Mode=OneWay}" FontWeight="SemiBold"
-                       FontSize="12" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding CommitDetail, Mode=OneWay}" Opacity="0.6"
-                       FontSize="10.5" TextWrapping="Wrap"/>
-          </StackPanel>
-          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <ItemsControl x:Name="GitCommitFileList" ItemsSource="{Binding CommitFiles, Mode=OneWay}"
-                          ItemTemplate="{StaticResource ChangeRowTemplate}"/>
-          </ScrollViewer>
-        </DockPanel>
-      </Border>
+      <GridSplitter Grid.Column="1" Width="6" ResizeDirection="Columns"
+                    VerticalAlignment="Stretch" Background="Transparent"/>
 
-      <!-- RIGHT: the selected file's diff. -->
-      <views:GitDiffView Grid.Column="2" DataContext="{Binding Diff}"/>
+      <Grid Grid.Column="2" ColumnDefinitions="Auto,*">
+        <!-- MIDDLE: the selected commit's changed files. Collapsed in the changes mode, where
+             the left column already lists files. -->
+        <Border Grid.Column="0" Width="260" IsVisible="{Binding IsHistoryMode, Mode=OneWay}"
+                BorderBrush="#22FFFFFF" BorderThickness="0,0,1,0"
+                Padding="0,0,10,0" Margin="0,0,10,0">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,6"
+                        IsVisible="{Binding HasCommitSelection, Mode=OneWay}">
+              <TextBlock Text="{Binding CommitHeading, Mode=OneWay}" FontWeight="SemiBold"
+                         FontSize="12" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding CommitDetail, Mode=OneWay}" Opacity="0.6"
+                         FontSize="10.5" TextWrapping="Wrap"/>
+            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl x:Name="GitCommitFileList" ItemsSource="{Binding CommitFiles, Mode=OneWay}"
+                            ItemTemplate="{StaticResource ChangeRowTemplate}"/>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+
+        <!-- RIGHT: the selected file's diff. -->
+        <views:GitDiffView Grid.Column="1" DataContext="{Binding Diff}"/>
+      </Grid>
     </Grid>
   </DockPanel>
 </UserControl>

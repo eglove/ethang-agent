@@ -24,6 +24,7 @@ internal partial class FileViewerView : UserControl
     _editor = this.FindControl<TextEditor>("FileEditor");
     if (_editor is not null)
     {
+      EditorPresentation.Apply(_editor);
       _highlighting = ScriptHighlighting.InstallForExtension(_editor, extension: null);
     }
 

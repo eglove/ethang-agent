@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AvaloniaEdit;
@@ -89,6 +90,37 @@ public sealed class FileViewerRenderingTests : IDisposable
 
     Assert.Contains(editor.TextArea.TextView.LineTransformers,
         transformer => transformer.GetType().Name == "TextMateColoringTransformer");
+    window.Close();
+    viewer.Dispose();
+  }
+
+  /// <summary>THE READER NUMBERS ITS LINES AND INSETS ITS TEXT: the editor sits inside a
+  ///     border carrying its own background, so the text does not touch the pane's edges.</summary>
+  [AvaloniaFact]
+  public async Task TextFile_ShowsLineNumbers_AndInsetsTheText()
+  {
+    (TextEditor editor, FileViewerViewModel viewer, Window window) =
+        await ShowAsync("App.cs", "public class App { }\n").ConfigureAwait(true);
+
+    Assert.True(editor.ShowLineNumbers, "the reader must number the file's lines");
+    Border frame = Assert.IsType<Border>(editor.GetVisualParent());
+    Assert.True(frame.Padding.Left > 0 && frame.Padding.Top > 0,
+        $"the editor must be inset, but its frame padding is {frame.Padding}");
+    window.Close();
+    viewer.Dispose();
+  }
+
+  /// <summary>A LINK IN THE TEXT IS DRAWN IN THE APP'S OWN BRUSH, not the editor control's
+  ///     default pure blue, which does not read on the dark editor background.</summary>
+  [AvaloniaFact]
+  public async Task TextFile_LinksUseTheReadableBrush()
+  {
+    (TextEditor editor, FileViewerViewModel viewer, Window window) =
+        await ShowAsync("schema.json", /*lang=json,strict*/ "{\"$schema\": \"https://example.test/schema.json\"}\n")
+            .ConfigureAwait(true);
+
+    Assert.Equal(EditorPresentation.LinkForeground, editor.TextArea.TextView.LinkTextForegroundBrush);
+    Assert.NotEqual(Brushes.Blue, editor.TextArea.TextView.LinkTextForegroundBrush);
     window.Close();
     viewer.Dispose();
   }
