@@ -19,6 +19,34 @@ A skill contains instructions for a kind of task. Debugging, test-driven develop
 
 Skills can ship with the harness, apply to every workspace, or belong to one workspace. When a task matches a skill, the model loads it before relying on it. You can also name a skill explicitly; a named skill loads even when it was not listed automatically.
 
+## Installing from a repository
+
+Give the agent a repository address and it installs what the repository carries, at the global scope or the workspace's:
+
+| The repository contains | What gets installed |
+| --- | --- |
+| `skills/<name>/SKILL.md` folders | Each folder as a skill |
+| A `SKILL.md` at the root | The repository as one skill, named after it |
+| `server.json` (the MCP registry descriptor) | An MCP server, launched with the package and version it names |
+| `mcp.json` with an `mcpServers` map | An MCP server per entry |
+| A plugin manifest (`plugin.json`, `.claude-plugin`) | Its skills and servers, on their own terms; the manifest is reported as a note |
+
+Addresses can be `owner/repo`, `owner/repo/skill`, an `https` Git URL, or a name from the skills.sh directory. One repository can install both a skill and an MCP server.
+
+An installed MCP server is connected once before it is stored, so a server that cannot start is reported and skipped rather than saved broken. It then appears in the **MCP Servers** dialog like any server you configured by hand.
+
+Content is scanned before it is installed. A hard block aborts the install and is never overridable. Advisory findings are reported one line per rule and need your confirmation before the install proceeds.
+
+## The Skills dialog
+
+**Skills** in the rail lists every skill the workspace can use: the ones that ship with the app and the ones installed into the configured skill directories, by you or by an agent. Each row names its source and where it lives, and an installed skill can be removed from the dialog.
+
+## Settings the agent can change
+
+On request, the agent can read and change the session files, skill directories, and workflow directories for the global scope or the open workspace. It writes the same settings the Settings windows edit, and a change applies to the next agent you open.
+
+Trusted directories are the exception: approving access to a directory outside the workspace is your decision, made in **Workspace settings**.
+
 ## How work gets checked
 
 Non-trivial work follows a scientific loop: observe the current state, form a hypothesis, make a prediction, test it, analyze the result, and report the evidence. Different tasks use different parts of that loop. A bug fix needs a failing reproduction and a passing check; documentation needs claims supported by their sources.

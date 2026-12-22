@@ -33,7 +33,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | Tool | Purpose |
 | --- | --- |
 | `web_fetch` | Fetch an HTTP(S) resource as readable text |
-| `mcp` | List or call tools on configured MCP servers |
+| `mcp` | List, call, add, update, and remove MCP servers |
 | `lsp` | Navigate language-server symbols, references, implementations, and renames |
 | `computer` | Observe and control the desktop when the host enables it |
 
@@ -53,9 +53,10 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | `skill_list` | List available skills |
 | `skill_view` | Load a skill by name |
 | `skill_search` | Search the community skill directory |
-| `skill_registry` | Install, update, or uninstall community skills |
+| `skill_registry` | Install a repository's skills and MCP servers, update, or uninstall |
 | `skill_invoke` | Invoke a catalog skill on the user's behalf |
 | `skill_lint` | Check a skill description against trigger rules |
+| `settings` | Read and change session files, skill directories, and workflow directories |
 
 ## Agents
 

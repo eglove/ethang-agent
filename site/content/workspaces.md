@@ -34,7 +34,7 @@ See [Workspace UI](/docs/workspace-ui) for the entry-point contract and a minima
 
 File tools can reach the workspace root. To reach another directory, add it as a trusted root in **Workspace settings**. A read-only root allows reads and rejects writes. Paths outside the workspace and its trusted roots are refused.
 
-Global settings are available from the launcher. Workspace settings are available only while that workspace is open.
+Global settings are available from the launcher. Workspace settings are available only while that workspace is open. The agent can change session files, skill directories, and workflow directories on request; a change applies to the next agent you open. Trusted directories stay yours to approve.
 
 ## Windows and processes
 
