@@ -17,7 +17,20 @@ public static class RegistryLayoutNormalizer
   private const string SkillFileName = "SKILL.md";
   private const int MaxNameLength = 64;
 
-  public static Result<IReadOnlyList<StagedSkill>> Normalize(string stagedRoot, string? subSkillFolder, string repoName) =>
+  public static Result<IReadOnlyList<StagedSkill>> Normalize(string stagedRoot, string? subSkillFolder, string repoName)
+  {
+    Result<IReadOnlyList<StagedSkill>> found = NormalizeOptional(stagedRoot, subSkillFolder, repoName);
+    return found is { IsSuccess: true, Value.Count: 0 }
+        ? Fail("InvalidLayout", "No installable skills found: no skills/ subfolders with SKILL.md and no SKILL.md at the repository root.")
+        : found;
+  }
+
+  /// <summary>The same layout rules, except that a repository carrying no installable skill
+  ///     folder yields an EMPTY list rather than a failure - the caller decides whether that
+  ///     is an error once it has looked for other artifacts. A sub-skill address naming a
+  ///     folder that is not there still fails: the caller asked for that folder.</summary>
+  public static Result<IReadOnlyList<StagedSkill>> NormalizeOptional(
+      string stagedRoot, string? subSkillFolder, string repoName) =>
       Directory.Exists(stagedRoot)
           ? Route(stagedRoot, subSkillFolder, repoName)
           : Fail("InvalidLayout", $"Staged repository root does not exist: {stagedRoot}");
@@ -70,7 +83,7 @@ public static class RegistryLayoutNormalizer
   private static Result<IReadOnlyList<StagedSkill>> RootOrEmpty(string stagedRoot, string repoName) =>
       HasSkillMd(stagedRoot)
           ? Single(repoName, stagedRoot)
-          : Fail("InvalidLayout", "No installable skills found: no skills/ subfolders with SKILL.md and no SKILL.md at the repository root.");
+          : Result.Success<IReadOnlyList<StagedSkill>>([]);
 
   private static Result<IReadOnlyList<StagedSkill>> Single(string name, string path) =>
       !IsValidSkillName(name)

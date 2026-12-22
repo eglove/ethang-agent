@@ -14,18 +14,32 @@ public sealed class SkillRegistryTool(SkillRegistryService registry) : ITool
 
   public ToolDefinition Definition { get; } = new(
       "skill_registry",
-      "Manage community skills: install from a GitHub repo or a skills.sh entry into a configured skill " +
-      "directory, update an installed skill, or uninstall it. timeoutSeconds and action are mandatory: action is " +
-      "exactly Install, Update, or Uninstall (case-sensitive). Install requires address (owner/repo, owner/repo/skill, " +
-      "an https .git URL, or a skills.sh entry name); optional force replaces an existing file-skill folder; optional " +
-      "confirm_findings acknowledges advisory scan findings after the user accepted them - BLOCK-level findings always " +
-      "abort the install and are never overridable. Update requires name and address (force is implied). Uninstall " +
-      "requires name; when target is omitted both configured directories are searched. target is exactly 'global' or " +
-      "'workspace' wherever present. Output lines: '[skill-registry] installed <n> skill(s) into <target>: <names>' / " +
-      "'[skill-registry] updated <name> in <target>' / '[skill-registry] removed <name> from <target>'; each confirmed " +
-      "advisory finding renders one '[advisory] <Rule>: <file>:<line>' line. Errors begin with `Error [Code]:` - " +
-      "BlockedContent, AdvisoryFindings, NameCollision, NotInstalled, NoTarget, AmbiguousUninstall, SkillNotFound, " +
-      "InvalidAddress, EntryNotFound.",
+      "Install from a repository, update an installed skill, or uninstall it. timeoutSeconds and action are " +
+      "mandatory: action is exactly Install, Update, or Uninstall (case-sensitive). " +
+      "INSTALL UNPACKS A REPOSITORY INTO EVERYTHING IT CARRIES, at one scope: skill folders " +
+      "(skills/<name>/SKILL.md subfolders, or a root SKILL.md making the repository one skill named after it) and " +
+      "MCP servers (server.json - the MCP registry descriptor, preferred - or mcp.json's mcpServers map). A plugin " +
+      "manifest (plugin.json, .claude-plugin) is a packaging format, not an artifact: its skills and servers install " +
+      "on their own terms and the manifest is reported as a note. " +
+      "Install requires address (owner/repo, owner/repo/skill, an https .git URL, or a skills.sh entry name); " +
+      "optional force replaces an existing file-skill folder; optional confirm_findings acknowledges advisory scan " +
+      "findings after the user accepted them - BLOCK-level findings always abort the install and are never " +
+      "overridable. " +
+      "MCP servers are added through the same seam the mcp tool uses, at the same scope: each is connected once and " +
+      "must answer with its tool list before it is stored, it is stored approved, and it appears in the MCP Servers " +
+      "dialog. A server whose descriptor carries a plugin variable this harness does not define, or whose launch " +
+      "cannot connect, is reported and skipped - it never aborts the skills beside it. " +
+      "A repository carrying no skill folder needs no configured skill directory; a repository carrying skills " +
+      "needs one at the requested scope. " +
+      "Update requires name and address (force is implied). Uninstall requires name; when target is omitted both " +
+      "configured directories are searched. target is exactly 'global' or 'workspace' wherever present. " +
+      "Output lines: '[skill-registry] installed <n> skill(s) into <target>: <names>' when skills landed / " +
+      "'[skill-registry] added <n> MCP server(s) at <target>: <names>' when servers landed / " +
+      "'[skill-registry] updated <name> in <target>' / '[skill-registry] removed <name> from <target>'; one " +
+      "'[note] <text>' line per note; one '[skipped] <name>: <reason>' line per artifact that could not be " +
+      "installed; one '[advisory] <Rule> x<n>: <file>:<line>, ...' line per advisory rule confirmed. " +
+      "Errors begin with `Error [Code]:` - BlockedContent, AdvisoryFindings, NameCollision, NotInstalled, NoTarget, " +
+      "AmbiguousUninstall, SkillNotFound, InvalidAddress, EntryNotFound, InvalidLayout, InstallFailed.",
       [
         new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
         new ToolParameter("action", ToolParameterType.Text, "Exactly Install, Update, or Uninstall (case-sensitive)."),
@@ -92,14 +106,7 @@ public sealed class SkillRegistryTool(SkillRegistryService registry) : ITool
     bool force = SkillRegistryInputs.ParseFlag(args, "force");
     bool confirmed = SkillRegistryInputs.ParseFlag(args, "confirm_findings");
     Result<SkillInstallReport> r = await _registry.InstallAsync(parsed.Value, target.Value, force, confirmed, ct).ConfigureAwait(false);
-    if (!r.IsSuccess)
-    {
-      return Fail(r.Error);
-    }
-
-    string advisories = string.Join("\n", r.Value.AdvisoryFindings.Select(f => $"[advisory] {f.Rule}: {f.FilePath}:{f.LineNumber}"));
-    string line = $"[skill-registry] installed {r.Value.InstalledNames.Count} skill(s) into {TargetLabel(input)}: {string.Join(", ", r.Value.InstalledNames)}";
-    return Ok(advisories.Length == 0 ? line : line + "\n" + advisories);
+    return r.IsSuccess ? Ok(RenderReport(r.Value, TargetLabel(input))) : Fail(r.Error);
   }
 
   private async Task<ToolResult> UpdateAsync(RawToolInput input, CancellationToken ct)
@@ -135,8 +142,8 @@ public sealed class SkillRegistryTool(SkillRegistryService registry) : ITool
       return Fail(r.Error);
     }
 
-    string advisories = string.Join("\n", r.Value.AdvisoryFindings.Select(f => $"[advisory] {f.Rule}: {f.FilePath}:{f.LineNumber}"));
     string line = $"[skill-registry] updated {name.Value ?? string.Empty} in {TargetLabel(input)}";
+    string advisories = RenderAdvisories(r.Value.AdvisoryFindings);
     return Ok(advisories.Length == 0 ? line : line + "\n" + advisories);
   }
 
@@ -160,6 +167,47 @@ public sealed class SkillRegistryTool(SkillRegistryService registry) : ITool
         ? Ok($"[skill-registry] removed {name.Value ?? string.Empty} from {TargetLabel(input)}")
         : Fail(r.Error);
   }
+
+  /// <summary>The install report as output lines: one line per artifact kind that landed, one
+  ///     per note, one per artifact that could not be installed, and one per advisory rule.
+  ///     A repository is unpacked into whatever it carries, so a single install can produce
+  ///     skills, MCP servers, notes, and skipped artifacts at once.</summary>
+  private static string RenderReport(SkillInstallReport report, string targetLabel)
+  {
+    List<string> lines = [];
+    if (report.InstalledNames.Count > 0)
+    {
+      lines.Add($"[skill-registry] installed {report.InstalledNames.Count} skill(s) into {targetLabel}: {string.Join(", ", report.InstalledNames)}");
+    }
+
+    if (report.InstalledServers.Count > 0)
+    {
+      lines.Add($"[skill-registry] added {report.InstalledServers.Count} MCP server(s) at {targetLabel}: {string.Join(", ", report.InstalledServers)}");
+    }
+
+    lines.AddRange(report.Notes.Select(note => "[note] " + note));
+    lines.AddRange(report.Failures.Select(failure => "[skipped] " + failure));
+    string advisories = RenderAdvisories(report.AdvisoryFindings);
+    if (advisories.Length > 0)
+    {
+      lines.Add(advisories);
+    }
+
+    return string.Join("\n", lines);
+  }
+
+  /// <summary>One line per rule: how many findings it produced and the first few places.
+  ///     A repository with a corpus of files produces hundreds of findings, and a wall of
+  ///     lines is a question the user cannot read.</summary>
+  private static string RenderAdvisories(IReadOnlyList<ScanFinding> findings) =>
+      string.Join("\n", findings
+          .GroupBy(f => f.Rule)
+          .Select(group =>
+          {
+            List<string> places = [.. group.Select(f => $"{f.FilePath}:{f.LineNumber}").Distinct().Take(3)];
+            string more = group.Count() > places.Count ? ", ..." : string.Empty;
+            return $"[advisory] {group.Key} x{group.Count()}: {string.Join(", ", places)}{more}";
+          }));
 
   private static string TargetLabel(RawToolInput input)
   {

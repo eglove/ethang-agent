@@ -1,5 +1,6 @@
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
+using eThangAgent.ToolDomain.Mcp;
 using eThangAgent.TestSupport;
 
 namespace eThangAgent.ToolDomain.Tests;
@@ -18,6 +19,7 @@ public sealed class SkillRegistryServiceTests : IDisposable
   private readonly FakeRegistryAccess _registry = new();
   private readonly FakeSkillsSh _skillsSh = new();
   private readonly FakeCatalog _catalog = new();
+  private readonly FakeMcpAccess _mcp = new();
 
   public SkillRegistryServiceTests()
   {
@@ -69,7 +71,7 @@ public sealed class SkillRegistryServiceTests : IDisposable
           : [dir];
     }
 
-    return new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => defaultTarget, Dirs);
+    return new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => defaultTarget, Dirs, _mcp.AsAccess());
   }
 
   private static SkillAddress Addr(string raw)
@@ -200,10 +202,96 @@ public sealed class SkillRegistryServiceTests : IDisposable
     Assert.False(Directory.Exists(Path.Combine(_globalDir, "alpha")));
   }
 
+  private const string ServerJson = """
+  {
+    "name": "io.github.microsoft/playwright-mcp",
+    "version": "0.0.88",
+    "packages": [
+      { "registryType": "npm", "identifier": "@playwright/mcp", "version": "0.0.88",
+        "transport": { "type": "stdio" } }
+    ]
+  }
+  """;
+
+  [Fact]
+  public async Task Install_ServerJsonRepo_AddsTheServer_WithNoSkillDirectoryNeeded()
+  {
+    _registry.StageRepo("o/r", ("server.json", ServerJson));
+    _mcp.Succeed("playwright-mcp");
+    SkillRegistryService svc = new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(),
+        () => null, () => [], _mcp.AsAccess());
+    Result<SkillInstallReport> r = await svc.InstallAsync(
+        Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess, r.IsSuccess ? string.Empty : r.Error.Message);
+    Assert.Empty(r.Value.InstalledNames);
+    Assert.Equal(["playwright-mcp"], r.Value.InstalledServers);
+    McpServerSpec spec = Assert.Single(_mcp.Added);
+    Assert.Equal("npx", spec.CommandOrUrl);
+    Assert.Equal(["-y", "@playwright/mcp@0.0.88"], spec.Args);
+    Assert.Equal(McpServerScope.Workspace, spec.Scope);
+    Assert.Equal("0.0.88", spec.PinnedVersion);
+  }
+
+  [Fact]
+  public async Task Install_RepoWithSkillsAndServer_InstallsBoth()
+  {
+    _registry.StageRepo("o/r",
+        ("server.json", ServerJson),
+        ("skills/troubleshooting/SKILL.md", "---\nname: troubleshooting\ndescription: d\n---\nbody"));
+    _mcp.Succeed("playwright-mcp");
+    Result<SkillInstallReport> r = await MakeService().InstallAsync(
+        Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess, r.IsSuccess ? string.Empty : r.Error.Message);
+    Assert.Equal(["troubleshooting"], r.Value.InstalledNames);
+    Assert.Equal(["playwright-mcp"], r.Value.InstalledServers);
+    Assert.True(Directory.Exists(Path.Combine(_workspaceDir, "troubleshooting")));
+  }
+
+  [Fact]
+  public async Task Install_ServerThatCannotConnect_IsReported_AndSkillsStillLand()
+  {
+    _registry.StageRepo("o/r",
+        ("server.json", ServerJson),
+        ("skills/troubleshooting/SKILL.md", "---\nname: troubleshooting\ndescription: d\n---\nbody"));
+    _mcp.Fail("playwright-mcp", "McpConnectFailed", "npx exited 1");
+    Result<SkillInstallReport> r = await MakeService().InstallAsync(
+        Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess, r.IsSuccess ? string.Empty : r.Error.Message);
+    Assert.Equal(["troubleshooting"], r.Value.InstalledNames);
+    Assert.Empty(r.Value.InstalledServers);
+    Assert.Contains("playwright-mcp", Assert.Single(r.Value.Failures), StringComparison.Ordinal);
+    Assert.Contains("McpConnectFailed", r.Value.Failures[0], StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Install_ServerOnlyRepo_WhoseServerFails_FailsInstallFailed()
+  {
+    _registry.StageRepo("o/r", ("server.json", ServerJson));
+    _mcp.Fail("playwright-mcp", "McpConnectFailed", "npx exited 1");
+    Result<SkillInstallReport> r = await MakeService().InstallAsync(
+        Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
+    Assert.False(r.IsSuccess);
+    Assert.Equal("InstallFailed", r.Error.Code);
+  }
+
+  [Fact]
+  public async Task Install_AdvisoryFindings_CollapseByRule()
+  {
+    _registry.StageRepo("o/r",
+        ("skills/alpha/SKILL.md", "---\nname: alpha\ndescription: d\n---\nkey sk-abc123def456ghi789jkl012"),
+        ("skills/alpha/notes.md", "key sk-zzz123def456ghi789jkl012"));
+    Result<SkillInstallReport> r = await MakeService().InstallAsync(
+        Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
+    Assert.False(r.IsSuccess);
+    Assert.Equal("AdvisoryFindings", r.Error.Code);
+    Assert.Contains("CredentialShaped x2", r.Error.Message, StringComparison.Ordinal);
+  }
+
   [Fact]
   public async Task Install_NoTargetAnywhere_FailsNoTarget()
   {
-    SkillRegistryService svc = new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => null, () => []);
+    _registry.StageSkills("o/r", ("alpha", "b"));
+    SkillRegistryService svc = new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => null, () => [], _mcp.AsAccess());
     Result<SkillInstallReport> r = await svc.InstallAsync(
         Addr("o/r"), null, false, false, TestContext.Current.CancellationToken);
     Assert.False(r.IsSuccess);
@@ -322,6 +410,20 @@ internal sealed class FakeRegistryAccess
   public IReadOnlyList<string> ClonedStagingRoots => _clonedRoots;
   public List<(string SourcePath, string TargetDirectory, bool Force)> Promoted { get; } = [];
 
+  public void StageRepo(string key, params (string Path, string Content)[] files)
+  {
+    string root = Path.Combine(TestTempRoot.Root, "fakerepo-" + Guid.NewGuid().ToString("N"));
+    _ = Directory.CreateDirectory(root);
+    foreach ((string path, string content) in files)
+    {
+      string full = Path.Combine(root, path.Replace('/', Path.DirectorySeparatorChar));
+      _ = Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+      File.WriteAllText(full, content);
+    }
+
+    _cloneResponses[key] = root;
+  }
+
   public void StageSkills(string key, params (string Name, string Body)[] skills)
   {
     string root = Path.Combine(TestTempRoot.Root, "fakestage-" + Guid.NewGuid().ToString("N"));
@@ -397,6 +499,39 @@ internal sealed class FakeRegistryAccess
       string target = Path.Combine(dest, rel);
       _ = Directory.CreateDirectory(Path.GetDirectoryName(target)!);
       File.Copy(file, target, true);
+    }
+  }
+}
+
+
+/// <summary>Fake MCP access: records every AddServer and answers with a canned outcome per
+///     server name, so the registry pipeline's MCP half is observable without a process.</summary>
+internal sealed class FakeMcpAccess
+{
+  private readonly Dictionary<string, McpOutcome> _outcomes = [];
+
+  public List<McpServerSpec> Added { get; } = [];
+
+  public void Succeed(string name) => _outcomes[name] = new McpOutcome.Added(
+      name, McpServerScope.Global, McpApprovalState.Approved, []);
+
+  public void Fail(string name, string code, string message) => _outcomes[name] = new McpOutcome.Failure(code, message);
+
+  public IMcpServerAccess AsAccess() => new Impl(this);
+
+  private sealed class Impl(FakeMcpAccess owner) : IMcpServerAccess
+  {
+    public Task<McpOutcome> ExecuteAsync(McpCommand command, CancellationToken ct = default)
+    {
+      if (command is McpCommand.AddServer add)
+      {
+        owner.Added.Add(add.Spec);
+        return Task.FromResult(owner._outcomes.TryGetValue(add.Spec.Name, out McpOutcome? outcome)
+            ? outcome
+            : new McpOutcome.Failure("McpConnectFailed", "no canned outcome for " + add.Spec.Name));
+      }
+
+      return Task.FromResult<McpOutcome>(new McpOutcome.Failure("InvalidAction", "unexpected command"));
     }
   }
 }

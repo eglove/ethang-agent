@@ -9,6 +9,7 @@ using eThangAgent.FileSystem.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
 using eThangAgent.TestSupport;
+using eThangAgent.ToolDomain.Mcp;
 using eThangAgent.ToolDomain;
 
 namespace eThangAgent.Desktop.Tests;
@@ -40,7 +41,8 @@ public class SkillRegistryE2ETests
       SkillRegistryService service = new(
           registryAccess, skillsSh, catalog,
           () => "workspace",
-          () => [new SkillDirectory(target, SkillDirectoryScope.Workspace)]);
+          () => [new SkillDirectory(target, SkillDirectoryScope.Workspace)],
+          new NoMcpAccess());
       watcher.Start();
       try
       {
@@ -161,5 +163,12 @@ public class SkillRegistryE2ETests
   {
     public Task<Result<string>> FetchSearchAsync(string query, CancellationToken ct = default) =>
         Task.FromResult(Result.Failure<string>(new DomainError("FetchFailed", "not used in this test")));
+  }
+  /// <summary>The fixture repository carries no MCP server; this stub answers every add
+  ///     with a failure so an unexpected one would surface rather than pass silently.</summary>
+  private sealed class NoMcpAccess : IMcpServerAccess
+  {
+    public Task<McpOutcome> ExecuteAsync(McpCommand command, CancellationToken ct = default) =>
+        Task.FromResult<McpOutcome>(new McpOutcome.Failure("McpConnectFailed", "no MCP server expected in this fixture"));
   }
 }

@@ -6,15 +6,21 @@
 #pragma warning disable CA1031 // Do not catch general exception types
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
+using eThangAgent.ToolDomain.Mcp;
 
 namespace eThangAgent.ToolDomain;
 
-/// <summary>The outcome of one install or update (plan #29 task 6).</summary>
+/// <summary>The outcome of one install or update (plan #29 task 6): the skills promoted, the
+///     MCP servers added, and - because a repository is unpacked into whatever it carries -
+///     the artifacts that could not be installed and the notes worth telling the user.</summary>
 public sealed record SkillInstallReport(
     IReadOnlyList<string> InstalledNames,
     string TargetDirectory,
     IReadOnlyList<ScanFinding> AdvisoryFindings,
-    bool AdvisoryConfirmed);
+    bool AdvisoryConfirmed,
+    IReadOnlyList<string> InstalledServers,
+    IReadOnlyList<string> Failures,
+    IReadOnlyList<string> Notes);
 
 /// <summary>Orchestrates the skill registry pipeline (spec #27): resolve the
 /// address (skills.sh entries through the JSON API), shallow-clone into OS
@@ -29,9 +35,14 @@ public sealed class SkillRegistryService(
     ISkillsShAccess skillsSh,
     ISkillCatalog catalog,
     Func<string?> defaultTargetResolver,
-    Func<IReadOnlyList<SkillDirectory>> configuredDirectoriesResolver)
+    Func<IReadOnlyList<SkillDirectory>> configuredDirectoriesResolver,
+    IMcpServerAccess mcpAccess)
 {
   private const long MaxScanFileBytes = 1024 * 1024;
+
+  /// <summary>What the skill half of one install produced: the directory promoted into (empty
+  ///     when the repository carried no skill) and the advisory findings it was confirmed past.</summary>
+  private sealed record SkillInstallOutcome(string TargetDirectory, IReadOnlyList<ScanFinding> AdvisoryFindings);
 
   public async Task<Result<SkillInstallReport>> InstallAsync(
       SkillAddress address, string? explicitTarget, bool force, bool confirmFindings, CancellationToken ct = default)
@@ -107,12 +118,6 @@ public sealed class SkillRegistryService(
   private async Task<Result<SkillInstallReport>> CloneAndInstallAsync(
       SkillAddress address, string? explicitTarget, bool force, bool confirmFindings, CancellationToken ct)
   {
-    Result<string> target = ResolveTarget(explicitTarget);
-    if (!target.IsSuccess)
-    {
-      return Result.Failure<SkillInstallReport>(target.Error);
-    }
-
     string staging = Path.Combine(Path.GetTempPath(), "ethang-skill-install-" + Guid.NewGuid().ToString("N"));
     Result<string> clone = await registry.CloneAsync(new CloneRequest(address.ToCloneUrl(), staging), ct).ConfigureAwait(false);
     if (!clone.IsSuccess)
@@ -122,49 +127,138 @@ public sealed class SkillRegistryService(
 
     try
     {
-      Result<IReadOnlyList<StagedSkill>> layout = RegistryLayoutNormalizer.Normalize(clone.Value, address.SubSkill, address.Repo);
-      if (!layout.IsSuccess)
+      Result<RepoArtifacts> classified = RepoClassifier.Classify(clone.Value, address.SubSkill, address.Repo);
+      if (!classified.IsSuccess)
       {
-        return Result.Failure<SkillInstallReport>(layout.Error);
+        return Result.Failure<SkillInstallReport>(classified.Error);
       }
 
-      Result<IReadOnlyList<ScanFinding>> scan = ScanStaged(layout.Value);
-      if (!scan.IsSuccess)
+      RepoArtifacts artifacts = classified.Value;
+      string? scope = explicitTarget ?? defaultTargetResolver();
+      Result<SkillInstallOutcome> installedSkills =
+          await InstallSkillsAsync(artifacts, scope, force, confirmFindings, ct).ConfigureAwait(false);
+      if (!installedSkills.IsSuccess)
       {
-        return Result.Failure<SkillInstallReport>(scan.Error);
+        return Result.Failure<SkillInstallReport>(installedSkills.Error);
       }
 
-      IReadOnlyList<ScanFinding> advisory = scan.Value;
-      if (advisory.Count > 0 && !confirmFindings)
-      {
-        return Result.Failure<SkillInstallReport>(new DomainError("AdvisoryFindings",
-            "Advisory findings require user confirmation before install:\n" + RenderFindings(advisory) +
-            "\nRetry with confirm_findings=true after the user has seen and accepted them."));
-      }
-
-      Result<SkillInstallReport> gate = await CheckCollisionsAsync(layout.Value, target.Value, force, ct).ConfigureAwait(false);
-      if (!gate.IsSuccess)
-      {
-        return gate;
-      }
-
-      List<string> installed = [.. layout.Value.Select(s => s.Name)];
-      foreach (PromoteRequest request in layout.Value.Select(s => new PromoteRequest(s.SourcePath, target.Value, force)))
-      {
-        Result<string> promoted = await registry.PromoteAsync(request, ct).ConfigureAwait(false);
-        if (!promoted.IsSuccess)
-        {
-          return Result.Failure<SkillInstallReport>(promoted.Error);
-        }
-      }
-
-      return Result.Success(new SkillInstallReport(installed, target.Value, advisory, AdvisoryConfirmed: advisory.Count > 0));
+      (List<string> servers, List<string> failures) = await AddServersAsync(artifacts, scope ?? "global", ct).ConfigureAwait(false);
+      List<string> installed = [.. artifacts.Skills.Select(s => s.Name)];
+      return installed.Count == 0 && servers.Count == 0 && failures.Count > 0
+          ? Result.Failure<SkillInstallReport>(new DomainError("InstallFailed",
+              "Nothing was installed:\n" + string.Join("\n", failures)))
+          : Result.Success(new SkillInstallReport(installed, installedSkills.Value.TargetDirectory,
+              installedSkills.Value.AdvisoryFindings, AdvisoryConfirmed: installedSkills.Value.AdvisoryFindings.Count > 0,
+              servers, failures, artifacts.Notes));
     }
     finally
     {
       await registry.DiscardStagingAsync(staging, CancellationToken.None).ConfigureAwait(false);
     }
   }
+
+  /// <summary>The skill half of one install: resolve the target directory for the scope,
+  ///     scan the staged folders, gate advisory findings behind confirmation, refuse name
+  ///     collisions, and promote. A repository carrying no skill folder installs nothing
+  ///     here and needs no configured directory.</summary>
+  private async Task<Result<SkillInstallOutcome>> InstallSkillsAsync(
+      RepoArtifacts artifacts, string? scope, bool force, bool confirmFindings, CancellationToken ct)
+  {
+    if (artifacts.Skills.Count == 0)
+    {
+      return Result.Success(new SkillInstallOutcome(string.Empty, []));
+    }
+
+    if (scope is null)
+    {
+      return Result.Failure<SkillInstallOutcome>(NoTargetError());
+    }
+
+    Result<string> target = ResolveDirectory(scope);
+    if (!target.IsSuccess)
+    {
+      return Result.Failure<SkillInstallOutcome>(target.Error);
+    }
+
+    Result<IReadOnlyList<ScanFinding>> scan = ScanStaged(artifacts.Skills);
+    if (!scan.IsSuccess)
+    {
+      return Result.Failure<SkillInstallOutcome>(scan.Error);
+    }
+
+    IReadOnlyList<ScanFinding> advisory = scan.Value;
+    if (advisory.Count > 0 && !confirmFindings)
+    {
+      return Result.Failure<SkillInstallOutcome>(new DomainError("AdvisoryFindings",
+          "Advisory findings require user confirmation before install:\n" + RenderFindings(advisory) +
+          "\nRetry with confirm_findings=true after the user has seen and accepted them."));
+    }
+
+    Result<SkillInstallReport> gate = await CheckCollisionsAsync(artifacts.Skills, target.Value, force, ct).ConfigureAwait(false);
+    if (!gate.IsSuccess)
+    {
+      return Result.Failure<SkillInstallOutcome>(gate.Error);
+    }
+
+    foreach (PromoteRequest request in artifacts.Skills.Select(s => new PromoteRequest(s.SourcePath, target.Value, force)))
+    {
+      Result<string> promoted = await registry.PromoteAsync(request, ct).ConfigureAwait(false);
+      if (!promoted.IsSuccess)
+      {
+        return Result.Failure<SkillInstallOutcome>(promoted.Error);
+      }
+    }
+
+    return Result.Success(new SkillInstallOutcome(target.Value, advisory));
+  }
+
+  /// <summary>The MCP half of one install: every server the repository declares is added
+  ///     through the MCP seam at the same scope, which verifies the launch by connecting
+  ///     before it stores the row. A server that cannot be launched is reported, not
+  ///     dropped, and never aborts the skills beside it.</summary>
+  private async Task<(List<string> Servers, List<string> Failures)> AddServersAsync(
+      RepoArtifacts artifacts, string scope, CancellationToken ct)
+  {
+    List<string> servers = [];
+    List<string> failures = [];
+    foreach (RepoMcpServer server in artifacts.McpServers)
+    {
+      if (server.Problem is not null)
+      {
+        failures.Add($"{server.Name}: {server.Problem}");
+        continue;
+      }
+
+      McpOutcome outcome = await mcpAccess.ExecuteAsync(
+          new McpCommand.AddServer(ToSpec(server, scope)), ct).ConfigureAwait(false);
+      switch (outcome)
+      {
+        case McpOutcome.Added added:
+          servers.Add(added.Name);
+          break;
+        case McpOutcome.Failure failure:
+          failures.Add($"{server.Name}: Error [{failure.Code}]: {failure.Message}");
+          break;
+        default:
+          failures.Add($"{server.Name}: unexpected outcome {outcome.GetType().Name}");
+          break;
+      }
+    }
+
+    return (servers, failures);
+  }
+
+  private static McpServerSpec ToSpec(RepoMcpServer server, string scope) => new(
+      server.Name,
+      McpTransport.Stdio,
+      server.Command,
+      server.Args,
+      server.Env,
+      new Dictionary<string, string>(StringComparer.Ordinal),
+      scope == "workspace" ? McpServerScope.Workspace : McpServerScope.Global,
+      server.PinnedVersion,
+      McpGateMode.None);
+
 
   private async Task<Result<SkillInstallReport>> CheckCollisionsAsync(
       IReadOnlyList<StagedSkill> staged, string targetDirectory, bool force, CancellationToken ct)
@@ -193,7 +287,7 @@ public sealed class SkillRegistryService(
     return staged.FirstOrDefault(skill => Directory.Exists(Path.Combine(targetDirectory, skill.Name))) is StagedSkill existing && !force
         ? Result.Failure<SkillInstallReport>(new DomainError("NameCollision",
             $"'{existing.Name}' already exists in the target directory; retry with force to replace it."))
-        : Result.Success(new SkillInstallReport([], targetDirectory, [], AdvisoryConfirmed: false));
+        : Result.Success(new SkillInstallReport([], targetDirectory, [], AdvisoryConfirmed: false, [], [], []));
 
   }
 
@@ -274,9 +368,10 @@ public sealed class SkillRegistryService(
     return r.IsSuccess ? r.Value : string.Empty;
   }
 
-  private static Result<string> NoTarget() =>
-      Result.Failure<string>(new DomainError("NoTarget",
-          "No install target: pass target (global|workspace) or set the skill_registry:default_target preference. Both are unset."));
+  private static Result<string> NoTarget() => Result.Failure<string>(NoTargetError());
+
+  private static DomainError NoTargetError() => new("NoTarget",
+      "No install target: pass target (global|workspace) or set the skill_registry:default_target preference. Both are unset.");
 
   private Result<string> ResolveDirectory(string scope)
   {
@@ -304,7 +399,17 @@ public sealed class SkillRegistryService(
         : Result.Failure<string>(new DomainError("SkillNotFound", $"No installed skill folder at '{path}'."));
   }
 
+  /// <summary>One line per rule: the rule, how many findings it produced, and the first few
+  ///     places it fired. A repository that ships a corpus of files produces hundreds of
+  ///     findings, and a wall of lines is a question the user cannot read.</summary>
   private static string RenderFindings(IReadOnlyList<ScanFinding> findings) =>
-      string.Join("\n", findings.Select(f => $"[scan] {f.Severity} {f.Rule}: {f.FilePath}:{f.LineNumber}"));
+      string.Join("\n", findings
+          .GroupBy(f => (f.Severity, f.Rule))
+          .Select(group =>
+          {
+            List<string> places = [.. group.Select(f => $"{f.FilePath}:{f.LineNumber}").Distinct().Take(3)];
+            string more = group.Count() > places.Count ? ", ..." : string.Empty;
+            return $"[scan] {group.Key.Severity} {group.Key.Rule} x{group.Count()}: {string.Join(", ", places)}{more}";
+          }));
 
 }

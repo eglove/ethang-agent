@@ -3,6 +3,7 @@ using eThangAgent.CapabilityDomain;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
+using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -52,10 +53,47 @@ public class SkillRegistryWiringTests
   {
     using ServiceProvider services = Build();
     SkillRegistryService service = services.GetRequiredService<SkillRegistryService>();
-    Result<SkillAddress> address = SkillAddress.Create("o/r");
+    Result<SkillAddress> address = SkillAddress.Create(new Uri(FixtureRepo()).ToString());
     Assert.True(address.IsSuccess);
     Result<SkillInstallReport> r = await service.InstallAsync(address.Value, null, false, false, TestContext.Current.CancellationToken);
     Assert.False(r.IsSuccess);
     Assert.Equal("NoTarget", r.Error.Code);
+  }
+
+  /// <summary>A local repository carrying one skill, so the pipeline reaches the target
+  ///     resolution instead of failing at the clone.</summary>
+  private static string FixtureRepo()
+  {
+    string repo = TestTempRoot.CreateDirectory("ethang-wiring-repo").FullName;
+    RunGit(repo, "init", "-b", "main");
+    RunGit(repo, "config", "user.email", "test@example.com");
+    RunGit(repo, "config", "user.name", "Test");
+    _ = Directory.CreateDirectory(Path.Combine(repo, "skills", "deploy-helper"));
+    File.WriteAllText(Path.Combine(repo, "skills", "deploy-helper", "SKILL.md"),
+        "---\nname: deploy-helper\ndescription: Deploys the service.\n---\nUse when deploying.");
+    RunGit(repo, "add", ".");
+    RunGit(repo, "commit", "-m", "fixture");
+    return repo;
+  }
+
+  private static void RunGit(string workdir, params string[] args)
+  {
+    System.Diagnostics.ProcessStartInfo psi = new("git")
+    {
+      WorkingDirectory = workdir,
+      RedirectStandardOutput = true,
+      RedirectStandardError = true,
+      UseShellExecute = false,
+      CreateNoWindow = true,
+    };
+    foreach (string a in args)
+    {
+      psi.ArgumentList.Add(a);
+    }
+
+    using System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi)!;
+    _ = p.StandardOutput.ReadToEnd();
+    _ = p.StandardError.ReadToEnd();
+    _ = p.WaitForExit(TestCeiling.Value);
   }
 }
