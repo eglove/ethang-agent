@@ -20,7 +20,8 @@ longer available.
 - An issue is where a change is proposed and discussed. The maintainer decides
   whether the change should be made, and says so on the issue.
 - A pull request implements an accepted change. CI is the gate: the workflow
-  merges a pull request once every check on it is green.
+  approves a pull request once every check on it is green, and the maintainer
+  merges it.
 - Disagreements are resolved in the issue or pull request, in public, with the
   maintainer deciding.
 
