@@ -14,6 +14,6 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The workflow doctrine test reads the GitHub workflow files as YAML rather than as text. -->
-    <PackageReference Include="YamlDotNet" Version="18.1.1" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
 </Project>
