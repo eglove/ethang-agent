@@ -19,8 +19,9 @@ Security reports do not go in the issue tracker: follow [SECURITY.md](SECURITY.m
 3. Open a pull request. CI builds the solution, runs the test suite, the
    coverage gate, the mutation gate, the NuGet audit, CodeQL, MegaLinter, and
    the documentation site build.
-4. A pull request is merged by the workflow once every check on it is green.
-   It is squashed, so one pull request is one commit on `master`.
+4. The workflow approves a pull request once every check on it is green, and the
+   maintainer merges it. It is squashed, so one pull request is one commit on
+   `master`.
 
 ## Requirements for an acceptable change
 

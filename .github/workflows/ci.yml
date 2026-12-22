@@ -441,6 +441,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+      pull-requests: write
 
     steps:
       - name: Checkout Code
@@ -481,15 +482,20 @@ jobs:
             Set-Content coverage-baseline.json $measured
           }
 
-      - name: Commit and push
+      - name: Commit and open the ratchet pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ratchet/baselines-${{ github.run_id }}
         shell: pwsh
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add mutation-baseline.json coverage-baseline.json
           if (git diff --cached --quiet) { Write-Host 'baselines unchanged'; exit 0 }
-          git commit -m 'chore(ci): ratchet coverage and mutation baselines [skip ci]'
-          git push
+          git commit -m 'chore(ci): ratchet coverage and mutation baselines'
+          git push origin "HEAD:$env:BRANCH"
+          gh pr create --head $env:BRANCH --base master --title 'chore(ci): ratchet coverage and mutation baselines' --body 'The measured coverage and mutation scores rose above the checked-in baselines.'
 
   # The documentation site: typecheck, build (which prerenders every page and checks its
   # internal links), and on a push to a trunk branch deploy the built assets to Cloudflare.
@@ -530,11 +536,12 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-  # A pull request whose checks are all green is approved and merged by the workflow itself.
-  # The approval and the merge both run on the workflow token, so github-actions[bot] is
-  # recorded as the reviewer and the merger.
-  auto-merge:
-    name: Auto-merge
+  # A pull request whose checks are all green is approved by the workflow; the maintainer
+  # merges it. The approval runs on the workflow token, so github-actions[bot] is recorded
+  # as the reviewer. The merge stays with a person because a push made with the workflow
+  # token starts no workflow run, and the trunk's push-triggered jobs would not run on it.
+  approve:
+    name: Approve
     needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, nuget-audit, zizmor, build-site]
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -546,8 +553,8 @@ jobs:
 
     steps:
       # MegaLinter and CodeQL are separate workflows and may still be running when the
-      # jobs above finish, so the merge waits for every other check run on the head
-      # commit and refuses to merge if any of them failed.
+      # jobs above finish, so the approval waits for every other check run on the head
+      # commit and refuses to approve if any of them failed.
       - name: Wait for every other check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -557,17 +564,17 @@ jobs:
           set -euo pipefail
           for _ in $(seq 1 240); do
             gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" > runs.json
-            pending=$(jq '[.[].check_runs[] | select(.name != "Auto-merge") | select(.status != "completed")] | length' runs.json)
+            pending=$(jq '[.[].check_runs[] | select(.name != "Approve") | select(.status != "completed")] | length' runs.json)
             if [ "$pending" -eq 0 ]; then break; fi
             sleep 20
           done
-          jq -r '.[].check_runs[] | select(.name != "Auto-merge") | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")) | "\(.name): \(.status) \(.conclusion)"' runs.json > failed.txt
+          jq -r '.[].check_runs[] | select(.name != "Approve") | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")) | "\(.name): \(.status) \(.conclusion)"' runs.json > failed.txt
           if [ -s failed.txt ]; then
             cat failed.txt
             exit 1
           fi
 
-      - name: Approve and merge
+      - name: Approve
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -576,19 +583,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          author=$(gh pr view "$PR" --json author --jq .author.login)
+          if [ "$author" = "github-actions[bot]" ]; then
+            echo "the workflow opened this pull request; the maintainer reviews it"
+            exit 0
+          fi
           current=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
           if [ "$current" != "$SHA" ]; then
-            echo "head moved to $current; the next run merges the new commit"
+            echo "head moved to $current; the next run approves the new commit"
             exit 0
           fi
           state=$(gh pr view "$PR" --json mergeStateStatus --jq .mergeStateStatus)
           if [ "$state" = "BEHIND" ]; then
-            echo "branch is behind the base branch; updating it so the next run merges the new head"
+            echo "branch is behind the base branch; updating it so the next run approves the new head"
             gh pr update-branch "$PR"
             exit 0
           fi
           approved=$(gh pr view "$PR" --json reviews --jq '[.reviews[] | select(.author.login == "github-actions[bot]" and .state == "APPROVED")] | length')
           if [ "$approved" -eq 0 ]; then
-            gh pr review "$PR" --approve --body "Every check on this commit passed; approved and merged by CI."
+            gh pr review "$PR" --approve --body "Every check on this commit passed."
           fi
-          gh pr merge "$PR" --squash --delete-branch
