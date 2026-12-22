@@ -1,3 +1,4 @@
+using eThangAgent.SkillDomain;
 using eThangAgent.TestSupport;
 
 namespace eThangAgent.ToolDomain.Tests;
@@ -139,11 +140,12 @@ public class SkillRegistryToolTests
       _dir = dir;
       Tool = new SkillRegistryTool(new SkillRegistryService(
           Registry.AsAccess(), _skillsSh.AsAccess(), new FakeCatalog().AsCatalog(),
-          () => "workspace", () => [dir]));
+          () => "workspace", () => [new SkillDirectory(dir, SkillDirectoryScope.Workspace)]));
     }
 
     internal static SkillRegistryService MakeServiceOnly(ISkillsShAccess access, IReadOnlyList<string> dirs) =>
-        new(new FakeRegistryAccess().AsAccess(), access, new FakeCatalog().AsCatalog(), () => "workspace", () => dirs);
+        new(new FakeRegistryAccess().AsAccess(), access, new FakeCatalog().AsCatalog(), () => "workspace",
+            () => [.. dirs.Select(d => new SkillDirectory(d, SkillDirectoryScope.Workspace))]);
 
     public void Dispose()
     {

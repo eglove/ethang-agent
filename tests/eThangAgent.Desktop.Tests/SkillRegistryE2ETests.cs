@@ -40,7 +40,7 @@ public class SkillRegistryE2ETests
       SkillRegistryService service = new(
           registryAccess, skillsSh, catalog,
           () => "workspace",
-          () => [target]);
+          () => [new SkillDirectory(target, SkillDirectoryScope.Workspace)]);
       watcher.Start();
       try
       {

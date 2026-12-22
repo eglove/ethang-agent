@@ -1795,5 +1795,5 @@ public static class AgentComposition
           sp.GetRequiredService<ISkillsShAccess>(),
           sp.GetRequiredService<ISkillCatalog>(),
           () => settings.SkillRegistryDefaultTarget,
-          () => [.. sp.GetRequiredService<ResolvedSkillDirectories>().List.Select(d => d.Path)]);
+          () => sp.GetRequiredService<ResolvedSkillDirectories>().List);
 }

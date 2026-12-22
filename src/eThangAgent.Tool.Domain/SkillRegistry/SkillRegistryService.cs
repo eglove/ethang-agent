@@ -29,7 +29,7 @@ public sealed class SkillRegistryService(
     ISkillsShAccess skillsSh,
     ISkillCatalog catalog,
     Func<string?> defaultTargetResolver,
-    Func<IReadOnlyList<string>> configuredDirectoriesResolver)
+    Func<IReadOnlyList<SkillDirectory>> configuredDirectoriesResolver)
 {
   private const long MaxScanFileBytes = 1024 * 1024;
 
@@ -84,8 +84,8 @@ public sealed class SkillRegistryService(
           : await RemoveExactAsync(Path.Combine(dir, skillName), ct).ConfigureAwait(false);
     }
 
-    IReadOnlyList<string> dirs = configuredDirectoriesResolver();
-    List<string> hits = [.. dirs.Select(d => Path.Combine(d, skillName)).Where(Directory.Exists)];
+    IReadOnlyList<SkillDirectory> dirs = configuredDirectoriesResolver();
+    List<string> hits = [.. dirs.Select(d => Path.Combine(d.Path, skillName)).Where(Directory.Exists)];
     return hits.Count switch
     {
       0 => Result.Failure<string>(new DomainError("SkillNotFound",
@@ -280,14 +280,22 @@ public sealed class SkillRegistryService(
 
   private Result<string> ResolveDirectory(string scope)
   {
-    IReadOnlyList<string> dirs = configuredDirectoriesResolver();
-    return dirs.Count == 0
-        ? NoTarget()
-        : DirectoryForScope(dirs, scope);
+    IReadOnlyList<SkillDirectory> dirs = configuredDirectoriesResolver();
+    return dirs.Count == 0 ? NoTarget() : DirectoryForScope(dirs, scope);
   }
 
-  private static Result<string> DirectoryForScope(IReadOnlyList<string> dirs, string scope) =>
-      scope == "global" ? Result.Success(dirs[0]) : Result.Success(dirs[^1]);
+  /// <summary>The first configured directory whose own scope matches the requested one.
+  ///     A scope with no configured directory is a named failure naming the scope - never
+  ///     another scope's directory.</summary>
+  private static Result<string> DirectoryForScope(IReadOnlyList<SkillDirectory> dirs, string scope)
+  {
+    SkillDirectoryScope wanted = scope == "global" ? SkillDirectoryScope.Global : SkillDirectoryScope.Workspace;
+    SkillDirectory? hit = dirs.FirstOrDefault(d => d.Scope == wanted);
+    return hit is not null
+        ? Result.Success(hit.Path)
+        : Result.Failure<string>(new DomainError("NoTarget",
+            $"No {scope} skill directory is configured: add one in Settings, or install into the other scope."));
+  }
 
   private async Task<Result<string>> RemoveExactAsync(string path, CancellationToken ct)
   {

@@ -52,17 +52,21 @@ public sealed class SkillRegistryServiceTests : IDisposable
       string? defaultTarget = "workspace",
       string? explicitDir = null,
       string? explicitScope = "workspace",
-      IReadOnlyList<string>? dirs = null)
+      IReadOnlyList<SkillDirectory>? dirs = null)
   {
-    IReadOnlyList<string> Dirs()
+    IReadOnlyList<SkillDirectory> Dirs()
     {
       if (dirs is not null)
       {
         return dirs;
       }
 
-      string dir = explicitScope == "global" ? _globalDir : _workspaceDir;
-      return explicitDir is null ? [_workspaceDir] : [dir];
+      SkillDirectory dir = explicitScope == "global"
+          ? new SkillDirectory(_globalDir, SkillDirectoryScope.Global)
+          : new SkillDirectory(_workspaceDir, SkillDirectoryScope.Workspace);
+      return explicitDir is null
+          ? [new SkillDirectory(_workspaceDir, SkillDirectoryScope.Workspace)]
+          : [dir];
     }
 
     return new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => defaultTarget, Dirs);
@@ -169,6 +173,34 @@ public sealed class SkillRegistryServiceTests : IDisposable
   }
 
   [Fact]
+  public async Task Install_GlobalTarget_ResolvesByScope_NotByListPosition()
+  {
+    _registry.StageSkills("o/r", ("alpha", "b"));
+    SkillRegistryService svc = MakeService(dirs: [
+        new SkillDirectory(_workspaceDir, SkillDirectoryScope.Workspace),
+        new SkillDirectory(_globalDir, SkillDirectoryScope.Global)]);
+    Result<SkillInstallReport> r = await svc.InstallAsync(
+        Addr("o/r"), "global", false, false, TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess);
+    Assert.Equal(_globalDir, r.Value.TargetDirectory);
+    Assert.True(Directory.Exists(Path.Combine(_globalDir, "alpha")));
+    Assert.False(Directory.Exists(Path.Combine(_workspaceDir, "alpha")));
+  }
+
+  [Fact]
+  public async Task Install_WorkspaceTarget_WithOnlyGlobalConfigured_FailsNoTarget()
+  {
+    _registry.StageSkills("o/r", ("alpha", "b"));
+    SkillRegistryService svc = MakeService(dirs: [new SkillDirectory(_globalDir, SkillDirectoryScope.Global)]);
+    Result<SkillInstallReport> r = await svc.InstallAsync(
+        Addr("o/r"), "workspace", false, false, TestContext.Current.CancellationToken);
+    Assert.False(r.IsSuccess);
+    Assert.Equal("NoTarget", r.Error.Code);
+    Assert.Contains("workspace", r.Error.Message, StringComparison.Ordinal);
+    Assert.False(Directory.Exists(Path.Combine(_globalDir, "alpha")));
+  }
+
+  [Fact]
   public async Task Install_NoTargetAnywhere_FailsNoTarget()
   {
     SkillRegistryService svc = new(_registry.AsAccess(), _skillsSh.AsAccess(), _catalog.AsCatalog(), () => null, () => []);
@@ -244,7 +276,9 @@ public sealed class SkillRegistryServiceTests : IDisposable
   {
     _ = Directory.CreateDirectory(Path.Combine(_workspaceDir, "dup"));
     _ = Directory.CreateDirectory(Path.Combine(_globalDir, "dup"));
-    Result<string> r = await MakeService(dirs: [_workspaceDir, _globalDir]).UninstallAsync("dup", null, TestContext.Current.CancellationToken);
+    Result<string> r = await MakeService(dirs: [
+        new SkillDirectory(_workspaceDir, SkillDirectoryScope.Workspace),
+        new SkillDirectory(_globalDir, SkillDirectoryScope.Global)]).UninstallAsync("dup", null, TestContext.Current.CancellationToken);
     Assert.False(r.IsSuccess);
     Assert.Equal("AmbiguousUninstall", r.Error.Code);
   }
