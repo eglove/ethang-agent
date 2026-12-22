@@ -4,21 +4,29 @@ using FsCheck.Fluent;
 
 namespace eThangAgent.ToolDomain.Tests;
 
-/// <summary>The workspace resolver's containment rule over arbitrary input, checked with
-///     FsCheck's generator and shrinker: a path either resolves inside the workspace root
-///     or is refused.</summary>
+/// <summary>The workspace resolver's containment rule fuzzed with FsCheck's generators and
+///     shrinkers: an arbitrary string either resolves inside the workspace root, is refused
+///     with a domain error, or fails the property.</summary>
 public class WorkspacePathResolverFsCheckPropertyTests
 {
   private const string Root = @"C:\work\ws";
 
-  private static readonly Gen<string> GenSegment =
-      Gen.Elements("a", "b", "..", ".", "ws", "ws2", "x y");
+  private static readonly Gen<string> GenSegment = Gen.Elements(
+      "a", "b", "..", ".", "ws", "ws2", "x y", "CON", "nul", "a.", "a ", ".. ", "...", "é", "中");
+
+  private static readonly Gen<string> GenStructuredPath =
+      Gen.Choose(1, 5)
+          .SelectMany(count => Gen.ArrayOf(GenSegment, count))
+          .SelectMany(segments => Gen.Elements(
+              string.Join('\\', segments),
+              @"C:\" + string.Join('\\', segments),
+              @"D:\" + string.Join('\\', segments),
+              @"\\server\share\" + string.Join('\\', segments),
+              string.Join('/', segments),
+              "C:" + string.Join('\\', segments)));
 
   private static readonly Gen<string> GenPath =
-      Gen.Choose(1, 4)
-          .SelectMany(count => Gen.ArrayOf(GenSegment, count))
-          .SelectMany(segments => Gen.Elements(false, true)
-              .Select(rooted => rooted ? @"C:\" + string.Join('\\', segments) : string.Join('\\', segments)));
+      ArbMap.Default.GeneratorFor<string>().Or(GenStructuredPath);
 
   [Fact]
   public void Resolve_ArbitraryPath_IsRefusedOrResolvesInsideTheWorkspace()

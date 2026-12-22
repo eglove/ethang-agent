@@ -43,6 +43,12 @@ Security reports do not go in the issue tracker: follow [SECURITY.md](SECURITY.m
   carry an invariant — path confinement, the read-only SQL backstop, the
   atomic hunk applier, journal identity — are tested as properties rather than
   examples.
+- **A surface that accepts arbitrary input is fuzzed.** A parser, resolver, or
+  validator fed by a caller or a model is exercised with FsCheck over generated
+  input — arbitrary strings included — rather than a table of examples, and the
+  generator widens when a class of input reaches the surface that it does not
+  yet produce. FsCheck is referenced by `tests/Directory.Build.props`, so a
+  fuzz test needs no package reference of its own.
 - **Formatting is mechanical.** `dotnet format eThangAgent.slnx` applies it and
   `dotnet format eThangAgent.slnx --verify-no-changes --severity warn` verifies
   it. `.editorconfig` is the coding standard for C#, and the analyzers run at

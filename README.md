@@ -143,6 +143,7 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
   ```
 
 - **A property states the contract for arbitrary input.** CsCheck is referenced by `tests/Directory.Build.props`, so every test project inherits it: a property test needs no package reference of its own. The surfaces that carry an invariant — path confinement, the read-only SQL backstop, the atomic hunk applier, journal identity — are properties rather than examples.
+- **A surface that accepts arbitrary input is fuzzed.** FsCheck is referenced by `tests/Directory.Build.props` alongside CsCheck, so a fuzz test needs no package reference either. A path, URL, SQL statement, document, or tool argument that a caller or a model supplies is exercised by a property over generated input — arbitrary strings as well as structured ones — and not by a table of examples. The generator widens whenever a class of input reaches the surface that it does not yet produce: a property that only replays cases someone wrote down is an example test with a generator attached.
 
 - **A command is budgeted so a hang is visible**: every build, test, or format invocation is
   given a bounded time budget, and the budget is set from the documented measurements above

@@ -44,6 +44,10 @@
          forty examples. Every test project inherits it, so a new property test needs no
          package reference of its own. -->
     <PackageReference Include="CsCheck" Version="5.0.2" />
+    <!-- Fuzzing: a surface that accepts arbitrary input is exercised by a property over generated
+         input rather than a table of examples. Every test project inherits it, so a fuzz test
+         needs no package reference of its own. -->
+    <PackageReference Include="FsCheck" Version="3.6.0" />
   </ItemGroup>
 
   <ItemGroup>
