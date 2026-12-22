@@ -10,6 +10,13 @@ DISABLE_LINTERS:
   - SPELL_CSPELL # Spell-checking flags domain terms and proper nouns across docs/code
   - ACTION_ZIZMOR # Audits query the GitHub API (401 Unauthorized without a runner token) - cannot function in CI
   - REPOSITORY_DEVSKIM
+  # C# is formatted by .editorconfig and `dotnet format`, which CI verifies; csharpier
+  # formats the same files to a different layout.
+  - CSHARP_CSHARPIER
+  # yamllint and v8r check the workflows; prettier rewrites them.
+  - YAML_PRETTIER
+  # markdownlint checks the documents; the table formatter only pads them.
+  - MARKDOWN_MARKDOWN_TABLE_FORMATTER
   # The documentation site is its own TypeScript project: its CI job typechecks it with the
   # Effect language service and builds it, so the embedded TypeScript linters - which have no
   # config in this repo and would impose a foreign style - are off.

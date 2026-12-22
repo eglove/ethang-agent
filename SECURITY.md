@@ -2,7 +2,7 @@
 
 **Applies to:** eThang Agent, the desktop application, the `ethang-agent` command, and the
 conversation hosts it starts.
-**Source:** https://github.com/eglove/ethang-agent
+**Source:** <https://github.com/eglove/ethang-agent>
 
 ## Reporting a vulnerability
 

@@ -19,9 +19,9 @@ on: # yamllint disable-line rule:truthy - false positive
 env:
   # Apply linter fixes configuration
   #
-  # When active, APPLY_FIXES must also be defined as environment variable
-  # (in github/workflows/mega-linter.yml or other CI tool)
-  APPLY_FIXES: all
+  # MegaLinter reports findings and does not write to the branch: the checkout below
+  # persists no credentials, so a fix commit could not be pushed.
+  APPLY_FIXES: none
 
   # Decide which event triggers application of fixes in a commit or a PR
   # (pull_request, push, all)
