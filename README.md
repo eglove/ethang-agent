@@ -1,5 +1,19 @@
 # eThang Agent
 
+[![CI](https://github.com/eglove/ethang-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/eglove/ethang-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/codeql.yml)
+[![MegaLinter](https://github.com/eglove/ethang-agent/actions/workflows/mega-linter.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/mega-linter.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/eglove/ethang-agent/badge)](https://scorecard.dev/viewer/?uri=github.com/eglove/ethang-agent)
+[![Release](https://github.com/eglove/ethang-agent/actions/workflows/release.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/release.yml)
+
+[![Latest release](https://img.shields.io/github/v/release/eglove/ethang-agent)](https://github.com/eglove/ethang-agent/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/eglove/ethang-agent)](LICENSE)
+[![.NET 11.0](https://img.shields.io/badge/.NET-11.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows)
+[![Docs](https://img.shields.io/badge/docs-agent.ethang.dev-blue)](https://agent.ethang.dev)
+[![Stars](https://img.shields.io/github/stars/eglove/ethang-agent)](https://github.com/eglove/ethang-agent/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/eglove/ethang-agent)](https://github.com/eglove/ethang-agent/commits/master)
+
 eThang Agent is an AI agent harness built with .NET and delivered through an Avalonia desktop application.
 
 This document is the project's constitution. It states what the project is for, how it is meant to be built, and the conventions every change is held to. It describes intent, never implementation: what the code contains, which designs were chosen, and how any subsystem works are answered by the code, which is the only source of truth for them.
@@ -92,7 +106,7 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
 - **Build**: `dotnet build`.
 - **The documentation site is its own project**: `site/` is a TypeScript project built with Effect and `@effect/ui`. `pnpm --dir site run check` typechecks it with the Effect language service and builds it, which prerenders every page and fails on a broken internal link. A push to a trunk branch deploys the built assets to Cloudflare from CI; `pnpm --dir site run dev` serves it locally. A change that alters what the harness does updates the pages under `site/content` in the same change, so the published site never describes behaviour the binary does not have. Cut a release once that change is on a trunk branch: bump `<Version>` in `Directory.Build.props` and tag `v<version>` on a commit CI and MegaLinter have already passed.
 - **Formatting & analyzers**: enforced mechanically. `.editorconfig`, `Directory.Build.props`, and the CI lint job are the source of truth, and this document deliberately does not restate their rules. Apply with `dotnet format eThangAgent.slnx`, then verify with `dotnet format eThangAgent.slnx --verify-no-changes --severity warn` before pushing. The subcommand matters: `whitespace` is not a subset of the fixer the verify step needs, and it leaves the import-ordering family (IMPORTS) unfixed, so applying with it and verifying with the full run fails on a finding the apply step could have removed. Some analyzer families only execute in the format host and never surface on `dotnet build`.
-- **Security analysis runs in CI, and the agent threat model is part of it.** CodeQL analyzes the C# source with the extended query set, a NuGet audit fails on any known-vulnerable package direct or transitive, and zizmor audits the workflows offline. The rule that is specific to an agent harness is `Domains_NeverReachCapabilityApis` in `DoctrineTests`: the model is the untrusted input, so a domain reaches a process, a file mutation, code loading, HTTP, or native interop only through the ACL that owns that capability, never by calling the platform API itself.
+- **Security analysis runs in CI, and the agent threat model is part of it.** CodeQL analyzes the C# source with the extended query set, a NuGet audit fails on any known-vulnerable package direct or transitive, zizmor audits the workflows offline, and OpenSSF Scorecard scores the repository's supply-chain posture weekly and publishes the result. The rule that is specific to an agent harness is `Domains_NeverReachCapabilityApis` in `DoctrineTests`: the model is the untrusted input, so a domain reaches a process, a file mutation, code loading, HTTP, or native interop only through the ACL that owns that capability, never by calling the platform API itself.
 - **Testing**: xUnit, in three layers. Unit tests use fakes only — a domain test must never know that HTTP or a provider exists. Integration tests exercise real ACL implementations against real files and sandbox endpoints. E2E tests drive the desktop app headless, with the real composition behind the view-model, against a local mock provider server. Aim for 100% coverage; 80% is the minimum.
 - **Test selection**: the runner is Microsoft.Testing.Platform, not VSTest. `dotnet test --filter` is rejected — use `--filter-class`, `--filter-method`, `--filter-trait`, or `--filter-query`.
 - **The fast loop is a documented command**: the suite is split by trait, and the split is what makes an edit cheap. A test that starts a process, opens a listener, or builds a composed container carries `[Trait("Category", "Process")]`; everything else does not, so the fast command is a negative filter over the whole solution:
