@@ -628,8 +628,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          author=$(gh pr view "$PR" --json author --jq .author.login)
-          if [ "$author" = "github-actions[bot]" ]; then
+          isbot=$(gh pr view "$PR" --json author --jq .author.isBot)
+          if [ "$isbot" = "true" ]; then
             echo "the workflow opened this pull request; the maintainer reviews it"
             exit 0
           fi
@@ -644,7 +644,7 @@ jobs:
             gh pr update-branch "$PR"
             exit 0
           fi
-          approved=$(gh pr view "$PR" --json reviews --jq '[.reviews[] | select(.author.login == "github-actions[bot]" and .state == "APPROVED")] | length')
+          approved=$(gh pr view "$PR" --json reviews --jq '[.reviews[] | select(.state == "APPROVED" and (.author.login | test("github-actions")))] | length')
           if [ "$approved" -eq 0 ]; then
             gh pr review "$PR" --approve --body "Every check on this commit passed."
           fi
