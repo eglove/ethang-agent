@@ -1,11 +1,11 @@
 {
   "projects": {
-    "Agent": 58,
     "Capability": 51,
     "Conversation": 68,
     "Model": 63,
     "Skill": 65,
     "State": 53,
-    "Workflow": 43
+    "Workflow": 43,
+    "Agent": 59
   }
 }
