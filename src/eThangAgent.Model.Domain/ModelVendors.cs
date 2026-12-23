@@ -41,7 +41,7 @@ public static class ModelVendors
   {
     OpenRouter => "OpenRouter",
     Cloudflare => "Cloudflare",
-    Local => "LM Studio",
+    Local => "Local server",
     _ => vendorId,
   };
 }

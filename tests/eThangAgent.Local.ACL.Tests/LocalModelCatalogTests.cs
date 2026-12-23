@@ -163,4 +163,139 @@ public class LocalModelCatalogTests
 
     Assert.True(handler.CallCount > afterFirst);
   }
+
+  /// <summary>llama.cpp's own <c>/v1/models</c> answer, as its server README documents it: the
+  ///     per-model metadata under <c>meta</c> and what the model can read and write under
+  ///     <c>architecture</c>.</summary>
+  private const string LlamaCppCompatibleList = """
+    {
+      "object": "list",
+      "data": [
+        {
+          "id": "../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf",
+          "object": "model",
+          "architecture": { "input_modalities": ["text"], "output_modalities": ["text"] },
+          "created": 1735142223,
+          "owned_by": "llamacpp",
+          "meta": {
+            "vocab_type": 2, "n_vocab": 128256, "n_ctx_train": 131072,
+            "n_embd": 4096, "n_params": 8030261312, "size": 4912898304
+          }
+        }
+      ]
+    }
+    """;
+
+  /// <summary>A handler that refuses the rich list and answers the compatible one with the body
+  ///     given, so a test reads the compatible list's own facts.</summary>
+  /// <param name="body">The compatible list's body.</param>
+  private static FakeHttpMessageHandler CompatibleServing(string body) => new(request =>
+      request.RequestUri!.AbsolutePath.Contains("/api/v0/models", StringComparison.Ordinal)
+          ? new HttpResponseMessage(HttpStatusCode.NotFound)
+          : Json(body));
+
+  [Fact]
+  public async Task TheCompatibleList_CarriesTheWindowLlamaCppPublished()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(CompatibleServing(LlamaCppCompatibleList)),
+        Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    ModelProviderEntry entry = Assert.Single(read.ValueOrNull!);
+    Assert.Equal("../models/Meta-Llama-3.1-8B-Instruct-Q4_K_M.gguf", entry.ModelId);
+    Assert.Equal(131_072, entry.ContextLength);
+    Assert.False(entry.SupportsVision);
+    Assert.True(entry.SupportsToolUse);
+  }
+
+  [Fact]
+  public async Task TheUsableWindow_WinsOverTheTrainedMaximum()
+  {
+    const string loadedSmaller = """
+      { "data": [ { "id": "qwen4-35b-a3b", "meta": { "n_ctx": 8192, "n_ctx_train": 131072 } } ] }
+      """;
+    LocalModelCatalog catalog = new(new HttpClient(CompatibleServing(loadedSmaller)),
+        Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(8_192, Assert.Single(read.ValueOrNull!).ContextLength);
+  }
+
+  [Fact]
+  public async Task TheRoutersContextLength_IsRead()
+  {
+    const string router = """
+      { "data": [ { "id": "qwen4-35b-a3b", "context_length": 4096 } ] }
+      """;
+    LocalModelCatalog catalog = new(new HttpClient(CompatibleServing(router)), Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(4_096, Assert.Single(read.ValueOrNull!).ContextLength);
+  }
+
+  [Fact]
+  public async Task VllmsMaxModelLen_IsRead()
+  {
+    const string vllm = """
+      { "data": [ { "id": "Qwen/Qwen3-8B", "max_model_len": 32768 } ] }
+      """;
+    LocalModelCatalog catalog = new(new HttpClient(CompatibleServing(vllm)), Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(32_768, Assert.Single(read.ValueOrNull!).ContextLength);
+  }
+
+  [Fact]
+  public async Task AModelThatCannotProduceText_IsExcluded()
+  {
+    const string decision = """
+      { "data": [
+          { "id": "classifier", "architecture": { "output_modalities": ["decisions"] } },
+          { "id": "speaker", "architecture": { "output_modalities": ["audio"] } },
+          { "id": "qwen4-35b-a3b", "architecture": { "output_modalities": ["text"] } } ] }
+      """;
+    LocalModelCatalog catalog = new(new HttpClient(CompatibleServing(decision)), Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(["qwen4-35b-a3b"], read.ValueOrNull!.Select(entry => entry.ModelId));
+  }
+
+  [Fact]
+  public async Task AnImageInputModel_IsClaimedToAcceptImages()
+  {
+    const string vision = """
+      { "data": [ { "id": "qwen4-vl", "architecture":
+          { "input_modalities": ["text", "image"], "output_modalities": ["text"] } } ] }
+      """;
+    LocalModelCatalog catalog = new(new HttpClient(CompatibleServing(vision)), Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.True(Assert.Single(read.ValueOrNull!).SupportsVision);
+  }
+
+  [Fact]
+  public async Task ACompatibleListThatStatesNoWindow_LeavesItUnknown()
+  {
+    const string bare = """
+      { "data": [ { "id": "qwen4-35b-a3b", "object": "model" } ] }
+      """;
+    LocalModelCatalog catalog = new(new HttpClient(CompatibleServing(bare)), Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(0, Assert.Single(read.ValueOrNull!).ContextLength);
+  }
 }

@@ -11,6 +11,7 @@ using eThangAgent.Composition;
 using eThangAgent.Desktop.Markdown;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
+using eThangAgent.Local.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 using eThangAgent.SharedKernel;
@@ -396,6 +397,7 @@ internal static class DesktopHost
       CloudflareApiToken = apiToken,
       CloudflareGatewayId = gatewayId,
       OpenRouterBaseUrlText = settings.OpenRouter.BaseUrl.ToString(),
+      LocalServerBaseUrl = settings.LocalServer?.BaseUrl,
       CommitStyle = boot.CommitStyle,
       MaxConcurrentAgentsText =
           settings.SubAgents.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture),
@@ -415,8 +417,24 @@ internal static class DesktopHost
       LanguageServersPage = LanguageServersPageFactory.Create(boot.Preferences, workspaceRoot: null),
       ProviderSignInFactory = boot.OpenRouterSignIn,
       ProviderProbe = ProbeFrom(boot),
+      LocalServerDiscovery = DiscoverLocalServersAsync,
     };
   }
+
+  /// <summary>The client every local-server probe goes through. One client for the process, and
+  ///     the bound a probe waits on is the discovery's own per-request timeout: this client's
+  ///     timeout is only a ceiling above it.</summary>
+  private static readonly HttpClient DiscoveryHttp = new()
+  {
+    Timeout = LocalServerDiscovery.ProbeTimeout,
+  };
+
+  /// <summary>Finds the local model servers answering on this machine's well-known loopback
+  ///     addresses, for the settings dialog's Detect action.</summary>
+  /// <param name="ct">Cancellation.</param>
+  private static Task<IReadOnlyList<DiscoveredLocalServer>> DiscoverLocalServersAsync(
+      CancellationToken ct)
+      => new LocalServerDiscovery(DiscoveryHttp).DiscoverAsync(ct);
 
   /// <summary>The Cloudflare configuration as a settings surface opens with it: the account id,
   ///     the API token, and the optional AI Gateway id, each null when unset.</summary>

@@ -11,10 +11,11 @@ namespace eThangAgent.Local.ACL;
 ///     <para>TWO LISTS ARE READ, AND THEY ANSWER DIFFERENT QUESTIONS. <c>/api/v0/models</c> is
 ///     LM Studio's own list: it carries each model's context length, whether it is a chat model
 ///     or an embedding model, and whether it accepts images - the facts a selector needs.
-///     <c>/v1/models</c> is the OpenAI-compatible list: ids only. The rich list is preferred and
-///     the poor one is the fallback, because a server that is not LM Studio serves only the
-///     compatible one, and a catalog that demanded the rich one would report such a server as
-///     broken.</para>
+///     <c>/v1/models</c> is the OpenAI-compatible list, which every such server publishes; it
+///     carries ids and, on some servers, the model's context window and modalities too. The rich
+///     list is preferred and the compatible one is the fallback, because a server that is not
+///     LM Studio serves only the compatible one, and a catalog that demanded the rich one would
+///     report such a server as broken.</para>
 ///     <para>A FAILED READ IS A NAMED FAILURE AND NEVER AN EMPTY CATALOG. 'This server serves no
 ///     chat models' and 'the server could not be reached' are different facts, and a surface that
 ///     showed the second as the first would tell the user their server has nothing to offer when
@@ -270,7 +271,9 @@ public sealed class LocalModelCatalog(
       List<ModelProviderEntry> entries = [];
       foreach (JsonElement model in data.EnumerateArray())
       {
-        ModelProviderEntry? entry = rich ? LocalModelFacts.ToEntry(model) : CompatibleEntry(model);
+        ModelProviderEntry? entry = rich
+            ? LocalModelFacts.ToEntry(model)
+            : LocalModelFacts.CompatibleEntry(model);
         if (entry is not null)
         {
           entries.Add(entry);
@@ -285,21 +288,4 @@ public sealed class LocalModelCatalog(
           $"the local model server's model list is not valid JSON: {ex.Message}"));
     }
   }
-
-  /// <summary>An entry from the compatible list, which states an id and nothing else.
-  ///     <para>THE LIST STATES NO CONTEXT LENGTH, so the window is left at zero - unknown - and
-  ///     the session reports that it cannot budget the model rather than inventing a window the
-  ///     server never published.</para></summary>
-  /// <param name="model">One model element.</param>
-  private static ModelProviderEntry? CompatibleEntry(JsonElement model)
-      => model.ValueKind == JsonValueKind.Object
-          && model.TryGetProperty("id", out JsonElement id)
-          && id.ValueKind == JsonValueKind.String
-          && id.GetString() is { Length: > 0 } modelId
-              ? new ModelProviderEntry(modelId, ModelVendors.Local, null, null, null,
-                  ContextLength: 0, MaxCompletionTokens: 0, SupportsToolUse: true,
-                  SupportsVision: false, SupportsTextOutput: true, IntelligenceScore: null,
-                  CodingScore: null, AgenticScore: null, LatencyMs: null,
-                  ThroughputTokensPerSec: null, Description: null)
-              : null;
 }

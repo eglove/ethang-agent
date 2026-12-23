@@ -15,7 +15,7 @@ public class ModelVendorsLocalTests
 
   [Fact]
   public void Local_RendersAsItsOwnName_NotItsRawId()
-      => Assert.Equal("LM Studio", ModelVendors.DisplayName(ModelVendors.Local));
+      => Assert.Equal("Local server", ModelVendors.DisplayName(ModelVendors.Local));
 
   [Fact]
   public void TheVendorList_OffersEachVendorOnce()

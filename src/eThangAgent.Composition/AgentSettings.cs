@@ -143,6 +143,18 @@ public sealed record AgentSettings(
     LocalServer = new LocalServerSettings(baseUrl ?? LocalServer?.BaseUrl),
   };
 
+  /// <summary>Returns the same settings with the local server's address set to exactly what the
+  ///     caller states, where null CLEARS it. Unlike <see cref="WithLocalServer"/>, which keeps
+  ///     the previous address when its argument is null, this states the whole value: a blank
+  ///     address leaves the vendor unconfigured.</summary>
+  /// <param name="baseUrl">The address, or null to clear it.</param>
+#pragma warning disable CA1054 // the address is user-typed text until the ACL parses it
+  public AgentSettings WithLocalServerAddress(string? baseUrl) => this with
+#pragma warning restore CA1054
+  {
+    LocalServer = string.IsNullOrWhiteSpace(baseUrl) ? null : new LocalServerSettings(baseUrl),
+  };
+
   /// <summary>Returns the same settings with the Cloudflare credential overlaid. A null
   ///     argument keeps whatever the caller already set - never a clobber. Hosts use this
   ///     to lift the credential from their own store onto the loaded settings.</summary>

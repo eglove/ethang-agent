@@ -33,6 +33,13 @@ internal sealed record CommitStyleOption(CommitStyle Style, string Display)
       "Plain (no prefix)");
 }
 
+/// <summary>One local model server that answered the Detect probe: the app's name, the address
+///     it answered on, and how many models it listed.</summary>
+/// <param name="Name">The app's name as the candidate list renders it.</param>
+/// <param name="Address">The address that answered, as the address field spells it.</param>
+/// <param name="ModelCountText">How many models answered, in words.</param>
+internal sealed record LocalServerCandidateRow(string Name, string Address, string ModelCountText);
+
 /// <summary>The settings confirmed in the settings modal: the API key and the commit
 ///     style. Null keys mean "cleared" — the provider stops being configured.
 ///     (A cancelled dialog closes with no result at all, so unchanged-vs-cleared never
@@ -60,6 +67,12 @@ internal sealed record SettingsValues
   /// <summary>The local server address the dialog opens with, or null when the default applies.
   ///     Not a secret, so it is shown in the clear.</summary>
   public string? LocalServerBaseUrl { get; init; }
+
+  /// <summary>Finds the local model servers answering on this machine's well-known loopback
+  ///     addresses, or null when this host wired no discovery - the dialog then offers no
+  ///     Detect button rather than one that could not answer.</summary>
+  public Func<CancellationToken, Task<IReadOnlyList<DiscoveredLocalServer>>>? LocalServerDiscovery
+  { get; init; }
 
   public CommitStyle CommitStyle { get; init; } = CommitStyle.Conventional;
   public string? WorkspaceRoot { get; init; }
@@ -205,6 +218,13 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     turn.</summary>
   public IAsyncRelayCommand TestLocalServerCommand { get; }
 
+  /// <summary>Probes the well-known loopback addresses for a local model server that answers
+  ///     its model list. Detection reports what is running and configures nothing.</summary>
+  public IAsyncRelayCommand DetectLocalServerCommand { get; }
+
+  /// <summary>Fills the address field with the address one detected server answered on.</summary>
+  public IRelayCommand<LocalServerCandidateRow> UseLocalServerCommand { get; }
+
   /// <summary>The three commit styles, in display order.</summary>
   public IReadOnlyList<CommitStyleOption> CommitStyles { get; } =
       [CommitStyleOption.Conventional, CommitStyleOption.Gitmoji, CommitStyleOption.None];
@@ -258,6 +278,10 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     only when the Tools tab was actually loaded: an unread page has no rows, and its empty
   ///     answer must never delete a selection the user did not look at.</summary>
   private readonly string? _openingPathTools;
+
+  /// <summary>Whether the dialog already probed the well-known addresses, so a page the user
+  ///     comes back to is not probed a second time.</summary>
+  private bool _localServerDetectionRan;
 
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(ValidationError))]
@@ -437,6 +461,11 @@ internal sealed partial class SettingsViewModel : ObservableObject
       ProviderProbe
   { get; }
 
+  /// <summary>The host's local-server discovery, or null when it wired none.</summary>
+  private Func<CancellationToken, Task<IReadOnlyList<DiscoveredLocalServer>>>?
+      LocalServerDiscovery
+  { get; }
+
   /// <summary>The sign-in for the base URL currently in the form, or null when this host
   ///     offers none (tests, and any host that has not wired the flow) - the dialog then
   ///     shows no sign-in button and the key field is the only way in.
@@ -553,6 +582,29 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     credential to check, so the address alone is enough to try.</summary>
   public bool CanTestLocalServer => ProviderProbe is not null && !IsTestingLocalServer;
 
+  /// <summary>The local model servers the last detection found, in the order they were probed.
+  ///     Empty until a detection ran.</summary>
+  public ObservableCollection<LocalServerCandidateRow> LocalServerCandidates { get; } = [];
+
+  /// <summary>What the last detection found, or null when none ran.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(HasLocalServerDetectResult))]
+  public partial string? LocalServerDetectResult { get; set; }
+
+  /// <summary>Whether <see cref="LocalServerDetectResult"/> has something to show.</summary>
+  public bool HasLocalServerDetectResult => LocalServerDetectResult is not null;
+
+  /// <summary>True while a detection is in flight.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(LocalServerDetectLabel))]
+  public partial bool IsDetectingLocalServer { get; set; }
+
+  /// <summary>The Detect button's label.</summary>
+  public string LocalServerDetectLabel => IsDetectingLocalServer ? "Detecting..." : "Detect";
+
+  /// <summary>Whether Detect is offered: the host wired a discovery and none is running.</summary>
+  public bool CanDetectLocalServer => LocalServerDiscovery is not null && !IsDetectingLocalServer;
+
   /// <summary>Whether a workspace is open.</summary>
   public bool HasWorkspace => WorkspaceRoot is not null;
 
@@ -588,6 +640,8 @@ internal sealed partial class SettingsViewModel : ObservableObject
     TestOpenRouterCommand = new AsyncRelayCommand(TestOpenRouterAsync, () => CanTestOpenRouter);
     TestCloudflareCommand = new AsyncRelayCommand(TestCloudflareAsync, () => CanTestCloudflare);
     TestLocalServerCommand = new AsyncRelayCommand(TestLocalServerAsync, () => CanTestLocalServer);
+    DetectLocalServerCommand = new AsyncRelayCommand(DetectLocalServerAsync, () => CanDetectLocalServer);
+    UseLocalServerCommand = new RelayCommand<LocalServerCandidateRow>(UseLocalServer);
     ShowApiKeysPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.ApiKeys);
     ShowSkillsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Skills);
     ShowLanguageServersPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.LanguageServers);
@@ -612,26 +666,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
         {
           if (CanSave)
           {
-            SaveRequested?.Invoke(this, new SettingsUpdate(
-                Normalize(OpenRouterKey), SelectedCommitStyle.Style,
-                Normalize(MaxConcurrentAgentsText), Normalize(DefaultModelText),
-                Normalize(WatchdogTickText), Normalize(WatchdogIdleText), Normalize(WatchdogWrapUpText),
-                Normalize(OpenRouterBaseUrlText), ComputerUse,
-                CloudflareAccountId: Normalize(CloudflareAccountId),
-                CloudflareApiToken: Normalize(CloudflareApiToken),
-                CloudflareGatewayId: Normalize(CloudflareGatewayId),
-                LocalServerBaseUrl: Normalize(LocalServerBaseUrl),
-                SkillRegistryDefaultTarget: SkillRegistryTarget,
-                OpenRouterManagementKey: Normalize(OpenRouterManagementKey),
-                RootTurnIdleText: Normalize(RootTurnIdleText),
-                RetentionWindowText: Normalize(RetentionWindowText),
-                PathToolsText: PathToolsTextForSave(),
-                GlobalSessionFiles: [.. GlobalSessionFiles.Select(
-                    row => new SessionFileEntry(row.Path, row.Enabled))],
-                GlobalSkillDirectories: [.. GlobalSkillDirectories.Select(
-                    row => new SessionFileEntry(row.Path, row.Enabled))],
-                GlobalWorkflowDirectories: [.. GlobalWorkflowDirectories.Select(
-                    row => new SessionFileEntry(row.Path, row.Enabled))]));
+            SaveRequested?.Invoke(this, BuildUpdate());
           }
         },
         () => CanSave);
@@ -639,6 +674,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
     WorkspaceRoot = values.WorkspaceRoot;
     ProviderSignInFactory = values.ProviderSignInFactory;
     ProviderProbe = values.ProviderProbe;
+    LocalServerDiscovery = values.LocalServerDiscovery;
     ToolsPage = values.ToolsPage?.Invoke();
     LanguageServersPage = values.LanguageServersPage?.Invoke();
     _openingPathTools = values.PathToolsText;
@@ -647,6 +683,30 @@ internal sealed partial class SettingsViewModel : ObservableObject
     SeedGlobalRows(GlobalWorkflowDirectories, values.GlobalWorkflowDirectories);
     SeedFrom(values);
   }
+
+  /// <summary>The update a confirmed Save carries: every field of the form, normalized.
+  ///     Extracted from the constructor because S1541 counts the null-conditionals and the row
+  ///     projections as branches.</summary>
+  private SettingsUpdate BuildUpdate() => new(
+      Normalize(OpenRouterKey), SelectedCommitStyle.Style,
+      Normalize(MaxConcurrentAgentsText), Normalize(DefaultModelText),
+      Normalize(WatchdogTickText), Normalize(WatchdogIdleText), Normalize(WatchdogWrapUpText),
+      Normalize(OpenRouterBaseUrlText), ComputerUse,
+      CloudflareAccountId: Normalize(CloudflareAccountId),
+      CloudflareApiToken: Normalize(CloudflareApiToken),
+      CloudflareGatewayId: Normalize(CloudflareGatewayId),
+      LocalServerBaseUrl: Normalize(LocalServerBaseUrl),
+      SkillRegistryDefaultTarget: SkillRegistryTarget,
+      OpenRouterManagementKey: Normalize(OpenRouterManagementKey),
+      RootTurnIdleText: Normalize(RootTurnIdleText),
+      RetentionWindowText: Normalize(RetentionWindowText),
+      PathToolsText: PathToolsTextForSave(),
+      GlobalSessionFiles: [.. GlobalSessionFiles.Select(
+          row => new SessionFileEntry(row.Path, row.Enabled))],
+      GlobalSkillDirectories: [.. GlobalSkillDirectories.Select(
+          row => new SessionFileEntry(row.Path, row.Enabled))],
+      GlobalWorkflowDirectories: [.. GlobalWorkflowDirectories.Select(
+          row => new SessionFileEntry(row.Path, row.Enabled))]);
 
   /// <summary>Reads the machine state both embedded pages need, once, when the dialog opens.
   ///     The PATH scan costs seconds and the language-server read probes this machine, so
@@ -665,6 +725,8 @@ internal sealed partial class SettingsViewModel : ObservableObject
     {
       await languages.LoadAsync().ConfigureAwait(true);
     }
+
+    await DetectIfAddressBlankAsync().ConfigureAwait(true);
   }
 
   /// <summary>The ticked-tool value this save writes: the page's selection when the page was
@@ -802,6 +864,75 @@ internal sealed partial class SettingsViewModel : ObservableObject
     }
   }
 
+  /// <summary>Probes the well-known loopback addresses and lists the servers that answered.
+  ///     <para>A DETECTION CONFIGURES NOTHING: it reports what is running, and the vendor stays
+  ///     unconfigured until the address field holds an address and the dialog is saved.</para>
+  ///     </summary>
+  private async Task DetectLocalServerAsync()
+  {
+    if (LocalServerDiscovery is not { } discover)
+    {
+      return;
+    }
+
+    IsDetectingLocalServer = true;
+    LocalServerDetectResult = null;
+    try
+    {
+      IReadOnlyList<DiscoveredLocalServer> found =
+          await discover(CancellationToken.None).ConfigureAwait(true);
+      LocalServerCandidates.Clear();
+      foreach (DiscoveredLocalServer server in found)
+      {
+        LocalServerCandidates.Add(new LocalServerCandidateRow(server.Name,
+            server.AddressText, server.ModelCountText));
+      }
+
+      LocalServerDetectResult = found.Count == 0
+          ? "No local model server answered on the well-known addresses."
+          : "Use one of these servers, or enter its address yourself.";
+    }
+    // Named decision (CA1031): the discovery is a host-supplied seam, and a surface that
+    // crashed the dialog over a probe is worse than one that states the probe failed.
+#pragma warning disable CA1031 // Do not catch general exception types
+    catch (Exception ex)
+#pragma warning restore CA1031 // Do not catch general exception types
+    {
+      LocalServerDetectResult = $"Detection failed: {ex.Message}";
+    }
+    finally
+    {
+      IsDetectingLocalServer = false;
+    }
+  }
+
+  /// <summary>Runs one detection when the card is shown with a blank address, so a user who
+  ///     already has a local server running sees it without pressing anything. An address
+  ///     already in the field is the user's own statement and is never probed over.
+  ///     </summary>
+  private async Task DetectIfAddressBlankAsync()
+  {
+    if (LocalServerDiscovery is null
+        || _localServerDetectionRan
+        || !string.IsNullOrWhiteSpace(LocalServerBaseUrl))
+    {
+      return;
+    }
+
+    _localServerDetectionRan = true;
+    await DetectLocalServerAsync().ConfigureAwait(true);
+  }
+
+  /// <summary>Fills the address field with the address a detected server answered on.</summary>
+  /// <param name="row">The detected server the user chose, or null when none was named.</param>
+  private void UseLocalServer(LocalServerCandidateRow? row)
+  {
+    if (row is not null)
+    {
+      LocalServerBaseUrl = row.Address;
+    }
+  }
+
   /// <summary>Seeds every observable property from the opening values. Runs AFTER
   ///     SaveCommand exists: each assignment raises the changed hooks, which requery
   ///     save availability.</summary>
@@ -856,6 +987,11 @@ internal sealed partial class SettingsViewModel : ObservableObject
 
   partial void OnSelectedSectionChanged(SettingsSection value)
   {
+    if (value == SettingsSection.ApiKeys)
+    {
+      _ = DetectIfAddressBlankAsync();
+    }
+
     OnPropertyChanged(nameof(IsApiKeysPage));
     OnPropertyChanged(nameof(IsSkillsPage));
     OnPropertyChanged(nameof(IsLanguageServersPage));
@@ -885,6 +1021,9 @@ internal sealed partial class SettingsViewModel : ObservableObject
 
   partial void OnIsTestingLocalServerChanged(bool value) =>
       TestLocalServerCommand.NotifyCanExecuteChanged();
+
+  partial void OnIsDetectingLocalServerChanged(bool value) =>
+      DetectLocalServerCommand.NotifyCanExecuteChanged();
 
   partial void OnLocalServerBaseUrlChanged(string value)
   {
@@ -1126,9 +1265,9 @@ internal sealed partial class SettingsViewModel : ObservableObject
         : "Max wrap-up attempts must be a non-negative integer.";
   }
 
-  private static string? Normalize(string key)
+  private static string? Normalize(string? key)
   {
-    string trimmed = key.Trim();
+    string trimmed = key?.Trim() ?? string.Empty;
     return trimmed.Length == 0 ? null : trimmed;
   }
 }

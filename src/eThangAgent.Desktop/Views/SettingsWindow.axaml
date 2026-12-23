@@ -207,16 +207,40 @@
                            ToolTip.Tip="The address of a model server running on this machine or your network, for example http://127.0.0.1:1234. Leave it blank to leave this provider unconfigured."/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="DetectLocalServerButton" Content="{Binding LocalServerDetectLabel}"
+                          Command="{Binding DetectLocalServerCommand}"
+                          IsVisible="{Binding CanDetectLocalServer}"
+                          ToolTip.Tip="Ask the well-known loopback addresses of Llama (llama.app), LM Studio, Ollama and vLLM for their model list. Detection only reports what answered; it configures nothing."/>
                   <Button x:Name="TestLocalServerButton" Content="{Binding LocalServerTestLabel}"
                           Command="{Binding TestLocalServerCommand}"
                           IsVisible="{Binding CanTestLocalServer}"
                           ToolTip.Tip="Read this server's model list with the address above, so a wrong address or a server that is not running is caught here rather than on the first turn."/>
                 </StackPanel>
+                <TextBlock x:Name="LocalServerDetectResultText" Text="{Binding LocalServerDetectResult}"
+                           TextWrapping="Wrap" FontSize="12"
+                           IsVisible="{Binding HasLocalServerDetectResult}"/>
+                <ItemsControl x:Name="LocalServerCandidatesList"
+                              ItemsSource="{Binding LocalServerCandidates}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LocalServerCandidateRow">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2">
+                        <StackPanel Grid.Column="0">
+                          <TextBlock Text="{Binding Name}"/>
+                          <TextBlock Text="{Binding Address}" FontSize="12" Opacity="0.6"/>
+                          <TextBlock Text="{Binding ModelCountText}" FontSize="12" Opacity="0.6"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Use"
+                                Command="{Binding $parent[ItemsControl].DataContext.UseLocalServerCommand}"
+                                CommandParameter="{Binding}"/>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <TextBlock x:Name="LocalServerTestResultText" Text="{Binding LocalServerTestResult}"
                            TextWrapping="Wrap" FontSize="12"
                            IsVisible="{Binding HasLocalServerTestResult}"/>
                 <TextBlock Classes="muted"
-                    Text="Run LM Studio, llama.cpp's server, vLLM or Ollama and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. The address is the whole configuration and there is nothing else to set up: enter the URL your server listens on, for example http://127.0.0.1:1234, and Test reads its model list so a wrong address is caught before it is saved. Leave the field blank and this provider is not offered at all. A server that is configured but not running is not an error here - its models do not appear until it is, and the model search says so. The address applies to every workspace."/>
+                    Text="Run Llama (llama.app), LM Studio, Ollama or vLLM and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. Detect asks the well-known loopback addresses whether a server is answering and lists what it found, so a running server is one click away; enter the URL your server listens on yourself, for example http://127.0.0.1:9931, and Test reads its model list so a wrong address is caught before it is saved. Leave the field blank and this provider is not offered at all. A server that is configured but not running is not an error here - its models do not appear until it is, and the model search says so. The address applies to every workspace."/>
               </StackPanel>
             </Border>
           </StackPanel>

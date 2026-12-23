@@ -153,7 +153,8 @@ internal class App : Application
     AgentSettings applied = boot.Settings.WithApiKeys(persisted.OpenRouterKey)
         .WithManagementKey(persisted.ManagementKey)
         .WithCloudflareCredentialSaved(persisted.CloudflareAccountId, persisted.CloudflareApiToken,
-            persisted.CloudflareGatewayId);
+            persisted.CloudflareGatewayId)
+        .WithLocalServerAddress(persisted.LocalServerBaseUrl);
     host.Bootstrap = boot with
     {
       Settings = applied,
