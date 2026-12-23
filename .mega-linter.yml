@@ -36,7 +36,10 @@ SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: "site/"
 
 # GitHub answers 404 to anonymous non-browser requests for a repository's /stargazers page,
 # and redirects an anonymous request for the private advisory form to its login page.
-SPELL_LYCHEE_ARGUMENTS: "--exclude 'stargazers$' --exclude 'security/advisories/new$'"
+#
+# A workflow's git remote is built from shell variables, so lychee reads the credential
+# URL in ci.yml as a link and requests a repository that does not exist.
+SPELL_LYCHEE_ARGUMENTS: "--exclude 'stargazers$' --exclude 'security/advisories/new$' --exclude 'x-access-token'"
 
 # The site's stylesheet uses Tailwind's at-rules and its index.html is a shell whose title the
 # framework writes per page, so the stock CSS and HTML linters have nothing to judge there.

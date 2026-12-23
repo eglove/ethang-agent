@@ -3,12 +3,14 @@
 ---
 name: MegaLinter
 
-# Trigger mega-linter at every push. Action will also be visible from Pull
-# Requests to main
+# A push to a trunk branch lints the whole codebase; a pull request lints its diff.
+# A push to a pull request's branch is the same commit the pull_request event
+# already covers, so the push trigger is limited to the trunk branches.
 on: # yamllint disable-line rule:truthy - false positive
-  # Comment this line to trigger action only on pull-requests
-  # (not recommended if you don't pay for GH Actions)
   push:
+    branches:
+      - main
+      - master
 
   pull_request:
     branches:
