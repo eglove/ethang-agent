@@ -29,17 +29,6 @@ public sealed class ToolInvocationPolicy
   /// <summary>Verbatim prefix of the result an unresolvable name produces.</summary>
   public const string UnknownToolPrefix = "Error [UnknownTool]: ";
 
-  // The exec surface's action names: reaching for one as a top-level tool is the mistake the
-  // unknown-tool message corrects.
-  private static readonly HashSet<string> ExecActionNames =
-  [
-    "read", "write", "edit", "find_files", "web_fetch", "mcp", "lsp", "docx", "pdf", "pptx",
-    "compose_image", "db_schema", "db_query", "sqlite_query", "skill_view", "skill_list", "skill_search",
-    "skill_lint", "skill_registry", "skill_invoke", "experiment", "context_edit", "git_status",
-    "working_diff", "git_commit", "worktree", "command_output", "openrouter_management", "cycle_check",
-    "state", "plan", "chain", "telemetry", "computer", "agent",
-  ];
-
   private readonly IToolRegistry _registry;
   private readonly HashSet<string> _known;
   private readonly IReadOnlySet<string>? _effective;
@@ -100,8 +89,19 @@ public sealed class ToolInvocationPolicy
   public static bool IsExecAction(string name)
   {
     ArgumentNullException.ThrowIfNull(name);
-    return ExecActionNames.Contains(name);
+    return ExecActionNames().Contains(name);
   }
+
+  /// <summary>The exec surface's action names: reaching for one as a top-level tool is the
+  ///     mistake the unknown-tool message corrects.</summary>
+  private static HashSet<string> ExecActionNames() =>
+  [
+    "read", "write", "edit", "find_files", "web_fetch", "mcp", "lsp", "docx", "pdf", "pptx",
+    "compose_image", "db_schema", "db_query", "sqlite_query", "skill_view", "skill_list", "skill_search",
+    "skill_lint", "skill_registry", "skill_invoke", "experiment", "context_edit", "git_status",
+    "working_diff", "git_commit", "worktree", "command_output", "openrouter_management", "cycle_check",
+    "state", "plan", "chain", "telemetry", "computer", "agent",
+  ];
 
   /// <summary>The call's arguments as the JSON object string the tool's own parser reads. Values
   ///     keep the CLR type they arrived with, so an integer stays a JSON number and is never
