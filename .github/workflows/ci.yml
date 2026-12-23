@@ -64,8 +64,13 @@ jobs:
           $filter | ConvertTo-Json -Depth 6 | Set-Content shard.slnf
           Write-Host "shard $shard carries $($mine.Count) projects"
 
+      # The LSP daemon host is referenced by Api and Desktop only, so a shard carrying
+      # Lsp.ACL.Tests without either of them would leave the daemon executable unbuilt and
+      # the containment tests would find nothing to connect to.
       - name: Build
-        run: dotnet build shard.slnf -c Release --nologo
+        run: |
+          dotnet build shard.slnf -c Release --nologo
+          dotnet build src/eThangAgent.Lsp.Host/eThangAgent.Lsp.Host.csproj -c Release --nologo
 
       - name: Restore tools
         run: dotnet tool restore
