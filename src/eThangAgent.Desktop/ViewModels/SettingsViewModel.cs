@@ -16,6 +16,7 @@ internal enum SettingsSection
   ApiKeys,
   Skills,
   LanguageServers,
+  LocalModels,
   Tools,
   Agents,
   Advanced,
@@ -60,6 +61,22 @@ internal sealed record SettingsValues
   /// <summary>The local server address the dialog opens with, or null when the default applies.
   ///     Not a secret, so it is shown in the clear.</summary>
   public string? LocalServerBaseUrl { get; init; }
+
+  /// <summary>The llama-server path the Local models page opens with, or null when none is
+  ///     stored.</summary>
+  public string? LlamaCppServerPath { get; init; }
+
+  /// <summary>The models directory the Local models page opens with, or null for the default
+  ///     directory.</summary>
+  public string? LlamaCppModelsDirectory { get; init; }
+
+  /// <summary>The Hugging Face access token the Local models page opens with, or null when none
+  ///     is stored. Masked exactly as the provider keys are.</summary>
+  public string? HuggingFaceToken { get; init; }
+
+  /// <summary>Builds the Local models page, or null when this host wired no llama.cpp seams -
+  ///     the page then says so.</summary>
+  public Func<LocalModelsViewModel>? LocalModelsPage { get; init; }
 
   public CommitStyle CommitStyle { get; init; } = CommitStyle.Conventional;
   public string? WorkspaceRoot { get; init; }
@@ -136,7 +153,10 @@ internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle Comm
     string? CloudflareAccountId = null,
     string? CloudflareApiToken = null,
     string? CloudflareGatewayId = null,
-    string? LocalServerBaseUrl = null);
+    string? LocalServerBaseUrl = null,
+    string? LlamaCppServerPath = null,
+    string? LlamaCppModelsDirectory = null,
+    string? HuggingFaceToken = null);
 
 /// <summary>View-model behind the settings modal: the API-key field, a reveal toggle,
 ///     and their shared validation.
@@ -161,6 +181,8 @@ internal sealed partial class SettingsViewModel : ObservableObject
 
   public bool IsLanguageServersPage => SelectedSection == SettingsSection.LanguageServers;
 
+  public bool IsLocalModelsPage => SelectedSection == SettingsSection.LocalModels;
+
   public bool IsToolsPage => SelectedSection == SettingsSection.Tools;
 
   public bool IsAgentsPage => SelectedSection == SettingsSection.Agents;
@@ -174,6 +196,8 @@ internal sealed partial class SettingsViewModel : ObservableObject
   public IRelayCommand ShowSkillsPageCommand { get; }
 
   public IRelayCommand ShowLanguageServersPageCommand { get; }
+
+  public IRelayCommand ShowLocalModelsPageCommand { get; }
 
   public IRelayCommand ShowToolsPageCommand { get; }
 
@@ -218,11 +242,18 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     machine now. Null when the host wired no language-server seams.</summary>
   public LanguageServersViewModel? LanguageServersPage { get; }
 
+  /// <summary>The Local models tab's page, built per open so its detection reflects this machine
+  ///     now. Null when the host wired no llama.cpp seams.</summary>
+  public LocalModelsViewModel? LocalModelsPage { get; }
+
   /// <summary>Whether the Tools tab has a page to show.</summary>
   public bool HasToolsPage => ToolsPage is not null;
 
   /// <summary>Whether the Language servers tab has a page to show.</summary>
   public bool HasLanguageServersPage => LanguageServersPage is not null;
+
+  /// <summary>Whether the Local models tab has a page to show.</summary>
+  public bool HasLocalModelsPage => LocalModelsPage is not null;
 
   /// <summary>The session-file rows loaded for EVERY workspace. App-wide, so they live in
   ///     this dialog rather than in the workspace settings surface.</summary>
@@ -258,6 +289,13 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     only when the Tools tab was actually loaded: an unread page has no rows, and its empty
   ///     answer must never delete a selection the user did not look at.</summary>
   private readonly string? _openingPathTools;
+
+  /// <summary>The Local models settings this dialog opened with, written back on Save when the
+  ///     host wired no page: an unread page must never delete settings the user did not look at.
+  ///     </summary>
+  private readonly string? _openingLlamaCppServerPath;
+  private readonly string? _openingLlamaCppModelsDirectory;
+  private readonly string? _openingHuggingFaceToken;
 
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(ValidationError))]
@@ -591,6 +629,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
     ShowApiKeysPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.ApiKeys);
     ShowSkillsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Skills);
     ShowLanguageServersPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.LanguageServers);
+    ShowLocalModelsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.LocalModels);
     ShowToolsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Tools);
     ShowAgentsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Agents);
     ShowAdvancedPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Advanced);
@@ -612,26 +651,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
         {
           if (CanSave)
           {
-            SaveRequested?.Invoke(this, new SettingsUpdate(
-                Normalize(OpenRouterKey), SelectedCommitStyle.Style,
-                Normalize(MaxConcurrentAgentsText), Normalize(DefaultModelText),
-                Normalize(WatchdogTickText), Normalize(WatchdogIdleText), Normalize(WatchdogWrapUpText),
-                Normalize(OpenRouterBaseUrlText), ComputerUse,
-                CloudflareAccountId: Normalize(CloudflareAccountId),
-                CloudflareApiToken: Normalize(CloudflareApiToken),
-                CloudflareGatewayId: Normalize(CloudflareGatewayId),
-                LocalServerBaseUrl: Normalize(LocalServerBaseUrl),
-                SkillRegistryDefaultTarget: SkillRegistryTarget,
-                OpenRouterManagementKey: Normalize(OpenRouterManagementKey),
-                RootTurnIdleText: Normalize(RootTurnIdleText),
-                RetentionWindowText: Normalize(RetentionWindowText),
-                PathToolsText: PathToolsTextForSave(),
-                GlobalSessionFiles: [.. GlobalSessionFiles.Select(
-                    row => new SessionFileEntry(row.Path, row.Enabled))],
-                GlobalSkillDirectories: [.. GlobalSkillDirectories.Select(
-                    row => new SessionFileEntry(row.Path, row.Enabled))],
-                GlobalWorkflowDirectories: [.. GlobalWorkflowDirectories.Select(
-                    row => new SessionFileEntry(row.Path, row.Enabled))]));
+            SaveRequested?.Invoke(this, BuildUpdate());
           }
         },
         () => CanSave);
@@ -641,11 +661,63 @@ internal sealed partial class SettingsViewModel : ObservableObject
     ProviderProbe = values.ProviderProbe;
     ToolsPage = values.ToolsPage?.Invoke();
     LanguageServersPage = values.LanguageServersPage?.Invoke();
+    LocalModelsPage = BuildLocalModelsPage(values,
+        address => LocalServerBaseUrl = address ?? string.Empty);
     _openingPathTools = values.PathToolsText;
+    _openingLlamaCppServerPath = values.LlamaCppServerPath;
+    _openingLlamaCppModelsDirectory = values.LlamaCppModelsDirectory;
+    _openingHuggingFaceToken = values.HuggingFaceToken;
     SeedGlobalRows(GlobalSessionFiles, values.GlobalSessionFiles);
     SeedGlobalRows(GlobalSkillDirectories, values.GlobalSkillDirectories);
     SeedGlobalRows(GlobalWorkflowDirectories, values.GlobalWorkflowDirectories);
     SeedFrom(values);
+  }
+
+  /// <summary>The update a confirmed Save carries: every field of the form, normalized.
+  ///     Extracted from the constructor because S1541 counts the null-conditionals and the row
+  ///     projections as branches.</summary>
+  private SettingsUpdate BuildUpdate() => new(
+      Normalize(OpenRouterKey), SelectedCommitStyle.Style,
+      Normalize(MaxConcurrentAgentsText), Normalize(DefaultModelText),
+      Normalize(WatchdogTickText), Normalize(WatchdogIdleText), Normalize(WatchdogWrapUpText),
+      Normalize(OpenRouterBaseUrlText), ComputerUse,
+      CloudflareAccountId: Normalize(CloudflareAccountId),
+      CloudflareApiToken: Normalize(CloudflareApiToken),
+      CloudflareGatewayId: Normalize(CloudflareGatewayId),
+      LocalServerBaseUrl: Normalize(LocalServerBaseUrl),
+      LlamaCppServerPath: Normalize(LocalModelsPage?.ServerPath ?? _openingLlamaCppServerPath),
+      LlamaCppModelsDirectory: Normalize(LocalModelsPage?.ModelsDirectory ?? _openingLlamaCppModelsDirectory),
+      HuggingFaceToken: Normalize(LocalModelsPage?.HuggingFaceToken ?? _openingHuggingFaceToken),
+      SkillRegistryDefaultTarget: SkillRegistryTarget,
+      OpenRouterManagementKey: Normalize(OpenRouterManagementKey),
+      RootTurnIdleText: Normalize(RootTurnIdleText),
+      RetentionWindowText: Normalize(RetentionWindowText),
+      PathToolsText: PathToolsTextForSave(),
+      GlobalSessionFiles: [.. GlobalSessionFiles.Select(
+          row => new SessionFileEntry(row.Path, row.Enabled))],
+      GlobalSkillDirectories: [.. GlobalSkillDirectories.Select(
+          row => new SessionFileEntry(row.Path, row.Enabled))],
+      GlobalWorkflowDirectories: [.. GlobalWorkflowDirectories.Select(
+          row => new SessionFileEntry(row.Path, row.Enabled))]);
+
+  /// <summary>Builds the Local models page and wires its address changes onto the local server
+  ///     field: a server the page starts answers on an address the dialog's own field must show,
+  ///     so a later Save writes the address the server actually listens on rather than the old
+  ///     one. Extracted from the constructor because S1541 counts branches.</summary>
+  /// <param name="values">The values the dialog opened with.</param>
+  /// <param name="onAddressChanged">Receives the address the running server answers on, or null
+  ///     when it stopped.</param>
+  private static LocalModelsViewModel? BuildLocalModelsPage(SettingsValues values,
+      Action<string?> onAddressChanged)
+  {
+    LocalModelsViewModel? page = values.LocalModelsPage?.Invoke();
+    if (page is null)
+    {
+      return null;
+    }
+
+    page.AddressChanged += (_, changed) => onAddressChanged(changed.Address);
+    return page;
   }
 
   /// <summary>Reads the machine state both embedded pages need, once, when the dialog opens.
@@ -664,6 +736,11 @@ internal sealed partial class SettingsViewModel : ObservableObject
     if (LanguageServersPage is { } languages)
     {
       await languages.LoadAsync().ConfigureAwait(true);
+    }
+
+    if (LocalModelsPage is { } localModels)
+    {
+      await localModels.LoadAsync().ConfigureAwait(true);
     }
   }
 
@@ -859,6 +936,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
     OnPropertyChanged(nameof(IsApiKeysPage));
     OnPropertyChanged(nameof(IsSkillsPage));
     OnPropertyChanged(nameof(IsLanguageServersPage));
+    OnPropertyChanged(nameof(IsLocalModelsPage));
     OnPropertyChanged(nameof(IsToolsPage));
     OnPropertyChanged(nameof(IsAgentsPage));
     OnPropertyChanged(nameof(IsAdvancedPage));
@@ -1126,9 +1204,9 @@ internal sealed partial class SettingsViewModel : ObservableObject
         : "Max wrap-up attempts must be a non-negative integer.";
   }
 
-  private static string? Normalize(string key)
+  private static string? Normalize(string? key)
   {
-    string trimmed = key.Trim();
+    string trimmed = key?.Trim() ?? string.Empty;
     return trimmed.Length == 0 ? null : trimmed;
   }
 }

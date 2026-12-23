@@ -134,6 +134,7 @@ public sealed partial class DoctrineTests
         "src/eThangAgent.Desktop/ViewModels/FilesViewViewModel.cs", // same shape over the WORKSPACE ROOT: the debounce coalesces an FSW write burst into one tree refresh, and the search debounce coalesces a typing burst into one search — never a poll
         "src/eThangAgent.Desktop/ViewModels/WorkspaceUiViewModel.cs", // the debounce is an event-burst coalesce over FSW writes to the UI's source: one compile per burst, never a poll
         "src/eThangAgent.FileSystem.ACL/WorkspaceFileWatcher.cs", // issue #348: the debounce is an event-burst coalesce over FSW writes (one pass per burst), not a poll — the SkillDirectoryWatcher precedent
+        "src/eThangAgent.LlamaCpp.ACL/LlamaCppServer.cs", // the bounded llama-server startup handshake: llama.cpp publishes no event for a finished model load, so /health is asked on a short interval until it answers ready
     ];
 
     List<string> violations = [];

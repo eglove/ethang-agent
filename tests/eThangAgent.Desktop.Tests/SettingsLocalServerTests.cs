@@ -92,7 +92,7 @@ public class SettingsLocalServerTests
     Assert.Equal(new Uri("http://192.168.1.9:8080"), asked.LocalServerAddress);
     // The OpenRouter host is a DIFFERENT setting and must not be smuggled into this slot.
     Assert.Null(asked.OpenRouterBaseUrl);
-    Assert.Equal("LM Studio works: 2 models are available.", vm.LocalServerTestResult);
+    Assert.Equal("Local server works: 2 models are available.", vm.LocalServerTestResult);
     Assert.True(vm.HasLocalServerTestResult);
   }
 

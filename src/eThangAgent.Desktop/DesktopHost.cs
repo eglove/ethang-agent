@@ -11,6 +11,7 @@ using eThangAgent.Composition;
 using eThangAgent.Desktop.Markdown;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
+using eThangAgent.LlamaCpp.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 using eThangAgent.SharedKernel;
@@ -50,7 +51,9 @@ internal sealed record DesktopBootstrap(
     IReadOnlyList<SessionFileEntry> GlobalSkillDirectories,
     IReadOnlyList<SessionFileEntry> GlobalWorkflowDirectories,
     ProviderCatalogProbe? ProviderProbe = null,
-    AppDatabase? Database = null);
+    AppDatabase? Database = null,
+    LocalModelsHost? LocalModels = null,
+    LocalModelPreferences? LocalModelPreferences = null);
 
 /// <summary>Composition root for the desktop frontend: shared core + desktop-specific seams.
 ///     Startup loads settings from app preferences (provider API keys live DPAPI-
@@ -140,7 +143,14 @@ internal static class DesktopHost
         globalSkillDirectories,
         globalWorkflowDirectories,
         new ProviderCatalogProbe(database),
-        database);
+        database,
+#pragma warning disable CA2000 // the bootstrap owns the host for the process's lifetime
+        new LocalModelsHost(),
+#pragma warning restore CA2000
+        new LocalModelPreferences(
+            await preferences.GetAsync(LlamaCppPreferences.ServerPathKey),
+            await preferences.GetAsync(LlamaCppPreferences.ModelsDirectoryKey),
+            await LoadProtectedKeyAsync(preferences, protector, LlamaCppPreferences.HuggingFaceTokenKey)));
   }
 
   /// <summary>Builds the OpenRouter sign-in for a base URL: the browser is the OS default
@@ -303,6 +313,8 @@ internal static class DesktopHost
           ApiKeyProtector = boot.ApiKeys,
           ProviderSignIn = boot.OpenRouterSignIn,
           ProviderProbe = ProbeFrom(boot),
+          LocalModels = boot.LocalModels,
+          LocalModelPreferences = boot.LocalModelPreferences,
           SessionCatalog = boot.Catalog,
           SessionOpened = session => watchdogLoop.Attach(session.RootId,
               new AgentWatchdog(ServicesFor(session))),
@@ -383,11 +395,16 @@ internal static class DesktopHost
   ///     app Settings window before any shell exists. Every value is read from the same store the
   ///     shell reads it from, so the two surfaces open on the same state.</summary>
   /// <param name="boot">The bootstrap prepared off the UI thread.</param>
-  public static SettingsValues SettingsValuesFrom(DesktopBootstrap boot)
+  /// <param name="applyLocalAddress">Applies a local server address the harness's own
+  ///     llama.cpp server started or stopped, or null when the host offers no such action.
+  ///     </param>
+  public static SettingsValues SettingsValuesFrom(DesktopBootstrap boot,
+      Func<string?, Task>? applyLocalAddress = null)
   {
     ArgumentNullException.ThrowIfNull(boot);
     AgentSettings settings = boot.Settings;
     (string? accountId, string? apiToken, string? gatewayId) = CloudflarePrefill(settings);
+    LocalModelPreferences localModels = boot.LocalModelPreferences ?? LocalModelPreferences.Empty;
     return new SettingsValues
     {
       OpenRouterKey = settings.OpenRouter.ApiKey,
@@ -396,6 +413,9 @@ internal static class DesktopHost
       CloudflareApiToken = apiToken,
       CloudflareGatewayId = gatewayId,
       OpenRouterBaseUrlText = settings.OpenRouter.BaseUrl.ToString(),
+      LlamaCppServerPath = localModels.ServerPath,
+      LlamaCppModelsDirectory = localModels.ModelsDirectory,
+      HuggingFaceToken = localModels.HuggingFaceToken,
       CommitStyle = boot.CommitStyle,
       MaxConcurrentAgentsText =
           settings.SubAgents.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture),
@@ -413,6 +433,7 @@ internal static class DesktopHost
       GlobalWorkflowDirectories = boot.GlobalWorkflowDirectories,
       ToolsPage = () => new ToolsSettingsViewModel(boot.Preferences),
       LanguageServersPage = LanguageServersPageFactory.Create(boot.Preferences, workspaceRoot: null),
+      LocalModelsPage = LocalModelsPageFactory.Create(boot.LocalModels, applyLocalAddress),
       ProviderSignInFactory = boot.OpenRouterSignIn,
       ProviderProbe = ProbeFrom(boot),
     };

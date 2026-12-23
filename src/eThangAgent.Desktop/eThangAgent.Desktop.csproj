@@ -57,6 +57,7 @@
     <ProjectReference Include="../eThangAgent.Agent.Application/eThangAgent.Agent.Application.csproj" />
     <ProjectReference Include="../eThangAgent.Conversation.Domain/eThangAgent.Conversation.Domain.csproj" />
     <ProjectReference Include="..\eThangAgent.OpenRouter.ACL\eThangAgent.OpenRouter.ACL.csproj" />
+    <ProjectReference Include="../eThangAgent.LlamaCpp.ACL/eThangAgent.LlamaCpp.ACL.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="12.2.2" />

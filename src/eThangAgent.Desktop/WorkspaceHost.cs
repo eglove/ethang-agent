@@ -161,6 +161,12 @@ internal sealed class WorkspaceHost : IDisposable
     await session.DisposeAsync().ConfigureAwait(true);
     _gate?.Dispose();
     _gate = null;
+    // The llama.cpp server this process started belongs to the workspace that was open: closing
+    // the workspace stops it, and the launcher comes back with no local server running.
+    if (Bootstrap.LocalModels is { } localModels)
+    {
+      await localModels.Server.StopAsync().ConfigureAwait(true);
+    }
 
     // THE SAME GAP IN REVERSE: the main window closes before the launcher exists, so shutdown
     // stays explicit across it and is restored once the launcher is up.
@@ -217,5 +223,6 @@ internal sealed class WorkspaceHost : IDisposable
     _disposed = true;
     _gate?.Dispose();
     _gate = null;
+    Bootstrap.LocalModels?.Dispose();
   }
 }

@@ -143,6 +143,19 @@ public sealed record AgentSettings(
     LocalServer = new LocalServerSettings(baseUrl ?? LocalServer?.BaseUrl),
   };
 
+  /// <summary>Returns the same settings with the local server's address set to exactly what the
+  ///     caller states, where null CLEARS it. The harness's own llama.cpp server uses this when
+  ///     it stops: the address the vendor was pointed at is gone with the process, and a null
+  ///     that kept the previous value would leave the vendor pointed at a server that is not
+  ///     listening.</summary>
+  /// <param name="baseUrl">The address, or null to clear it.</param>
+#pragma warning disable CA1054 // the address is user-typed text until the ACL parses it
+  public AgentSettings WithLocalServerAddress(string? baseUrl) => this with
+#pragma warning restore CA1054
+  {
+    LocalServer = string.IsNullOrWhiteSpace(baseUrl) ? null : new LocalServerSettings(baseUrl),
+  };
+
   /// <summary>Returns the same settings with the Cloudflare credential overlaid. A null
   ///     argument keeps whatever the caller already set - never a clobber. Hosts use this
   ///     to lift the credential from their own store onto the loaded settings.</summary>

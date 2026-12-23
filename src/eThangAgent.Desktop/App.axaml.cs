@@ -136,7 +136,8 @@ internal class App : Application
       return;
     }
 
-    SettingsWindow dialog = new(DesktopHost.SettingsValuesFrom(boot));
+    SettingsWindow dialog = new(DesktopHost.SettingsValuesFrom(boot,
+        address => ApplyLocalServerAddressAsync(host, address)));
     SettingsUpdate? update = await dialog.ShowDialog<SettingsUpdate?>(owner).ConfigureAwait(true);
     if (update is null)
     {
@@ -153,12 +154,31 @@ internal class App : Application
     AgentSettings applied = boot.Settings.WithApiKeys(persisted.OpenRouterKey)
         .WithManagementKey(persisted.ManagementKey)
         .WithCloudflareCredentialSaved(persisted.CloudflareAccountId, persisted.CloudflareApiToken,
-            persisted.CloudflareGatewayId);
+            persisted.CloudflareGatewayId)
+        .WithLocalServerAddress(persisted.LocalServerBaseUrl);
     host.Bootstrap = boot with
     {
       Settings = applied,
       Sessions = boot.Sessions.WithSettings(applied),
       CommitStyle = update.CommitStyle,
+    };
+  }
+
+  /// <summary>Points the next workspace's agents at an address the harness's own llama.cpp server
+  ///     answers on, or clears it when the server stopped. Persists the address so the next
+  ///     launch reads it back.</summary>
+  /// <param name="host">The host whose bootstrap the address lands on.</param>
+  /// <param name="address">The address, or null when the server stopped.</param>
+  private static async Task ApplyLocalServerAddressAsync(WorkspaceHost host, string? address)
+  {
+    DesktopBootstrap boot = host.Bootstrap;
+    await SettingsPersistence.PersistLocalServerAddressAsync(boot.Preferences, address)
+        .ConfigureAwait(true);
+    AgentSettings applied = boot.Settings.WithLocalServerAddress(address);
+    host.Bootstrap = boot with
+    {
+      Settings = applied,
+      Sessions = boot.Sessions.WithSettings(applied),
     };
   }
 }

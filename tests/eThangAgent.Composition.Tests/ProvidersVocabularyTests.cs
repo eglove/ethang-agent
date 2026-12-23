@@ -33,7 +33,7 @@ public class ProvidersVocabularyTests
   [Theory]
   [InlineData("openrouter", "OpenRouter")]
   [InlineData("cloudflare", "Cloudflare")]
-  [InlineData("local", "LM Studio")]
+  [InlineData("local", "Local server")]
   [InlineData("gopher", "gopher")]
   public void DisplayName_NamesTheVendorAndFallsBackToTheRawId(string id, string expected)
       => Assert.Equal(expected, Providers.DisplayName(id));

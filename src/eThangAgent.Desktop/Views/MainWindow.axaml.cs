@@ -229,6 +229,9 @@ internal partial class MainWindow : Window
       CloudflareApiToken = _vm.ConfiguredCloudflareApiToken,
       CloudflareGatewayId = _vm.ConfiguredCloudflareGatewayId,
       LocalServerBaseUrl = _vm.ConfiguredLocalServerBaseUrl,
+      LlamaCppServerPath = _vm.LocalModelPreferences?.ServerPath,
+      LlamaCppModelsDirectory = _vm.LocalModelPreferences?.ModelsDirectory,
+      HuggingFaceToken = _vm.LocalModelPreferences?.HuggingFaceToken,
       CommitStyle = _vm.ConfiguredCommitStyle,
       WorkspaceRoot = _vm.SelectedTab?.Container.WorkspaceRoot,
       MaxConcurrentAgentsText = _vm.ConfiguredMaxConcurrentAgents,
@@ -247,6 +250,7 @@ internal partial class MainWindow : Window
       GlobalWorkflowDirectories = await _vm.GetGlobalWorkflowDirectoriesAsync(),
       ToolsPage = ToolsPage(),
       LanguageServersPage = LanguageServersPage(),
+      LocalModelsPage = LocalModelsPage(),
       ProviderSignInFactory = _vm.ProviderSignInFactory,
       ProviderProbe = _vm.ProviderProbe is null ? null : _vm.ProbeProviderAsync,
     });
@@ -280,6 +284,13 @@ internal partial class MainWindow : Window
   ///     workspace root is carried only for the missing-language answer.</summary>
   private Func<LanguageServersViewModel>? LanguageServersPage() =>
       LanguageServersPageFactory.Create(_vm?.AppPreferences, _vm?.SelectedTab?.Container.WorkspaceRoot);
+
+  /// <summary>The Local models tab's page over this shell's llama.cpp runtime, or null when the
+  ///     host wired none. A server the page starts points the shell's local server vendor at the
+  ///     address it answers on, without a restart.</summary>
+  private Func<LocalModelsViewModel>? LocalModelsPage()
+      => LocalModelsPageFactory.Create(_vm?.LocalModels, address =>
+          _vm is null ? Task.CompletedTask : _vm.ApplyLocalServerAddressAsync(address));
 
   /// <summary>The tools tab's page over this shell's app-scoped preference store, or null when
   ///     the host wired none (the tab then says a selection could not be saved). The page is

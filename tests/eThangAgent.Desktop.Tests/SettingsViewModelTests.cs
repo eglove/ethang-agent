@@ -33,7 +33,8 @@ public class SettingsViewModelTests
         [
             "CloudflareAccountId", "CloudflareApiToken", "CloudflareGatewayId", "CommitStyle",
             "ComputerUse", "DefaultModelText", "GlobalSessionFiles", "GlobalSkillDirectories",
-            "GlobalWorkflowDirectories", "LanguageServersPage", "LocalServerBaseUrl",
+            "GlobalWorkflowDirectories", "HuggingFaceToken", "LanguageServersPage",
+            "LlamaCppModelsDirectory", "LlamaCppServerPath", "LocalModelsPage", "LocalServerBaseUrl",
             "MaxConcurrentAgentsText", "OpenRouterBaseUrlText",
             "OpenRouterKey", "OpenRouterManagementKey", "PathToolsText", "ProviderProbe",
             "ProviderSignInFactory", "RetentionWindowText", "RootTurnIdleText",

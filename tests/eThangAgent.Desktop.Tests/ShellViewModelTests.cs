@@ -1,5 +1,6 @@
 using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
+using eThangAgent.LlamaCpp.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
@@ -511,6 +512,8 @@ public class ShellViewModelTests
         [OpenRouterSettings.ManagementKeyPreferenceKey,
          CloudflareSettings.AccountIdPreferenceKey, CloudflareSettings.ApiTokenPreferenceKey,
          CloudflareSettings.GatewayIdPreferenceKey, LocalServerSettings.BaseUrlPreferenceKey,
+         LlamaCppPreferences.ServerPathKey, LlamaCppPreferences.ModelsDirectoryKey,
+         LlamaCppPreferences.HuggingFaceTokenKey,
          AgentPreferenceKeys.MaxConcurrentAgents, AgentPreferenceKeys.DefaultModel,
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,
@@ -541,6 +544,8 @@ public class ShellViewModelTests
         [OpenRouterSettings.PreferenceKey, OpenRouterSettings.ManagementKeyPreferenceKey,
          CloudflareSettings.AccountIdPreferenceKey, CloudflareSettings.ApiTokenPreferenceKey,
          CloudflareSettings.GatewayIdPreferenceKey, LocalServerSettings.BaseUrlPreferenceKey,
+         LlamaCppPreferences.ServerPathKey, LlamaCppPreferences.ModelsDirectoryKey,
+         LlamaCppPreferences.HuggingFaceTokenKey,
          AgentPreferenceKeys.MaxConcurrentAgents, AgentPreferenceKeys.DefaultModel,
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,
@@ -587,6 +592,8 @@ public class ShellViewModelTests
         [OpenRouterSettings.ManagementKeyPreferenceKey,
          CloudflareSettings.AccountIdPreferenceKey, CloudflareSettings.ApiTokenPreferenceKey,
          CloudflareSettings.GatewayIdPreferenceKey, LocalServerSettings.BaseUrlPreferenceKey,
+         LlamaCppPreferences.ServerPathKey, LlamaCppPreferences.ModelsDirectoryKey,
+         LlamaCppPreferences.HuggingFaceTokenKey,
          AgentPreferenceKeys.MaxConcurrentAgents, AgentPreferenceKeys.DefaultModel,
          AgentPreferenceKeys.WatchdogTickInterval, AgentPreferenceKeys.WatchdogIdleThreshold,
          AgentPreferenceKeys.WatchdogMaxWrapUpAttempts,

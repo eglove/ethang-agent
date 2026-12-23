@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/eThangAgent.LlamaCpp.ACL/eThangAgent.LlamaCpp.ACL.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="StubServer/**" />
+    <None Remove="StubServer/**" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The ceiling and the opt-in skip have one source of truth. -->
+    <ProjectReference Include="../eThangAgent.TestSupport/eThangAgent.TestSupport.csproj" />
+  </ItemGroup>
+</Project>
