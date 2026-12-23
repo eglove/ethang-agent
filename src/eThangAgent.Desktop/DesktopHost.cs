@@ -11,7 +11,7 @@ using eThangAgent.Composition;
 using eThangAgent.Desktop.Markdown;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
-using eThangAgent.LlamaCpp.ACL;
+using eThangAgent.Local.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 using eThangAgent.SharedKernel;
@@ -51,9 +51,7 @@ internal sealed record DesktopBootstrap(
     IReadOnlyList<SessionFileEntry> GlobalSkillDirectories,
     IReadOnlyList<SessionFileEntry> GlobalWorkflowDirectories,
     ProviderCatalogProbe? ProviderProbe = null,
-    AppDatabase? Database = null,
-    LocalModelsHost? LocalModels = null,
-    LocalModelPreferences? LocalModelPreferences = null);
+    AppDatabase? Database = null);
 
 /// <summary>Composition root for the desktop frontend: shared core + desktop-specific seams.
 ///     Startup loads settings from app preferences (provider API keys live DPAPI-
@@ -143,14 +141,7 @@ internal static class DesktopHost
         globalSkillDirectories,
         globalWorkflowDirectories,
         new ProviderCatalogProbe(database),
-        database,
-#pragma warning disable CA2000 // the bootstrap owns the host for the process's lifetime
-        new LocalModelsHost(),
-#pragma warning restore CA2000
-        new LocalModelPreferences(
-            await preferences.GetAsync(LlamaCppPreferences.ServerPathKey),
-            await preferences.GetAsync(LlamaCppPreferences.ModelsDirectoryKey),
-            await LoadProtectedKeyAsync(preferences, protector, LlamaCppPreferences.HuggingFaceTokenKey)));
+        database);
   }
 
   /// <summary>Builds the OpenRouter sign-in for a base URL: the browser is the OS default
@@ -313,8 +304,6 @@ internal static class DesktopHost
           ApiKeyProtector = boot.ApiKeys,
           ProviderSignIn = boot.OpenRouterSignIn,
           ProviderProbe = ProbeFrom(boot),
-          LocalModels = boot.LocalModels,
-          LocalModelPreferences = boot.LocalModelPreferences,
           SessionCatalog = boot.Catalog,
           SessionOpened = session => watchdogLoop.Attach(session.RootId,
               new AgentWatchdog(ServicesFor(session))),
@@ -395,16 +384,11 @@ internal static class DesktopHost
   ///     app Settings window before any shell exists. Every value is read from the same store the
   ///     shell reads it from, so the two surfaces open on the same state.</summary>
   /// <param name="boot">The bootstrap prepared off the UI thread.</param>
-  /// <param name="applyLocalAddress">Applies a local server address the harness's own
-  ///     llama.cpp server started or stopped, or null when the host offers no such action.
-  ///     </param>
-  public static SettingsValues SettingsValuesFrom(DesktopBootstrap boot,
-      Func<string?, Task>? applyLocalAddress = null)
+  public static SettingsValues SettingsValuesFrom(DesktopBootstrap boot)
   {
     ArgumentNullException.ThrowIfNull(boot);
     AgentSettings settings = boot.Settings;
     (string? accountId, string? apiToken, string? gatewayId) = CloudflarePrefill(settings);
-    LocalModelPreferences localModels = boot.LocalModelPreferences ?? LocalModelPreferences.Empty;
     return new SettingsValues
     {
       OpenRouterKey = settings.OpenRouter.ApiKey,
@@ -413,9 +397,7 @@ internal static class DesktopHost
       CloudflareApiToken = apiToken,
       CloudflareGatewayId = gatewayId,
       OpenRouterBaseUrlText = settings.OpenRouter.BaseUrl.ToString(),
-      LlamaCppServerPath = localModels.ServerPath,
-      LlamaCppModelsDirectory = localModels.ModelsDirectory,
-      HuggingFaceToken = localModels.HuggingFaceToken,
+      LocalServerBaseUrl = settings.LocalServer?.BaseUrl,
       CommitStyle = boot.CommitStyle,
       MaxConcurrentAgentsText =
           settings.SubAgents.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture),
@@ -433,11 +415,26 @@ internal static class DesktopHost
       GlobalWorkflowDirectories = boot.GlobalWorkflowDirectories,
       ToolsPage = () => new ToolsSettingsViewModel(boot.Preferences),
       LanguageServersPage = LanguageServersPageFactory.Create(boot.Preferences, workspaceRoot: null),
-      LocalModelsPage = LocalModelsPageFactory.Create(boot.LocalModels, applyLocalAddress),
       ProviderSignInFactory = boot.OpenRouterSignIn,
       ProviderProbe = ProbeFrom(boot),
+      LocalServerDiscovery = DiscoverLocalServersAsync,
     };
   }
+
+  /// <summary>The client every local-server probe goes through. One client for the process, and
+  ///     the bound a probe waits on is the discovery's own per-request timeout: this client's
+  ///     timeout is only a ceiling above it.</summary>
+  private static readonly HttpClient DiscoveryHttp = new()
+  {
+    Timeout = LocalServerDiscovery.ProbeTimeout,
+  };
+
+  /// <summary>Finds the local model servers answering on this machine's well-known loopback
+  ///     addresses, for the settings dialog's Detect action.</summary>
+  /// <param name="ct">Cancellation.</param>
+  private static Task<IReadOnlyList<DiscoveredLocalServer>> DiscoverLocalServersAsync(
+      CancellationToken ct)
+      => new LocalServerDiscovery(DiscoveryHttp).DiscoverAsync(ct);
 
   /// <summary>The Cloudflare configuration as a settings surface opens with it: the account id,
   ///     the API token, and the optional AI Gateway id, each null when unset.</summary>

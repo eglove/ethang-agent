@@ -75,13 +75,6 @@
             <TextBlock Text="Language servers" VerticalAlignment="Center"/>
           </StackPanel>
         </Button>
-        <Button x:Name="LocalModelsPageButton" Classes="nav-item" Classes.selected="{Binding IsLocalModelsPage}"
-                Command="{Binding ShowLocalModelsPageCommand}">
-          <StackPanel Orientation="Horizontal" Spacing="10">
-            <lucide:LucideIcon Kind="HardDrive" Size="16"/>
-            <TextBlock Text="Local models" VerticalAlignment="Center"/>
-          </StackPanel>
-        </Button>
         <Button x:Name="ToolsPageButton" Classes="nav-item" Classes.selected="{Binding IsToolsPage}"
                 Command="{Binding ShowToolsPageCommand}">
           <StackPanel Orientation="Horizontal" Spacing="10">
@@ -214,16 +207,40 @@
                            ToolTip.Tip="The address of a model server running on this machine or your network, for example http://127.0.0.1:1234. Leave it blank to leave this provider unconfigured."/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button x:Name="DetectLocalServerButton" Content="{Binding LocalServerDetectLabel}"
+                          Command="{Binding DetectLocalServerCommand}"
+                          IsVisible="{Binding CanDetectLocalServer}"
+                          ToolTip.Tip="Ask the well-known loopback addresses of Llama (llama.app), LM Studio, Ollama and vLLM for their model list. Detection only reports what answered; it configures nothing."/>
                   <Button x:Name="TestLocalServerButton" Content="{Binding LocalServerTestLabel}"
                           Command="{Binding TestLocalServerCommand}"
                           IsVisible="{Binding CanTestLocalServer}"
                           ToolTip.Tip="Read this server's model list with the address above, so a wrong address or a server that is not running is caught here rather than on the first turn."/>
                 </StackPanel>
+                <TextBlock x:Name="LocalServerDetectResultText" Text="{Binding LocalServerDetectResult}"
+                           TextWrapping="Wrap" FontSize="12"
+                           IsVisible="{Binding HasLocalServerDetectResult}"/>
+                <ItemsControl x:Name="LocalServerCandidatesList"
+                              ItemsSource="{Binding LocalServerCandidates}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LocalServerCandidateRow">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2">
+                        <StackPanel Grid.Column="0">
+                          <TextBlock Text="{Binding Name}"/>
+                          <TextBlock Text="{Binding Address}" FontSize="12" Opacity="0.6"/>
+                          <TextBlock Text="{Binding ModelCountText}" FontSize="12" Opacity="0.6"/>
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="Use"
+                                Command="{Binding $parent[ItemsControl].DataContext.UseLocalServerCommand}"
+                                CommandParameter="{Binding}"/>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
                 <TextBlock x:Name="LocalServerTestResultText" Text="{Binding LocalServerTestResult}"
                            TextWrapping="Wrap" FontSize="12"
                            IsVisible="{Binding HasLocalServerTestResult}"/>
                 <TextBlock Classes="muted"
-                    Text="Run LM Studio, llama.cpp's server, vLLM or Ollama and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. The address is the whole configuration and there is nothing else to set up: enter the URL your server listens on, for example http://127.0.0.1:1234, and Test reads its model list so a wrong address is caught before it is saved. Leave the field blank and this provider is not offered at all. A server that is configured but not running is not an error here - its models do not appear until it is, and the model search says so. The address applies to every workspace."/>
+                    Text="Run Llama (llama.app), LM Studio, Ollama or vLLM and its models appear in the model search alongside the hosted providers - no key, no account, and nothing leaves this machine. Detect asks the well-known loopback addresses whether a server is answering and lists what it found, so a running server is one click away; enter the URL your server listens on yourself, for example http://127.0.0.1:9931, and Test reads its model list so a wrong address is caught before it is saved. Leave the field blank and this provider is not offered at all. A server that is configured but not running is not an error here - its models do not appear until it is, and the model search says so. The address applies to every workspace."/>
               </StackPanel>
             </Border>
           </StackPanel>
@@ -403,123 +420,6 @@
             </ScrollViewer>
           </Border>
         </Grid>
-
-        <ScrollViewer x:Name="LocalModelsPageScroll" IsVisible="{Binding IsLocalModelsPage}">
-          <StackPanel x:Name="LocalModelsPageContent" Spacing="16" Margin="24,20,24,24">
-            <StackPanel Spacing="4">
-              <TextBlock Classes="page-title" Text="Local models"/>
-              <TextBlock Classes="muted"
-                  Text="Run models on this machine with llama.cpp. The app finds llama.cpp if it is already installed, downloads GGUF models from Hugging Face, and starts and stops the server for you. A running model is served on the local server address, so it appears in the model search alongside the hosted providers. Downloaded models are the only files this app writes outside its own database, and they land in the models folder below."/>
-            </StackPanel>
-
-            <Border Classes="card">
-              <StackPanel Spacing="10">
-                <TextBlock Classes="section-title" Text="llama.cpp"/>
-                <TextBlock x:Name="LlamaCppStatusText" Text="{Binding LocalModelsPage.LlamaCppStatus}"
-                           TextWrapping="Wrap" FontSize="12"/>
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Grid.Column="0" x:Name="LlamaCppPathBox"
-                           Text="{Binding LocalModelsPage.ServerPath}"
-                           PlaceholderText="Path to llama-server.exe (leave blank to search PATH)"/>
-                  <Button Grid.Column="1" x:Name="DetectLlamaCppButton" Content="Detect"
-                          Command="{Binding LocalModelsPage.DetectCommand}"/>
-                </Grid>
-                <TextBlock Classes="muted"
-                    Text="llama.cpp is never downloaded or installed by this app: point the field at llama-server.exe, or leave it blank and the app searches the PATH and the usual install folders."/>
-              </StackPanel>
-            </Border>
-
-            <Border Classes="card">
-              <StackPanel Spacing="10">
-                <TextBlock Classes="section-title" Text="Models folder and Hugging Face"/>
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="field-label" Text="Models folder"/>
-                  <TextBox x:Name="ModelsDirectoryBox" Text="{Binding LocalModelsPage.ModelsDirectory}"/>
-                </StackPanel>
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="field-label" Text="Hugging Face access token (optional)"/>
-                  <TextBox x:Name="HuggingFaceTokenBox" Text="{Binding LocalModelsPage.HuggingFaceToken}"
-                           PasswordChar="{Binding KeyPasswordChar}"
-                           PlaceholderText="Only needed for gated repositories"/>
-                </StackPanel>
-              </StackPanel>
-            </Border>
-
-            <Border Classes="card">
-              <StackPanel Spacing="10">
-                <TextBlock Classes="section-title" Text="Download a model"/>
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                  <TextBox Grid.Column="0" x:Name="ModelSearchBox"
-                           Text="{Binding LocalModelsPage.SearchText}"
-                           PlaceholderText="Search Hugging Face for GGUF models"/>
-                  <Button Grid.Column="1" x:Name="ModelSearchButton" Content="Search"
-                          Command="{Binding LocalModelsPage.SearchCommand}"/>
-                </Grid>
-                <TextBlock x:Name="LocalModelsStatusText" Text="{Binding LocalModelsPage.StatusText}"
-                           TextWrapping="Wrap" FontSize="12"
-                           IsVisible="{Binding LocalModelsPage.StatusText, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-                <ItemsControl x:Name="ModelSearchResults" ItemsSource="{Binding LocalModelsPage.SearchResults}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:ModelRepoRow">
-                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,2">
-                        <StackPanel Grid.Column="0">
-                          <TextBlock Text="{Binding Id}" TextTrimming="CharacterEllipsis"/>
-                          <TextBlock Text="{Binding DownloadsText}" FontSize="12" Opacity="0.6"/>
-                        </StackPanel>
-                        <Button Grid.Column="1" Content="Files"
-                                Command="{Binding $parent[ItemsControl].DataContext.LocalModelsPage.SelectRepoCommand}"
-                                CommandParameter="{Binding}"/>
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <ItemsControl x:Name="ModelFileList" ItemsSource="{Binding LocalModelsPage.RepoFiles}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:ModelFileRow">
-                      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,2">
-                        <TextBlock Grid.Column="0" Text="{Binding FileName}" TextTrimming="CharacterEllipsis"
-                                   ToolTip.Tip="{Binding FileName}"/>
-                        <TextBlock Grid.Column="1" Text="{Binding SizeText}" FontSize="12" Opacity="0.7"/>
-                        <Button Grid.Column="2" Content="Download"
-                                Command="{Binding $parent[ItemsControl].DataContext.LocalModelsPage.DownloadCommand}"
-                                CommandParameter="{Binding}"/>
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <TextBlock x:Name="ModelDownloadText" Text="{Binding LocalModelsPage.DownloadText}"
-                           TextWrapping="Wrap" FontSize="12"
-                           IsVisible="{Binding LocalModelsPage.DownloadText, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-              </StackPanel>
-            </Border>
-
-            <Border Classes="card">
-              <StackPanel Spacing="10">
-                <TextBlock Classes="section-title" Text="Installed models"/>
-                <TextBlock x:Name="RunningModelText" Text="{Binding LocalModelsPage.ServerStatusText}"
-                           TextWrapping="Wrap" FontSize="12"/>
-                <ItemsControl x:Name="InstalledModelList" ItemsSource="{Binding LocalModelsPage.InstalledModels}">
-                  <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:InstalledModelRow">
-                      <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="0,2">
-                        <TextBlock Grid.Column="0" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Grid.Column="1" Text="{Binding Quant}" FontSize="12" Opacity="0.7"/>
-                        <TextBlock Grid.Column="2" Text="{Binding SizeText}" FontSize="12" Opacity="0.7"/>
-                        <Button Grid.Column="3" Content="Run"
-                                Command="{Binding $parent[ItemsControl].DataContext.LocalModelsPage.RunCommand}"
-                                CommandParameter="{Binding}"/>
-                      </Grid>
-                    </DataTemplate>
-                  </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <Button x:Name="StopLlamaCppServerButton" Content="Stop server"
-                        Command="{Binding LocalModelsPage.StopCommand}"/>
-                <TextBlock Classes="muted"
-                    Text="Running a model starts llama-server on a free loopback port and points the local server address at it, so the model appears in the model search at once. Stopping the server clears the address. Closing the workspace or the app stops the server too."/>
-              </StackPanel>
-            </Border>
-          </StackPanel>
-        </ScrollViewer>
 
         <Grid x:Name="ToolsPageContent" IsVisible="{Binding IsToolsPage}"
               RowDefinitions="Auto,Auto,*" RowSpacing="16" Margin="24,20,24,24">

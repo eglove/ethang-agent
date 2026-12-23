@@ -1,34 +1,37 @@
 ---
 title: Local models
-summary: Run models on this machine with llama.cpp, or point the app at a local server you already run.
+summary: Point the Local server provider at a model server you already run on this machine.
 group: Guide
 order: "10"
 ---
 
-The **Local server** provider serves models from a model server on this machine or your network: LM Studio, llama.cpp's `llama-server`, vLLM, or Ollama's OpenAI-compatible endpoint. It needs no key and no account, and nothing leaves the machine.
+The **Local server** provider serves models from a model server running on this machine or your network: Llama (llama.app), LM Studio, Ollama, or vLLM. It needs no key and no account, and nothing leaves the machine.
 
-## Point at a server you run
+## Addresses
 
-Open **Settings**, go to **API Keys**, and enter the server's address under **Local server** - for example `http://127.0.0.1:1234` for LM Studio. **Test** reads the server's model list so a wrong address is caught before it is saved. Leave the field blank and the provider is not offered at all.
+| Server | Address it listens on out of the box |
+| --- | --- |
+| Llama (llama.app) | `http://127.0.0.1:9931` |
+| LM Studio | `http://127.0.0.1:1234` |
+| Ollama | `http://127.0.0.1:11434` |
+| vLLM | `http://127.0.0.1:8000` |
 
-## Let the app run llama.cpp for you
+Any other server that publishes an OpenAI-compatible `/v1/models` list works the same way: enter the address it listens on.
 
-If you already have llama.cpp installed, the app can find `llama-server.exe`, download models for it, and start and stop the server for you.
+## Point the provider at a server
 
-1. Open **Settings** and go to **Local models**. The page looks for `llama-server.exe` on your PATH and in the usual install folders. If it is somewhere else, enter the path to `llama-server.exe` and press **Detect**. The app never downloads or installs llama.cpp itself.
-2. Search Hugging Face for a model and press **Files** on a repository. The repository's whole GGUF files are listed with their size, smallest first. Pick a quantization and press **Download**. The file lands in the models folder (by default `%LOCALAPPDATA%\eThangAgent\models`), a partial download resumes where it stopped, and the finished file is renamed into place in one move.
-3. Press **Run** on an installed model. The app starts `llama-server` on a free loopback port with that model, waits until the server answers its own health check, and points the local server address at it. The model appears in the model search right away.
-4. Press **Stop server** when you are done. Closing the workspace or the app stops the server too.
+Open **Settings**, go to **API Keys**, and enter the server's address under **Local server**.
 
-A gated repository needs a Hugging Face access token; enter one on the same page. The token is stored encrypted on this machine, like the provider keys.
+- **Detect** asks those four loopback addresses for their model list and lists every server that answered, with its address and how many models it offers. **Use** fills the address field with the server you pick. Detect only reports what answered; the provider is configured by the address field and the save that follows it.
+- **Test** reads the model list at the address in the field, so a wrong address or a server that is not running is caught before it is saved.
 
-:::Callout{tone="note"}
-Downloaded model files are the one thing the app writes outside its own database. They are yours to move or delete, and the models folder is yours to choose.
-:::
+Leave the field blank and the provider is not offered at all. A server that is configured but not running is not an error here: its models do not appear until it is.
 
-## What the app starts
+## What the app reads from the server
 
-One `llama-server` process runs one model. Starting another model stops the one that was running. The server runs on `127.0.0.1` on a free port, with all layers offloaded to the GPU (`-ngl 99`, which a CPU-only build ignores) and a context window of 8192 tokens. The model is listed under its file name without the extension.
+The model list comes from the server's own `/v1/models` endpoint. Where the server publishes a model's context window, the model search shows it: llama.cpp and llama.app report it per model, and vLLM reports `max_model_len`. A server that publishes only model ids is read as an id list, and the context window stays unknown.
+
+The address applies to every workspace.
 
 ## Next steps
 

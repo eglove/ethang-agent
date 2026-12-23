@@ -16,7 +16,6 @@ internal enum SettingsSection
   ApiKeys,
   Skills,
   LanguageServers,
-  LocalModels,
   Tools,
   Agents,
   Advanced,
@@ -33,6 +32,13 @@ internal sealed record CommitStyleOption(CommitStyle Style, string Display)
   internal static readonly CommitStyleOption None = new(CommitStyle.None,
       "Plain (no prefix)");
 }
+
+/// <summary>One local model server that answered the Detect probe: the app's name, the address
+///     it answered on, and how many models it listed.</summary>
+/// <param name="Name">The app's name as the candidate list renders it.</param>
+/// <param name="Address">The address that answered, as the address field spells it.</param>
+/// <param name="ModelCountText">How many models answered, in words.</param>
+internal sealed record LocalServerCandidateRow(string Name, string Address, string ModelCountText);
 
 /// <summary>The settings confirmed in the settings modal: the API key and the commit
 ///     style. Null keys mean "cleared" — the provider stops being configured.
@@ -62,21 +68,11 @@ internal sealed record SettingsValues
   ///     Not a secret, so it is shown in the clear.</summary>
   public string? LocalServerBaseUrl { get; init; }
 
-  /// <summary>The llama-server path the Local models page opens with, or null when none is
-  ///     stored.</summary>
-  public string? LlamaCppServerPath { get; init; }
-
-  /// <summary>The models directory the Local models page opens with, or null for the default
-  ///     directory.</summary>
-  public string? LlamaCppModelsDirectory { get; init; }
-
-  /// <summary>The Hugging Face access token the Local models page opens with, or null when none
-  ///     is stored. Masked exactly as the provider keys are.</summary>
-  public string? HuggingFaceToken { get; init; }
-
-  /// <summary>Builds the Local models page, or null when this host wired no llama.cpp seams -
-  ///     the page then says so.</summary>
-  public Func<LocalModelsViewModel>? LocalModelsPage { get; init; }
+  /// <summary>Finds the local model servers answering on this machine's well-known loopback
+  ///     addresses, or null when this host wired no discovery - the dialog then offers no
+  ///     Detect button rather than one that could not answer.</summary>
+  public Func<CancellationToken, Task<IReadOnlyList<DiscoveredLocalServer>>>? LocalServerDiscovery
+  { get; init; }
 
   public CommitStyle CommitStyle { get; init; } = CommitStyle.Conventional;
   public string? WorkspaceRoot { get; init; }
@@ -153,10 +149,7 @@ internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle Comm
     string? CloudflareAccountId = null,
     string? CloudflareApiToken = null,
     string? CloudflareGatewayId = null,
-    string? LocalServerBaseUrl = null,
-    string? LlamaCppServerPath = null,
-    string? LlamaCppModelsDirectory = null,
-    string? HuggingFaceToken = null);
+    string? LocalServerBaseUrl = null);
 
 /// <summary>View-model behind the settings modal: the API-key field, a reveal toggle,
 ///     and their shared validation.
@@ -181,8 +174,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
 
   public bool IsLanguageServersPage => SelectedSection == SettingsSection.LanguageServers;
 
-  public bool IsLocalModelsPage => SelectedSection == SettingsSection.LocalModels;
-
   public bool IsToolsPage => SelectedSection == SettingsSection.Tools;
 
   public bool IsAgentsPage => SelectedSection == SettingsSection.Agents;
@@ -196,8 +187,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
   public IRelayCommand ShowSkillsPageCommand { get; }
 
   public IRelayCommand ShowLanguageServersPageCommand { get; }
-
-  public IRelayCommand ShowLocalModelsPageCommand { get; }
 
   public IRelayCommand ShowToolsPageCommand { get; }
 
@@ -229,6 +218,13 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     turn.</summary>
   public IAsyncRelayCommand TestLocalServerCommand { get; }
 
+  /// <summary>Probes the well-known loopback addresses for a local model server that answers
+  ///     its model list. Detection reports what is running and configures nothing.</summary>
+  public IAsyncRelayCommand DetectLocalServerCommand { get; }
+
+  /// <summary>Fills the address field with the address one detected server answered on.</summary>
+  public IRelayCommand<LocalServerCandidateRow> UseLocalServerCommand { get; }
+
   /// <summary>The three commit styles, in display order.</summary>
   public IReadOnlyList<CommitStyleOption> CommitStyles { get; } =
       [CommitStyleOption.Conventional, CommitStyleOption.Gitmoji, CommitStyleOption.None];
@@ -242,18 +238,11 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     machine now. Null when the host wired no language-server seams.</summary>
   public LanguageServersViewModel? LanguageServersPage { get; }
 
-  /// <summary>The Local models tab's page, built per open so its detection reflects this machine
-  ///     now. Null when the host wired no llama.cpp seams.</summary>
-  public LocalModelsViewModel? LocalModelsPage { get; }
-
   /// <summary>Whether the Tools tab has a page to show.</summary>
   public bool HasToolsPage => ToolsPage is not null;
 
   /// <summary>Whether the Language servers tab has a page to show.</summary>
   public bool HasLanguageServersPage => LanguageServersPage is not null;
-
-  /// <summary>Whether the Local models tab has a page to show.</summary>
-  public bool HasLocalModelsPage => LocalModelsPage is not null;
 
   /// <summary>The session-file rows loaded for EVERY workspace. App-wide, so they live in
   ///     this dialog rather than in the workspace settings surface.</summary>
@@ -290,12 +279,9 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     answer must never delete a selection the user did not look at.</summary>
   private readonly string? _openingPathTools;
 
-  /// <summary>The Local models settings this dialog opened with, written back on Save when the
-  ///     host wired no page: an unread page must never delete settings the user did not look at.
-  ///     </summary>
-  private readonly string? _openingLlamaCppServerPath;
-  private readonly string? _openingLlamaCppModelsDirectory;
-  private readonly string? _openingHuggingFaceToken;
+  /// <summary>Whether the dialog already probed the well-known addresses, so a page the user
+  ///     comes back to is not probed a second time.</summary>
+  private bool _localServerDetectionRan;
 
   [ObservableProperty]
   [NotifyPropertyChangedFor(nameof(ValidationError))]
@@ -475,6 +461,11 @@ internal sealed partial class SettingsViewModel : ObservableObject
       ProviderProbe
   { get; }
 
+  /// <summary>The host's local-server discovery, or null when it wired none.</summary>
+  private Func<CancellationToken, Task<IReadOnlyList<DiscoveredLocalServer>>>?
+      LocalServerDiscovery
+  { get; }
+
   /// <summary>The sign-in for the base URL currently in the form, or null when this host
   ///     offers none (tests, and any host that has not wired the flow) - the dialog then
   ///     shows no sign-in button and the key field is the only way in.
@@ -591,6 +582,29 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     credential to check, so the address alone is enough to try.</summary>
   public bool CanTestLocalServer => ProviderProbe is not null && !IsTestingLocalServer;
 
+  /// <summary>The local model servers the last detection found, in the order they were probed.
+  ///     Empty until a detection ran.</summary>
+  public ObservableCollection<LocalServerCandidateRow> LocalServerCandidates { get; } = [];
+
+  /// <summary>What the last detection found, or null when none ran.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(HasLocalServerDetectResult))]
+  public partial string? LocalServerDetectResult { get; set; }
+
+  /// <summary>Whether <see cref="LocalServerDetectResult"/> has something to show.</summary>
+  public bool HasLocalServerDetectResult => LocalServerDetectResult is not null;
+
+  /// <summary>True while a detection is in flight.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(LocalServerDetectLabel))]
+  public partial bool IsDetectingLocalServer { get; set; }
+
+  /// <summary>The Detect button's label.</summary>
+  public string LocalServerDetectLabel => IsDetectingLocalServer ? "Detecting..." : "Detect";
+
+  /// <summary>Whether Detect is offered: the host wired a discovery and none is running.</summary>
+  public bool CanDetectLocalServer => LocalServerDiscovery is not null && !IsDetectingLocalServer;
+
   /// <summary>Whether a workspace is open.</summary>
   public bool HasWorkspace => WorkspaceRoot is not null;
 
@@ -626,10 +640,11 @@ internal sealed partial class SettingsViewModel : ObservableObject
     TestOpenRouterCommand = new AsyncRelayCommand(TestOpenRouterAsync, () => CanTestOpenRouter);
     TestCloudflareCommand = new AsyncRelayCommand(TestCloudflareAsync, () => CanTestCloudflare);
     TestLocalServerCommand = new AsyncRelayCommand(TestLocalServerAsync, () => CanTestLocalServer);
+    DetectLocalServerCommand = new AsyncRelayCommand(DetectLocalServerAsync, () => CanDetectLocalServer);
+    UseLocalServerCommand = new RelayCommand<LocalServerCandidateRow>(UseLocalServer);
     ShowApiKeysPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.ApiKeys);
     ShowSkillsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Skills);
     ShowLanguageServersPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.LanguageServers);
-    ShowLocalModelsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.LocalModels);
     ShowToolsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Tools);
     ShowAgentsPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Agents);
     ShowAdvancedPageCommand = new RelayCommand(() => SelectedSection = SettingsSection.Advanced);
@@ -659,14 +674,10 @@ internal sealed partial class SettingsViewModel : ObservableObject
     WorkspaceRoot = values.WorkspaceRoot;
     ProviderSignInFactory = values.ProviderSignInFactory;
     ProviderProbe = values.ProviderProbe;
+    LocalServerDiscovery = values.LocalServerDiscovery;
     ToolsPage = values.ToolsPage?.Invoke();
     LanguageServersPage = values.LanguageServersPage?.Invoke();
-    LocalModelsPage = BuildLocalModelsPage(values,
-        address => LocalServerBaseUrl = address ?? string.Empty);
     _openingPathTools = values.PathToolsText;
-    _openingLlamaCppServerPath = values.LlamaCppServerPath;
-    _openingLlamaCppModelsDirectory = values.LlamaCppModelsDirectory;
-    _openingHuggingFaceToken = values.HuggingFaceToken;
     SeedGlobalRows(GlobalSessionFiles, values.GlobalSessionFiles);
     SeedGlobalRows(GlobalSkillDirectories, values.GlobalSkillDirectories);
     SeedGlobalRows(GlobalWorkflowDirectories, values.GlobalWorkflowDirectories);
@@ -685,9 +696,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
       CloudflareApiToken: Normalize(CloudflareApiToken),
       CloudflareGatewayId: Normalize(CloudflareGatewayId),
       LocalServerBaseUrl: Normalize(LocalServerBaseUrl),
-      LlamaCppServerPath: Normalize(LocalModelsPage?.ServerPath ?? _openingLlamaCppServerPath),
-      LlamaCppModelsDirectory: Normalize(LocalModelsPage?.ModelsDirectory ?? _openingLlamaCppModelsDirectory),
-      HuggingFaceToken: Normalize(LocalModelsPage?.HuggingFaceToken ?? _openingHuggingFaceToken),
       SkillRegistryDefaultTarget: SkillRegistryTarget,
       OpenRouterManagementKey: Normalize(OpenRouterManagementKey),
       RootTurnIdleText: Normalize(RootTurnIdleText),
@@ -699,26 +707,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
           row => new SessionFileEntry(row.Path, row.Enabled))],
       GlobalWorkflowDirectories: [.. GlobalWorkflowDirectories.Select(
           row => new SessionFileEntry(row.Path, row.Enabled))]);
-
-  /// <summary>Builds the Local models page and wires its address changes onto the local server
-  ///     field: a server the page starts answers on an address the dialog's own field must show,
-  ///     so a later Save writes the address the server actually listens on rather than the old
-  ///     one. Extracted from the constructor because S1541 counts branches.</summary>
-  /// <param name="values">The values the dialog opened with.</param>
-  /// <param name="onAddressChanged">Receives the address the running server answers on, or null
-  ///     when it stopped.</param>
-  private static LocalModelsViewModel? BuildLocalModelsPage(SettingsValues values,
-      Action<string?> onAddressChanged)
-  {
-    LocalModelsViewModel? page = values.LocalModelsPage?.Invoke();
-    if (page is null)
-    {
-      return null;
-    }
-
-    page.AddressChanged += (_, changed) => onAddressChanged(changed.Address);
-    return page;
-  }
 
   /// <summary>Reads the machine state both embedded pages need, once, when the dialog opens.
   ///     The PATH scan costs seconds and the language-server read probes this machine, so
@@ -738,10 +726,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
       await languages.LoadAsync().ConfigureAwait(true);
     }
 
-    if (LocalModelsPage is { } localModels)
-    {
-      await localModels.LoadAsync().ConfigureAwait(true);
-    }
+    await DetectIfAddressBlankAsync().ConfigureAwait(true);
   }
 
   /// <summary>The ticked-tool value this save writes: the page's selection when the page was
@@ -879,6 +864,75 @@ internal sealed partial class SettingsViewModel : ObservableObject
     }
   }
 
+  /// <summary>Probes the well-known loopback addresses and lists the servers that answered.
+  ///     <para>A DETECTION CONFIGURES NOTHING: it reports what is running, and the vendor stays
+  ///     unconfigured until the address field holds an address and the dialog is saved.</para>
+  ///     </summary>
+  private async Task DetectLocalServerAsync()
+  {
+    if (LocalServerDiscovery is not { } discover)
+    {
+      return;
+    }
+
+    IsDetectingLocalServer = true;
+    LocalServerDetectResult = null;
+    try
+    {
+      IReadOnlyList<DiscoveredLocalServer> found =
+          await discover(CancellationToken.None).ConfigureAwait(true);
+      LocalServerCandidates.Clear();
+      foreach (DiscoveredLocalServer server in found)
+      {
+        LocalServerCandidates.Add(new LocalServerCandidateRow(server.Name,
+            server.AddressText, server.ModelCountText));
+      }
+
+      LocalServerDetectResult = found.Count == 0
+          ? "No local model server answered on the well-known addresses."
+          : "Use one of these servers, or enter its address yourself.";
+    }
+    // Named decision (CA1031): the discovery is a host-supplied seam, and a surface that
+    // crashed the dialog over a probe is worse than one that states the probe failed.
+#pragma warning disable CA1031 // Do not catch general exception types
+    catch (Exception ex)
+#pragma warning restore CA1031 // Do not catch general exception types
+    {
+      LocalServerDetectResult = $"Detection failed: {ex.Message}";
+    }
+    finally
+    {
+      IsDetectingLocalServer = false;
+    }
+  }
+
+  /// <summary>Runs one detection when the card is shown with a blank address, so a user who
+  ///     already has a local server running sees it without pressing anything. An address
+  ///     already in the field is the user's own statement and is never probed over.
+  ///     </summary>
+  private async Task DetectIfAddressBlankAsync()
+  {
+    if (LocalServerDiscovery is null
+        || _localServerDetectionRan
+        || !string.IsNullOrWhiteSpace(LocalServerBaseUrl))
+    {
+      return;
+    }
+
+    _localServerDetectionRan = true;
+    await DetectLocalServerAsync().ConfigureAwait(true);
+  }
+
+  /// <summary>Fills the address field with the address a detected server answered on.</summary>
+  /// <param name="row">The detected server the user chose, or null when none was named.</param>
+  private void UseLocalServer(LocalServerCandidateRow? row)
+  {
+    if (row is not null)
+    {
+      LocalServerBaseUrl = row.Address;
+    }
+  }
+
   /// <summary>Seeds every observable property from the opening values. Runs AFTER
   ///     SaveCommand exists: each assignment raises the changed hooks, which requery
   ///     save availability.</summary>
@@ -933,10 +987,14 @@ internal sealed partial class SettingsViewModel : ObservableObject
 
   partial void OnSelectedSectionChanged(SettingsSection value)
   {
+    if (value == SettingsSection.ApiKeys)
+    {
+      _ = DetectIfAddressBlankAsync();
+    }
+
     OnPropertyChanged(nameof(IsApiKeysPage));
     OnPropertyChanged(nameof(IsSkillsPage));
     OnPropertyChanged(nameof(IsLanguageServersPage));
-    OnPropertyChanged(nameof(IsLocalModelsPage));
     OnPropertyChanged(nameof(IsToolsPage));
     OnPropertyChanged(nameof(IsAgentsPage));
     OnPropertyChanged(nameof(IsAdvancedPage));
@@ -963,6 +1021,9 @@ internal sealed partial class SettingsViewModel : ObservableObject
 
   partial void OnIsTestingLocalServerChanged(bool value) =>
       TestLocalServerCommand.NotifyCanExecuteChanged();
+
+  partial void OnIsDetectingLocalServerChanged(bool value) =>
+      DetectLocalServerCommand.NotifyCanExecuteChanged();
 
   partial void OnLocalServerBaseUrlChanged(string value)
   {

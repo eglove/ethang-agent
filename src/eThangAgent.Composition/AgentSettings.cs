@@ -144,10 +144,9 @@ public sealed record AgentSettings(
   };
 
   /// <summary>Returns the same settings with the local server's address set to exactly what the
-  ///     caller states, where null CLEARS it. The harness's own llama.cpp server uses this when
-  ///     it stops: the address the vendor was pointed at is gone with the process, and a null
-  ///     that kept the previous value would leave the vendor pointed at a server that is not
-  ///     listening.</summary>
+  ///     caller states, where null CLEARS it. Unlike <see cref="WithLocalServer"/>, which keeps
+  ///     the previous address when its argument is null, this states the whole value: a blank
+  ///     address leaves the vendor unconfigured.</summary>
   /// <param name="baseUrl">The address, or null to clear it.</param>
 #pragma warning disable CA1054 // the address is user-typed text until the ACL parses it
   public AgentSettings WithLocalServerAddress(string? baseUrl) => this with

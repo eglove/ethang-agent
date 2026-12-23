@@ -112,14 +112,6 @@ internal sealed record MainViewModelOptions
   ///     key saves are not persisted at all.</summary>
   public IApiKeyProtector? ApiKeyProtector { get; init; }
 
-  /// <summary>The process's llama.cpp runtime, which the Local models settings page drives.
-  ///     Null (tests, hosts without one) means the page is not offered.</summary>
-  public LocalModelsHost? LocalModels { get; init; }
-
-  /// <summary>The Local models page's stored settings, read at startup, so the settings dialog
-  ///     opens on what the user saved last time.</summary>
-  public LocalModelPreferences? LocalModelPreferences { get; init; }
-
   /// <summary>Pulls one vendor's model catalog with credential values that are not saved yet,
   ///     so the settings dialog can prove a key and fill the model search in one action. Null
   ///     (tests, hosts with no app database) means the dialog offers no Test button.</summary>
@@ -209,12 +201,6 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     remembered). Readable by the surfaces the shell builds: the tools page is app-scoped
   ///     state with no workspace of its own, so it uses this rather than a tab's preferences.</summary>
   public IAppPreferenceStore? AppPreferences { get; }
-
-  /// <summary>The process's llama.cpp runtime, or null when the host wired none.</summary>
-  public LocalModelsHost? LocalModels { get; }
-
-  /// <summary>The Local models page's stored settings, or null when none were loaded.</summary>
-  public LocalModelPreferences? LocalModelPreferences { get; }
 
   /// <summary>Optional stream-sink override for every opened session (test seam).
   ///     When null, production self-marshaling applies per session view-model.</summary>
@@ -604,8 +590,6 @@ internal sealed partial class MainViewModel : ObservableObject
     // Each member is an optional seam: a null one behaves exactly as the
     // corresponding absent parameter always did.
     AppPreferences = options?.Preferences;
-    LocalModels = ResolveLocalModels(options);
-    LocalModelPreferences = ResolveLocalModelPreferences(options);
     WorkspaceUi = options?.WorkspaceUi;
     WorkspaceRoot = NormalizeBoundRoot(options);
     SeedSettingsPrefills(options);
@@ -1368,51 +1352,6 @@ internal sealed partial class MainViewModel : ObservableObject
 
     PushLiveKeys(persisted.OpenRouterKey, persisted.ManagementKey, _settings);
     RefreshProviderSurface(_settings);
-  }
-
-  /// <summary>The process's llama.cpp runtime the options name, or null when none was wired.
-  ///     Extracted from the constructor because S1541 counts the null-conditional as a branch.
-  ///     </summary>
-  /// <param name="options">The shell options, or null.</param>
-  private static LocalModelsHost? ResolveLocalModels(MainViewModelOptions? options)
-      => options?.LocalModels;
-
-  /// <summary>The Local models page's stored settings the options name, or null when none were
-  ///     loaded. Extracted from the constructor because S1541 counts the null-conditional as a
-  ///     branch.</summary>
-  /// <param name="options">The shell options, or null.</param>
-  private static LocalModelPreferences? ResolveLocalModelPreferences(MainViewModelOptions? options)
-      => options?.LocalModelPreferences;
-
-  /// <summary>Points the local server vendor at an address the harness's own llama.cpp server
-  ///     is listening on, or clears it when the server stopped. Persists the address and rebinds
-  ///     the same surfaces a settings save does, so the model the server loaded is in the
-  ///     picker without a restart.</summary>
-  /// <param name="address">The address the server answers on, or null when it stopped.</param>
-  public async Task ApplyLocalServerAddressAsync(string? address)
-  {
-    if (_settings is null)
-    {
-      return;
-    }
-
-    await SettingsPersistence.PersistLocalServerAddressAsync(AppPreferences, address).ConfigureAwait(true);
-    _settings = _settings.WithLocalServerAddress(address);
-    _sessionFactory = _sessionFactory?.WithSettings(_settings);
-    if (_workspaceServicesFactory is not null)
-    {
-      WorkspaceServices? previous = _workspaceServices;
-      _workspaceServices = BuildWorkspaceServices(_settings);
-      RebuildWorkspaceWorkbench(_workspaceWorkbench?.SelectedView ?? WorkspaceView.Agents);
-      if (previous is not null)
-      {
-        await previous.DisposeAsync().ConfigureAwait(true);
-      }
-    }
-
-    RefreshProviderSurface(_settings);
-    OnPropertyChanged(nameof(ConfiguredLocalServerBaseUrl));
-    OnPropertyChanged(nameof(OfferedModelVendors));
   }
 
   /// <summary>Pulls one vendor's catalog with credential values that are not saved yet, then

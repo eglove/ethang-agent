@@ -1,6 +1,5 @@
 using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
-using eThangAgent.LlamaCpp.ACL;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
 
@@ -58,16 +57,6 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
     PersistScoped(update, preferredProviderId);
     return persisted;
   }
-
-  /// <summary>Writes the local server's address preference, or deletes it when the address is
-  ///     null. The harness's own llama.cpp server calls this when it starts and stops, so the
-  ///     vendor follows the server without a settings save.</summary>
-  /// <param name="preferences">The app preference store, or null for a host that remembers
-  ///     nothing.</param>
-  /// <param name="address">The address the server answers on, or null when it stopped.</param>
-  public static Task PersistLocalServerAddressAsync(IAppPreferenceStore? preferences, string? address)
-      => new SettingsPersistence(preferences, null)
-          .PersistPreferenceAsync(LocalServerSettings.BaseUrlPreferenceKey, Normalize(address));
 
   /// <summary>Trims a field and reads a blank as 'cleared'.</summary>
   /// <param name="value">The field's text.</param>
@@ -135,14 +124,6 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
     // blank field, which then means the default address rather than no vendor.
     await PersistPreferenceAsync(LocalServerSettings.BaseUrlPreferenceKey, persisted.LocalServerBaseUrl)
         .ConfigureAwait(false);
-    // The Local models page's settings: the server path and the models directory are not
-    // secrets, and the Hugging Face token is protected like every other credential.
-    await PersistPreferenceAsync(LlamaCppPreferences.ServerPathKey,
-        Normalize(update.LlamaCppServerPath)).ConfigureAwait(false);
-    await PersistPreferenceAsync(LlamaCppPreferences.ModelsDirectoryKey,
-        Normalize(update.LlamaCppModelsDirectory)).ConfigureAwait(false);
-    await PersistApiKeyAsync(LlamaCppPreferences.HuggingFaceTokenKey,
-        Normalize(update.HuggingFaceToken)).ConfigureAwait(false);
     await PersistPreferenceAsync(AppPreferenceCommitStyleProvider.PreferenceKey,
         update.CommitStyle.ToString()).ConfigureAwait(false);
     await PersistPreferenceAsync(AgentPreferenceKeys.MaxConcurrentAgents,
