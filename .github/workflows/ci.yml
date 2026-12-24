@@ -559,6 +559,92 @@ jobs:
           git push "https://x-access-token:$env:GH_TOKEN@github.com/$env:GH_REPO.git" "HEAD:$env:BRANCH"
           gh pr create --head $env:BRANCH --base master --title 'chore(ci): ratchet coverage and mutation baselines' --body 'The measured coverage and mutation scores rose above the checked-in baselines.'
 
+  # The version bump is the release trigger. A push to master whose <Version> carries no tag
+  # yet is tagged once every check on that commit is green, so cutting a release is a version
+  # bump and nothing else. A push made with the workflow token starts no workflow run, so the
+  # tag is pushed with a GitHub App token: the release workflow runs off that tag push.
+  tag:
+    name: Tag release
+    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, nuget-audit, zizmor, build-site]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # A master push whose version is already tagged costs nothing: the tag exists, so every
+      # step below is skipped. A version whose bump commit failed its checks is tagged by the
+      # next green push to master.
+      - name: Resolve the untagged version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("Directory.Build.props").getroot().findtext(".//Version").strip())')
+          tag="v${version}"
+          refs=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${tag}" --jq '.[].ref')
+          if printf '%s\n' "$refs" | grep -qx "refs/tags/${tag}"; then
+            echo "tag ${tag} already exists; nothing to tag"
+            exit 0
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "tagging ${GITHUB_SHA} as ${tag}"
+
+      # MegaLinter and CodeQL are separate workflows and may still be running when the jobs
+      # above finish, so the tag waits for every other check run on the commit and refuses to
+      # tag if any of them failed. The ratchet job runs beside this one and is not a gate.
+      - name: Wait for every other check
+        if: steps.version.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for _ in $(seq 1 240); do
+            gh api --paginate --slurp "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?per_page=100" > runs.json
+            pending=$(jq '[.[].check_runs[] | select(.name != "Tag release" and .name != "Ratchet baselines") | select(.status != "completed")] | length' runs.json)
+            if [ "$pending" -eq 0 ]; then break; fi
+            sleep 20
+          done
+          jq -r '.[].check_runs[] | select(.name != "Tag release" and .name != "Ratchet baselines") | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")) | "\(.name): \(.status) \(.conclusion)"' runs.json > failed.txt
+          if [ -s failed.txt ]; then
+            cat failed.txt
+            exit 1
+          fi
+
+      - name: Mint a token that can push the tag
+        if: steps.version.outputs.tag != ''
+        id: app-token
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          client-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      - name: Push the tag
+        if: steps.version.outputs.tag != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git tag -a "$TAG" -m "$TAG" "$SHA"
+          git push "https://x-access-token:$GH_TOKEN@github.com/${GH_REPO}.git" "refs/tags/$TAG"
+
   # The documentation site: typecheck, build (which prerenders every page and checks its
   # internal links), and on a push to a trunk branch deploy the built assets to Cloudflare.
   build-site:
