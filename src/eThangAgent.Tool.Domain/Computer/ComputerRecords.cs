@@ -104,6 +104,10 @@ public abstract record ComputerCommand
   ///     last looked, without a full observe.</summary>
   public sealed record Changes(ComputerAppRef App) : ComputerCommand;
 
+  /// <summary>Performs an ordered list of actions in one call, stopping on the first failure.
+  ///     Sequential only: each step runs after the previous one settled.</summary>
+  public sealed record Sequence(IReadOnlyList<ComputerCommand> Steps) : ComputerCommand;
+
   /// <summary>Stops computer control and releases the controller lease.</summary>
 #pragma warning disable CA1716 // Named decision: 'Stop' is the model-facing action name (the spec's closed action set); the VB-only collision is accepted to keep the wire name.
   public sealed record Stop(string? Reason) : ComputerCommand;

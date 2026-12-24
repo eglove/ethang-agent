@@ -23,7 +23,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
   [
     "list_apps", "list_windows", "list_monitors", "observe", "click", "drag", "scroll", "type",
     "set_value", "select_text", "select_option", "key", "paste", "perform_action", "stop",
-    "locate_image", "read_text", "key_sequence", "read_clipboard", "changes",
+    "locate_image", "read_text", "key_sequence", "read_clipboard", "changes", "sequence",
   ];
 
   /// <inheritdoc />
@@ -33,7 +33,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
       [
         new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
         new ToolParameter("action", ToolParameterType.Text,
-            "Exactly one of list_apps, list_windows, list_monitors, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop, locate_image, read_text, key_sequence, read_clipboard, changes (case-sensitive)."),
+            "Exactly one of list_apps, list_windows, list_monitors, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop, locate_image, read_text, key_sequence, read_clipboard, changes, sequence (case-sensitive)."),
         new ToolParameter("app_ref", ToolParameterType.ObjectValue,
             "Object selecting the surface: exactly one of name (string), pid (integer), aumid (string), or monitor (integer display index), optionally plus window_id (integer) for an app. Required for list_windows and observe; optional elsewhere. The bare-string shorthand is not accepted."),
         new ToolParameter("target", ToolParameterType.ObjectValue,
@@ -140,7 +140,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" perform_action accepts action_name 'select' when the element advertises SelectionItem, which selects that one list item or radio button without naming an option.")
         .Append(" locate_image takes template_path (an image file to find inside the window's raster) and min_score (0..1, default 0.8);").Append(" read_text takes an optional region {x, y, width, height} in raster pixels.")
         .Append(" read_clipboard takes no argument and returns the host clipboard's text as a `clipboard: <N> character(s)` line followed by the text verbatim, or `(the clipboard holds no text)` when it is empty: it is the read half of paste, so a copy made in any app (ctrl+c, or a Copy menu) arrives as text without a screenshot or an accessibility tree.")
-        .Append(ChangesContract)
+        .Append(ChangesContract).Append(SequenceContract)
         .Append(" These two are the vision path for surfaces that expose pixels instead of an accessibility tree - a remote desktop, a video frame, a drawing:")
         .Append(" they render one line per finding carrying x, y, width, height, centre, and score (matches) or confidence (words), all in RASTER pixels - the same space a coordinate target accepts, so a reported centre is usable as-is.")
         .Append(" A template with no visual variation is refused rather than matched everywhere.")
@@ -191,6 +191,11 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" CONTROLLER_BUSY, CONTROL_STOPPED, HELPER_UNAVAILABLE, VERSION_MISMATCH, TIMEOUT, INVALID_APP, LAUNCH_FAILED, INTERNAL. Parser errors use Error [Code]: too.");
     return d.ToString();
   }
+
+  /// <summary>The sequence contract: one call performs an ordered list of actions, stopping on
+  ///     the first failure.</summary>
+  private const string SequenceContract =
+      " sequence takes steps: a non-empty array of action objects, each the same shape as a single call (its own action, app_ref, target, and arguments). The steps run in order, one after another, and the sequence stops at the first step that fails: the failure names the step that failed and its index, and the steps after it do not run. Each step's receipt is appended to the result in order. A step cannot itself be a sequence.";
 
   /// <summary>The changes contract: what the watcher's change log answers, and how an
   ///     observe result carries the same section.</summary>

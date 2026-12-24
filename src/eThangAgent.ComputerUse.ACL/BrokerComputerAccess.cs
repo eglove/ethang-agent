@@ -130,6 +130,35 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     };
   }
 
+  /// <summary>Performs an ordered list of actions in one call, stopping on the first failure.
+  ///     Each step runs through the same dispatch a single call takes, so its targeting, lease,
+  ///     and receipt are identical.</summary>
+  private async Task<ComputerOutcome> SequenceAsync(ComputerCommand.Sequence sequence, CancellationToken ct)
+  {
+    List<string> receipts = [];
+    for (int index = 0; index < sequence.Steps.Count; index++)
+    {
+      ComputerOutcome outcome = await ExecuteAsync(sequence.Steps[index], ct).ConfigureAwait(false);
+      if (outcome is ComputerOutcome.Failure failure)
+      {
+        return new ComputerOutcome.Failure(failure.Code,
+            $"step {index + 1} of {sequence.Steps.Count} failed: {failure.Message}");
+      }
+
+      receipts.Add(DescribeStep(sequence.Steps[index], outcome));
+    }
+
+    return new ComputerOutcome.Receipt(true, BrokerActionReceipt.Accepted, null, string.Join("\n", receipts));
+  }
+
+  /// <summary>One step's receipt line, or the step's observation text when it observed.</summary>
+  private static string DescribeStep(ComputerCommand step, ComputerOutcome outcome) => outcome switch
+  {
+    ComputerOutcome.Receipt receipt => $"[computer] ok {MethodFor(step)} action_sent={(receipt.ActionSent ? "true" : "false")} dispatch={receipt.DispatchStatus}",
+    ComputerOutcome.Observation observation => observation.TreeText,
+    _ => "",
+  };
+
   /// <summary>Dispatches the two vision commands, so the execute switch carries one arm for
   ///     both.</summary>
   private Task<ComputerOutcome> VisionAsync(ComputerCommand command, CancellationToken ct) => command switch
@@ -502,6 +531,11 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     if (command is ComputerCommand.Changes changes)
     {
       return await ChangesAsync(changes, ct).ConfigureAwait(false);
+    }
+
+    if (command is ComputerCommand.Sequence sequence)
+    {
+      return await SequenceAsync(sequence, ct).ConfigureAwait(false);
     }
 
     (ComputerOutcome.Failure? failure, ResolvedTarget primary, ResolvedTarget to) = ResolveTargets(command);

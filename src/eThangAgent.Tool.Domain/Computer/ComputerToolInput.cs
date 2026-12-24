@@ -43,7 +43,8 @@ public sealed record ComputerToolInput(
     string? TemplatePath = null,
     double? MinScore = null,
     VisionRect? Region = null,
-    bool? DocumentText = null)
+    bool? DocumentText = null,
+    IReadOnlyList<ComputerToolInput>? Steps = null)
 {
 
   /// <summary>Parses raw JSON arguments into validated input on the strict
@@ -78,7 +79,7 @@ public sealed record ComputerToolInput(
     => actionEl.ValueKind == JsonValueKind.String ? MapAction(actionEl.GetString()!) : NotAString(actionEl);
 
   private static Result<ComputerAction> MissingAction() => Result.Failure<ComputerAction>(new DomainError("InvalidAction",
-      "'action' is required: exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, changes, or stop (case-sensitive)."));
+      "'action' is required: exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, changes, sequence, or stop (case-sensitive)."));
 
   private static Result<ComputerAction> NotAString(JsonElement actionEl) => Result.Failure<ComputerAction>(
       new DomainError(ToolErrorCodes.InvalidParameterType,
@@ -90,7 +91,7 @@ public sealed record ComputerToolInput(
     ActionMap.TryGetValue(actionText, out ComputerAction action)
         ? Result.Success(action)
         : Result.Failure<ComputerAction>(new DomainError("InvalidAction",
-            $"'action' must be exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, changes, or stop (case-sensitive; got '{actionText}')."));
+            $"'action' must be exactly one of list_apps, list_windows, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, changes, sequence, or stop (case-sensitive; got '{actionText}')."));
 
   private static readonly FrozenDictionary<string, ComputerAction> ActionMap = new Dictionary<string, ComputerAction>(StringComparer.Ordinal)
   {
@@ -114,6 +115,7 @@ public sealed record ComputerToolInput(
     ["read_text"] = ComputerAction.ReadText,
     ["read_clipboard"] = ComputerAction.ReadClipboard,
     ["changes"] = ComputerAction.Changes,
+    ["sequence"] = ComputerAction.Sequence,
   }.ToFrozenDictionary();
 
   /// <summary>The per-call character cap on key_sequence: each character is one injected key
@@ -131,6 +133,7 @@ public sealed record ComputerToolInput(
     [ComputerAction.ListWindows] = ["action", ToolTimeout.ParameterName, "app_ref"],
     [ComputerAction.Observe] = ["action", ToolTimeout.ParameterName, "app_ref", "include_screenshot", "disable_diffing", "force", "offset", "limit", "region", "document_text"],
     [ComputerAction.Changes] = ["action", ToolTimeout.ParameterName, "app_ref"],
+    [ComputerAction.Sequence] = ["action", ToolTimeout.ParameterName, "steps"],
     [ComputerAction.Click] = ["action", ToolTimeout.ParameterName, "target", "app_ref", "mouse_button", "click_count", "modifiers", "strategy", "return_state"],
     [ComputerAction.Drag] = ["action", ToolTimeout.ParameterName, "from_target", "to", "app_ref", "modifiers", "return_state"],
     [ComputerAction.Scroll] = ["action", ToolTimeout.ParameterName, "target", "scroll_direction", "scroll_amount", "app_ref", "strategy", "return_state"],
@@ -175,6 +178,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.ReadText] = v => new ComputerCommand.ReadText(v.AppRef!, v.Region),
         [ComputerAction.ReadClipboard] = _ => new ComputerCommand.ReadClipboard(),
         [ComputerAction.Changes] = v => new ComputerCommand.Changes(v.AppRef!),
+        [ComputerAction.Sequence] = v => new ComputerCommand.Sequence([.. v.Steps!.Select(static s => s.ToCommand())]),
       }.ToFrozenDictionary();
 
   /// <summary>Parses the per-action fields against the already-validated action.
@@ -197,6 +201,17 @@ public sealed record ComputerToolInput(
         f._format, f._actionName, f._mouseButton, f._clickCount, f._modifiers,
         f._strategy, f._returnState, f._reason,
         f._templatePath, f._minScore, f._region, f._documentText);
+
+    if (action == ComputerAction.Sequence)
+    {
+      Result<IReadOnlyList<ComputerToolInput>> steps = ParseSteps(json);
+      if (!steps.IsSuccess)
+      {
+        return Fail(steps.Error);
+      }
+
+      input = input with { Steps = steps.Value };
+    }
 
     return Validate(action, input);
   }
@@ -602,6 +617,7 @@ public sealed record ComputerToolInput(
         [ComputerAction.ListWindows] = ValidateListWindows,
         [ComputerAction.Observe] = ValidateObserve,
         [ComputerAction.Changes] = ValidateChanges,
+        [ComputerAction.Sequence] = ValidateSequence,
         [ComputerAction.Click] = ValidateClickAction,
         [ComputerAction.Drag] = ValidateDrag,
         [ComputerAction.Scroll] = ValidateScroll,
@@ -635,6 +651,48 @@ public sealed record ComputerToolInput(
 
   private static Result<ComputerToolInput> ValidateChanges(ComputerToolInput input) => Required(input, input.AppRef is not null, "app_ref",
       "The 'changes' action requires app_ref: an object with exactly one of name (string), pid (integer), or aumid (string), optionally plus window_id (integer).");
+
+  private static Result<ComputerToolInput> ValidateSequence(ComputerToolInput input) => Required(input,
+      input.Steps is { Count: > 0 }, "steps",
+      "The 'sequence' action requires steps: a non-empty array of action objects, each the same shape as a single computer call.");
+
+  /// <summary>Parses the sequence's steps: a non-empty array of action objects, each parsed by
+  ///     the same strict parser a single call uses. A nested sequence is refused so the
+  ///     recursion is bounded, and the step count is capped.</summary>
+  private static Result<IReadOnlyList<ComputerToolInput>> ParseSteps(JsonElement json)
+  {
+    if (!json.TryGetProperty("steps", out JsonElement stepsEl) || stepsEl.ValueKind != JsonValueKind.Array)
+    {
+      return Result.Failure<IReadOnlyList<ComputerToolInput>>(new DomainError(ToolErrorCodes.InvalidParameterType,
+          "'steps' must be an array of action objects."));
+    }
+
+    List<ComputerToolInput> steps = [];
+    foreach (JsonElement step in stepsEl.EnumerateArray())
+    {
+      if (step.ValueKind != JsonValueKind.Object)
+      {
+        return Result.Failure<IReadOnlyList<ComputerToolInput>>(new DomainError(ToolErrorCodes.InvalidParameterType,
+            "each step must be an action object."));
+      }
+
+      Result<ComputerToolInput> parsed = Create(step.GetRawText());
+      if (!parsed.IsSuccess)
+      {
+        return Result.Failure<IReadOnlyList<ComputerToolInput>>(parsed.Error);
+      }
+
+      if (parsed.Value.Action == ComputerAction.Sequence)
+      {
+        return Result.Failure<IReadOnlyList<ComputerToolInput>>(new DomainError(ToolErrorCodes.InvalidParameterValue,
+            "a sequence step cannot itself be a sequence."));
+      }
+
+      steps.Add(parsed.Value);
+    }
+
+    return Result.Success<IReadOnlyList<ComputerToolInput>>(steps);
+  }
 
   private static Result<ComputerToolInput> ValidateClickAction(ComputerToolInput input) => Required(input, input.Target is not null, "target",
       "The 'click' action requires target: {type: element, index: <int >= 0>}, {type: element, handle: <string>}, {type: element, role: <string>, name: <string>}, or {type: coordinate, x: <int >= 0>, y: <int >= 0>}.")
@@ -1194,5 +1252,6 @@ public enum ComputerAction
   KeySequence,
   ReadClipboard,
   Changes,
+  Sequence,
 }
 
