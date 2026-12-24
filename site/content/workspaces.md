@@ -15,6 +15,7 @@ A workspace is a directory on your machine. Opening it gives the agent access to
 | Recent workspaces, conversations, durable state, and settings | The app database |
 | Session files and skill directories shared by every workspace | App **Settings** |
 | Session files, skill directories, and trusted directories for one workspace | **Workspace settings** |
+| The workspace's main model, default sub-agent model, and narration model | **Workspace settings** |
 | Workflow directories | **App Settings** or **Workspace settings**, by scope |
 | A workspace-defined interface | `.ethang/ui` in the workspace |
 
@@ -35,6 +36,8 @@ See [Workspace UI](/docs/workspace-ui) for the entry-point contract and a minima
 File tools can reach the workspace root. To reach another directory, add it as a trusted root in **Workspace settings**. A read-only root allows reads and rejects writes. Paths outside the workspace and its trusted roots are refused.
 
 Global settings are available from the launcher. Workspace settings are available only while that workspace is open. The agent can change session files, skill directories, and workflow directories on request; a change applies to the next agent you open. Trusted directories stay yours to approve.
+
+**Workspace settings** carry three model choices, each picked from the same model search across every configured provider. **Main Model** is what a new agent you start runs on. **Default Sub-Agent** is what an agent a model launches for itself runs on, and it never changes what your own new agent runs on; left unset, that agent inherits the main model. **Narration model** is what the computer tool's change narration is asked through; left unset, the session's own model answers.
 
 ## Windows and processes
 
