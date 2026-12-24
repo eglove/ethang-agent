@@ -1,6 +1,6 @@
 ---
 name: scientific-method
-description: Use when debugging, feature, refactoring, or research tasks are non-trivial and need the scientific loop's legs routed to the skills that carry them.
+description: Use when debugging, feature, refactoring, or research work is non-trivial and needs the scientific loop routed to the skills that carry it.
 ---
 
 # Scientific Method

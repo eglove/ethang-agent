@@ -1,6 +1,6 @@
 ---
 name: dispatching-parallel-agents
-description: Split independent problems into separate sessions instead of investigating them one by one. Use when several unrelated failures or subsystems each need their own attention.
+description: Split independent problems into separate sessions. Use when several unrelated failures or subsystems each need their own attention.
 ---
 
 # Parallel Agents

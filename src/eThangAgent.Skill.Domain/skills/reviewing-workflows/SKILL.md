@@ -1,6 +1,6 @@
 ---
 name: reviewing-workflows
-description: Review a workflow before implementation: score requirement coverage, testability, blast radius, and step design, then return a verdict with cited findings. Use when a workflow needs an independent verdict before any work starts.
+description: Review a workflow before implementation: score requirement coverage, testability, blast radius, and step design, then return a verdict.
 ---
 
 # Reviewing Workflows

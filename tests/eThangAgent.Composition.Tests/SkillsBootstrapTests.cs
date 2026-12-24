@@ -107,8 +107,11 @@ public class SkillsBootstrapTests
     // documented Conventional default applies.
     string output = Build();
 
-    Assert.Contains("from the fixed set", output, StringComparison.Ordinal);
     Assert.Contains("Conventional Commits", output, StringComparison.Ordinal);
+    Assert.Contains("commit-style-conventional", output, StringComparison.Ordinal);
+    // The style's RULES live in its skill, not in the always-on prompt: git_commit validates
+    // every message and names the rule it refused.
+    Assert.DoesNotContain("from the fixed set", output, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -119,7 +122,8 @@ public class SkillsBootstrapTests
 
     string output = provider.Build();
 
-    Assert.Contains("from the gitmoji catalog", output, StringComparison.Ordinal);
+    Assert.Contains("Gitmoji", output, StringComparison.Ordinal);
+    Assert.Contains("commit-style-gitmoji", output, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -130,7 +134,7 @@ public class SkillsBootstrapTests
 
     string output = provider.Build();
 
-    Assert.DoesNotContain("from the fixed set", output, StringComparison.Ordinal);
+    Assert.DoesNotContain("commit-style-conventional", output, StringComparison.Ordinal);
     Assert.DoesNotContain("the description stands alone", output, StringComparison.Ordinal);
   }
 

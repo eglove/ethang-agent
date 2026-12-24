@@ -1,6 +1,6 @@
 ---
 name: systematic-debugging
-description: Find root causes before fixing symptoms: reproduce, isolate, hypothesize, verify, then fix. Use when facing any bug, test failure, or unexpected behavior.
+description: Find root causes before fixing symptoms: reproduce, isolate, hypothesize, verify, then fix. Use when facing any bug or test failure.
 ---
 
 # Systematic Debugging

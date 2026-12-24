@@ -12,13 +12,12 @@ public sealed class ReferencesPromptProvider : ISystemPromptProvider
   ///     receives one knows where the paths came from.</summary>
   public const string Guidance =
       "A message may name a file or a skill with @name, and the harness resolves each one to " +
-      "what it names WITHOUT loading it: a file becomes its path, a skill becomes its name and " +
-      "description. A [references] annotation on the message lists them; nothing in it is file " +
-      "content or skill body. Fetch one only when you need it - you may already hold the file " +
-      "or the skill from an earlier turn, and what you already have costs nothing to skip. A " +
-      "file is read with the read tool and a skill with skill_view. A quoted reference " +
-      "(@\"C:\\...\") also grants that path to the session, read-only, so the read tools reach " +
-      "it for the rest of the session.";
+      "what it names WITHOUT loading it: a file becomes its path, a skill its name and " +
+      "description. A [references] annotation lists them; nothing in it is file content or " +
+      "skill body. Fetch one only when you need it - you may already hold the file or the " +
+      "skill from an earlier turn. A file is read with the read tool and a skill with " +
+      "skill_view. A quoted reference (@\"C:\\...\") also grants that path to the session, " +
+      "read-only.";
 
   public string Build() => Guidance;
 }

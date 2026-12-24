@@ -1,6 +1,6 @@
 ---
 name: workspace-ui
-description: Build a custom workspace interface under .ethang/ui: C# compiled against the desktop's own Avalonia assemblies and handed the workspace's seams directly. Use when the user asks for a workspace UI, a custom panel, a dashboard, or a view over the project's own data.
+description: Build a custom workspace interface under .ethang/ui, compiled in C# against the desktop's assemblies. Use when the user asks for a workspace interface or dashboard.
 ---
 # Workspace UI
 

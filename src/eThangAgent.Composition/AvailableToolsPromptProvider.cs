@@ -84,5 +84,5 @@ public sealed class AvailableToolsPromptProvider(IReadOnlyList<string> available
       "Command-line tools on this machine: " +
       string.Join(", ", _available) +
       " are on the PATH and can be run directly through exec's Shell. Other tools may exist " +
-      "on this machine but are not listed here.";
+      "that are not listed here.";
 }

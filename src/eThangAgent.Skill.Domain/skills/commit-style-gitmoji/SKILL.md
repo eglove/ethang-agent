@@ -1,6 +1,6 @@
 ---
 name: commit-style-gitmoji
-description: Commit message guidance for the Gitmoji style — loaded when the host's commit-style setting selects Gitmoji. Selected by the host, not by the model.
+description: Commit message guidance for Gitmoji. Use when the host's commit style is Gitmoji.
 disable-model-invocation: true
 ---
 

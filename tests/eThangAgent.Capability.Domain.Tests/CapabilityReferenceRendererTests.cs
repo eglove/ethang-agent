@@ -6,7 +6,7 @@ namespace eThangAgent.Capability.Domain.Tests;
 public class CapabilityReferenceRendererTests
 {
   [Fact]
-  public void Render_GroupsByProvider_OneLinePerAction()
+  public void Render_GroupsByProvider_NamesOnly_AndPointsAtTheDetailSurfaces()
   {
     StubRegistry registry = new(
         new ProviderCapabilities("agent",
@@ -22,8 +22,12 @@ public class CapabilityReferenceRendererTests
     string text = CapabilityReferenceRenderer.Render(registry);
 
     Assert.Equal(
-        "## Available actions\nagent:\nread(path: String, startLine: Integer, endLine: Integer): Read lines from a text file.",
+        "## Available actions\nagent: read\n" + CapabilityReferenceRenderer.DetailLine,
         text);
+    // The index says what exists; parameters and summaries live behind Tools.List and
+    // Tools.Describe, so the always-on prompt carries no per-action detail.
+    Assert.DoesNotContain("startLine", text, StringComparison.Ordinal);
+    Assert.DoesNotContain("Read lines from a text file", text, StringComparison.Ordinal);
   }
 
   private sealed class StubRegistry(params ProviderCapabilities[] providers) : ICapabilityRegistry
