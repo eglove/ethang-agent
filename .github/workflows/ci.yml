@@ -598,14 +598,15 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
-  # A pull request whose checks are all green is approved by the workflow; the maintainer
+  # A pull request whose checks are all green is approved by the workflow unless the
+  # workflow opened it; the maintainer approves a pull request the workflow opened and
   # merges it. The approval runs on the workflow token, so github-actions[bot] is recorded
   # as the reviewer. The merge stays with a person because a push made with the workflow
   # token starts no workflow run, and the trunk's push-triggered jobs would not run on it.
   approve:
     name: Approve
     needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, nuget-audit, zizmor, build-site]
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -645,7 +646,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          isbot=$(gh pr view "$PR" --json author --jq .author.isBot)
+          isbot=$(gh pr view "$PR" --json author --jq .author.is_bot)
           if [ "$isbot" = "true" ]; then
             echo "the workflow opened this pull request; the maintainer reviews it"
             exit 0
