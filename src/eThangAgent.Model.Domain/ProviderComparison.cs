@@ -143,6 +143,11 @@ public sealed record ProviderEvidenceRow(
   ///     an unknown price is the opposite of a known price of zero (issue #289).</summary>
   public const string PricingUnknown = "pricing unknown";
 
+  /// <summary>What a surface says when the catalog stated no context window. Never <c>0K</c>:
+  ///     a window nobody stated is unknown, and a zero would read as a model that can hold
+  ///     nothing.</summary>
+  public const string ContextUnknown = "context unknown";
+
   /// <summary>What a surface says for a provider that states it does not cache implicitly.
   ///     The advertised cache-read price is then not a price any token will be charged
   ///     (D3 of issue #294).</summary>
@@ -198,10 +203,14 @@ public sealed record ProviderEvidenceRow(
   ///     <c>not measured</c>.</summary>
   public string UptimeText => ProviderPerformanceText.Uptime(Ranked.Entry.UptimeLast30m);
 
-  /// <summary>The context-window cell.</summary>
-  public string ContextText => Ranked.Entry.ContextLength >= 1_000_000
-      ? (Ranked.Entry.ContextLength / 1_000_000d).ToString("0.#", CultureInfo.InvariantCulture) + "M ctx"
-      : (Ranked.Entry.ContextLength / 1_000d).ToString("0", CultureInfo.InvariantCulture) + "K ctx";
+  /// <summary>The context-window cell, or <see cref="ContextUnknown"/> when the catalog
+  ///     stated no window.</summary>
+  public string ContextText => Ranked.Entry.ContextLength switch
+  {
+    <= 0 => ContextUnknown,
+    >= 1_000_000 => (Ranked.Entry.ContextLength / 1_000_000d).ToString("0.#", CultureInfo.InvariantCulture) + "M ctx",
+    _ => (Ranked.Entry.ContextLength / 1_000d).ToString("0", CultureInfo.InvariantCulture) + "K ctx",
+  };
 
   /// <summary>The capability cell: the catalog's coding, intelligence, and agentic scores,
   ///     each rendered or marked unmeasured. The three stay SEPARATE (the parent's D4 forbids

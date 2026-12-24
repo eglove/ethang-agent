@@ -134,6 +134,77 @@ internal static class LocalModelFacts
     return vllm > 0 ? vllm : NestedInteger(model, "meta", "n_ctx_train");
   }
 
+  /// <summary>The member name a model's metadata keys the context window under, after the
+  ///     model's architecture (<c>llama.context_length</c>, <c>qwen3.context_length</c>).</summary>
+  private const string ContextLengthMember = ".context_length";
+
+  /// <summary>The context window a model-detail answer states, or zero when it states none.
+  ///     <para>OLLAMA'S <c>/api/show</c> PUBLISHES THE WINDOW UNDER <c>model_info</c>, KEYED BY
+  ///     THE MODEL'S ARCHITECTURE: the member is <c>&lt;architecture&gt;.context_length</c>, so
+  ///     the window is the member whose name ends in <c>.context_length</c>.</para></summary>
+  /// <param name="detail">The model-detail answer.</param>
+  public static int DetailContextLength(JsonElement detail)
+  {
+    if (detail.ValueKind != JsonValueKind.Object
+        || !detail.TryGetProperty("model_info", out JsonElement info)
+        || info.ValueKind != JsonValueKind.Object)
+    {
+      return 0;
+    }
+
+    int window = 0;
+    foreach (JsonProperty member in info.EnumerateObject())
+    {
+      if (member.Name.EndsWith(ContextLengthMember, StringComparison.OrdinalIgnoreCase)
+          && member.Value.ValueKind == JsonValueKind.Number
+          && member.Value.TryGetInt32(out int stated)
+          && stated > window)
+      {
+        window = stated;
+      }
+    }
+
+    return window;
+  }
+
+  /// <summary>The context window each running model is served at, keyed by the model names the
+  ///     answer carries, or empty when the server runs none. Ollama's <c>/api/ps</c> states the
+  ///     loaded window as <c>context_length</c>, which is the window a request is held to - it
+  ///     can be smaller than the trained maximum the model's detail states.</summary>
+  /// <param name="running">The running-model answer.</param>
+  public static IReadOnlyDictionary<string, int> LoadedContextLengths(JsonElement running)
+  {
+    Dictionary<string, int> windows = [];
+    if (running.ValueKind != JsonValueKind.Object
+        || !running.TryGetProperty("models", out JsonElement models)
+        || models.ValueKind != JsonValueKind.Array)
+    {
+      return windows;
+    }
+
+    foreach (JsonElement model in models.EnumerateArray())
+    {
+      if (model.ValueKind != JsonValueKind.Object)
+      {
+        continue;
+      }
+
+      int window = Integer(model, "context_length");
+      if (window <= 0)
+      {
+        continue;
+      }
+
+      string?[] names = [StringMember(model, "name"), StringMember(model, "model")];
+      foreach (string name in names.OfType<string>().Where(name => name.Length > 0))
+      {
+        windows[name] = window;
+      }
+    }
+
+    return windows;
+  }
+
   /// <summary>A string member's value, or null when the element states none.</summary>
   /// <param name="element">The element.</param>
   /// <param name="name">The member name.</param>

@@ -946,7 +946,10 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   }
 
   private static string FormatContext(int tokens)
-      => tokens >= 1_000_000
-          ? (tokens / 1_000_000d).ToString("0.#", CultureInfo.InvariantCulture) + "M"
-          : (tokens / 1_000d).ToString("0", CultureInfo.InvariantCulture) + "K";
+      => tokens switch
+      {
+        <= 0 => ProviderEvidenceRow.ContextUnknown,
+        >= 1_000_000 => (tokens / 1_000_000d).ToString("0.#", CultureInfo.InvariantCulture) + "M",
+        _ => (tokens / 1_000d).ToString("0", CultureInfo.InvariantCulture) + "K",
+      };
 }
