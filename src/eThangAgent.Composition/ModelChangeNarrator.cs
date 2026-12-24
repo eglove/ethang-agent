@@ -12,13 +12,17 @@ namespace eThangAgent.Composition;
 ///     shows. The session model serves unless a narration model is configured, and that
 ///     model is asked through the same provider, so a session stays on the provider it was
 ///     opened on.
-///     <para>NULL IS NOTHING TO SAY: no model is serving yet, the provider refused, or the
-///     answer carried no words.</para></summary>
+///     <para>AN ANSWER WITH NO WORDS IS A NAMED PROBLEM: the provider refused, the model
+///     spent its budget reasoning, or it replied with nothing. No model serving yet is
+///     nothing to say.</para></summary>
 public sealed class ModelChangeNarrator(Func<ModelConfig?> currentConfig, IModelProvider provider,
     string? narrationModel = null) : IChangeNarrator
 {
   /// <summary>The most output tokens one narration may spend.</summary>
-  public const int NarrationMaxTokens = 200;
+  public const int NarrationMaxTokens = 600;
+
+  /// <summary>The longest provider message a narration problem carries.</summary>
+  private const int ProblemMaxLength = 160;
 
   private const string Instruction =
       "Describe what changed in a desktop window in one short sentence of plain words, for someone who cannot see the screen. "
@@ -29,20 +33,45 @@ public sealed class ModelChangeNarrator(Func<ModelConfig?> currentConfig, IModel
   private readonly IModelProvider _provider = provider ?? throw new ArgumentNullException(nameof(provider));
 
   /// <inheritdoc />
-  public async Task<string?> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
+  public async Task<NarrationOutcome> NarrateAsync(ChangeNarrationRequest request,
+      CancellationToken ct = default)
   {
     ArgumentNullException.ThrowIfNull(request);
     if (_currentConfig() is not { } session)
     {
-      return null;
+      return NarrationOutcome.Nothing;
     }
 
     ModelRequest ask = new([new Message(Role.User, Describe(request), DateTimeOffset.UtcNow)],
         SystemPrompt: Instruction);
     Result<ModelResponse> response =
         await _provider.SendAsync(NarrationConfig(session), ask, ct).ConfigureAwait(false);
-    return response.IsSuccess ? Words(response.Value.Content) : null;
+    return response.IsSuccess
+        ? Outcome(response.Value)
+        : NarrationOutcome.NoSentence(Bounded(response.Error.Message));
   }
+
+  /// <summary>What one answer narrates: its words, or the reason it carries none.</summary>
+  /// <param name="answer">The model's answer.</param>
+  private static NarrationOutcome Outcome(ModelResponse answer)
+      => Words(answer.Content) is { } words
+          ? NarrationOutcome.Said(words)
+          : NarrationOutcome.NoSentence(NoSentenceReason(answer));
+
+  /// <summary>Why an answer carrying no words carried none.</summary>
+  /// <param name="answer">The model's answer.</param>
+  private static string NoSentenceReason(ModelResponse answer)
+      => (Reasoned: !string.IsNullOrWhiteSpace(answer.Reasoning), answer.FinishReason) switch
+      {
+        (true, _) => "the model answered with reasoning only and wrote no sentence",
+        (_, FinishReason.Length) => "the model ran out of tokens before it wrote a sentence",
+        _ => "the model replied with no words",
+      };
+
+  /// <summary>A provider message cut to one short line.</summary>
+  /// <param name="message">The provider's message.</param>
+  private static string Bounded(string message)
+      => message.Length <= ProblemMaxLength ? message : message[..ProblemMaxLength] + "…";
 
   /// <summary>The request's config: the session's own, with the configured narration model
   ///     when one is named, a capped output budget, and no reasoning.</summary>

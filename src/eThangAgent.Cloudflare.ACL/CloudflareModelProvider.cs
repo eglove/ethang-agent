@@ -234,6 +234,7 @@ public sealed class CloudflareModelProvider(HttpClient http, CloudflareConfigura
 
     Dictionary<string, object?> body = new() { ["messages"] = messages.Value };
     ApplySampling(body, config);
+    ApplyReasoning(body, config);
     ApplyTools(body, request);
     if (stream)
     {
@@ -258,6 +259,20 @@ public sealed class CloudflareModelProvider(HttpClient http, CloudflareConfigura
     AddWhenSet(body, "frequency_penalty", config.FrequencyPenalty);
     AddWhenSet(body, "presence_penalty", config.PresencePenalty);
     AddWhenSet(body, "repetition_penalty", config.RepetitionPenalty);
+  }
+
+  /// <summary>Writes the thinking-off template override when the config asks for no reasoning.
+  ///     <para>THE TEMPLATE OVERRIDE IS THE MEMBER THAT TURNS THINKING OFF: a model whose
+  ///     template exposes the toggle stops reasoning, and a model without the toggle ignores
+  ///     it.</para></summary>
+  /// <param name="body">The body being built.</param>
+  /// <param name="config">The model this call names.</param>
+  private static void ApplyReasoning(Dictionary<string, object?> body, ModelConfig config)
+  {
+    if (config.Effort is ReasoningEffort.None)
+    {
+      body["chat_template_kwargs"] = new Dictionary<string, object?> { ["enable_thinking"] = false };
+    }
   }
 
   /// <summary>Writes a knob only when the config states one.</summary>

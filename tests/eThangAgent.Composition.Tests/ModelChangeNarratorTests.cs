@@ -19,8 +19,9 @@ public class ModelChangeNarratorTests
   {
     RecordingProvider provider = new(new ModelResponse("a Saved label appeared", []));
     ModelChangeNarrator narrator = new(() => Session, provider);
-    string? words = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
-    Assert.Equal("a Saved label appeared", words);
+    NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
+    Assert.Equal("a Saved label appeared", outcome.Words);
+    Assert.Null(outcome.Problem);
     Assert.Equal("vendor/session-model", provider.SentConfig!.ModelId);
   }
 
@@ -53,7 +54,8 @@ public class ModelChangeNarratorTests
     RecordingProvider provider = new(new ModelResponse("words", []));
     ModelChangeNarrator narrator = new(() => Session, provider);
     _ = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
-    Assert.True(provider.SentConfig!.MaxTokens <= 200);
+    Assert.Equal(600, ModelChangeNarrator.NarrationMaxTokens);
+    Assert.True(provider.SentConfig!.MaxTokens <= ModelChangeNarrator.NarrationMaxTokens);
     Assert.Equal(ReasoningEffort.None, provider.SentConfig.Effort);
   }
 
@@ -67,28 +69,57 @@ public class ModelChangeNarratorTests
   }
 
   [Fact]
-  public async Task Narrate_NoSessionModelYet_ReturnsNothingWithoutACall()
+  public async Task Narrate_NoSessionModelYet_IsNothingToSayWithoutACall()
   {
     RecordingProvider provider = new(new ModelResponse("words", []));
     ModelChangeNarrator narrator = new(() => null, provider);
-    Assert.Null(await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken));
+    NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
+    Assert.Null(outcome.Words);
+    Assert.Null(outcome.Problem);
     Assert.Equal(0, provider.CallCount);
   }
 
   [Fact]
-  public async Task Narrate_ProviderFailure_ReturnsNothing()
+  public async Task Narrate_ProviderFailure_IsANamedProblem()
   {
     RecordingProvider provider = new(Result.Failure<ModelResponse>(new DomainError("ProviderError", "down")));
     ModelChangeNarrator narrator = new(() => Session, provider);
-    Assert.Null(await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken));
+    NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
+    Assert.Null(outcome.Words);
+    Assert.Equal("down", outcome.Problem);
   }
 
   [Fact]
-  public async Task Narrate_BlankAnswer_ReturnsNothing()
+  public async Task Narrate_BlankAnswer_IsANamedProblem()
   {
     RecordingProvider provider = new(new ModelResponse("   ", []));
     ModelChangeNarrator narrator = new(() => Session, provider);
-    Assert.Null(await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken));
+    NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
+    Assert.Null(outcome.Words);
+    Assert.NotNull(outcome.Problem);
+  }
+
+  [Fact]
+  public async Task Narrate_ReasoningOnlyAnswer_NamesTheReasoningAsTheProblem()
+  {
+    RecordingProvider provider = new(new ModelResponse(null, [], FinishReason.Length)
+    {
+      Reasoning = "weighing what changed",
+    });
+    ModelChangeNarrator narrator = new(() => Session, provider);
+    NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
+    Assert.Null(outcome.Words);
+    Assert.Contains("reasoning", outcome.Problem!, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Narrate_AnswerCutOffBeforeItsSentence_NamesTheTokenBudget()
+  {
+    RecordingProvider provider = new(new ModelResponse(null, [], FinishReason.Length));
+    ModelChangeNarrator narrator = new(() => Session, provider);
+    NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
+    Assert.Null(outcome.Words);
+    Assert.Contains("tokens", outcome.Problem!, StringComparison.Ordinal);
   }
 
   private sealed class RecordingProvider : IModelProvider

@@ -7,7 +7,12 @@ namespace eThangAgent.ComputerUse.ACL;
 ///     sample showed, or null when the change was an element change.</summary>
 public sealed record ChangeEntry(DateTimeOffset At, string StateId, int Sequence,
     IReadOnlyList<LedgerElementRef> Added, IReadOnlyList<LedgerElementRef> Removed, bool Transient,
-    string? Narration = null, RasterChange? Raster = null);
+    string? Narration = null, RasterChange? Raster = null)
+{
+  /// <summary>Why the narration produced no sentence, or null when it produced one or was not
+  ///     asked.</summary>
+  public string? NarrationProblem { get; init; }
+}
 
 /// <summary>The watcher's change gate and log for one window: a sample identical to the
 ///     previous one is discarded, a sample that differs yields one entry, and the log keeps
@@ -133,6 +138,22 @@ public sealed class WindowChangeLog
     if (index >= 0)
     {
       _entries[index] = _entries[index] with { Narration = narration };
+    }
+  }
+
+  /// <summary>Stores why the narration of the change with <paramref name="sequence"/> produced
+  ///     no sentence. An unknown sequence, or a blank reason, leave the log unchanged.</summary>
+  public void AttachNarrationProblem(int sequence, string problem)
+  {
+    if (string.IsNullOrWhiteSpace(problem))
+    {
+      return;
+    }
+
+    int index = _entries.FindIndex(entry => entry.Sequence == sequence);
+    if (index >= 0)
+    {
+      _entries[index] = _entries[index] with { NarrationProblem = problem };
     }
   }
 

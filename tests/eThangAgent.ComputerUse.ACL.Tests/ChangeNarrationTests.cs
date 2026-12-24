@@ -121,15 +121,51 @@ public class ChangeNarrationTests
     Assert.Empty(seam.Request.Added);
   }
 
+  [Fact]
+  public async Task Narrate_SeamReportingNoSentence_StoresTheReasonOnTheChange()
+  {
+    (WindowChangeLog log, ChangeEntry entry) = OneChange();
+    ChangeNarration narration = new(new NoSentenceNarrator("the model answered with reasoning only"), "app pid=1234");
+    await narration.NarrateAsync(log, entry, TestContext.Current.CancellationToken);
+    Assert.Null(log.Snapshot()[0].Narration);
+    Assert.Equal("the model answered with reasoning only", log.Snapshot()[0].NarrationProblem);
+  }
+
+  [Fact]
+  public void AttachNarrationProblem_UnknownSequence_ChangesNothing()
+  {
+    (WindowChangeLog log, _) = OneChange();
+    log.AttachNarrationProblem(99, "no sentence");
+    Assert.Null(log.Snapshot()[0].NarrationProblem);
+  }
+
+  [Fact]
+  public void Renderer_ShowsTheNoSentenceLine_WhenTheModelWroteNone()
+  {
+    ChangeEntry entry = new(At, "w-1", 1, [El("Text", "Saved")], [], false)
+    {
+      NarrationProblem = "the model answered with reasoning only",
+    };
+    string text = ChangeSummaryRenderer.Render([entry]);
+    Assert.Contains("what changed: (no sentence: the model answered with reasoning only)", text,
+        StringComparison.Ordinal);
+  }
+
   private sealed class ScriptedNarrator(string? words) : IChangeNarrator
   {
-    public Task<string?> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
-        => Task.FromResult(words);
+    public Task<NarrationOutcome> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
+        => Task.FromResult(words is null ? NarrationOutcome.Nothing : NarrationOutcome.Said(words));
+  }
+
+  private sealed class NoSentenceNarrator(string problem) : IChangeNarrator
+  {
+    public Task<NarrationOutcome> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
+        => Task.FromResult(NarrationOutcome.NoSentence(problem));
   }
 
   private sealed class ThrowingNarrator : IChangeNarrator
   {
-    public Task<string?> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
+    public Task<NarrationOutcome> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
         => throw new InvalidOperationException("the seam is unavailable");
   }
 
@@ -137,19 +173,19 @@ public class ChangeNarrationTests
   {
     public ChangeNarrationRequest? Request { get; private set; }
 
-    public Task<string?> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
+    public Task<NarrationOutcome> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
     {
       Request = request;
-      return Task.FromResult<string?>("words");
+      return Task.FromResult(NarrationOutcome.Said("words"));
     }
   }
 
   private sealed class GatedNarrator : IChangeNarrator
   {
-    private readonly TaskCompletionSource<string?> _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<NarrationOutcome> _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    public void Release(string words) => _gate.TrySetResult(words);
+    public void Release(string words) => _gate.TrySetResult(NarrationOutcome.Said(words));
 
-    public Task<string?> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default) => _gate.Task;
+    public Task<NarrationOutcome> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default) => _gate.Task;
   }
 }

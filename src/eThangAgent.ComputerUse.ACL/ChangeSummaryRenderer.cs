@@ -27,6 +27,10 @@ public static class ChangeSummaryRenderer
       {
         _ = text.Append("\n    what changed: ").Append(narration);
       }
+      else if (entry.NarrationProblem is { Length: > 0 } problem)
+      {
+        _ = text.Append("\n    what changed: (no sentence: ").Append(problem).Append(')');
+      }
 
       foreach (LedgerElementRef element in entry.Added)
       {

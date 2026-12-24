@@ -11,8 +11,9 @@ public sealed class ChangeNarration(IChangeNarrator narrator, string window)
   private readonly IChangeNarrator _narrator = narrator ?? throw new ArgumentNullException(nameof(narrator));
   private int _inFlight;
 
-  /// <summary>Narrates one recorded change and stores the words on it. A seam with nothing
-  ///     to say, or one that fails, leaves the change as it was.</summary>
+  /// <summary>Narrates one recorded change and stores what the seam answered on it: the words
+  ///     when it produced a sentence, the reason when the model was asked and wrote none. A
+  ///     seam with nothing to say, or one that fails, leaves the change as it was.</summary>
   /// <param name="log">The window's change log the entry lives in.</param>
   /// <param name="entry">The change to narrate.</param>
   /// <param name="ct">Cancellation.</param>
@@ -27,12 +28,19 @@ public sealed class ChangeNarration(IChangeNarrator narrator, string window)
 
     try
     {
-      string? words = await _narrator.NarrateAsync(Request(entry), ct).ConfigureAwait(false);
-      if (!string.IsNullOrWhiteSpace(words))
+      NarrationOutcome outcome = await _narrator.NarrateAsync(Request(entry), ct).ConfigureAwait(false);
+      if (outcome.Words is { Length: > 0 } words)
       {
         lock (log)
         {
           log.AttachNarration(entry.Sequence, words.Trim());
+        }
+      }
+      else if (outcome.Problem is { Length: > 0 } problem)
+      {
+        lock (log)
+        {
+          log.AttachNarrationProblem(entry.Sequence, problem);
         }
       }
     }

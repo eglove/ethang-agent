@@ -30,16 +30,44 @@ internal static class CloudflareResponse
         Usage(result))
     {
       ServedModelId = ServedModel(result),
+      Reasoning = Reasoning(result),
     };
   }
 
-  /// <summary>The answer text, or null when the model produced none.</summary>
+  /// <summary>The answer text: the result's own <c>response</c> member, or the first choice's
+  ///     message content when the result carries the chat-completion shape instead.</summary>
   /// <param name="result">The response's result object.</param>
   private static string? Text(JsonElement result)
+      => NonEmpty(result, "response") ?? NonEmpty(Message(result), "content");
+
+  /// <summary>The reasoning text the answer carried, or null when it carried none.
+  ///     <para>BOTH WIRE NAMES ARE READ: a server states the trace under
+  ///     <c>reasoning_content</c> or under <c>reasoning</c>.</para></summary>
+  /// <param name="result">The response's result object.</param>
+  private static string? Reasoning(JsonElement result)
+      => NonEmpty(Message(result), "reasoning_content") ?? NonEmpty(Message(result), "reasoning");
+
+  /// <summary>The first choice's message element, or default when the result states none.
+  /// </summary>
+  /// <param name="result">The response's result object.</param>
+  private static JsonElement Message(JsonElement result)
       => result.ValueKind == JsonValueKind.Object
-          && result.TryGetProperty("response", out JsonElement response)
-          && response.ValueKind == JsonValueKind.String
-          && response.GetString() is { Length: > 0 } text
+          && result.TryGetProperty("choices", out JsonElement choices)
+          && choices.ValueKind == JsonValueKind.Array
+          && choices.GetArrayLength() > 0
+          && choices[0].ValueKind == JsonValueKind.Object
+          && choices[0].TryGetProperty("message", out JsonElement message)
+              ? message
+              : default;
+
+  /// <summary>One string member of an element, or null when it is absent or empty.</summary>
+  /// <param name="element">The element.</param>
+  /// <param name="member">The member name.</param>
+  private static string? NonEmpty(JsonElement element, string member)
+      => element.ValueKind == JsonValueKind.Object
+          && element.TryGetProperty(member, out JsonElement value)
+          && value.ValueKind == JsonValueKind.String
+          && value.GetString() is { Length: > 0 } text
               ? text
               : null;
 
@@ -118,11 +146,26 @@ internal static class CloudflareResponse
               : null;
 
   /// <summary>The finish reason the result states, or a completed turn when it states none.
-  ///     </summary>
+  ///     <para>THE RESULT'S OWN MEMBER FIRST, then the first choice's: the chat-completion
+  ///     shape states it per choice.</para></summary>
   /// <param name="result">The response's result object.</param>
   private static FinishReason Finish(JsonElement result)
       => result.ValueKind == JsonValueKind.Object
           && result.TryGetProperty("finish_reason", out JsonElement reason)
+          && reason.ValueKind == JsonValueKind.String
+              ? CloudflareFinishReason.Of(reason.GetString())
+              : ChoiceFinish(result);
+
+  /// <summary>The first choice's finish reason, or a completed turn when it states none.
+  /// </summary>
+  /// <param name="result">The response's result object.</param>
+  private static FinishReason ChoiceFinish(JsonElement result)
+      => result.ValueKind == JsonValueKind.Object
+          && result.TryGetProperty("choices", out JsonElement choices)
+          && choices.ValueKind == JsonValueKind.Array
+          && choices.GetArrayLength() > 0
+          && choices[0].ValueKind == JsonValueKind.Object
+          && choices[0].TryGetProperty("finish_reason", out JsonElement reason)
           && reason.ValueKind == JsonValueKind.String
               ? CloudflareFinishReason.Of(reason.GetString())
               : FinishReason.Stop;
