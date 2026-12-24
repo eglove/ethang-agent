@@ -28,6 +28,27 @@ public class ExecParseHintsTests
   }
 
   [Fact]
+  public void ANameThatDoesNotExist_NamesTheScriptSurface()
+  {
+    IReadOnlyList<string> hints = ExecParseHints.Analyze(
+        "var x = Read(\"a\");",
+        [new ExecParseError(1, 9, "The name 'Read' does not exist in the current context")]);
+
+    Assert.Contains(hints, h => h.Contains("Tools.Invoke", StringComparison.Ordinal));
+    Assert.Contains(hints, h => h.Contains("Output(value)", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void AnUnrelatedDiagnostic_AddsNoSurfaceHint()
+  {
+    IReadOnlyList<string> hints = ExecParseHints.Analyze(
+        "var x = 1;",
+        [new ExecParseError(1, 1, "A query body must end with a select clause or a group clause")]);
+
+    Assert.Empty(hints);
+  }
+
+  [Fact]
   public void Clean_Program_Produces_No_Hints() =>
       Assert.Empty(ExecParseHints.Analyze("var x = 1;\nreturn x;"));
 

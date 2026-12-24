@@ -41,17 +41,56 @@ public class ReferenceResolverTests
   }
 
   [Fact]
-  public async Task TheAnnotationSaysFetchingIsTheModelsCall()
+  public async Task TheAnnotationNamesTheToolsAndLicensesNoSkip()
   {
-    // The message carries no content, so the annotation must not read as an instruction to
-    // fetch: a model that already holds the file would spend a turn re-fetching it.
+    // The message carries no content, so the annotation says how each reference is opened. It
+    // must not offer a permission to skip: a model read "may already be in your context" as
+    // "the named skill is already here" and never loaded it.
     ReferenceResolution r = await Resolver().ResolveAsync("@notes.txt", Ct);
 
     Assert.Contains("[references]", r.Annotation, StringComparison.Ordinal);
-    Assert.Contains("fetch one only if you need it", r.Annotation, StringComparison.Ordinal);
-    Assert.Contains("may already be in your context", r.Annotation, StringComparison.Ordinal);
+    Assert.DoesNotContain("fetch one only if you need it", r.Annotation, StringComparison.Ordinal);
+    Assert.DoesNotContain("may already be in your context", r.Annotation, StringComparison.Ordinal);
     Assert.Contains("read tool", r.Annotation, StringComparison.Ordinal);
     Assert.Contains("skill_view", r.Annotation, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ASkillReferenceIsAnInstructionNamingTheExactCall()
+  {
+    // A skill reference is a procedure the user asked for: the line names the call that loads
+    // it, so the model does not have to decide whether the description is the content.
+    ReferenceResolution r = await Resolver(new FakeCatalog(Skill("grill"))).ResolveAsync("@grill", Ct);
+
+    Assert.Contains("not loaded in this conversation yet", r.Annotation, StringComparison.Ordinal);
+    Assert.Contains("Tools.Invoke(\"skill_view\", new { name = \"grill\" })", r.Annotation, StringComparison.Ordinal);
+    Assert.Contains("Does grill things", r.Annotation, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ASkillAlreadyLoadedIsNotAnInstructionToLoadItAgain()
+  {
+    // The conversation already carries the body, so a repeat reference says so and does not
+    // spend a turn re-reading it.
+    ReferenceResolution r = await Resolver(new FakeCatalog(Skill("grill")))
+        .ResolveAsync("@grill", ["grill"], Ct);
+
+    Assert.Contains("already loaded in this conversation", r.Annotation, StringComparison.Ordinal);
+    Assert.Contains("do not load it again", r.Annotation, StringComparison.Ordinal);
+    Assert.DoesNotContain("Tools.Invoke(\"skill_view\"", r.Annotation, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void LoadedSkillNamesReadsTheSkillViewAnnotation()
+  {
+    IReadOnlyCollection<string> names = ReferenceResolver.LoadedSkillNames(
+    [
+      "[skill grill | builtin | v1]\nBody of grill",
+      "[exec: modified 0 workspace files]",
+      "[skill plan | file | v2 | C:/skills/plan]\nBody of plan",
+    ]);
+
+    Assert.Equal(["grill", "plan"], [.. names.OrderBy(n => n, StringComparer.Ordinal)]);
   }
 
   [Fact]

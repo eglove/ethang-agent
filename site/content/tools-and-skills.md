@@ -17,7 +17,7 @@ The [tool catalog](/docs/tools) groups the available tools by task. Host setting
 
 A skill contains instructions for a kind of task. Debugging, test-driven development, property-based testing, writing, verification, and other skills give the model a procedure to follow instead of asking it to invent one for every task.
 
-Skills can ship with the harness, apply to every workspace, or belong to one workspace. When a task matches a skill, the model loads it before relying on it. You can also name a skill explicitly; a named skill loads even when it was not listed automatically.
+Skills can ship with the harness, apply to every workspace, or belong to one workspace. When a task matches a skill, the model loads it before relying on it. You can also name a skill explicitly; a named skill loads even when it was not listed automatically. The message tells the model which skill you named and whether the conversation already holds it, so a skill named twice is not read twice.
 
 ## Installing from a repository
 

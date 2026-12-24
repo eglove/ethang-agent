@@ -42,7 +42,13 @@ internal sealed class ReferenceResolver(
   private readonly WorkspacePathResolver _resolver = new(workspaceRoot ?? throw new ArgumentNullException(nameof(workspaceRoot)));
   private readonly IPathResolver? _trustedRoots = trustedRoots;
 
-  public async Task<ReferenceResolution> ResolveAsync(string input, CancellationToken ct = default)
+  public Task<ReferenceResolution> ResolveAsync(string input, CancellationToken ct = default) =>
+      ResolveAsync(input, null, ct);
+
+  /// <summary>Resolves the message's references, naming a skill the conversation already
+  ///     carries as loaded instead of as an instruction to load it.</summary>
+  public async Task<ReferenceResolution> ResolveAsync(string input, IReadOnlyCollection<string>? loadedSkills,
+      CancellationToken ct = default)
   {
     ArgumentNullException.ThrowIfNull(input);
     List<string> notices = [];
@@ -59,7 +65,7 @@ internal sealed class ReferenceResolver(
 
     foreach (string name in Names(input))
     {
-      Result<string> skill = await SkillLineAsync(name, ct).ConfigureAwait(true);
+      Result<string> skill = await SkillLineAsync(name, loadedSkills, ct).ConfigureAwait(true);
       if (skill.IsSuccess)
       {
         references.Add(skill.Value);
@@ -148,10 +154,45 @@ internal sealed class ReferenceResolver(
     return names;
   }
 
+  /// <summary>The skill names whose bodies the given tool results already carry: a result
+  ///     holding the skill_view annotation <c>[skill &lt;name&gt; | ...]</c>. The record is
+  ///     the conversation itself, so a reopened session knows what it already loaded.</summary>
+  public static IReadOnlyCollection<string> LoadedSkillNames(IEnumerable<string> toolResults)
+  {
+    ArgumentNullException.ThrowIfNull(toolResults);
+    List<string> names = [];
+    foreach (string content in toolResults)
+    {
+      int at = content.IndexOf("[skill ", StringComparison.Ordinal);
+      while (at >= 0)
+      {
+        int end = content.IndexOf(" |", at + 7, StringComparison.Ordinal);
+        if (end < 0)
+        {
+          break;
+        }
+
+        string name = content[(at + 7)..end].Trim();
+        if (name.Length > 0 && !names.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+          names.Add(name);
+        }
+
+        at = content.IndexOf("[skill ", end, StringComparison.Ordinal);
+      }
+    }
+
+    return names;
+  }
+
   /// <summary>One skill reference's annotation line, or the failure that says no skill carries
   ///     the name. The catalog is consulted for the name and the description only: the body is
-  ///     what skill_view is for, and the reference does not fetch it.</summary>
-  private async Task<Result<string>> SkillLineAsync(string name, CancellationToken ct)
+  ///     what skill_view is for, and the reference does not fetch it. The line is an INSTRUCTION
+  ///     naming the exact call, because a description alone reads like the skill's content and a
+  ///     model then treats the body as already in context. A skill whose body the conversation
+  ///     already holds is named as loaded and told not to be loaded again.</summary>
+  private async Task<Result<string>> SkillLineAsync(string name, IReadOnlyCollection<string>? loadedSkills,
+      CancellationToken ct)
   {
     if (_skills is null)
     {
@@ -179,7 +220,11 @@ internal sealed class ReferenceResolver(
     }
 
     SkillDefinition skill = matches[0];
-    return Result.Success($"@{name} → skill '{skill.Name}': {skill.Description}");
+    bool loaded = loadedSkills is not null
+        && loadedSkills.Contains(skill.Name, StringComparer.OrdinalIgnoreCase);
+    return Result.Success(loaded
+        ? $"@{name} → skill '{skill.Name}' — already loaded in this conversation above; do not load it again. {skill.Description}"
+        : $"@{name} → skill '{skill.Name}' — not loaded in this conversation yet. Load it with skill_view before you act: Tools.Invoke(\"skill_view\", new {{ name = \"{skill.Name}\" }}). {skill.Description}");
   }
 
   /// <summary>One file reference's annotation line, or the notice that says why it names
@@ -204,9 +249,10 @@ internal sealed class ReferenceResolver(
   }
 
   /// <summary>The model-facing annotation naming the message's references, or empty when it
-  ///     names none. It states what the references ARE and that fetching them is the model's
-  ///     call, because the message carries no content: an annotation that demanded a read would
-  ///     spend a turn re-delivering what the conversation may already hold.</summary>
+  ///     names none. The message carries no content, so each line says what the reference
+  ///     resolved to and how to open it; the preamble only names the two tools, because a
+  ///     permission to skip a reference the user named is what let a model treat a named
+  ///     skill as already read.</summary>
   private static string Annotation(List<string> references)
   {
     if (references.Count == 0)
@@ -218,8 +264,7 @@ internal sealed class ReferenceResolver(
     _ = sb.Append("[references] this message names ")
         .Append(references.Count.ToString(CultureInfo.InvariantCulture))
         .Append(references.Count == 1 ? " reference" : " references")
-        .AppendLine("; fetch one only if you need it - it may already be in your context. "
-            + "A file is read with the read tool, a skill with skill_view.");
+        .AppendLine(". A file is read with the read tool, a skill with skill_view.");
     foreach (string line in references)
     {
       _ = sb.AppendLine(line);
