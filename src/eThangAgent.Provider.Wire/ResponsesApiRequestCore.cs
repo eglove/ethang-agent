@@ -437,18 +437,43 @@ public static class ResponsesApiRequestCore
   ///     with the calls that follow it, and a reordered item is a different request.
   ///     <para>AN ABSENT ITEM EMITS NOTHING, which is a different fact from an empty one: a
   ///     provider that returned no reasoning produced no item to echo, and inventing one would
-  ///     claim reasoning that never happened.</para></summary>
+  ///     claim reasoning that never happened.</para>
+  ///     <para>ONLY A REASONING ITEM IS ECHOED: a payload another wire keeps on the message — the
+  ///     chat-completions wire's reasoning string, for instance — is not an input item this API
+  ///     accepts, so it is skipped rather than sent as an item the request would be refused
+  ///     for.</para></summary>
   /// <param name="items">The input array being built.</param>
   /// <param name="m">The assistant message.</param>
   private static void AddReasoningItem(List<object> items, Message m)
   {
-    if (m.ReasoningJson is not { Length: > 0 } json)
+    if (m.ReasoningJson is not { Length: > 0 } json
+        || !IsReasoningItem(json))
     {
       return;
     }
 
     items.Add(JsonSerializer.Deserialize<Dictionary<string, object?>>(json)
         ?? throw new InvalidOperationException("A reasoning item must be a JSON object."));
+  }
+
+  /// <summary>True when the payload is a reasoning item this API accepts: a JSON object whose
+  ///     <c>type</c> is <c>reasoning</c>. A payload that is not JSON, or is JSON of another shape,
+  ///     is not an item and is never echoed.</summary>
+  /// <param name="json">The payload.</param>
+  private static bool IsReasoningItem(string json)
+  {
+    try
+    {
+      using JsonDocument document = JsonDocument.Parse(json);
+      return document.RootElement.ValueKind == JsonValueKind.Object
+          && document.RootElement.TryGetProperty("type", out JsonElement type)
+          && type.ValueKind == JsonValueKind.String
+          && type.GetString() == "reasoning";
+    }
+    catch (JsonException)
+    {
+      return false;
+    }
   }
 
   private static Dictionary<string, object?> MessageItem(string role, object[] content) => new()

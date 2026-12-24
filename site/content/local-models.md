@@ -33,6 +33,12 @@ The model list comes from the server's own `/v1/models` endpoint. Where the serv
 
 The address applies to every workspace.
 
+## Reasoning models
+
+When a local reasoning model reports its thinking in `reasoning_content`, the app keeps that reasoning on the assistant message and sends it back as `reasoning_content` on the next request. A server whose chat template preserves reasoning in history (llama.cpp, vLLM) reads it back into the prompt; a server that does not know the member ignores it. The reasoning never enters the answer text the model reads as its own words, and a model that reports no reasoning sends none.
+
+Reasoning sent back occupies context, so a conversation with a reasoning model fills the window faster than the same conversation with a model that does not reason.
+
 ## Next steps
 
 - [Getting started](/docs/getting-started): connect a hosted provider and open a workspace.

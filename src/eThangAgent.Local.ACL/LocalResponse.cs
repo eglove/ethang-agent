@@ -6,8 +6,8 @@ namespace eThangAgent.Local.ACL;
 /// <summary>Reads one chat-completions response body into the harness's response.
 ///     <para>THE OPENAI-COMPATIBLE SHAPE, WITH THE LOCAL SERVER'S ADDITIONS: content, tool calls,
 ///     a finish reason and usage are the wire's; <c>reasoning_content</c> is what a reasoning
-///     model on a local server reports, and it belongs on the telemetry channel rather than in
-///     the content the model reads back.</para>
+///     model on a local server reports. It stays out of the content the model reads back, and it
+///     is kept as the message's reasoning payload so the next request can echo it.</para>
 ///     <para>A BODY THAT CANNOT BE READ IS A NAMED FAILURE, never an empty successful response:
 ///     a turn that reported success with no content would look like a model that said
 ///     nothing.</para></summary>
@@ -27,13 +27,15 @@ internal static class LocalResponse
             ? stated
             : default;
 
+    string? reasoning = StringMember(message, LocalReasoning.Member);
     return new ModelResponse(
         Content(message),
         ToolCalls(message),
         Finish(choice),
         Usage(body))
     {
-      Reasoning = StringMember(message, "reasoning_content"),
+      Reasoning = reasoning,
+      ReasoningItemJson = LocalReasoning.Payload(reasoning),
       ServedModelId = StringMember(body, "model"),
     };
   }

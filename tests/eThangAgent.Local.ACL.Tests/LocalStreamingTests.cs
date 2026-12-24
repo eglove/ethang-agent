@@ -93,6 +93,17 @@ public class LocalStreamingTests
   }
 
   [Fact]
+  public async Task AStreamingCall_KeepsTheReasoningAsTheMessagesEchoablePayload()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Sse(Frames);
+
+    Result<ModelResponse> sent = await Provider(handler).SendStreamingAsync(Config(), Ask(),
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.Equal(/*lang=json,strict*/ "\"thinking\"", sent.ValueOrNull!.ReasoningItemJson);
+  }
+
+  [Fact]
   public async Task AStreamedToolCall_IsAssembledFromItsFragments()
   {
     const string frames = """
