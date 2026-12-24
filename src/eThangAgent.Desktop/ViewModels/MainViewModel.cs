@@ -1764,28 +1764,21 @@ internal sealed partial class MainViewModel : ObservableObject
     // every other workspace's reach the moment one approves something.
     await PersistTrustedDirectoriesAsync(TrustedDirectoryPreferences.WorkspaceKey(root.Value),
         save.TrustedDirectories);
-    await PersistWorkspaceModelsAsync(root.Value, save.Models).ConfigureAwait(true);
 
     return Result.Success(true);
   }
 
-  /// <summary>The three model choices one workspace holds, for the workspace settings page: the
-  ///     main model from the workspace's stored choice, and the two workspace-scoped rows.
-  ///     </summary>
+  /// <summary>The two model choices one workspace holds beside its main model, for the Models
+  ///     page.</summary>
   /// <param name="workspaceRoot">The workspace the choices are keyed by.</param>
   public async Task<WorkspaceModelChoices> ReadWorkspaceModelChoicesAsync(string workspaceRoot)
-  {
-    ModelChoice? stored = await ReadStoredChoiceAsync(PreferredProviderId, workspaceRoot)
-        .ConfigureAwait(true);
-    return new WorkspaceModelChoices(
-        stored?.Entries is { Count: > 0 } entries ? entries[0] : null,
-        await ReadWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(workspaceRoot)).ConfigureAwait(true),
-        await ReadWorkspaceModelAsync(WorkspaceModelPreferences.NarrationKey(workspaceRoot)).ConfigureAwait(true));
-  }
+      => new(
+          await ReadWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(workspaceRoot)).ConfigureAwait(true),
+          await ReadWorkspaceModelAsync(WorkspaceModelPreferences.NarrationKey(workspaceRoot)).ConfigureAwait(true));
 
-  /// <summary>The single-choice model search the workspace settings page picks from, or null
-  ///     when no catalog is reachable.</summary>
-  public ModelPickerViewModel? BuildWorkspaceModelSearch() =>
+  /// <summary>The single-choice model search a model choice is picked from, or null when no
+  ///     catalog is reachable.</summary>
+  public ModelPickerViewModel? BuildModelSearch() =>
       SelectedTabCatalogLoader is { } loadCatalog
           ? new ModelPickerViewModel(loadCatalog, [], vendors: OfferedModelVendors,
               sessionVendor: PreferredProviderId)
@@ -1821,26 +1814,33 @@ internal sealed partial class MainViewModel : ObservableObject
           ? new ModelChoice { Entries = [entry] }
           : null;
 
-  /// <summary>Persists the three model choices a workspace settings save carries: the two
-  ///     workspace-scoped rows, and the main model through the workspace's stored choice so its
-  ///     routing variant, retention tier, and sampling knobs are kept.</summary>
+  /// <summary>Persists the two workspace model rows the Models page confirmed: the model a
+  ///     model-launched sibling runs on, and the model the change narration is asked through.
+  ///     The main model is saved by the model page's own path, so this seam never touches it.
+  ///     </summary>
   /// <param name="workspaceRoot">The workspace the rows are keyed by.</param>
-  /// <param name="models">The choices the window confirmed, or null when it carried none.</param>
-  private async Task PersistWorkspaceModelsAsync(string workspaceRoot, WorkspaceModelChoices? models)
+  /// <param name="choices">The choices the page confirmed.</param>
+  public async Task<Result<bool>> ApplyWorkspaceModelChoicesAsync(string workspaceRoot,
+      WorkspaceModelChoices choices)
   {
-    if (models is null)
+    ArgumentNullException.ThrowIfNull(choices);
+    Result<string> root = ResolveWorkspaceRoot(workspaceRoot);
+    if (!root.IsSuccess)
     {
-      return;
+      return Result.Failure<bool>(root.Error);
     }
 
-    await PersistWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(workspaceRoot),
-        models.SubAgentModel).ConfigureAwait(true);
-    await PersistWorkspaceModelAsync(WorkspaceModelPreferences.NarrationKey(workspaceRoot),
-        models.NarrationModel).ConfigureAwait(true);
-    if (models.MainModel is { } main)
+    if (WorkspaceRoot is not null && !WorkspaceIdentity.PathsEqual(WorkspaceRoot, root.Value))
     {
-      await PersistMainModelAsync(workspaceRoot, main).ConfigureAwait(true);
+      return Result.Failure<bool>(new DomainError("ForeignWorkspace",
+          $"this window is bound to '{WorkspaceRoot}'; it cannot write the settings of '{root.Value}'."));
     }
+
+    await PersistWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(root.Value),
+        choices.SubAgentModel).ConfigureAwait(true);
+    await PersistWorkspaceModelAsync(WorkspaceModelPreferences.NarrationKey(root.Value),
+        choices.NarrationModel).ConfigureAwait(true);
+    return Result.Success(true);
   }
 
   /// <summary>Writes one workspace model row: a chosen model serializes, and no choice deletes
@@ -1868,18 +1868,6 @@ internal sealed partial class MainViewModel : ObservableObject
           $"workspace model preference write failed for '{key}': {ex.Message}").ConfigureAwait(true);
     }
 #pragma warning restore CA1031
-  }
-
-  /// <summary>Writes the workspace's main model choice over whatever the stored choice already
-  ///     holds, so a pick keeps the routing variant, retention tier, and sampling knobs.</summary>
-  /// <param name="workspaceRoot">The workspace the choice is keyed by.</param>
-  /// <param name="main">The model the user chose.</param>
-  private async Task PersistMainModelAsync(string workspaceRoot, ModelSelectionEntry main)
-  {
-    ModelChoice? stored = await ReadStoredChoiceAsync(PreferredProviderId, workspaceRoot)
-        .ConfigureAwait(true);
-    ModelChoice merged = (stored ?? new ModelChoice()) with { Entries = [main] };
-    await WriteStoredChoiceAsync(PreferredProviderId, workspaceRoot, merged).ConfigureAwait(true);
   }
 
   /// <summary>Resolves the launch choice's workspace root to its full path, or

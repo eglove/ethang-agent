@@ -6,25 +6,24 @@ using eThangAgent.Storage.ACL;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>The three model choices a workspace settings save carries: the two
-///     workspace-scoped rows land under their own keys, a cleared row deletes its key, and
-///     the main model lands in the workspace's stored choice so the picker and the workspace
-///     page agree.</summary>
+/// <summary>The two workspace model rows the Models page confirms: each lands under its own
+///     workspace-scoped key, a cleared row deletes its key, and both read back through the
+///     loader the page prefills from.</summary>
 [Trait("Category", "Process")]
 public class WorkspaceModelChoicePersistenceTests
 {
   private const string WsRoot = @"C:\work\model-choices";
 
   [Fact]
-  public async Task WorkspaceSettings_WritesTheSubAgentAndNarrationRows()
+  public async Task ModelChoices_WriteTheSubAgentAndNarrationRows()
   {
     FakePreferenceStore store = new();
     MainViewModel shell = CreateSettingsShell(store);
     ModelSelectionEntry narration = new("ornith/model", ModelVendors.Local);
     ModelSelectionEntry subAgent = new("openrouter/sub");
 
-    Result<bool> applied = await shell.ApplyWorkspaceSettingsAsync(new WorkspaceSettingsSave(WsRoot,
-        [], [], [], Models: new WorkspaceModelChoices(SubAgentModel: subAgent, NarrationModel: narration)));
+    Result<bool> applied = await shell.ApplyWorkspaceModelChoicesAsync(WsRoot,
+        new WorkspaceModelChoices(SubAgentModel: subAgent, NarrationModel: narration));
 
     Assert.True(applied.IsSuccess, applied.Error?.Message);
     Assert.Equal(WorkspaceModelPreferences.Serialize(narration),
@@ -34,34 +33,32 @@ public class WorkspaceModelChoicePersistenceTests
   }
 
   [Fact]
-  public async Task WorkspaceSettings_ClearedModel_DeletesItsKey()
+  public async Task ModelChoices_ClearedRow_DeletesItsKey()
   {
     FakePreferenceStore store = new();
     store.Stored[WorkspaceModelPreferences.NarrationKey(WsRoot)] =
         WorkspaceModelPreferences.Serialize(new ModelSelectionEntry("ornith/model", ModelVendors.Local));
     MainViewModel shell = CreateSettingsShell(store);
 
-    Result<bool> applied = await shell.ApplyWorkspaceSettingsAsync(new WorkspaceSettingsSave(WsRoot,
-        [], [], [], Models: new WorkspaceModelChoices()));
+    Result<bool> applied = await shell.ApplyWorkspaceModelChoicesAsync(WsRoot, new WorkspaceModelChoices());
 
     Assert.True(applied.IsSuccess, applied.Error?.Message);
     Assert.False(store.Stored.ContainsKey(WorkspaceModelPreferences.NarrationKey(WsRoot)));
   }
 
   [Fact]
-  public async Task WorkspaceSettings_MainModel_RoundTripsThroughTheWorkspaceChoice()
+  public async Task ModelChoices_Read_RoundTripsTheStoredRows()
   {
     FakePreferenceStore store = new();
     MainViewModel shell = CreateSettingsShell(store);
-    ModelSelectionEntry main = new("openrouter/main", ModelVendors.OpenRouter);
+    ModelSelectionEntry subAgent = new("openrouter/sub", ModelVendors.OpenRouter);
 
-    Result<bool> applied = await shell.ApplyWorkspaceSettingsAsync(new WorkspaceSettingsSave(WsRoot,
-        [], [], [], Models: new WorkspaceModelChoices(MainModel: main)));
+    Result<bool> applied = await shell.ApplyWorkspaceModelChoicesAsync(WsRoot,
+        new WorkspaceModelChoices(SubAgentModel: subAgent));
     Assert.True(applied.IsSuccess, applied.Error?.Message);
 
     WorkspaceModelChoices read = await shell.ReadWorkspaceModelChoicesAsync(WsRoot);
-    Assert.Equal(main, read.MainModel);
-    Assert.Null(read.SubAgentModel);
+    Assert.Equal(subAgent, read.SubAgentModel);
     Assert.Null(read.NarrationModel);
   }
 

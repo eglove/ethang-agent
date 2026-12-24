@@ -2,6 +2,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using eThangAgent.Desktop.ViewModels;
+using eThangAgent.ModelDomain;
 
 namespace eThangAgent.Desktop.Views;
 
@@ -27,6 +28,11 @@ internal partial class SettingsHubWindow : Window
       workspace.SkillDirectoryPickRequested += async (_, _) => await PickSkillDirectoryAsync();
       workspace.WorkflowDirectoryPickRequested += async (_, _) => await PickWorkflowDirectoryAsync();
       workspace.TrustedDirectoryPickRequested += async (_, _) => await PickTrustedDirectoryAsync();
+    }
+
+    if (vm.ModelChoices is { } choices)
+    {
+      choices.ModelPickRequested += async (_, target) => await PickModelAsync(target);
     }
 
     if (vm.Model is { } model)
@@ -114,6 +120,29 @@ internal partial class SettingsHubWindow : Window
     };
     apply(path);
   }
+
+  /// <summary>Opens the model search for one row and feeds the picked model back in. A host
+  ///     that wired no catalog, or a cancelled pick, leaves the row as it was.</summary>
+  private async Task PickModelAsync(WorkspaceModelTarget target)
+  {
+    if (_vm?.ModelSearch?.Invoke() is not { } search)
+    {
+      return;
+    }
+
+    ModelSearchWindow dialog = new(TitleFor(target), search);
+    ModelSelectionEntry? picked = await dialog.ShowDialog<ModelSelectionEntry?>(this);
+    _vm.ModelChoices?.SetPickedModel(target, picked);
+  }
+
+  /// <summary>The dialog's title: the choice the pick is for.</summary>
+  private static string TitleFor(WorkspaceModelTarget target) => target switch
+  {
+    WorkspaceModelTarget.SubAgent => "Choose the default sub-agent model",
+    WorkspaceModelTarget.Narration => "Choose the narration model",
+    _ => throw new ArgumentOutOfRangeException(nameof(target), target,
+        "Every workspace model target must state its own title."),
+  };
 
   private void OnCancel(object? sender, RoutedEventArgs e) => Close(null);
 }

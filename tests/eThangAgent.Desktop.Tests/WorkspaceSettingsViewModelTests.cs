@@ -4,8 +4,6 @@ using Avalonia.Threading;
 using eThangAgent.Composition;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
-using eThangAgent.ModelDomain;
-using eThangAgent.SharedKernel;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -217,77 +215,6 @@ public class WorkspaceSettingsViewModelTests
     Assert.Equal("AGENTS.md", Assert.Single(vm.SessionFiles).Path);
     Assert.Equal(@"C:\skills", Assert.Single(vm.SkillDirectories).Path);
     Assert.Equal(@"D:\shared", Assert.Single(vm.TrustedDirectories).Path);
-  }
-
-  // ── the three model choices ──
-
-  private static ModelPickerViewModel Search(params ModelPickerRow[] rows)
-      => new((_, _) => Task.FromResult(Result.Success<IReadOnlyList<ModelProviderEntry>>(
-          [.. rows.Select(row => new ModelProviderEntry(row.ModelId ?? "", row.Vendor, 0m, null, 0m, 4096, 0,
-              SupportsToolUse: true, SupportsVision: false, SupportsTextOutput: true, null, null, null,
-              null, null, null))])), []);
-
-  private static ModelPickerRow Row(string modelId, string vendor) =>
-      new(modelId, vendor, vendor + " — " + modelId, "detail", [], null, null);
-
-  [Fact]
-  public void Model_Rows_Show_The_Three_Choices_And_What_An_Unset_Row_Means()
-  {
-    WorkspaceSettingsViewModel vm = new(Root, [], [], [],
-        models: new WorkspaceModelChoices(MainModel: new ModelSelectionEntry("openrouter/gpt-5", ModelVendors.OpenRouter)));
-
-    Assert.Equal(3, vm.Models.Count);
-    Assert.Equal("Main Model", vm.Models[0].Label);
-    Assert.Equal("openrouter/gpt-5 (openrouter)", vm.Models[0].Caption);
-    Assert.Equal("Default Sub-Agent", vm.Models[1].Label);
-    Assert.Contains("the workspace's main model", vm.Models[1].Caption, StringComparison.Ordinal);
-    Assert.Equal("Narration model", vm.Models[2].Label);
-    Assert.Contains("the session's own model", vm.Models[2].Caption, StringComparison.Ordinal);
-  }
-
-  [Fact]
-  public void Picking_A_Model_Sets_The_Choice_The_Target_Names()
-  {
-    ModelPickerViewModel search = Search();
-    search.SelectedRow = Row("ornith/model", ModelVendors.Local);
-    WorkspaceSettingsViewModel vm = new(Root, [], [], [], modelSearch: search)
-    {
-      SelectedModelTarget = WorkspaceModelTarget.Narration,
-    };
-
-    vm.UseSelectedModelCommand.Execute(null);
-
-    Assert.Equal("ornith/model (local)", vm.Models[2].Caption);
-    Assert.Null(vm.BuildSave().Models!.SubAgentModel);
-    Assert.Equal(new ModelSelectionEntry("ornith/model", ModelVendors.Local),
-        vm.BuildSave().Models!.NarrationModel);
-  }
-
-  [Fact]
-  public void Clearing_A_Choice_Returns_Its_Row_To_The_Unset_Meaning()
-  {
-    WorkspaceSettingsViewModel vm = new(Root, [], [], [],
-        models: new WorkspaceModelChoices(SubAgentModel: new ModelSelectionEntry("m/sub")));
-
-    vm.ClearModelCommand.Execute(WorkspaceModelTarget.SubAgent);
-
-    Assert.Contains("the workspace's main model", vm.Models[1].Caption, StringComparison.Ordinal);
-    Assert.Null(vm.BuildSave().Models!.SubAgentModel);
-  }
-
-  [Fact]
-  public void Save_Carries_The_Three_Model_Choices()
-  {
-    WorkspaceModelChoices choices = new(new ModelSelectionEntry("openrouter/main"),
-        new ModelSelectionEntry("openrouter/sub"), new ModelSelectionEntry("ornith/model", ModelVendors.Local));
-    WorkspaceSettingsViewModel vm = new(Root, [], [], [], models: choices);
-    WorkspaceSettingsSave? captured = null;
-    vm.SaveRequested += (_, save) => captured = save;
-
-    vm.SaveCommand.Execute(null);
-
-    Assert.NotNull(captured);
-    Assert.Equal(choices, captured.Models);
   }
 
   [AvaloniaFact]

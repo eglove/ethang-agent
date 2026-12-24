@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.ModelDomain;
+using eThangAgent.SharedKernel;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -164,5 +165,65 @@ public class SettingsHubWindowTests
 
     Assert.False(canSave);
     Assert.True(errorVisible);
+  }
+
+  [AvaloniaFact]
+  public void TheModelsPage_RendersTheWorkspaceModelRows()
+  {
+    ModelChoicesViewModel choices = new(new WorkspaceModelChoices(
+        NarrationModel: new ModelSelectionEntry("ornith/model", ModelVendors.Local)));
+    SettingsHubViewModel hub = new(Model(), Workspace(), SettingsPage.Model, choices);
+    Views.SettingsHubWindow window = new(hub);
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+
+    ItemsControl list = window.GetControl<ItemsControl>("WorkspaceModelList");
+    int rows = list.ItemCount;
+    window.Close();
+
+    Assert.Same(choices.Models, list.ItemsSource);
+    Assert.Equal(2, rows);
+  }
+
+  [AvaloniaFact]
+  public void Save_PersistsTheWorkspaceModelChoices_WhenTheModelsPageWasVisited()
+  {
+    ModelChoicesViewModel choices = new();
+    choices.SetPickedModel(WorkspaceModelTarget.Narration,
+        new ModelSelectionEntry("ornith/model", ModelVendors.Local));
+    WorkspaceModelChoices? persisted = null;
+    SettingsHubViewModel hub = new(Model(), Workspace(), SettingsPage.Model, choices,
+        saved => persisted = saved);
+    Views.SettingsHubWindow window = new(hub);
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+
+    window.GetControl<Button>("SaveButton").Command!.Execute(null);
+    Dispatcher.UIThread.RunJobs();
+    window.Close();
+
+    Assert.NotNull(persisted);
+    Assert.Equal(new ModelSelectionEntry("ornith/model", ModelVendors.Local), persisted.NarrationModel);
+  }
+
+  [AvaloniaFact]
+  public void TheModelSearchDialog_Returns_TheSelectedModel_AndNothingWhenNoneIsSelected()
+  {
+    ModelPickerViewModel picker = new((_, _) => Task.FromResult(
+        Result.Success<IReadOnlyList<ModelProviderEntry>>([])), []);
+    Views.ModelSearchWindow window = new("Choose the narration model", picker);
+    window.Show();
+    Dispatcher.UIThread.RunJobs();
+
+    ModelSelectionEntry? nothingPicked = window.PickedForTest();
+    picker.SelectedRow = new ModelPickerRow("ornith/model", ModelVendors.Local,
+        "Local — ornith/model", "detail", [], null, null);
+    ModelSelectionEntry? picked = window.PickedForTest();
+    string title = window.Title!;
+    window.Close();
+
+    Assert.Null(nothingPicked);
+    Assert.Equal(new ModelSelectionEntry("ornith/model", ModelVendors.Local), picked);
+    Assert.Equal("Choose the narration model", title);
   }
 }
