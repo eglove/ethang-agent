@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
@@ -39,6 +40,14 @@ public sealed class LocalModelCatalog(
 
   /// <summary>The OpenAI-compatible model list, which every such server serves.</summary>
   private const string CompatibleListPath = "v1/models";
+
+  /// <summary>The running-model list Ollama publishes, stating each loaded model's window.
+  ///     </summary>
+  private const string RunningPath = "api/ps";
+
+  /// <summary>The per-model detail endpoint Ollama publishes, stating the model's metadata.
+  ///     </summary>
+  private const string ShowPath = "api/show";
 
   private readonly HttpClient _http = http ?? throw new ArgumentNullException(nameof(http));
   private readonly LocalServerConfiguration _config =
@@ -192,6 +201,17 @@ public sealed class LocalModelCatalog(
   /// <param name="ct">Cancellation.</param>
   private async Task<Result<List<ModelProviderEntry>>> ReadAsync(CancellationToken ct)
   {
+    Result<List<ModelProviderEntry>> listed = await ReadListAsync(ct).ConfigureAwait(false);
+    return listed.IsSuccess
+        ? Result.Success(await FillUnknownWindowsAsync(listed.Value, ct).ConfigureAwait(false))
+        : listed;
+  }
+
+  /// <summary>One read of the server's model list: the rich list when it answers, the
+  ///     compatible one otherwise.</summary>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<Result<List<ModelProviderEntry>>> ReadListAsync(CancellationToken ct)
+  {
     Result<string> rich = await ReadBodyAsync(RichListPath, ct).ConfigureAwait(false);
     if (rich.IsSuccess)
     {
@@ -207,6 +227,101 @@ public sealed class LocalModelCatalog(
     return compatible.IsSuccess
         ? Parse(compatible.Value, rich: false)
         : Result.Failure<List<ModelProviderEntry>>(compatible.Error);
+  }
+
+  /// <summary>The list's entries with the window filled in from the server's own detail
+  ///     endpoints for every model the list stated none for.
+  ///     <para>A LIST THAT STATES NO WINDOW IS NOT A MODEL WITHOUT ONE: Ollama's
+  ///     <c>/v1/models</c> carries ids only, while its <c>/api/ps</c> states the window each
+  ///     loaded model is served at and its <c>/api/show</c> states the model's trained window.
+  ///     The loaded window is preferred over the trained one because a server that loaded a
+  ///     model at a smaller context can only serve the smaller one.</para>
+  ///     <para>A DETAIL READ THAT FAILS LEAVES THE WINDOW UNKNOWN: the list is the answer, and
+  ///     a server that does not publish these endpoints simply answers nothing.</para></summary>
+  /// <param name="entries">The entries the list described.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<List<ModelProviderEntry>> FillUnknownWindowsAsync(
+      List<ModelProviderEntry> entries, CancellationToken ct)
+  {
+    if (!entries.Exists(entry => entry.ContextLength <= 0))
+    {
+      return entries;
+    }
+
+    IReadOnlyDictionary<string, int> loaded = await LoadedWindowsAsync(ct).ConfigureAwait(false);
+    for (int index = 0; index < entries.Count; index++)
+    {
+      ModelProviderEntry entry = entries[index];
+      if (entry.ContextLength > 0)
+      {
+        continue;
+      }
+
+      int window = loaded.TryGetValue(entry.ModelId, out int running)
+          ? running
+          : await DetailWindowAsync(entry.ModelId, ct).ConfigureAwait(false);
+      if (window > 0)
+      {
+        entries[index] = entry with { ContextLength = window };
+      }
+    }
+
+    return entries;
+  }
+
+  /// <summary>The window each model the server is running is served at, or empty when the
+  ///     server publishes no running-model list.</summary>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<IReadOnlyDictionary<string, int>> LoadedWindowsAsync(CancellationToken ct)
+  {
+    using HttpRequestMessage request = new(HttpMethod.Get, _config.Endpoint(RunningPath));
+    using JsonDocument? document = await ReadJsonAsync(request, ct).ConfigureAwait(false);
+    return document is null
+        ? new Dictionary<string, int>()
+        : LocalModelFacts.LoadedContextLengths(document.RootElement);
+  }
+
+  /// <summary>The window one model's detail answer states, or zero when the server publishes
+  ///     no detail endpoint or states none.</summary>
+  /// <param name="modelId">The model id the list named.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<int> DetailWindowAsync(string modelId, CancellationToken ct)
+  {
+    using HttpRequestMessage request = new(HttpMethod.Post, _config.Endpoint(ShowPath))
+    {
+      Content = new StringContent(
+          JsonSerializer.Serialize(new Dictionary<string, string> { ["model"] = modelId }),
+          Encoding.UTF8, "application/json"),
+    };
+    using JsonDocument? document = await ReadJsonAsync(request, ct).ConfigureAwait(false);
+    return document is null ? 0 : LocalModelFacts.DetailContextLength(document.RootElement);
+  }
+
+  /// <summary>One detail answer, or null when the server does not answer it with JSON.
+  ///     </summary>
+  /// <param name="request">The request to send.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<JsonDocument?> ReadJsonAsync(HttpRequestMessage request, CancellationToken ct)
+  {
+    try
+    {
+      using HttpResponseMessage response = await _http.SendAsync(request, ct).ConfigureAwait(false);
+      if (!response.IsSuccessStatusCode)
+      {
+        return null;
+      }
+
+      string body = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+      return JsonDocument.Parse(body);
+    }
+    catch (HttpRequestException)
+    {
+      return null;
+    }
+    catch (JsonException)
+    {
+      return null;
+    }
   }
 
   /// <summary>The failure code a list the server does not publish reports.</summary>

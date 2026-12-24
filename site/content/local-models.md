@@ -29,7 +29,7 @@ Leave the field blank and the provider is not offered at all. A server that is c
 
 ## What the app reads from the server
 
-The model list comes from the server's own `/v1/models` endpoint. Where the server publishes a model's context window, the model search shows it: llama.cpp and llama.app report it per model, and vLLM reports `max_model_len`. A server that publishes only model ids is read as an id list, and the context window stays unknown.
+The model list comes from the server's own `/v1/models` endpoint. Where the server publishes a model's context window, the model search shows it: llama.cpp and llama.app report it per model, and vLLM reports `max_model_len`. A server that publishes only model ids is read as an id list, and the app then asks the server's own detail endpoints for the window: Ollama's `/api/ps` states the window each loaded model is served at and its `/api/show` states the model's trained window, and the loaded window wins over the trained one. A model whose window no endpoint states is shown as `context unknown` and cannot be budgeted, so it does not run.
 
 The address applies to every workspace.
 

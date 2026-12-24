@@ -145,4 +145,27 @@ public class CatalogContextWindowSourceTests
     Assert.Null(await source.WindowForAsync("m", OpenRouter,
         TestContext.Current.CancellationToken).ConfigureAwait(true));
   }
+
+  [Fact]
+  public async Task WindowFor_ARowThatStatesNoWindow_IsUnknown_NotAWindowOfZero()
+  {
+    // A local server whose list states no window leaves the entry at zero, which is how the
+    // entry spells 'unknown'. Returning zero would budget the turn to nothing and refuse it
+    // with 'Context window must be positive' instead of the named unknown-window failure.
+    CatalogContextWindowSource source = new(new Catalogs((ModelVendors.Local,
+        new FakeCatalog([Entry("m", ModelVendors.Local, 0)]))));
+
+    Assert.Null(await source.WindowForAsync("m", ModelVendors.Local,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+  }
+
+  [Fact]
+  public async Task WindowFor_AnUnknownEndpointBesideAKnownOne_TakesTheKnownWindow()
+  {
+    CatalogContextWindowSource source = new(new Catalogs((ModelVendors.Local,
+        new FakeCatalog([Entry("m", "a", 0), Entry("m", "b", 8192)]))));
+
+    Assert.Equal(8192, await source.WindowForAsync("m", ModelVendors.Local,
+        TestContext.Current.CancellationToken).ConfigureAwait(true));
+  }
 }

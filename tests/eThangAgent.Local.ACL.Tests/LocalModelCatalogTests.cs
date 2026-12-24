@@ -298,4 +298,127 @@ public class LocalModelCatalogTests
 
     Assert.Equal(0, Assert.Single(read.ValueOrNull!).ContextLength);
   }
+
+  /// <summary>Ollama's <c>/v1/models</c> answer: ids only, no window stated.</summary>
+  private const string OllamaCompatibleList = """
+    { "object": "list", "data": [ { "id": "llama3.2:latest", "object": "model", "owned_by": "ollama" } ] }
+    """;
+
+  /// <summary>Ollama's <c>/api/show</c> answer: the model's metadata under <c>model_info</c>,
+  ///     keyed by the model's architecture.</summary>
+  private const string OllamaShow = """
+    {
+      "model_info": {
+        "general.architecture": "llama",
+        "llama.context_length": 131072,
+        "llama.embedding_length": 4096
+      },
+      "capabilities": ["completion", "tools"]
+    }
+    """;
+
+  /// <summary>Ollama's <c>/api/ps</c> answer: the loaded model with the window it is served
+  ///     at.</summary>
+  private const string OllamaRunning = """
+    { "models": [ { "name": "llama3.2:latest", "model": "llama3.2:latest", "context_length": 8192 } ] }
+    """;
+
+  /// <summary>A handler for a server that answers the compatible list and the detail endpoints
+  ///     with the bodies given. A null body answers that endpoint with 404.</summary>
+  /// <param name="show">The <c>/api/show</c> body, or null when the server does not publish it.</param>
+  /// <param name="running">The <c>/api/ps</c> body, or null when the server does not publish it.</param>
+  private static FakeHttpMessageHandler DetailServing(string? show, string? running) => new(request =>
+  {
+    string path = request.RequestUri!.AbsolutePath;
+    return path switch
+    {
+      _ when path.Contains("/api/v0/models", StringComparison.Ordinal) =>
+          new HttpResponseMessage(HttpStatusCode.NotFound),
+      _ when path.Contains("/api/show", StringComparison.Ordinal) => Detail(show),
+      _ when path.Contains("/api/ps", StringComparison.Ordinal) => Detail(running),
+      _ => Json(OllamaCompatibleList),
+    };
+  });
+
+  /// <summary>One detail endpoint's answer, or 404 when the server does not publish it.
+  ///     </summary>
+  /// <param name="body">The body, or null when the endpoint is not published.</param>
+  private static HttpResponseMessage Detail(string? body) =>
+      body is null ? new HttpResponseMessage(HttpStatusCode.NotFound) : Json(body);
+
+  [Fact]
+  public async Task AModelWhoseListStatesNoWindow_GetsItFromTheDetailEndpoint()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(DetailServing(OllamaShow, running: null)),
+        Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(131_072, Assert.Single(read.ValueOrNull!).ContextLength);
+  }
+
+  [Fact]
+  public async Task TheDetailRequest_NamesTheModelTheListListed()
+  {
+    FakeHttpMessageHandler handler = DetailServing(OllamaShow, running: null);
+    LocalModelCatalog catalog = new(new HttpClient(handler), Configuration());
+
+    _ = await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    int index = handler.Requests.FindIndex(request =>
+        request.RequestUri!.AbsolutePath.Contains("/api/show", StringComparison.Ordinal));
+    Assert.True(index >= 0);
+    Assert.Equal(HttpMethod.Post, handler.Requests[index].Method);
+    Assert.Contains("llama3.2:latest", handler.Bodies[index], StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task ALoadedModelsUsableWindow_WinsOverTheTrainedMaximum()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(DetailServing(OllamaShow, OllamaRunning)),
+        Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(8_192, Assert.Single(read.ValueOrNull!).ContextLength);
+  }
+
+  [Fact]
+  public async Task ADetailEndpointThatDoesNotAnswer_LeavesTheWindowUnknown()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(DetailServing(show: null, running: null)),
+        Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(0, Assert.Single(read.ValueOrNull!).ContextLength);
+  }
+
+  [Fact]
+  public async Task ADetailAnswerThatIsNotJson_LeavesTheWindowUnknown()
+  {
+    LocalModelCatalog catalog = new(new HttpClient(DetailServing("<html>not json</html>", running: null)),
+        Configuration());
+
+    Result<IReadOnlyList<ModelProviderEntry>> read =
+        await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(0, Assert.Single(read.ValueOrNull!).ContextLength);
+  }
+
+  [Fact]
+  public async Task AListThatStatesTheWindow_MakesNoDetailRequest()
+  {
+    FakeHttpMessageHandler handler = CompatibleServing(LlamaCppCompatibleList);
+    LocalModelCatalog catalog = new(new HttpClient(handler), Configuration());
+
+    _ = await catalog.GetAsync(TestContext.Current.CancellationToken);
+
+    Assert.DoesNotContain(handler.Requests, request =>
+        request.RequestUri!.AbsolutePath.Contains("/api/show", StringComparison.Ordinal)
+        || request.RequestUri.AbsolutePath.Contains("/api/ps", StringComparison.Ordinal));
+  }
 }

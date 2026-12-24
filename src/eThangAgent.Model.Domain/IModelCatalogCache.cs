@@ -34,7 +34,11 @@ public sealed record ModelCatalogSnapshot(
   ///     models the provider serves, or reports a safety-retention endpoint as plainly
   ///     zero-retention, which states a promise the provider does not make. Every earlier shape
   ///     is therefore a miss.</para>
-  public const int CurrentShapeVersion = 3;
+  ///     <para>Version 4 carries the context window and the modalities a local server's model
+  ///     list states. A snapshot written before the local catalog read them holds a window of
+  ///     zero for every model, which budgets a turn to nothing and shows the user a model that
+  ///     cannot run, so an earlier shape is a miss and is refetched.</para>
+  public const int CurrentShapeVersion = 4;
 
   /// <summary>True when this snapshot carries the entry shape this build depends on.
   ///     A legacy snapshot is not corrupt - it is simply not detailed enough to serve, and

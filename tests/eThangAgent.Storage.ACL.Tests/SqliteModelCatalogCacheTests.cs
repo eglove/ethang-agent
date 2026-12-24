@@ -153,7 +153,7 @@ public sealed class SqliteModelCatalogCacheTests : IDisposable
     // snapshot is served, and the absent members stay absent rather than being falsely
     // populated.
     const string sparseEnvelope =
-        "{\"ShapeVersion\":3,\"Entries\":[{\"ModelId\":\"google/gemini\",\"ProviderName\":\"Google\"," +
+        "{\"ShapeVersion\":4,\"Entries\":[{\"ModelId\":\"google/gemini\",\"ProviderName\":\"Google\"," +
         "\"PromptPricePerToken\":0.000001,\"PromptCacheReadPricePerToken\":null," +
         "\"CompletionPricePerToken\":0.000002,\"ContextLength\":128000,\"MaxCompletionTokens\":4096," +
         "\"SupportsToolUse\":true,\"SupportsVision\":false,\"SupportsTextOutput\":true," +
@@ -265,6 +265,38 @@ public sealed class SqliteModelCatalogCacheTests : IDisposable
 
     Assert.False(read.IsSuccess);
     Assert.Equal("CatalogCacheStaleShape", read.ErrorCode);
+  }
+
+  [Fact]
+  public async Task ReadAsync_AShapeThreeSnapshot_IsAStaleShape()
+  {
+    // Shape 3 predates the local catalog reading the context window off the server's model
+    // list, so a snapshot it wrote holds a window of zero for every local model. Serving it
+    // budgets those turns to nothing; refetching is the honest answer.
+    const string shapeThree =
+        "{\"ShapeVersion\":3,\"Entries\":[{\"ModelId\":\"qwen4-35b-a3b\",\"ProviderName\":\"local\"," +
+        "\"PromptPricePerToken\":null,\"PromptCacheReadPricePerToken\":null," +
+        "\"CompletionPricePerToken\":null,\"ContextLength\":0,\"MaxCompletionTokens\":0," +
+        "\"SupportsToolUse\":true,\"SupportsVision\":false,\"SupportsTextOutput\":true," +
+        "\"IntelligenceScore\":null,\"CodingScore\":null,\"AgenticScore\":null,\"LatencyMs\":null," +
+        "\"ThroughputTokensPerSec\":null,\"Description\":null,\"IsRouter\":false}]}";
+    AppDatabase db = new(_dbPath);
+    using (SqliteConnection connection = db.Open())
+    {
+      using SqliteCommand command = connection.CreateCommand();
+      command.CommandText =
+          "INSERT INTO model_catalog_cache (provider, payload_json, fetched_at) VALUES ('local|http://127.0.0.1:9931/', $p, $t);";
+      _ = command.Parameters.AddWithValue("$p", shapeThree);
+      _ = command.Parameters.AddWithValue("$t", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+      _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+    }
+
+    SqliteModelCatalogCache cache = new(db);
+    Result<ModelCatalogSnapshot> read = await cache.ReadAsync("local|http://127.0.0.1:9931/",
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Assert.False(read.IsSuccess);
+    Assert.Equal("CatalogCacheStaleShape", read.Error.Code);
   }
 
   [Fact]

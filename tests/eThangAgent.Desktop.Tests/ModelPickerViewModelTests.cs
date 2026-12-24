@@ -391,6 +391,16 @@ public class ModelPickerViewModelTests
   }
 
   [Fact]
+  public async Task AModelWhoseCatalogStatesNoWindow_ShowsTheContextAsUnknown_NotZero()
+  {
+    ModelPickerViewModel vm = await LoadAsync([Entry(context: 0)], [Model]).ConfigureAwait(true);
+
+    SelectedModelRow row = Assert.Single(vm.SelectedModels);
+    Assert.Contains(ProviderEvidenceRow.ContextUnknown, row.Detail, StringComparison.Ordinal);
+    Assert.DoesNotContain("0K", row.Detail, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public async Task ASelectedIdCarryingAVariantSuffix_FindsItsBaseModelsEndpoints()
   {
     ModelPickerViewModel vm = await LoadAsync([Entry(), Entry(modelId: Beta)],

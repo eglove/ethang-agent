@@ -82,7 +82,8 @@ public sealed class CatalogContextWindowSource(IModelProviderResolver resolver) 
     Result<IReadOnlyList<ModelProviderEntry>> entries =
         await catalog.Value.GetAsync(ct).ConfigureAwait(false);
     return entries.IsSuccess
-        ? entries.Value.Where(e => e.ModelId == baseModel).Max(e => (int?)e.ContextLength)
+        ? entries.Value.Where(e => e.ModelId == baseModel && e.ContextLength > 0)
+            .Max(e => (int?)e.ContextLength)
         : null;
   }
 }
