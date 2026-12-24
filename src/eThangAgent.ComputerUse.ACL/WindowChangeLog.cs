@@ -1,10 +1,12 @@
 namespace eThangAgent.ComputerUse.ACL;
 
 /// <summary>One recorded change between two samples of a window: what appeared and what
-///     disappeared, the watcher's own monotonic state id, and whether the change was
-///     transient (an element that appeared and disappeared before the model looked).</summary>
+///     disappeared, the watcher's own monotonic state id, whether the change was transient
+///     (an element that appeared and disappeared before the model looked), and the narration
+///     the change was given, or null when it has none.</summary>
 public sealed record ChangeEntry(DateTimeOffset At, string StateId, int Sequence,
-    IReadOnlyList<LedgerElementRef> Added, IReadOnlyList<LedgerElementRef> Removed, bool Transient);
+    IReadOnlyList<LedgerElementRef> Added, IReadOnlyList<LedgerElementRef> Removed, bool Transient,
+    string? Narration = null);
 
 /// <summary>The watcher's change gate and log for one window: a sample identical to the
 ///     previous one is discarded, a sample that differs yields one entry, and the log keeps
@@ -19,7 +21,7 @@ public sealed class WindowChangeLog
   public const int DefaultCapacity = 50;
 
   private readonly int _capacity;
-  private readonly Queue<ChangeEntry> _entries = new();
+  private readonly List<ChangeEntry> _entries = [];
   private readonly HashSet<LedgerElementRef> _addedSinceModelLook = [];
   private List<LedgerElementRef>? _previous;
   private int _sequence;
@@ -86,13 +88,30 @@ public sealed class WindowChangeLog
     int sequence = ++_sequence;
     ChangeEntry entry = new(at, "w-" + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
         sequence, added, remaining, transient);
-    _entries.Enqueue(entry);
+    _entries.Add(entry);
     while (_entries.Count > _capacity)
     {
-      _ = _entries.Dequeue();
+      _entries.RemoveAt(0);
     }
 
     return entry;
+  }
+
+  /// <summary>Stores the narration for the change with <paramref name="sequence"/>: the
+  ///     entry is replaced by a copy carrying the words. An unknown sequence, or words that
+  ///     are blank, leave the log unchanged.</summary>
+  public void AttachNarration(int sequence, string narration)
+  {
+    if (string.IsNullOrWhiteSpace(narration))
+    {
+      return;
+    }
+
+    int index = _entries.FindIndex(entry => entry.Sequence == sequence);
+    if (index >= 0)
+    {
+      _entries[index] = _entries[index] with { Narration = narration };
+    }
   }
 
   /// <summary>The changes recorded since the model last looked, oldest first.</summary>

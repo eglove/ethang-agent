@@ -2,7 +2,7 @@
   <PropertyGroup>
     <!-- Windows-only: the composition wires Windows ACLs (DPAPI credential protection,
          job-object containment) and AGENTS.md declares the harness Windows-only by design. -->
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>

@@ -20,12 +20,14 @@ namespace eThangAgent.ComputerUse.ACL;
 ///     targets resolve through the <see cref="FrameRegistry"/> against the newest
 ///     delivered frame (STALE_STATE on any miss) and travel to the broker as resolved
 ///     global screen points. The CancellationToken flows into the pipe client.</summary>
-public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAccess vision, bool ownsSupervisor = false) : IComputerAccess, IAsyncDisposable
+public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAccess vision, bool ownsSupervisor = false,
+    IChangeNarrator? narrator = null) : IComputerAccess, IAsyncDisposable
 {
   private readonly BrokerSupervisor _supervisor = supervisor ?? throw new ArgumentNullException(nameof(supervisor));
   private readonly IVisionAccess _vision = vision ?? throw new ArgumentNullException(nameof(vision));
+  private readonly IChangeNarrator? _narrator = narrator;
   private readonly ObservationLedger _ledger = new();
-  private readonly Dictionary<LedgerKey, WindowChangeLog> _changeLogs = [];
+  private readonly Dictionary<LedgerKey, WindowWatch> _changeLogs = [];
   private readonly Dictionary<LedgerKey, CancellationTokenSource> _watchers = [];
   private readonly Lock _changeGate = new();
   private readonly FrameRegistry _frames = new();
@@ -291,7 +293,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     WindowChangeLog? log;
     lock (_changeGate)
     {
-      _ = _changeLogs.TryGetValue(key, out log);
+      log = _changeLogs.TryGetValue(key, out WindowWatch? watch) ? watch.Log : null;
     }
 
     if (log is null)
@@ -316,7 +318,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     WindowChangeLog? log;
     lock (_changeGate)
     {
-      _ = _changeLogs.TryGetValue(key, out log);
+      log = _changeLogs.TryGetValue(key, out WindowWatch? watch) ? watch.Log : null;
     }
 
     string text = "no changes since your last look.";
@@ -410,25 +412,39 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
 
     List<LedgerElementRef> refs = [.. window.Capture.Elements.Select(static e =>
         new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds, e.Handle))];
-    WindowChangeLog log;
+    WindowWatch watch;
     lock (_changeGate)
     {
-      if (!_changeLogs.TryGetValue(key, out WindowChangeLog? existing))
+      if (!_changeLogs.TryGetValue(key, out WindowWatch? existing))
       {
-        existing = new WindowChangeLog();
+        existing = new WindowWatch(new WindowChangeLog(), NarrationFor(app));
         _changeLogs[key] = existing;
       }
 
-      log = existing;
+      watch = existing;
     }
 
-    lock (log)
+    ChangeEntry? change;
+    lock (watch.Log)
     {
-      _ = log.Observe(refs, DateTimeOffset.UtcNow);
+      change = watch.Log.Observe(refs, DateTimeOffset.UtcNow);
+    }
+
+    if (change is not null && watch.Narration is not null)
+    {
+      _ = Task.Run(() => watch.Narration.NarrateAsync(watch.Log, change, ct), CancellationToken.None);
     }
 
     return true;
   }
+
+  /// <summary>The window's narrator, or null when no narration seam is wired.</summary>
+  private ChangeNarration? NarrationFor(ComputerAppRef app) =>
+      _narrator is null ? null : new ChangeNarration(_narrator, ChangeNarration.WindowLabel(app));
+
+  /// <summary>One window's watcher state: the change log the samples feed and the narrator
+  ///     that puts the changes it records into words.</summary>
+  private sealed record WindowWatch(WindowChangeLog Log, ChangeNarration? Narration);
 
   /// <summary>Stops every background watcher.</summary>
   private void StopWatchers()

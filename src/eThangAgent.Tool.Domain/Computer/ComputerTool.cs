@@ -200,7 +200,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
   /// <summary>The changes contract: what the watcher's change log answers, and how an
   ///     observe result carries the same section.</summary>
   private const string ChangesContract =
-      " changes takes app_ref and returns what the background watcher saw change in that window since your last observation, without a full observe: one line per change naming how many elements were added and removed, one row per element, and a transient line when an element appeared and disappeared while you were thinking. An observe result carries the same section automatically when the watcher recorded changes since your last look. A window nothing changed in says so rather than returning an empty success.";
+      " changes takes app_ref and returns what the background watcher saw change in that window since your last observation, without a full observe: one line per change naming how many elements were added and removed, one row per element, and a transient line when an element appeared and disappeared while you were thinking. A change the harness has put into words carries a `what changed: <sentence>` line under its own line; a change with no words yet carries only its rows. An observe result carries the same section automatically when the watcher recorded changes since your last look. A window nothing changed in says so rather than returning an empty success.";
 
   /// <summary>The display contract: what a monitor ref observes, what it does NOT do (bring a
   ///     window forward or demand a foreground), and how a display is named.</summary>

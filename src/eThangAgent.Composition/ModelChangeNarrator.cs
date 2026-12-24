@@ -1,0 +1,92 @@
+using System.Text;
+using eThangAgent.ConversationDomain;
+using eThangAgent.ModelDomain;
+using eThangAgent.SharedKernel;
+using eThangAgent.ToolDomain;
+
+namespace eThangAgent.Composition;
+
+/// <summary>The narration seam over the session's own model provider: one recorded window
+///     change becomes one short request, and the answer is the words the change summary
+///     shows. The session model serves unless a narration model is configured, and that
+///     model is asked through the same provider, so a session stays on the provider it was
+///     opened on.
+///     <para>NULL IS NOTHING TO SAY: no model is serving yet, the provider refused, or the
+///     answer carried no words.</para></summary>
+public sealed class ModelChangeNarrator(Func<ModelConfig?> currentConfig, IModelProvider provider,
+    string? narrationModel = null) : IChangeNarrator
+{
+  /// <summary>The most output tokens one narration may spend.</summary>
+  public const int NarrationMaxTokens = 200;
+
+  private const string Instruction =
+      "Describe what changed in a desktop window in one short sentence of plain words, for someone who cannot see the screen. "
+      + "Say what the change means for the person using the window. Reply with the sentence only.";
+
+  private readonly Func<ModelConfig?> _currentConfig =
+      currentConfig ?? throw new ArgumentNullException(nameof(currentConfig));
+  private readonly IModelProvider _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+
+  /// <inheritdoc />
+  public async Task<string?> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)
+  {
+    ArgumentNullException.ThrowIfNull(request);
+    if (_currentConfig() is not { } session)
+    {
+      return null;
+    }
+
+    ModelRequest ask = new([new Message(Role.User, Describe(request), DateTimeOffset.UtcNow)],
+        SystemPrompt: Instruction);
+    Result<ModelResponse> response =
+        await _provider.SendAsync(NarrationConfig(session), ask, ct).ConfigureAwait(false);
+    return response.IsSuccess ? Words(response.Value.Content) : null;
+  }
+
+  /// <summary>The request's config: the session's own, with the configured narration model
+  ///     when one is named, a capped output budget, and no reasoning.</summary>
+  private ModelConfig NarrationConfig(ModelConfig session) => session with
+  {
+    ModelId = narrationModel is { Length: > 0 } chosen ? chosen : session.ModelId,
+    MaxTokens = Math.Min(session.MaxTokens, NarrationMaxTokens),
+    Effort = ReasoningEffort.None,
+  };
+
+  /// <summary>The answer's words, or null when it carried none.</summary>
+  private static string? Words(string? content) =>
+      string.IsNullOrWhiteSpace(content) ? null : content.Trim();
+
+  /// <summary>The change as the request states it: the window, the state id, and the
+  ///     elements that appeared and disappeared.</summary>
+  private static string Describe(ChangeNarrationRequest request)
+  {
+    StringBuilder text = new();
+    _ = text.Append("window: ").Append(request.Window)
+        .Append("\nchange: ").Append(request.StateId);
+    AppendElements(text, "appeared", request.Added);
+    AppendElements(text, "disappeared", request.Removed);
+    if (request.Transient)
+    {
+      _ = text.Append("\ntransient: an element appeared and disappeared while the window was not being looked at");
+    }
+
+    return text.ToString();
+  }
+
+  /// <summary>Appends one labelled list of elements, or nothing when the list is empty.</summary>
+  private static void AppendElements(StringBuilder text, string label, IReadOnlyList<NarratedElement> elements)
+  {
+    if (elements.Count == 0)
+    {
+      return;
+    }
+
+    _ = text.Append('\n').Append(label).Append(':');
+    foreach (NarratedElement element in elements)
+    {
+      _ = text.Append("\n  ").Append(element.Title.Length == 0
+          ? element.Role
+          : element.Role + " \"" + element.Title + "\"");
+    }
+  }
+}

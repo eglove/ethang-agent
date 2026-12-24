@@ -13,6 +13,7 @@ public static class AgentPreferenceKeys
   public const string MaxConcurrentAgents = "subagent_max_concurrent_agents";
   public const string DefaultModel = "subagent_default_model";
   public const string ComputerUseEnabled = "computer_use_enabled";
+  public const string NarrationModel = "computer_narration_model";
   public const string VerificationGateEnabled = "verification_gate_enabled";
   public const string SkillRegistryDefaultTarget = "skill_registry:default_target";
   public const string WatchdogTickInterval = "subagent_watchdog_tick_interval";
@@ -60,6 +61,7 @@ public static class AgentSettingsLoader
     string? cloudflareApiToken = await preferences.GetAsync(CloudflareSettings.ApiTokenPreferenceKey).ConfigureAwait(false);
     string? cloudflareGatewayId = await preferences.GetAsync(CloudflareSettings.GatewayIdPreferenceKey).ConfigureAwait(false);
     string? localServerBaseUrl = await preferences.GetAsync(LocalServerSettings.BaseUrlPreferenceKey).ConfigureAwait(false);
+    string? narrationModel = await preferences.GetAsync(AgentPreferenceKeys.NarrationModel).ConfigureAwait(false);
 
     bool computerUse;
     AgentRunOptions subAgents;
@@ -94,7 +96,8 @@ public static class AgentSettingsLoader
         Watchdog: watchdog,
         SkillRegistryDefaultTarget: registryTarget,
         Cloudflare: BindCloudflare(cloudflareAccountId, cloudflareApiToken, cloudflareGatewayId),
-        LocalServer: BindLocalServer(localServerBaseUrl));
+        LocalServer: BindLocalServer(localServerBaseUrl),
+        NarrationModel: string.IsNullOrWhiteSpace(narrationModel) ? null : narrationModel);
   }
 
   /// <summary>The stored local-server address, or null when no preference holds one.

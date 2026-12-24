@@ -658,42 +658,28 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
 
   // ---- raster ----
 
+  /// <summary>Captures one window's raster through the capture seam and renders it as the
+  ///     wire's screenshot object: the raster's own pixel size, its blank verdict, and the
+  ///     PNG bytes - empty when the frame is blank, because a blank frame carries nothing to
+  ///     look at. Null when no raster could be captured at all.</summary>
   private static JsonElement? CaptureRaster(nint target, NativeRect rect)
   {
     try
     {
-      using Bitmap bmp = new(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
-      using Graphics graphics = Graphics.FromImage(bmp);
-      nint hdc = graphics.GetHdc();
-      try
+      if (WindowCapture.Capture(target, rect.Width, rect.Height) is not { } raster)
       {
-        _ = WindowCapture.PrintWindow(target, hdc, 0x00000002 /* PW_RENDERFULLCONTENT */);
-      }
-      finally
-      {
-        graphics.ReleaseHdc(hdc);
+        return null;
       }
 
-      bool blank;
-      byte[] pixels = new byte[rect.Width * rect.Height * 4];
-      BitmapData data = bmp.LockBits(new Rectangle(0, 0, rect.Width, rect.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-      try
-      {
-        Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
-      }
-      finally
-      {
-        bmp.UnlockBits(data);
-      }
-
-      blank = WindowCapture.IsBlank(pixels, rect.Width * 4, rect.Height);
+      bool blank = WindowCapture.IsBlank(raster.Bgra, raster.Width * 4, raster.Height);
+      using Bitmap bmp = WindowCapture.ToBitmap(raster);
       using MemoryStream ms = new();
       bmp.Save(ms, ImageFormat.Png);
       return JsonSerializer.SerializeToElement(new
       {
         data = blank ? string.Empty : Convert.ToBase64String(ms.ToArray()),
-        width = rect.Width,
-        height = rect.Height,
+        width = raster.Width,
+        height = raster.Height,
         blank,
       });
     }

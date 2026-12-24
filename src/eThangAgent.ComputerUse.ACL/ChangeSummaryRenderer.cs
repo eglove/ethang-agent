@@ -25,6 +25,11 @@ public static class ChangeSummaryRenderer
       _ = text.Append('\n').Append("  ").Append(entry.StateId).Append(": ")
           .Append(entry.Added.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" added, ")
           .Append(entry.Removed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" removed");
+      if (entry.Narration is { Length: > 0 } narration)
+      {
+        _ = text.Append("\n    what changed: ").Append(narration);
+      }
+
       foreach (LedgerElementRef element in entry.Added)
       {
         _ = text.Append("\n    + ").Append(Row(element));

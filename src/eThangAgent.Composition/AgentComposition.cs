@@ -999,7 +999,14 @@ public static class AgentComposition
             new BrokerRegistry(
                 () => Path.Combine(AppContext.BaseDirectory, "eThangAgent.ComputerUse.Host.exe"),
                 BrokerRegistry.DefaultPipeNameFor),
-            new VisionAccess()))
+            new VisionAccess(),
+            sp.GetRequiredService<IChangeNarrator>()))
+        // The narration seam over the session's own provider: the session model serves unless
+        // a narration model is configured.
+        .AddSingleton<IChangeNarrator>(sp => new ModelChangeNarrator(
+            () => sp.GetService<RootAgentHolder>()?.CurrentConfig,
+            sp.GetRequiredService<IModelProvider>(),
+            settings.NarrationModel))
         .AddSingleton<SessionModelPreferences>()
         // The vision fact an image-bearing surface answers from when no turn runs in this
         // container: the app hands every turn to a conversation host, so the root agent here is

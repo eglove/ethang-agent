@@ -112,7 +112,8 @@ public sealed record AgentSettings(
     string? WorkspaceId = null,
     string? PathTools = null,
     CloudflareSettings? Cloudflare = null,
-    LocalServerSettings? LocalServer = null)
+    LocalServerSettings? LocalServer = null,
+    string? NarrationModel = null)
 {
   // Watchdog (W1.2): null means no SubAgent:Watchdog configuration — the host watchdog
   // runs WatchdogOptions.Default. The value travels to the child host inside the

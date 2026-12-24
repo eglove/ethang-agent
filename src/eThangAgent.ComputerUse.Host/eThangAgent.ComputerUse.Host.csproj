@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <!-- M10: LibraryImport's source generator emits unsafe code (ours contains none);
          this flag exists solely so the generator output compiles. -->
@@ -34,5 +34,8 @@
     <!-- The UIA tree walk and element operations run through FlaUI's UIA3 client
          (raw COM UIA3, no WPF profile needed). -->
     <PackageReference Include="FlaUI.UIA3" Version="5.0.0" />
+    <!-- Direct3D11 for the Windows.Graphics.Capture frame pool: the platform hands frames
+         over as D3D11 textures, which Vortice's device and texture types carry. -->
+    <PackageReference Include="Vortice.Direct3D11" Version="3.9.0" />
   </ItemGroup>
 </Project>
