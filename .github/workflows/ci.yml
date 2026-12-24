@@ -337,8 +337,8 @@ jobs:
           dotnet @arguments
           exit $LASTEXITCODE
 
-      # The score this run measured, written for the ratchet job: a score above the checked-in
-      # baseline raises it, and the ratchet commits the raise.
+      # The whole number this run measured, rounded down, written for the ratchet job: the
+      # ratchet raises a checked-in baseline to it when the previous run measured the same.
       - name: Record the mutation score
         if: success() || failure()
         shell: pwsh
@@ -359,7 +359,7 @@ jobs:
             }
           }
           if ($detected + $undetected -eq 0) { Write-Host 'mutation score: no mutants in scope'; exit 0 }
-          $score = [math]::Round(100 * $detected / ($detected + $undetected), 2)
+          $score = [int][math]::Floor(100 * $detected / ($detected + $undetected))
           Write-Host "mutation score: $score %"
           New-Item -ItemType Directory -Force -Path artifacts/mutation-scores | Out-Null
           @{ project = '${{ matrix.project }}'; score = $score } | ConvertTo-Json | Set-Content "artifacts/mutation-scores/${{ matrix.project }}.json"
@@ -489,9 +489,10 @@ jobs:
           advanced-security: false
           annotations: true
 
-  # The ratchet: a run that beat a checked-in baseline raises it, and the raise is committed
-  # back so the next run is held to it. [skip ci] keeps the commit from starting a run of
-  # its own.
+  # The ratchet: a checked-in baseline rises to a whole number two consecutive master runs
+  # both reached, and the raise is committed back so the next run is held to it. A score one
+  # run reached alone never raises the gate. [skip ci] keeps the commit from starting a run
+  # of its own.
   ratchet:
     name: Ratchet baselines
     needs: [coverage, mutation]
@@ -501,12 +502,18 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      actions: read
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
 
       - name: Download coverage baseline
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -521,22 +528,25 @@ jobs:
           path: artifacts/ratchet/scores
           merge-multiple: true
 
-      - name: Apply the ratchet
+      - name: Download the previous run's mutation scores
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          $raised = $false
-          $baseline = Get-Content mutation-baseline.json -Raw | ConvertFrom-Json
-          foreach ($file in Get-ChildItem artifacts/ratchet/scores -Filter *.json) {
-            $entry = Get-Content $file.FullName -Raw | ConvertFrom-Json
-            $was = $baseline.projects.PSObject.Properties[$entry.project].Value
-            $value = [math]::Floor([double]$entry.score)
-            if ($null -eq $was -or $value -gt $was) {
-              Write-Host "mutation baseline: $($entry.project) $was -> $value"
-              $baseline.projects | Add-Member -NotePropertyName $entry.project -NotePropertyValue ([int]$value) -Force
-              $raised = $true
-            }
-          }
-          if ($raised) { $baseline | ConvertTo-Json -Depth 5 | Set-Content mutation-baseline.json }
+          $previous = gh run list --workflow ci.yml --branch master --status success --limit 1 --json databaseId --jq '.[0].databaseId'
+          if (-not $previous) { Write-Host 'no previous successful run on master'; exit 0 }
+          gh run download $previous --pattern 'mutation-score-*' --dir artifacts/ratchet/previous
+          if ($LASTEXITCODE -ne 0) { Write-Host "no mutation scores in run $previous" }
+
+      - name: Apply the mutation ratchet
+        run: >-
+          dotnet run --project tools/eThangAgent.MutationGate -c Release -- --baseline mutation-baseline.json
+          --scores artifacts/ratchet/scores --previous artifacts/ratchet/previous
+
+      - name: Apply the coverage ratchet
+        shell: pwsh
+        run: |
           $measured = (Get-Content artifacts/ratchet/coverage-baseline.json -Raw).Trim()
           if ($measured -ne (Get-Content coverage-baseline.json -Raw).Trim()) {
             Write-Host 'coverage baseline raised'
