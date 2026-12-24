@@ -31,6 +31,7 @@
     <Project Path="tests/eThangAgent.ImageComposition.ACL.Tests/eThangAgent.ImageComposition.ACL.Tests.csproj" />
     <Project Path="tests/eThangAgent.Presentation.ACL.Tests/eThangAgent.Presentation.ACL.Tests.csproj" />
     <Project Path="tests/eThangAgent.Vision.ACL.Tests/eThangAgent.Vision.ACL.Tests.csproj" />
+    <Project Path="tests/eThangAgent.MutationGate.Tests/eThangAgent.MutationGate.Tests.csproj" />
   </Folder>
   <Project Path="src/eThangAgent.Agent.Application/eThangAgent.Agent.Application.csproj" />
   <Project Path="src/eThangAgent.Analyzers/eThangAgent.Analyzers.csproj" />
@@ -86,6 +87,7 @@
   <Project Path="tests/eThangAgent.Installer.Tests/eThangAgent.Installer.Tests.csproj" />
   <Folder Name="/tools/">
     <Project Path="tools/eThangAgent.CoverageGate/eThangAgent.CoverageGate.csproj" />
+    <Project Path="tools/eThangAgent.MutationGate/eThangAgent.MutationGate.csproj" />
     <Project Path="tools/eThangAgent.Release/eThangAgent.Release.csproj" />
   </Folder>
 </Solution>
