@@ -192,10 +192,10 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
   public JsonElement? CaptureApp(JsonElement? parameters)
   {
     int pid = RequestPid(parameters);
-    bool includeScreenshot = parameters is { } p && p.TryGetProperty("include_screenshot", out JsonElement shotEl)
-        && shotEl.ValueKind == JsonValueKind.True;
+    bool includeScreenshot = RequestFlag(parameters, "include_screenshot");
     bool forceFull = parameters is { } pf && pf.TryGetProperty("snapshot_mode", out JsonElement modeEl)
         && modeEl.ValueKind == JsonValueKind.String && modeEl.GetString() == "force_full";
+    bool rasterSample = RequestFlag(parameters, "raster_sample");
 
     int? requestedOffset = RequestInt(parameters, "offset");
     int? requestedLimit = RequestInt(parameters, "limit");
@@ -208,9 +208,13 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     ReadAppRef(parameters, out string? reqName, out string? reqAumid, out int? reqWindowId);
     CaptureRequest request = new(pid, includeScreenshot, forceFull, reqName, reqAumid, reqWindowId,
         requestedOffset ?? 0, requestedLimit ?? UiaWalkWindow.DefaultLimit,
-        Paged: requestedOffset is not null || requestedLimit is not null);
+        Paged: requestedOffset is not null || requestedLimit is not null, rasterSample);
     return CaptureResolved(request);
   }
+
+  /// <summary>True when the request carries the named flag as JSON true.</summary>
+  private static bool RequestFlag(JsonElement? parameters, string name) =>
+      parameters is { } p && p.TryGetProperty(name, out JsonElement el) && el.ValueKind == JsonValueKind.True;
 
   /// <summary>The optional monitor selector in app_ref: the display index, or null when the
   ///     ref names an app.</summary>
@@ -377,7 +381,8 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       int? WindowId,
       int Offset,
       int Limit,
-      bool Paged);
+      bool Paged,
+      bool RasterSample);
 
   private JsonElement? CaptureResolved(CaptureRequest request)
   {
@@ -413,7 +418,9 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     }
 
     string stateId = NewStateId();
-    JsonElement? screenshot = request.IncludeScreenshot ? CaptureRaster(target, rect) : null;
+    WindowRaster? raster = CaptureRasterFor(request, target, rect);
+    JsonElement? screenshot = request.IncludeScreenshot ? ScreenshotObject(raster) : null;
+    JsonElement? rasterSample = request.RasterSample ? RasterSampleObject(raster) : null;
 
     // F9: serialize this walk's table, then diff against the last ACCEPTED one.
     List<string> fingerprints = FingerprintsFor(walk);
@@ -451,6 +458,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       element_truncated = window.Truncated,
       pointer = PointerObject(stateId),
       screenshot,
+      raster_sample = rasterSample,
     };
     return JsonSerializer.SerializeToElement(envelope);
   }
@@ -658,49 +666,70 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
 
   // ---- raster ----
 
-  private static JsonElement? CaptureRaster(nint target, NativeRect rect)
+  /// <summary>The window's raster when the request asked for pixels of any kind: the
+  ///     screenshot and the raster sample are both read from it. Null when the request asked
+  ///     for none, or when no raster could be captured.</summary>
+  private WindowRaster? CaptureRasterFor(CaptureRequest request, nint target, NativeRect rect) =>
+      request.IncludeScreenshot || request.RasterSample
+          ? CaptureWindow(target, rect.Width, rect.Height)
+          : null;
+
+  /// <summary>Captures one window's raster through the capture seam. Virtual so the wire an
+  ///     observation builds from a raster is asserted without a live desktop.</summary>
+  internal virtual WindowRaster? CaptureWindow(nint window, int width, int height)
   {
     try
     {
-      using Bitmap bmp = new(rect.Width, rect.Height, PixelFormat.Format32bppArgb);
-      using Graphics graphics = Graphics.FromImage(bmp);
-      nint hdc = graphics.GetHdc();
-      try
-      {
-        _ = WindowCapture.PrintWindow(target, hdc, 0x00000002 /* PW_RENDERFULLCONTENT */);
-      }
-      finally
-      {
-        graphics.ReleaseHdc(hdc);
-      }
-
-      bool blank;
-      byte[] pixels = new byte[rect.Width * rect.Height * 4];
-      BitmapData data = bmp.LockBits(new Rectangle(0, 0, rect.Width, rect.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-      try
-      {
-        Marshal.Copy(data.Scan0, pixels, 0, pixels.Length);
-      }
-      finally
-      {
-        bmp.UnlockBits(data);
-      }
-
-      blank = WindowCapture.IsBlank(pixels, rect.Width * 4, rect.Height);
-      using MemoryStream ms = new();
-      bmp.Save(ms, ImageFormat.Png);
-      return JsonSerializer.SerializeToElement(new
-      {
-        data = blank ? string.Empty : Convert.ToBase64String(ms.ToArray()),
-        width = rect.Width,
-        height = rect.Height,
-        blank,
-      });
+      return WindowCapture.Capture(window, width, height);
     }
     catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
     {
       return null; // raster unavailable; the observation carries no screenshot key
     }
+  }
+
+  /// <summary>The wire's screenshot object for a captured raster: the raster's own pixel
+  ///     size, its blank verdict, and the PNG bytes - empty when the frame is blank, because
+  ///     a blank frame carries nothing to look at. Null when no raster was captured.</summary>
+  private static JsonElement? ScreenshotObject(WindowRaster? raster)
+  {
+    if (raster is null)
+    {
+      return null;
+    }
+
+    bool blank = WindowCapture.IsBlank(raster.Bgra, raster.Width * 4, raster.Height);
+    using Bitmap bmp = WindowCapture.ToBitmap(raster);
+    using MemoryStream ms = new();
+    bmp.Save(ms, ImageFormat.Png);
+    return JsonSerializer.SerializeToElement(new
+    {
+      data = blank ? string.Empty : Convert.ToBase64String(ms.ToArray()),
+      width = raster.Width,
+      height = raster.Height,
+      blank,
+    });
+  }
+
+  /// <summary>The wire's raster sample for a captured raster: the raster's pixel size, the
+  ///     grid the colours were taken on, and one RGB triple per cell as base64. Null when no
+  ///     raster was captured.</summary>
+  private static JsonElement? RasterSampleObject(WindowRaster? raster)
+  {
+    if (raster is null)
+    {
+      return null;
+    }
+
+    (int columns, int rows, byte[] rgb) = WindowCapture.SampleRaster(raster);
+    return JsonSerializer.SerializeToElement(new
+    {
+      width = raster.Width,
+      height = raster.Height,
+      columns,
+      rows,
+      data = Convert.ToBase64String(rgb),
+    });
   }
 
   /// <summary>Captures one display's pixels from the screen. A display has no window to

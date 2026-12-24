@@ -999,7 +999,16 @@ public static class AgentComposition
             new BrokerRegistry(
                 () => Path.Combine(AppContext.BaseDirectory, "eThangAgent.ComputerUse.Host.exe"),
                 BrokerRegistry.DefaultPipeNameFor),
-            new VisionAccess()))
+            new VisionAccess(),
+            sp.GetRequiredService<IChangeNarrator>()))
+        // The narration seam over the session's own provider: the session model serves unless
+        // a narration model is configured.
+        .AddSingleton<WorkspaceModelCarrier>()
+        .AddSingleton<IChangeNarrator>(sp => new ModelChangeNarrator(
+            () => sp.GetService<RootAgentHolder>()?.CurrentConfig,
+            sp.GetRequiredService<IModelProvider>(),
+            sp.GetService<WorkspaceModelCarrier>()?.Narration ?? settings.NarrationModel,
+            sp.GetService<IModelProviderResolver>()))
         .AddSingleton<SessionModelPreferences>()
         // The vision fact an image-bearing surface answers from when no turn runs in this
         // container: the app hands every turn to a conversation host, so the root agent here is
@@ -1298,7 +1307,11 @@ public static class AgentComposition
                // The ticked PATH tools (plan #209) travel for the same reason: the prompt is
                // built host-side, so a list that stayed in the app would leave the announced
                // tools silent in the only process that serves the model.
-               .WithPathTools(sp.GetRequiredService<PathToolsCarrier>().Stored),
+               .WithPathTools(sp.GetRequiredService<PathToolsCarrier>().Stored)
+               // The narration model is workspace-scoped, and the host runs the computer tool:
+               // a choice that stayed in the app would leave the host narrating with the
+               // session's own model.
+               .WithNarrationModel(sp.GetRequiredService<WorkspaceModelCarrier>().Narration),
               sp.GetRequiredService<AppDatabase>().DatabasePath,
               // Host-health notices surface on the session transcript when the host UI
               // has attached its notice sink; headless hosts drop them.

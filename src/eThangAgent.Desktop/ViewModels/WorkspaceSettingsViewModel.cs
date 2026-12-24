@@ -64,6 +64,7 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
   ///     constructed without one.</summary>
   public string WorkspaceRoot { get; }
 
+
   public IRelayCommand PickSessionFileCommand { get; }
 
   public IRelayCommand PickSkillDirectoryCommand { get; }
@@ -113,7 +114,16 @@ internal sealed partial class WorkspaceSettingsViewModel : ObservableObject
     PickWorkflowDirectoryCommand = new RelayCommand(() => WorkflowDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
     PickTrustedDirectoryCommand = new RelayCommand(() => TrustedDirectoryPickRequested?.Invoke(this, EventArgs.Empty));
     SaveCommand = new RelayCommand(Save);
+    SeedRows(workspaceSessionFiles, workspaceSkillDirectories, workspaceWorkflowDirectories,
+        trustedDirectories);
+  }
 
+  /// <summary>Seeds the four editable lists from the rows the host read.</summary>
+  private void SeedRows(IReadOnlyList<SessionFileEntry> workspaceSessionFiles,
+      IReadOnlyList<SessionFileEntry> workspaceSkillDirectories,
+      IReadOnlyList<SessionFileEntry>? workspaceWorkflowDirectories,
+      IReadOnlyList<TrustedDirectoryEntry> trustedDirectories)
+  {
     foreach (SessionFileEntry entry in workspaceSessionFiles)
     {
       SessionFiles.Add(new SessionFileRow(entry.Path, entry.Enabled));

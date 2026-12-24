@@ -59,7 +59,7 @@
                 Command="{Binding ShowModelPageCommand}" IsVisible="{Binding HasModel}">
           <StackPanel Orientation="Horizontal" Spacing="10">
             <lucide:LucideIcon Kind="SlidersHorizontal" Size="16"/>
-            <TextBlock Text="Model" VerticalAlignment="Center"/>
+            <TextBlock Text="Models" VerticalAlignment="Center"/>
           </StackPanel>
         </Button>
         <Button x:Name="WorkspacePageButton" Classes="nav-item" Classes.selected="{Binding IsWorkspacePage}"
@@ -80,8 +80,8 @@
         <ScrollViewer x:Name="ModelPageScroll" IsVisible="{Binding IsModelPage}">
           <StackPanel x:Name="ModelPageContent" Spacing="16" Margin="24,20,24,24">
             <StackPanel Spacing="4">
-              <TextBlock Classes="page-title" Text="Model"/>
-              <TextBlock Classes="muted" Text="What runs for this agent, how it is routed, and how it reasons."/>
+              <TextBlock Classes="page-title" Text="Models"/>
+              <TextBlock Classes="muted" Text="What runs for this workspace, how it is routed, and how it reasons."/>
             </StackPanel>
 
             <Border Classes="card">
@@ -151,6 +151,29 @@
               </StackPanel>
             </Border>
 
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section-title" Text="Other models in this workspace"/>
+                <TextBlock Classes="muted" Text="The model a model-launched sibling runs on, and the model the computer tool's change narration is asked through. Each is this workspace's own choice; a row left unset falls back to what its caption states."/>
+                <ItemsControl x:Name="WorkspaceModelList" ItemsSource="{Binding ModelChoices.Models}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:WorkspaceModelRow">
+                      <Grid ColumnDefinitions="150,*,Auto,Auto" ColumnSpacing="8" Margin="0,2">
+                        <TextBlock Grid.Column="0" Text="{Binding Label}" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{Binding Caption}" Classes="muted" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding Caption}"/>
+                        <Button Grid.Column="2" Content="Choose"
+                                Command="{Binding $parent[ItemsControl].DataContext.ModelChoices.ChooseCommand}"
+                                CommandParameter="{Binding Target}"/>
+                        <Button Grid.Column="3" Content="Clear"
+                                Command="{Binding $parent[ItemsControl].DataContext.ModelChoices.ClearCommand}"
+                                CommandParameter="{Binding Target}"/>
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Classes="section-title" Text="Routing and retention"/>

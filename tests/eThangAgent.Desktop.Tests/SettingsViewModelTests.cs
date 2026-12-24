@@ -32,7 +32,7 @@ public class SettingsViewModelTests
     Assert.Equal(
         [
             "CloudflareAccountId", "CloudflareApiToken", "CloudflareGatewayId", "CommitStyle",
-            "ComputerUse", "DefaultModelText", "GlobalSessionFiles", "GlobalSkillDirectories",
+            "ComputerUse", "GlobalSessionFiles", "GlobalSkillDirectories",
             "GlobalWorkflowDirectories", "LanguageServersPage", "LocalServerBaseUrl",
             "LocalServerDiscovery",
             "MaxConcurrentAgentsText", "OpenRouterBaseUrlText",

@@ -189,7 +189,7 @@ internal sealed partial class MainViewModel
     await RestorePinnedModelAsync(session, cellVm).ConfigureAwait(true);
     await RestoreSessionPreferencesAsync(session, cellVm).ConfigureAwait(true);
     ApplyLaunchChoice(session, cellVm, new AgentLaunchPresentation(request.Label,
-        request.Choice));
+        request.Choice ?? await ReadSubAgentModelChoiceAsync(session.WorkspaceRoot).ConfigureAwait(true)));
     await cellVm.SeedUsageAsync(ct).ConfigureAwait(true);
     cellVm.Transcript.Restore(session.Conversation.Messages);
 

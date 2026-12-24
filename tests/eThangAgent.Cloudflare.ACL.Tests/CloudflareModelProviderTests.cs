@@ -30,8 +30,10 @@ public class CloudflareModelProviderTests
 
   private static ModelConfig Model(bool acceptsImageInput = false,
       ModelVariant variant = ModelVariant.Standard,
-      RetentionPolicy retention = RetentionPolicy.ZeroDataRetention)
+      RetentionPolicy retention = RetentionPolicy.ZeroDataRetention,
+      ReasoningEffort? effort = null)
       => ModelConfig.Create(ModelId, 256, 0.7f, 4096,
+          effort: effort,
           acceptsImageInput: acceptsImageInput,
           variant: variant,
           retention: retention).Value!;
@@ -321,6 +323,68 @@ public class CloudflareModelProviderTests
   }
 
   // ── the factory ─────────────────────────────────────────────────────────
+
+  // ── reasoning models ────────────────────────────────────────────────────
+
+  [Fact]
+  public async Task AConfigThatAsksForNoReasoning_SendsTheThinkingOffTemplateOverride()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(PlainResult);
+
+    Result<ModelResponse> sent = await Provider(handler).SendAsync(
+        Model(effort: ReasoningEffort.None), new ModelRequest([]),
+        TestContext.Current.CancellationToken);
+
+    Assert.True(sent.IsSuccess, sent.Error?.Message);
+    JsonElement kwargs = Body(handler).GetProperty("chat_template_kwargs");
+    Assert.False(kwargs.GetProperty("enable_thinking").GetBoolean());
+  }
+
+  [Fact]
+  public async Task AConfigThatStatesNoEffort_SendsNoTemplateOverride()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(PlainResult);
+
+    Result<ModelResponse> sent = await Provider(handler).SendAsync(
+        Model(), new ModelRequest([]), TestContext.Current.CancellationToken);
+
+    Assert.True(sent.IsSuccess, sent.Error?.Message);
+    Assert.False(Body(handler).TryGetProperty("chat_template_kwargs", out _));
+  }
+
+  [Fact]
+  public async Task AResponseInTheChatCompletionShape_ReturnsItsTextAndItsReasoning()
+  {
+    string body = Result(
+        "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\","
+        + "\"content\":\"hello\",\"reasoning_content\":\"weighing it\"},"
+        + "\"finish_reason\":\"stop\"}]}");
+
+    Result<ModelResponse> sent = await Provider(FakeHttpMessageHandler.Json(body))
+        .SendAsync(Model(), new ModelRequest([]), TestContext.Current.CancellationToken);
+
+    Assert.True(sent.IsSuccess, sent.Error?.Message);
+    Assert.Equal("hello", sent.Value.Content);
+    Assert.Equal("weighing it", sent.Value.Reasoning);
+    Assert.Equal(FinishReason.Stop, sent.Value.FinishReason);
+  }
+
+  [Fact]
+  public async Task AReasoningOnlyResponse_ReturnsNoText_AndKeepsTheReasoningThatAteTheBudget()
+  {
+    string body = Result(
+        "{\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\","
+        + "\"content\":null,\"reasoning_content\":\"still thinking\"},"
+        + "\"finish_reason\":\"length\"}]}");
+
+    Result<ModelResponse> sent = await Provider(FakeHttpMessageHandler.Json(body))
+        .SendAsync(Model(), new ModelRequest([]), TestContext.Current.CancellationToken);
+
+    Assert.True(sent.IsSuccess, sent.Error?.Message);
+    Assert.Null(sent.Value.Content);
+    Assert.Equal("still thinking", sent.Value.Reasoning);
+    Assert.Equal(FinishReason.Length, sent.Value.FinishReason);
+  }
 
   [Fact]
   public async Task TheFactory_CreatesAProviderThatCallsTheConfiguredAccount()

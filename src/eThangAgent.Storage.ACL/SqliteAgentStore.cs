@@ -28,6 +28,7 @@ public sealed class SqliteAgentStore(
   private const string CompletedEventType = "completed";
   private const string ReasoningEventType = "reasoning";
   private const string UsageEventType = "usage";
+  private const string TurnMeasuredEventType = "turn_measured";
 
   /// <summary>One persisted content part: the meta_json entry shape. Concrete by design -
   ///     System.Text.Json cannot deserialize the abstract MessagePart.
@@ -620,6 +621,7 @@ public sealed class SqliteAgentStore(
         CompletedEventType => JsonSerializer.Deserialize<AgentCompleted>(row.PayloadJson),
         ReasoningEventType => JsonSerializer.Deserialize<AgentReasoningRecorded>(row.PayloadJson),
         UsageEventType => JsonSerializer.Deserialize<AgentUsageRecorded>(row.PayloadJson),
+        TurnMeasuredEventType => JsonSerializer.Deserialize<AgentTurnMeasured>(row.PayloadJson),
         _ => null,
       };
       if (domainEvent is null)
@@ -641,6 +643,7 @@ public sealed class SqliteAgentStore(
         AgentCompleted => CompletedEventType,
         AgentReasoningRecorded => ReasoningEventType,
         AgentUsageRecorded => UsageEventType,
+        AgentTurnMeasured => TurnMeasuredEventType,
         _ => throw new InvalidOperationException(
               $"unknown agent domain event type {domainEvent.GetType().Name}"),
       };

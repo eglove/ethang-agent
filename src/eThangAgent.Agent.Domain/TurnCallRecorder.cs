@@ -26,9 +26,22 @@ internal sealed class TurnCallRecorder(Agent agent, Agent.TurnState state, TurnC
         : tool;
   }
 
-  /// <summary>Runs one resolved tool under the serving model's ambient scope.</summary>
-  public Task<ToolResult> RunToolAsync(string name, string arguments, ITool tool,
-      CancellationToken ct) => agent.ExecuteToolAsync(name, arguments, tool, ct);
+  /// <summary>Runs one resolved tool under the serving model's ambient scope, and counts
+  ///     the call and its wall time into the turn's measurement.</summary>
+  public async Task<ToolResult> RunToolAsync(string name, string arguments, ITool tool,
+      CancellationToken ct)
+  {
+    long started = System.Diagnostics.Stopwatch.GetTimestamp();
+    try
+    {
+      return await agent.ExecuteToolAsync(name, arguments, tool, ct).ConfigureAwait(false);
+    }
+    finally
+    {
+      state.ToolCalls++;
+      state.ToolMs += (long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    }
+  }
 
   /// <summary>Writes one call's result into the conversation, images included.</summary>
   public void RecordToolResult(string callId, ToolResult result)

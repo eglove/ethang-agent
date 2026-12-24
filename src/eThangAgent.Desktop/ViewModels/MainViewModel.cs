@@ -455,10 +455,6 @@ internal sealed partial class MainViewModel : ObservableObject
   public string? ConfiguredMaxConcurrentAgents =>
       _settings?.SubAgents.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture);
 
-  /// <summary>The default sub-agent model the settings modal prefills (null when
-  ///     unset — spawns must then pass a model explicitly).</summary>
-  public string? ConfiguredDefaultModel => _settings?.SubAgents.DefaultModel;
-
   /// <summary>The watchdog tick-interval text the settings modal prefills in constant
   ///     format (null when the knob is unset — the watchdog default applies).</summary>
   /// <summary>The configured root-turn idle bound as constant-format text, or null when
@@ -1503,7 +1499,7 @@ internal sealed partial class MainViewModel : ObservableObject
     try
     {
       subAgents = AgentRunConfiguration.Bind(
-          Normalize(update.DefaultModelText),
+          null,
           Normalize(update.MaxConcurrentAgentsText)
               ?? AgentSettingsDefaults.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture),
           Normalize(update.RootTurnIdleText));
@@ -1770,6 +1766,108 @@ internal sealed partial class MainViewModel : ObservableObject
         save.TrustedDirectories);
 
     return Result.Success(true);
+  }
+
+  /// <summary>The two model choices one workspace holds beside its main model, for the Models
+  ///     page.</summary>
+  /// <param name="workspaceRoot">The workspace the choices are keyed by.</param>
+  public async Task<WorkspaceModelChoices> ReadWorkspaceModelChoicesAsync(string workspaceRoot)
+      => new(
+          await ReadWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(workspaceRoot)).ConfigureAwait(true),
+          await ReadWorkspaceModelAsync(WorkspaceModelPreferences.NarrationKey(workspaceRoot)).ConfigureAwait(true));
+
+  /// <summary>The single-choice model search a model choice is picked from, or null when no
+  ///     catalog is reachable.</summary>
+  public ModelPickerViewModel? BuildModelSearch() =>
+      SelectedTabCatalogLoader is { } loadCatalog
+          ? new ModelPickerViewModel(loadCatalog, [], vendors: OfferedModelVendors,
+              sessionVendor: PreferredProviderId)
+          {
+            SingleChoice = true,
+          }
+          : null;
+
+  /// <summary>One workspace model row as stored, or null when the workspace chose none. A
+  ///     stored value that does not parse reads as no choice.</summary>
+  /// <param name="key">The preference key.</param>
+  private async Task<ModelSelectionEntry?> ReadWorkspaceModelAsync(string key)
+  {
+    if (AppPreferences is null)
+    {
+      return null;
+    }
+
+    string? stored = await AppPreferences.GetAsync(key).ConfigureAwait(true);
+    Result<ModelSelectionEntry?> parsed = WorkspaceModelPreferences.Parse(stored);
+    return parsed.IsSuccess ? parsed.Value : null;
+  }
+
+  /// <summary>The model choice a model-launched sibling runs on: the workspace's default
+  ///     sub-agent model, or null when the workspace chose none. A user-launched agent never
+  ///     reads it: that agent runs on the workspace's main model.
+  ///     <para>A stored value that does not parse reads as no choice, so a corrupt row leaves
+  ///     the launch on the workspace's main model rather than refusing it.</para></summary>
+  /// <param name="workspaceRoot">The workspace the choice is keyed by.</param>
+  private async Task<ModelChoice?> ReadSubAgentModelChoiceAsync(string workspaceRoot)
+      => await ReadWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(workspaceRoot))
+              .ConfigureAwait(true) is { } entry
+          ? new ModelChoice { Entries = [entry] }
+          : null;
+
+  /// <summary>Persists the two workspace model rows the Models page confirmed: the model a
+  ///     model-launched sibling runs on, and the model the change narration is asked through.
+  ///     The main model is saved by the model page's own path, so this seam never touches it.
+  ///     </summary>
+  /// <param name="workspaceRoot">The workspace the rows are keyed by.</param>
+  /// <param name="choices">The choices the page confirmed.</param>
+  public async Task<Result<bool>> ApplyWorkspaceModelChoicesAsync(string workspaceRoot,
+      WorkspaceModelChoices choices)
+  {
+    ArgumentNullException.ThrowIfNull(choices);
+    Result<string> root = ResolveWorkspaceRoot(workspaceRoot);
+    if (!root.IsSuccess)
+    {
+      return Result.Failure<bool>(root.Error);
+    }
+
+    if (WorkspaceRoot is not null && !WorkspaceIdentity.PathsEqual(WorkspaceRoot, root.Value))
+    {
+      return Result.Failure<bool>(new DomainError("ForeignWorkspace",
+          $"this window is bound to '{WorkspaceRoot}'; it cannot write the settings of '{root.Value}'."));
+    }
+
+    await PersistWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(root.Value),
+        choices.SubAgentModel).ConfigureAwait(true);
+    await PersistWorkspaceModelAsync(WorkspaceModelPreferences.NarrationKey(root.Value),
+        choices.NarrationModel).ConfigureAwait(true);
+    return Result.Success(true);
+  }
+
+  /// <summary>Writes one workspace model row: a chosen model serializes, and no choice deletes
+  ///     the key.</summary>
+  /// <param name="key">The preference key.</param>
+  /// <param name="entry">The model and the vendor that serves it, or null to clear.</param>
+  private async Task PersistWorkspaceModelAsync(string key, ModelSelectionEntry? entry)
+  {
+    if (AppPreferences is not { } preferences)
+    {
+      return;
+    }
+
+    // Named decision (CA1031): preference persistence must not take the shell down.
+#pragma warning disable CA1031 // Do not catch general exception types
+    try
+    {
+      _ = entry is { } chosen
+          ? await preferences.SetAsync(key, WorkspaceModelPreferences.Serialize(chosen)).ConfigureAwait(true)
+          : await preferences.DeleteAsync(key).ConfigureAwait(true);
+    }
+    catch (Exception ex)
+    {
+      await Console.Error.WriteLineAsync(
+          $"workspace model preference write failed for '{key}': {ex.Message}").ConfigureAwait(true);
+    }
+#pragma warning restore CA1031
   }
 
   /// <summary>Resolves the launch choice's workspace root to its full path, or

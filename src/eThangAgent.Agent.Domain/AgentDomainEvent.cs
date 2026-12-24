@@ -11,6 +11,16 @@ public sealed record AgentSpawned(AgentId AgentId, DateTimeOffset OccurredAt, st
 public sealed record AgentCompleted(AgentId AgentId, DateTimeOffset OccurredAt, AgentStatus Status, AgentFailureReason? Reason)
     : AgentDomainEvent(AgentId, OccurredAt);
 
+/// <summary>One turn's measured wall time split between the two things a turn spends it on:
+///     provider calls and tool calls. Recorded as TELEMETRY at the turn's end so a reader can
+///     tell whether planning or observation dominates without deriving it from per-call rows.
+///     <para><see cref="ModelMs"/> is the sum of the provider calls' measured durations, the
+///     same numbers the usage rows carry; <see cref="ToolMs"/> is the sum of the tool calls'
+///     measured durations. A call that reported no duration contributes zero, which is the
+///     honest reading of an unmeasured call: it is not a fabricated measurement of zero.</para></summary>
+public sealed record AgentTurnMeasured(AgentId AgentId, DateTimeOffset OccurredAt, Guid TurnId,
+    int ModelCalls, int ToolCalls, long ModelMs, long ToolMs) : AgentDomainEvent(AgentId, OccurredAt);
+
 /// <summary>One iteration's reasoning text, as an <c>agent_events</c> row of type
 ///     <c>reasoning</c>.
 ///     <para>NOTHING WRITES THIS ROW IN PRODUCTION and nothing reads one back: the trace is

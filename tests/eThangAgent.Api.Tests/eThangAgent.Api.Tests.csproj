@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <!-- The API is a Windows-targeted executable, so its tests share that target. -->
-    <TargetFramework>net11.0-windows</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
     <!-- THE TEST HOSTS THE SERVICE IN-PROCESS, so it runs on the shared framework the

@@ -22,6 +22,14 @@ internal sealed partial class SettingsHubViewModel : ObservableObject
 
   public WorkspaceSettingsViewModel? Workspace { get; }
 
+  /// <summary>The two workspace model rows the Models page carries, or null when the host
+  ///     wired none.</summary>
+  public ModelChoicesViewModel? ModelChoices { get; }
+
+  /// <summary>Builds the single-choice model search one row is picked from, or null when no
+  ///     catalog is reachable - the window then opens no search dialog.</summary>
+  public Func<ModelPickerViewModel?>? ModelSearch { get; }
+
   public bool HasModel => Model is not null;
 
   public bool HasWorkspace => Workspace is not null;
@@ -46,12 +54,18 @@ internal sealed partial class SettingsHubViewModel : ObservableObject
 
   public event EventHandler<SettingsHubResult>? Saved;
 
+  private readonly Action<WorkspaceModelChoices>? _persistModelChoices;
   private bool _modelVisited;
   private bool _workspaceVisited;
   private ModelSettingsSnapshot? _lastModelSnapshot;
 
-  public SettingsHubViewModel(ModelSettingsViewModel? model, WorkspaceSettingsViewModel? workspace, SettingsPage page)
+  public SettingsHubViewModel(ModelSettingsViewModel? model, WorkspaceSettingsViewModel? workspace, SettingsPage page,
+      ModelChoicesViewModel? modelChoices = null, Action<WorkspaceModelChoices>? persistModelChoices = null,
+      Func<ModelPickerViewModel?>? modelSearch = null)
   {
+    ModelChoices = modelChoices;
+    ModelSearch = modelSearch;
+    _persistModelChoices = persistModelChoices;
     if (model is null && workspace is null)
     {
       throw new ArgumentException("At least one settings page is required.", nameof(model));
@@ -113,18 +127,27 @@ internal sealed partial class SettingsHubViewModel : ObservableObject
 
   private void Save()
   {
-    if (!CanSave)
+    if (!CanSave || !TrySaveModel())
     {
       return;
     }
 
-    if (_modelVisited && Model is not null && !Model.TrySave(out _))
-    {
-      return;
-    }
-
+    PersistModelChoices();
     WorkspaceSettingsSave? workspaceSave = _workspaceVisited ? Workspace?.BuildSave() : null;
     ModelSettingsSnapshot? modelSnapshot = _modelVisited ? _lastModelSnapshot : null;
     Saved?.Invoke(this, new SettingsHubResult(modelSnapshot, workspaceSave));
+  }
+
+  /// <summary>Saves the model page when it was visited: false when its validation refused the
+  ///     save, which blocks the whole window.</summary>
+  private bool TrySaveModel() => !_modelVisited || Model is null || Model.TrySave(out _);
+
+  /// <summary>Persists the two workspace model rows when the Models page was visited.</summary>
+  private void PersistModelChoices()
+  {
+    if (_modelVisited && ModelChoices is { } choices)
+    {
+      _persistModelChoices?.Invoke(choices.Choices);
+    }
   }
 }

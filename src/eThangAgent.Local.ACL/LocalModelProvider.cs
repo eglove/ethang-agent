@@ -204,6 +204,7 @@ public sealed class LocalModelProvider(HttpClient http, LocalServerConfiguration
       ["messages"] = messages.Value,
     };
     ApplySampling(body, config);
+    ApplyReasoning(body, config);
     ApplyTools(body, request);
     if (stream)
     {
@@ -228,6 +229,19 @@ public sealed class LocalModelProvider(HttpClient http, LocalServerConfiguration
     AddWhenSet(body, "frequency_penalty", config.FrequencyPenalty);
     AddWhenSet(body, "presence_penalty", config.PresencePenalty);
     AddWhenSet(body, "repetition_penalty", config.RepetitionPenalty);
+  }
+
+  /// <summary>Writes the reasoning-off signal when the config asks for no reasoning. A server
+  ///     that does not know the member ignores it, and one that does ends the model's thinking
+  ///     before it writes its answer.</summary>
+  /// <param name="body">The body being built.</param>
+  /// <param name="config">The model this call names.</param>
+  private static void ApplyReasoning(Dictionary<string, object?> body, ModelConfig config)
+  {
+    if (config.Effort is ReasoningEffort.None)
+    {
+      body["reasoning_effort"] = "none";
+    }
   }
 
   /// <summary>Writes a knob only when the config states one.</summary>

@@ -128,8 +128,6 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
         update.CommitStyle.ToString()).ConfigureAwait(false);
     await PersistPreferenceAsync(AgentPreferenceKeys.MaxConcurrentAgents,
         Normalize(update.MaxConcurrentAgentsText)).ConfigureAwait(false);
-    await PersistPreferenceAsync(AgentPreferenceKeys.DefaultModel,
-        Normalize(update.DefaultModelText)).ConfigureAwait(false);
     await PersistPreferenceAsync(AgentPreferenceKeys.WatchdogTickInterval,
         Normalize(update.WatchdogTickText)).ConfigureAwait(false);
     await PersistPreferenceAsync(AgentPreferenceKeys.WatchdogIdleThreshold,

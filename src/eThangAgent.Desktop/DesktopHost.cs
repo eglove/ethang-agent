@@ -401,7 +401,6 @@ internal static class DesktopHost
       CommitStyle = boot.CommitStyle,
       MaxConcurrentAgentsText =
           settings.SubAgents.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture),
-      DefaultModelText = settings.SubAgents.DefaultModel,
       RootTurnIdleText = settings.SubAgents.RootTurnBudget?.Idle.ToString("c"),
       WatchdogTickText = settings.Watchdog?.TickInterval?.ToString("c"),
       WatchdogIdleText = settings.Watchdog?.IdleThreshold?.ToString("c"),

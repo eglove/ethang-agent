@@ -163,6 +163,10 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   ///     list control keeps its selection across a refresh.</summary>
   public ObservableCollection<SelectedModelRow> SelectedModels { get; } = [];
 
+  /// <summary>True when the section holds ONE model rather than an ordered list: a pick
+  ///     replaces the selection instead of appending to it.</summary>
+  public bool SingleChoice { get; init; }
+
   /// <summary>The ordered selection the section currently shows, as the value it is saved as:
   ///     the (model, vendor) entries in display order under the chosen variant and tier. Two
   ///     sections holding the same entries in different orders state DIFFERENT selections,
@@ -621,6 +625,12 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
     }
 
     SelectionError = null;
+    if (SingleChoice)
+    {
+      _entries.Clear();
+      SelectedModels.Clear();
+    }
+
     _entries.Add(new ModelSelectionEntry(modelId, row.Vendor));
     SelectedModels.Add(BuildSelectedRow(_entries.Count - 1));
     SelectedModel = SelectedModels[^1];

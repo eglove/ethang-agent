@@ -20,11 +20,16 @@ namespace eThangAgent.ComputerUse.ACL;
 ///     targets resolve through the <see cref="FrameRegistry"/> against the newest
 ///     delivered frame (STALE_STATE on any miss) and travel to the broker as resolved
 ///     global screen points. The CancellationToken flows into the pipe client.</summary>
-public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAccess vision, bool ownsSupervisor = false) : IComputerAccess, IAsyncDisposable
+public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAccess vision, bool ownsSupervisor = false,
+    IChangeNarrator? narrator = null) : IComputerAccess, IAsyncDisposable
 {
   private readonly BrokerSupervisor _supervisor = supervisor ?? throw new ArgumentNullException(nameof(supervisor));
   private readonly IVisionAccess _vision = vision ?? throw new ArgumentNullException(nameof(vision));
+  private readonly IChangeNarrator? _narrator = narrator;
   private readonly ObservationLedger _ledger = new();
+  private readonly Dictionary<LedgerKey, WindowWatch> _changeLogs = [];
+  private readonly Dictionary<LedgerKey, CancellationTokenSource> _watchers = [];
+  private readonly Lock _changeGate = new();
   private readonly FrameRegistry _frames = new();
   private readonly DeliveredSizeMemory _deliveredSizes = new();
   private readonly ObservedBoxSpaces _boxes = new();
@@ -120,13 +125,50 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
           JsonSerializer.SerializeToElement(new { app_ref = AppRef(list.App) }, BrokerWire.Options), ct)
         .ConfigureAwait(false),
       ComputerCommand.Observe observe => await ObserveAsync(observe, ct).ConfigureAwait(false),
-      ComputerCommand.LocateImage locate => await LocateImageAsync(locate, ct).ConfigureAwait(false),
-      ComputerCommand.ReadText read => await ReadTextAsync(read, ct).ConfigureAwait(false),
+      ComputerCommand.LocateImage or ComputerCommand.ReadText => await VisionAsync(command, ct).ConfigureAwait(false),
       ComputerCommand.ReadClipboard => await ReadClipboardAsync(ct).ConfigureAwait(false),
       ComputerCommand.Stop => await StopAsync(ct).ConfigureAwait(false),
       _ => await ActionAsync(command, ct).ConfigureAwait(false),
     };
   }
+
+  /// <summary>Performs an ordered list of actions in one call, stopping on the first failure.
+  ///     Each step runs through the same dispatch a single call takes, so its targeting, lease,
+  ///     and receipt are identical.</summary>
+  private async Task<ComputerOutcome> SequenceAsync(ComputerCommand.Sequence sequence, CancellationToken ct)
+  {
+    List<string> receipts = [];
+    for (int index = 0; index < sequence.Steps.Count; index++)
+    {
+      ComputerOutcome outcome = await ExecuteAsync(sequence.Steps[index], ct).ConfigureAwait(false);
+      if (outcome is ComputerOutcome.Failure failure)
+      {
+        return new ComputerOutcome.Failure(failure.Code,
+            $"step {index + 1} of {sequence.Steps.Count} failed: {failure.Message}");
+      }
+
+      receipts.Add(DescribeStep(sequence.Steps[index], outcome));
+    }
+
+    return new ComputerOutcome.Receipt(true, BrokerActionReceipt.Accepted, null, string.Join("\n", receipts));
+  }
+
+  /// <summary>One step's receipt line, or the step's observation text when it observed.</summary>
+  private static string DescribeStep(ComputerCommand step, ComputerOutcome outcome) => outcome switch
+  {
+    ComputerOutcome.Receipt receipt => $"[computer] ok {MethodFor(step)} action_sent={(receipt.ActionSent ? "true" : "false")} dispatch={receipt.DispatchStatus}",
+    ComputerOutcome.Observation observation => observation.TreeText,
+    _ => "",
+  };
+
+  /// <summary>Dispatches the two vision commands, so the execute switch carries one arm for
+  ///     both.</summary>
+  private Task<ComputerOutcome> VisionAsync(ComputerCommand command, CancellationToken ct) => command switch
+  {
+    ComputerCommand.LocateImage locate => LocateImageAsync(locate, ct),
+    ComputerCommand.ReadText read => ReadTextAsync(read, ct),
+    _ => throw new InvalidOperationException("unreachable: VisionAsync is called for vision commands only."),
+  };
 
   /// <summary>Captures the window's raster and searches it for the template: the
   ///     vision path that makes a canvas addressable. The raster is the broker's PNG,
@@ -223,8 +265,247 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       : outcome;
   }
 
-  private async Task<ComputerOutcome> ObserveAsync(ComputerCommand.Observe command, CancellationToken ct) =>
-    await RequestAsync("capture_app", ObserveParameters(command), ct, command.Region, command.DocumentText).ConfigureAwait(false);
+  /// <summary>Observes one window, and folds in what the background watcher saw change
+  ///     since the model last looked: the change summary is taken before the look is marked,
+  ///     so the section describes the interval that just ended. The watcher is started on the
+  ///     first observation of a window.</summary>
+  private async Task<ComputerOutcome> ObserveAsync(ComputerCommand.Observe command, CancellationToken ct)
+  {
+    ComputerOutcome outcome = await RequestAsync("capture_app", ObserveParameters(command), ct,
+        command.Region, command.DocumentText).ConfigureAwait(false);
+    if (outcome is not ComputerOutcome.Observation observation)
+    {
+      return outcome;
+    }
+
+    LedgerKey key = LedgerKeyFor(command.App);
+    string summary = TakeChangeSummary(key);
+    StartWatcher(key, command.App);
+    return summary.Length == 0
+        ? observation
+        : observation with { TreeText = observation.TreeText + "\n" + summary };
+  }
+
+  /// <summary>Reads the watcher's change summary for a window and marks the model's look, so
+  ///     the next summary describes only what changed after this observation.</summary>
+  private string TakeChangeSummary(LedgerKey key)
+  {
+    WindowChangeLog? log;
+    lock (_changeGate)
+    {
+      log = _changeLogs.TryGetValue(key, out WindowWatch? watch) ? watch.Log : null;
+    }
+
+    if (log is null)
+    {
+      return "";
+    }
+
+    lock (log)
+    {
+      string summary = ChangeSummaryRenderer.Render(log.SinceLastLook());
+      log.MarkModelLook();
+      return summary;
+    }
+  }
+
+  /// <summary>The changes action: what the watcher saw change since the model last looked,
+  ///     without a full observe. A window nothing changed in says so.</summary>
+  private Task<ComputerOutcome> ChangesAsync(ComputerCommand.Changes command, CancellationToken ct)
+  {
+    _ = ct;
+    LedgerKey key = LedgerKeyFor(command.App);
+    WindowChangeLog? log;
+    lock (_changeGate)
+    {
+      log = _changeLogs.TryGetValue(key, out WindowWatch? watch) ? watch.Log : null;
+    }
+
+    string text = "no changes since your last look.";
+    if (log is not null)
+    {
+      lock (log)
+      {
+        string summary = ChangeSummaryRenderer.Render(log.SinceLastLook());
+        if (summary.Length > 0)
+        {
+          text = summary;
+        }
+      }
+    }
+
+    return Task.FromResult<ComputerOutcome>(new ComputerOutcome.Observation(text, "s-changes", [], null, null, null));
+  }
+
+  /// <summary>Starts the background sampling loop for one window, once: the first observation
+  ///     of a window starts it and later observations leave it running.</summary>
+  private void StartWatcher(LedgerKey key, ComputerAppRef app)
+  {
+    if (key.Pid == 0 || key.WindowId == 0)
+    {
+      return;
+    }
+
+    lock (_changeGate)
+    {
+      if (_watchers.ContainsKey(key))
+      {
+        return;
+      }
+
+      CancellationTokenSource cts = new();
+      _watchers[key] = cts;
+      _ = Task.Run(() => WatchLoopAsync(key, app, cts.Token), CancellationToken.None);
+    }
+  }
+
+  /// <summary>The sampling loop: one capture per tick, fed to the window's change log. A
+  ///     window that answers nothing for several consecutive ticks stops the loop.</summary>
+  private async Task WatchLoopAsync(LedgerKey key, ComputerAppRef app, CancellationToken ct)
+  {
+    using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(500));
+    int failures = 0;
+    try
+    {
+      while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+      {
+        if (await SampleAsync(key, app, ct).ConfigureAwait(false))
+        {
+          failures = 0;
+        }
+        else if (++failures >= 5)
+        {
+          return;
+        }
+      }
+    }
+    catch (OperationCanceledException)
+    {
+      // The watcher was stopped (stop, dispose, or session end).
+    }
+  }
+
+  /// <summary>One watcher sample: the window's element tree, and a raster sample when the
+  ///     gate has opened, each fed to the window's change log. Returns false when the sample
+  ///     could not be taken.</summary>
+  private async Task<bool> SampleAsync(LedgerKey key, ComputerAppRef app, CancellationToken ct)
+  {
+    WindowWatch watch = WatchFor(key, app);
+    bool raster = watch.Raster.WantsSample();
+    BrokerReply? reply = await SampleReplyAsync(app, raster, ct).ConfigureAwait(false);
+    if (reply is null || reply.Error is not null || ObservedSurface.From(reply) is not ObservedSurface.AppWindow window)
+    {
+      return false;
+    }
+
+    ChangeEntry? treeChange = ObserveTree(watch, window.Capture);
+    watch.Raster.Record(treeChange is not null, raster);
+    Narrate(watch, treeChange, ct);
+    if (raster && window.Capture.RasterSample is { } sample)
+    {
+      Narrate(watch, ObserveRaster(watch, sample), ct);
+    }
+
+    return true;
+  }
+
+  /// <summary>The capture request one watcher tick sends: the element tree always, and the
+  ///     raster sample only when the gate asked for one. Internal so the wire shape is
+  ///     asserted without a broker.</summary>
+  internal static JsonElement SampleParameters(ComputerAppRef app, bool rasterSample)
+  {
+    ArgumentNullException.ThrowIfNull(app);
+    return JsonSerializer.SerializeToElement(new
+    {
+      app_ref = AppRef(app),
+      include_screenshot = false,
+      snapshot_mode = "force_full",
+      raster_sample = rasterSample,
+    }, BrokerWire.Options);
+  }
+
+  /// <summary>One watcher tick's reply, or null when the broker could not be reached.</summary>
+  private async Task<BrokerReply?> SampleReplyAsync(ComputerAppRef app, bool rasterSample, CancellationToken ct)
+  {
+    try
+    {
+      return await _supervisor.RequestEnvelopeAsync("capture_app",
+          SampleParameters(app, rasterSample), ct).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+      return null;
+    }
+  }
+
+  /// <summary>The watcher's state for one window, created on the first sample.</summary>
+  private WindowWatch WatchFor(LedgerKey key, ComputerAppRef app)
+  {
+    lock (_changeGate)
+    {
+      if (!_changeLogs.TryGetValue(key, out WindowWatch? watch))
+      {
+        watch = new WindowWatch(new WindowChangeLog(), NarrationFor(app), new RasterSampleGate());
+        _changeLogs[key] = watch;
+      }
+
+      return watch;
+    }
+  }
+
+  /// <summary>Feeds one capture's element table to the window's change log.</summary>
+  private static ChangeEntry? ObserveTree(WindowWatch watch, CaptureAppResult capture)
+  {
+    List<LedgerElementRef> refs = [.. capture.Elements.Select(static e =>
+        new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds, e.Handle))];
+    lock (watch.Log)
+    {
+      return watch.Log.Observe(refs, DateTimeOffset.UtcNow);
+    }
+  }
+
+  /// <summary>Feeds one raster sample to the window's change log.</summary>
+  private static ChangeEntry? ObserveRaster(WindowWatch watch, RasterSample sample)
+  {
+    lock (watch.Log)
+    {
+      return watch.Log.ObserveRaster(sample, DateTimeOffset.UtcNow);
+    }
+  }
+
+  /// <summary>Asks the window's narrator about one recorded change, when a narration seam is
+  ///     wired.</summary>
+  private static void Narrate(WindowWatch watch, ChangeEntry? change, CancellationToken ct)
+  {
+    if (change is not null && watch.Narration is not null)
+    {
+      _ = Task.Run(() => watch.Narration.NarrateAsync(watch.Log, change, ct), CancellationToken.None);
+    }
+  }
+
+  /// <summary>The window's narrator, or null when no narration seam is wired.</summary>
+  private ChangeNarration? NarrationFor(ComputerAppRef app) =>
+      _narrator is null ? null : new ChangeNarration(_narrator, ChangeNarration.WindowLabel(app));
+
+  /// <summary>One window's watcher state: the change log the samples feed, the narrator that
+  ///     puts the changes it records into words, and the gate that decides when a raster
+  ///     sample is worth its cost.</summary>
+  private sealed record WindowWatch(WindowChangeLog Log, ChangeNarration? Narration, RasterSampleGate Raster);
+
+  /// <summary>Stops every background watcher.</summary>
+  private void StopWatchers()
+  {
+    lock (_changeGate)
+    {
+      foreach (CancellationTokenSource cts in _watchers.Values)
+      {
+        cts.Cancel();
+        cts.Dispose();
+      }
+
+      _watchers.Clear();
+    }
+  }
 
   /// <summary>The observe wire parameters. The paging window travels ONLY when the caller
   ///     named one: a present zero reads at the broker as a page of one element and as a
@@ -298,6 +579,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     if (outcome is ComputerOutcome.Receipt)
     {
       _leaseGeneration = null;
+      StopWatchers();
     }
 
     return outcome;
@@ -308,6 +590,16 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   ///     take the lease, then dispatch the method with its parameters.</summary>
   private async Task<ComputerOutcome> ActionAsync(ComputerCommand command, CancellationToken ct)
   {
+    if (command is ComputerCommand.Changes changes)
+    {
+      return await ChangesAsync(changes, ct).ConfigureAwait(false);
+    }
+
+    if (command is ComputerCommand.Sequence sequence)
+    {
+      return await SequenceAsync(sequence, ct).ConfigureAwait(false);
+    }
+
     (ComputerOutcome.Failure? failure, ResolvedTarget primary, ResolvedTarget to) = ResolveTargets(command);
     if (failure is not null)
     {
@@ -1158,6 +1450,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   ///     the caller's concern and this is a no-op.</summary>
   public async ValueTask DisposeAsync()
   {
+    StopWatchers();
     if (_ownsSupervisor)
     {
       await _supervisor.DisposeAsync().ConfigureAwait(false);

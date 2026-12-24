@@ -169,7 +169,7 @@ public class ComputerToolInputTests
     ComputerCommand.SelectOption command = Assert.IsType<ComputerCommand.SelectOption>(input.ToCommand());
     Assert.Equal("Yes", command.Value);
     Assert.Equal(ComputerTarget.Element(3), command.Target);
-    Assert.Equal("none", command.ReturnState);
+    Assert.Equal("compact", command.ReturnState);
   }
 
   [Fact]

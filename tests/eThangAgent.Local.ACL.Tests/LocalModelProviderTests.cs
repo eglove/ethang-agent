@@ -32,8 +32,10 @@ public class LocalModelProviderTests
   private static LocalModelProvider Provider(FakeHttpMessageHandler handler)
       => new(new HttpClient(handler), new LocalServerConfiguration("http://127.0.0.1:1234"));
 
-  private static ModelConfig Config(string modelId = "qwen4-35b-a3b", bool acceptsImageInput = false)
-      => ModelConfig.Create(modelId, 512, 0.2f, 8192, acceptsImageInput: acceptsImageInput)
+  private static ModelConfig Config(string modelId = "qwen4-35b-a3b", bool acceptsImageInput = false,
+      ReasoningEffort? effort = null)
+      => ModelConfig.Create(modelId, 512, 0.2f, 8192, effort: effort,
+          acceptsImageInput: acceptsImageInput)
           .ValueOrNull!;
 
   private static ModelRequest Ask(string text)
@@ -408,6 +410,28 @@ public class LocalModelProviderTests
     JsonElement messages = second.BodyJson().GetProperty("messages");
     Assert.Equal("The user greeted me.",
         messages[1].GetProperty("reasoning_content").GetString());
+  }
+
+  [Fact]
+  public async Task AConfigThatAsksForNoReasoning_SendsTheReasoningOffSignal()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(CompletionBody);
+
+    _ = await Provider(handler).SendAsync(Config(effort: ReasoningEffort.None), Ask("hi"),
+        TestContext.Current.CancellationToken);
+
+    Assert.Equal("none", handler.BodyJson().GetProperty("reasoning_effort").GetString());
+  }
+
+  [Fact]
+  public async Task AConfigThatStatesNoEffort_SendsNoReasoningEffort()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(CompletionBody);
+
+    _ = await Provider(handler).SendAsync(Config(), Ask("hi"),
+        TestContext.Current.CancellationToken);
+
+    Assert.False(handler.BodyJson().TryGetProperty("reasoning_effort", out _));
   }
 
   [Fact]

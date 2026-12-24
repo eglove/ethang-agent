@@ -11,7 +11,6 @@ namespace eThangAgent.Composition;
 public static class AgentPreferenceKeys
 {
   public const string MaxConcurrentAgents = "subagent_max_concurrent_agents";
-  public const string DefaultModel = "subagent_default_model";
   public const string ComputerUseEnabled = "computer_use_enabled";
   public const string VerificationGateEnabled = "verification_gate_enabled";
   public const string SkillRegistryDefaultTarget = "skill_registry:default_target";
@@ -45,7 +44,6 @@ public static class AgentSettingsLoader
   {
     ArgumentNullException.ThrowIfNull(preferences);
 
-    string? defaultModel = await preferences.GetAsync(AgentPreferenceKeys.DefaultModel).ConfigureAwait(false);
     string? maxConcurrentStored = await preferences.GetAsync(AgentPreferenceKeys.MaxConcurrentAgents).ConfigureAwait(false);
     string maxConcurrent = maxConcurrentStored ??
         AgentSettingsDefaults.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture);
@@ -68,7 +66,7 @@ public static class AgentSettingsLoader
     WatchdogSettings? watchdog;
     try
     {
-      subAgents = AgentRunConfiguration.Bind(defaultModel, maxConcurrent, rootTurnIdle);
+      subAgents = AgentRunConfiguration.Bind(null, maxConcurrent, rootTurnIdle);
       watchdog = AgentRunConfiguration.BindWatchdog(tick, idle, wrapUp);
       computerUse = ParseComputerUseEnabled(computerUseStored);
       verificationGate = ParseVerificationGateEnabled(verificationGateStored);
@@ -208,8 +206,7 @@ public static class AgentSettingsLoader
         .Replace("SubAgent:Watchdog:TickInterval", AgentPreferenceKeys.WatchdogTickInterval, StringComparison.Ordinal)
         .Replace("SubAgent:Watchdog:IdleThreshold", AgentPreferenceKeys.WatchdogIdleThreshold, StringComparison.Ordinal)
         .Replace("SubAgent:Watchdog:MaxWrapUpAttempts", AgentPreferenceKeys.WatchdogMaxWrapUpAttempts, StringComparison.Ordinal)
-        .Replace("SubAgent:MaxConcurrentAgents", AgentPreferenceKeys.MaxConcurrentAgents, StringComparison.Ordinal)
-        .Replace("SubAgent:DefaultModel", AgentPreferenceKeys.DefaultModel, StringComparison.Ordinal);
+        .Replace("SubAgent:MaxConcurrentAgents", AgentPreferenceKeys.MaxConcurrentAgents, StringComparison.Ordinal);
   }
 
   private static async Task<Uri> ReadBaseUrlAsync(

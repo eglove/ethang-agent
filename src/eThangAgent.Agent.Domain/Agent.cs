@@ -333,6 +333,11 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     public Guid TurnId { get; init; } = Guid.NewGuid();
     // 0-based provider call within this turn: the other half of a trace's identity.
     public int Iteration { get; set; }
+    // Turn-level measurement: provider calls and tool calls, and the wall time each spent.
+    public int ModelCalls { get; set; }
+    public long ModelMs { get; set; }
+    public int ToolCalls { get; set; }
+    public long ToolMs { get; set; }
     // Overflow recovery is turn-local: one forced prune and one re-send per
     // turn — a second overflow fails the turn, bounded.
     public bool OverflowRecovered { get; set; }
@@ -439,6 +444,7 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     }
     Beat();
     Result<string> outcome = await RunUntilAnsweredAsync(state, callbacks, inbox, ct).ConfigureAwait(false);
+    await RecordTurnMeasurementAsync(state).ConfigureAwait(false);
     // A TURN THAT DELIVERS NOTHING ENDS LOUDLY. Every model-facing tool result appends its own
     // lines to the conversation, so an empty terminal success is an answer that says nothing -
     // and a session left in that state waits, visible to nobody, until a human types 'continue'
@@ -683,6 +689,28 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
       // still counted and surfaced once per turn, so a persistently failing store is
       // visible instead of silently losing every row.
       CountUsageDrop(state, callbacks, ex.Message);
+    }
+  }
+
+  /// <summary>Appends the turn's measurement row: the provider calls and tool calls it made
+  ///     and the wall time each spent. Best-effort like every telemetry write — a fault here
+  ///     never fails the turn it measures.</summary>
+  private async Task RecordTurnMeasurementAsync(TurnState state)
+  {
+    if (_eventLog is null)
+    {
+      return;
+    }
+
+    try
+    {
+      _ = await _eventLog.AppendEventAsync(new AgentTurnMeasured(Id, DateTimeOffset.UtcNow, state.TurnId,
+          state.ModelCalls, state.ToolCalls, state.ModelMs, state.ToolMs), CancellationToken.None).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+      // Swallowed deliberately: telemetry is best-effort, never turn-failing.
+      _ = ex.Message;
     }
   }
 

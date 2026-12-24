@@ -168,7 +168,20 @@ internal partial class MainWindow : Window
         return;
       }
 
-      SettingsHubWindow dialog = new(new SettingsHubViewModel(modelVm, workspaceVm, page));
+      string? root = shell.WorkspaceRoot;
+      ModelChoicesViewModel? modelChoices = root is null
+          ? null
+          : new ModelChoicesViewModel(await shell.ReadWorkspaceModelChoicesAsync(root));
+      SettingsHubWindow dialog = new(new SettingsHubViewModel(modelVm, workspaceVm, page,
+          modelChoices,
+          persistModelChoices: choices =>
+          {
+            if (root is not null)
+            {
+              _ = shell.ApplyWorkspaceModelChoicesAsync(root, choices);
+            }
+          },
+          modelSearch: shell.BuildModelSearch));
       SettingsHubResult? result = await dialog.ShowDialog<SettingsHubResult?>(this);
       if (result?.Workspace is { } save)
       {
@@ -232,7 +245,6 @@ internal partial class MainWindow : Window
       CommitStyle = _vm.ConfiguredCommitStyle,
       WorkspaceRoot = _vm.SelectedTab?.Container.WorkspaceRoot,
       MaxConcurrentAgentsText = _vm.ConfiguredMaxConcurrentAgents,
-      DefaultModelText = _vm.ConfiguredDefaultModel,
       RootTurnIdleText = _vm.ConfiguredRootTurnIdle,
       WatchdogTickText = _vm.ConfiguredWatchdogTick,
       WatchdogIdleText = _vm.ConfiguredWatchdogIdle,
