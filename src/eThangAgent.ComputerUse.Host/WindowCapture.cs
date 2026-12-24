@@ -48,6 +48,60 @@ public static partial class WindowCapture
     return scan.IsBlankSoFar; // fully transparent, or fewer than two distinct samples
   }
 
+  /// <summary>How many columns a raster sample grid has.</summary>
+  internal const int SampleColumns = 32;
+
+  /// <summary>Samples one raster as the grid the wire carries: the row count its shape
+  ///     needs, and one RGB triple per cell taken at the cell's centre, row by row.</summary>
+  internal static (int Columns, int Rows, byte[] Rgb) SampleRaster(WindowRaster raster)
+  {
+    ArgumentNullException.ThrowIfNull(raster);
+    int rows = SampleRows(raster.Width, raster.Height, SampleColumns);
+    return (SampleColumns, rows, SampleGrid(raster.Bgra, raster.Width, raster.Height, SampleColumns, rows));
+  }
+
+  /// <summary>How many rows a grid of <paramref name="columns"/> columns needs to keep its
+  ///     cells roughly square over a raster of this shape; zero when the raster has no area.
+  ///     </summary>
+  public static int SampleRows(int width, int height, int columns) =>
+      width <= 0 || height <= 0 || columns <= 0
+          ? 0
+          : Math.Clamp((int)Math.Round(columns * (double)height / width, MidpointRounding.AwayFromZero), 4, 128);
+
+  /// <summary>The sampled colours of one raster: one RGB triple per grid cell, taken at the
+  ///     cell's centre and laid out row by row.</summary>
+  public static byte[] SampleGrid(byte[] bgra, int width, int height, int columns, int rows)
+  {
+    ArgumentNullException.ThrowIfNull(bgra);
+    if (width <= 0 || height <= 0 || columns <= 0 || rows <= 0 || bgra.Length < width * height * 4)
+    {
+      throw new ArgumentException("the raster does not carry width * height BGRA pixels.", nameof(bgra));
+    }
+
+    byte[] rgb = new byte[columns * rows * 3];
+    for (int row = 0; row < rows; row++)
+    {
+      int y = Math.Min(height - 1, (int)((row + 0.5) * height / rows));
+      for (int column = 0; column < columns; column++)
+      {
+        int x = Math.Min(width - 1, (int)((column + 0.5) * width / columns));
+        WriteCell(bgra, width, x, y, rgb, ((row * columns) + column) * 3);
+      }
+    }
+
+    return rgb;
+  }
+
+  /// <summary>Writes one sampled pixel's red, green and blue into the grid, in that order.
+  ///     </summary>
+  private static void WriteCell(byte[] bgra, int width, int x, int y, byte[] rgb, int target)
+  {
+    int source = ((y * width) + x) * 4;
+    rgb[target] = bgra[source + 2];
+    rgb[target + 1] = bgra[source + 1];
+    rgb[target + 2] = bgra[source];
+  }
+
   /// <summary>Captures one window's raster: the platform's capture first, and the GDI
   ///     PrintWindow path only when that produced nothing. Null when neither did.</summary>
   /// <param name="window">The window handle to capture.</param>

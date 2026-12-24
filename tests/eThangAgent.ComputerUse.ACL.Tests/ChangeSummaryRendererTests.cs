@@ -24,6 +24,22 @@ public class ChangeSummaryRendererTests
   }
 
   [Fact]
+  public void RasterChange_RendersThePixelLine()
+  {
+    ChangeEntry entry = new(At, "w-3", 3, [], [], false, Raster: new RasterChange(128, 512, Resized: false));
+    string text = ChangeSummaryRenderer.Render([entry]);
+    Assert.Contains("w-3: pixels changed, about 25% of the window", text, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void ResizedRaster_RendersTheSizeLine()
+  {
+    ChangeEntry entry = new(At, "w-4", 4, [], [], false, Raster: new RasterChange(16, 16, Resized: true));
+    string text = ChangeSummaryRenderer.Render([entry]);
+    Assert.Contains("w-4: the window's size changed", text, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public void TransientEntry_SaysSo()
   {
     ChangeEntry entry = new(At, "w-2", 2, [], [El("Text", "Saving...")], true);

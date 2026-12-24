@@ -239,6 +239,7 @@ internal partial class MainWindow : Window
       WatchdogWrapUpText = _vm.ConfiguredWatchdogWrapUp,
       OpenRouterBaseUrlText = _vm.ConfiguredOpenRouterBaseUrl,
       ComputerUse = _vm.ConfiguredComputerUse,
+      NarrationModelText = _vm.ConfiguredNarrationModel,
       SkillRegistryDefaultTarget = await _vm.GetSkillRegistryDefaultTargetAsync(),
       OpenRouterManagementKey = _vm.ConfiguredOpenRouterManagementKey,
       PathToolsText = await _vm.GetPathToolsTextAsync(),

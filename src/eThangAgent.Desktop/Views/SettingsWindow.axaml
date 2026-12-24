@@ -528,6 +528,13 @@
                 <CheckBox x:Name="ComputerUseCheck" Content="Enable computer use (desktop automation tool)"
                           IsChecked="{Binding ComputerUse}"
                           ToolTip.Tip="Adds the 'computer' tool to newly opened agents. Applies to sessions opened from now on."/>
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="field-label" Text="Change narration model"/>
+                  <TextBox x:Name="NarrationModelBox" Text="{Binding NarrationModelText}"
+                           PlaceholderText="blank = the session's own model"/>
+                  <TextBlock Classes="muted"
+                      Text="The computer tool's background watcher puts each change it records into one sentence. This names the model that sentence is asked through, on the session's own provider; blank asks the session's model instead."/>
+                </StackPanel>
               </StackPanel>
             </Border>
 

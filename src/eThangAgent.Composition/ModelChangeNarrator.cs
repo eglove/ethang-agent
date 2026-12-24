@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using eThangAgent.ConversationDomain;
 using eThangAgent.ModelDomain;
@@ -65,6 +66,13 @@ public sealed class ModelChangeNarrator(Func<ModelConfig?> currentConfig, IModel
         .Append("\nchange: ").Append(request.StateId);
     AppendElements(text, "appeared", request.Added);
     AppendElements(text, "disappeared", request.Removed);
+    if (request.RasterChangedFraction is { } fraction)
+    {
+      _ = text.Append("\npixels: about ")
+          .Append(Math.Round(fraction * 100).ToString(CultureInfo.InvariantCulture))
+          .Append("% of the window's pixels changed");
+    }
+
     if (request.Transient)
     {
       _ = text.Append("\ntransient: an element appeared and disappeared while the window was not being looked at");

@@ -35,7 +35,7 @@ public class SettingsViewModelTests
             "ComputerUse", "DefaultModelText", "GlobalSessionFiles", "GlobalSkillDirectories",
             "GlobalWorkflowDirectories", "LanguageServersPage", "LocalServerBaseUrl",
             "LocalServerDiscovery",
-            "MaxConcurrentAgentsText", "OpenRouterBaseUrlText",
+            "MaxConcurrentAgentsText", "NarrationModelText", "OpenRouterBaseUrlText",
             "OpenRouterKey", "OpenRouterManagementKey", "PathToolsText", "ProviderProbe",
             "ProviderSignInFactory", "RetentionWindowText", "RootTurnIdleText",
             "SkillRegistryDefaultTarget", "ToolsPage", "WatchdogIdleText", "WatchdogTickText",

@@ -78,6 +78,56 @@ public class WindowChangeLogTests
     Assert.True(entry.Transient);
   }
 
+  private static RasterSample Raster(byte value) =>
+      new(40, 40, 4, 4, [.. Enumerable.Repeat(value, 4 * 4 * 3)]);
+
+  [Fact]
+  public void FirstRasterSample_IsTheBaseline_NoEntry()
+  {
+    WindowChangeLog log = new();
+    Assert.Null(log.ObserveRaster(Raster(10), At));
+    Assert.Empty(log.Snapshot());
+  }
+
+  [Fact]
+  public void IdenticalRasterSample_IsDiscarded()
+  {
+    WindowChangeLog log = new();
+    _ = log.ObserveRaster(Raster(10), At);
+    Assert.Null(log.ObserveRaster(Raster(10), At.AddSeconds(1)));
+    Assert.Empty(log.Snapshot());
+  }
+
+  [Fact]
+  public void ChangedRaster_YieldsOneEntryWithNoElementRows()
+  {
+    WindowChangeLog log = new();
+    _ = log.ObserveRaster(Raster(10), At);
+    ChangeEntry? entry = log.ObserveRaster(Raster(200), At.AddSeconds(1));
+    Assert.NotNull(entry);
+    Assert.Empty(entry.Added);
+    Assert.Empty(entry.Removed);
+    RasterChange raster = Assert.IsType<RasterChange>(entry.Raster);
+    Assert.Equal(16, raster.ChangedSamples);
+    Assert.Equal("w-1", entry.StateId);
+  }
+
+  [Fact]
+  public void RasterEntries_ShareTheLogsCapacityAndTheLastLook()
+  {
+    WindowChangeLog log = new(capacity: 2);
+    _ = log.ObserveRaster(Raster(10), At);
+    for (int i = 1; i <= 4; i++)
+    {
+      _ = log.ObserveRaster(Raster((byte)(10 + (i * 40))), At.AddSeconds(i));
+    }
+
+    Assert.Equal(2, log.Snapshot().Count);
+    Assert.Equal(2, log.SinceLastLook().Count);
+    log.MarkModelLook();
+    Assert.Empty(log.SinceLastLook());
+  }
+
   [Fact]
   public void ElementAddedThenRemovedAfterModelLook_IsNotTransient()
   {

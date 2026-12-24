@@ -497,6 +497,10 @@ internal sealed partial class MainViewModel : ObservableObject
 
   public bool ConfiguredComputerUse => _settings?.ComputerUse ?? false;
 
+  /// <summary>The model the change narration is asked through, or null when the session's own
+  ///     model serves.</summary>
+  public string? ConfiguredNarrationModel => _settings?.NarrationModel;
+
   /// <summary>The commit style the settings modal prefills; the stored choice, or the
   ///     Conventional default when none is stored (matching the tool-side default).
   ///     Loaded from preferences at construction; updated when settings save.</summary>
@@ -1526,7 +1530,8 @@ internal sealed partial class MainViewModel : ObservableObject
         subAgents,
         Watchdog: watchdog,
         Cloudflare: BindCloudflare(update),
-        LocalServer: BindLocalServer(update));
+        LocalServer: BindLocalServer(update),
+        NarrationModel: Normalize(update.NarrationModelText));
   }
 
   /// <summary>The Cloudflare credential a store-less rebind carries, or null when the update

@@ -12,8 +12,11 @@ public sealed record NarratedElement(string Role, string Title);
 /// <param name="Added">The elements that appeared.</param>
 /// <param name="Removed">The elements that disappeared.</param>
 /// <param name="Transient">True when an element appeared and disappeared before the model looked.</param>
+/// <param name="RasterChangedFraction">The share of the window's pixels that changed, 0..1,
+///     or null when the change was an element change.</param>
 public sealed record ChangeNarrationRequest(string Window, string StateId,
-    IReadOnlyList<NarratedElement> Added, IReadOnlyList<NarratedElement> Removed, bool Transient);
+    IReadOnlyList<NarratedElement> Added, IReadOnlyList<NarratedElement> Removed, bool Transient,
+    double? RasterChangedFraction = null);
 
 /// <summary>The narration seam: turns one recorded window change into a line of plain
 ///     language the change summary shows beside the element rows.

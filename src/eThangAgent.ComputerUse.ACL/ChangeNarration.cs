@@ -70,7 +70,7 @@ public sealed class ChangeNarration(IChangeNarrator narrator, string window)
   ///     that appeared and disappeared.</summary>
   private ChangeNarrationRequest Request(ChangeEntry entry) =>
       new(window, entry.StateId, [.. entry.Added.Select(Narrated)], [.. entry.Removed.Select(Narrated)],
-          entry.Transient);
+          entry.Transient, entry.Raster?.Fraction);
 
   private static NarratedElement Narrated(LedgerElementRef element) => new(element.Role, element.Title);
 }

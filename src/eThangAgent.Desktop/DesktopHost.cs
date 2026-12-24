@@ -408,6 +408,7 @@ internal static class DesktopHost
       WatchdogWrapUpText =
           settings.Watchdog?.MaxWrapUpAttempts?.ToString(CultureInfo.InvariantCulture),
       ComputerUse = settings.ComputerUse,
+      NarrationModelText = settings.NarrationModel,
       RetentionWindowText = boot.RetentionWindowText,
       PathToolsText = boot.PathToolsText,
       GlobalSessionFiles = boot.GlobalSessionFiles,

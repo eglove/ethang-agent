@@ -37,6 +37,17 @@ public class ModelChangeNarratorTests
   }
 
   [Fact]
+  public async Task Narrate_PutsThePixelChangeInTheRequest()
+  {
+    RecordingProvider provider = new(new ModelResponse("words", []));
+    ModelChangeNarrator narrator = new(() => Session, provider);
+    ChangeNarrationRequest request = new("app pid 1234 window 77", "w-2", [], [], false, 0.25);
+    _ = await narrator.NarrateAsync(request, TestContext.Current.CancellationToken);
+    string sent = provider.SentRequest!.Messages[0].Content;
+    Assert.Contains("25%", sent, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public async Task Narrate_CapsTheAnswerBudgetAndAsksForNoReasoning()
   {
     RecordingProvider provider = new(new ModelResponse("words", []));

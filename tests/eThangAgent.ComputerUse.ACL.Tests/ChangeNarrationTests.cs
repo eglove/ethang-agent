@@ -107,6 +107,20 @@ public class ChangeNarrationTests
     Assert.Equal("Saving...", Assert.Single(seam.Request.Removed).Title);
   }
 
+  [Fact]
+  public async Task Narrate_AsksTheSeamAboutThePixelChange()
+  {
+    WindowChangeLog log = new();
+    _ = log.ObserveRaster(new RasterSample(40, 40, 4, 4, [.. Enumerable.Repeat((byte)10, 4 * 4 * 3)]), At);
+    ChangeEntry entry = log.ObserveRaster(
+        new RasterSample(40, 40, 4, 4, [.. Enumerable.Repeat((byte)200, 4 * 4 * 3)]), At.AddSeconds(1))!;
+    CapturingNarrator seam = new();
+    ChangeNarration narration = new(seam, "app pid=1234");
+    await narration.NarrateAsync(log, entry, TestContext.Current.CancellationToken);
+    Assert.Equal(1.0, seam.Request!.RasterChangedFraction);
+    Assert.Empty(seam.Request.Added);
+  }
+
   private sealed class ScriptedNarrator(string? words) : IChangeNarrator
   {
     public Task<string?> NarrateAsync(ChangeNarrationRequest request, CancellationToken ct = default)

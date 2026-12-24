@@ -359,8 +359,8 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     }
   }
 
-  /// <summary>The sampling loop: one tree-only capture per tick, fed to the window's change
-  ///     log. A window that answers nothing for several consecutive ticks stops the loop.</summary>
+  /// <summary>The sampling loop: one capture per tick, fed to the window's change log. A
+  ///     window that answers nothing for several consecutive ticks stops the loop.</summary>
   private async Task WatchLoopAsync(LedgerKey key, ComputerAppRef app, CancellationToken ct)
   {
     using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(500));
@@ -385,66 +385,112 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     }
   }
 
-  /// <summary>One watcher sample: a tree-only capture, parsed into element refs and fed to the
-  ///     window's change log. Returns false when the sample could not be taken.</summary>
+  /// <summary>One watcher sample: the window's element tree, and a raster sample when the
+  ///     gate has opened, each fed to the window's change log. Returns false when the sample
+  ///     could not be taken.</summary>
   private async Task<bool> SampleAsync(LedgerKey key, ComputerAppRef app, CancellationToken ct)
   {
-    BrokerReply reply;
+    WindowWatch watch = WatchFor(key, app);
+    bool raster = watch.Raster.WantsSample();
+    BrokerReply? reply = await SampleReplyAsync(app, raster, ct).ConfigureAwait(false);
+    if (reply is null || reply.Error is not null || ObservedSurface.From(reply) is not ObservedSurface.AppWindow window)
+    {
+      return false;
+    }
+
+    ChangeEntry? treeChange = ObserveTree(watch, window.Capture);
+    watch.Raster.Record(treeChange is not null, raster);
+    Narrate(watch, treeChange, ct);
+    if (raster && window.Capture.RasterSample is { } sample)
+    {
+      Narrate(watch, ObserveRaster(watch, sample), ct);
+    }
+
+    return true;
+  }
+
+  /// <summary>The capture request one watcher tick sends: the element tree always, and the
+  ///     raster sample only when the gate asked for one. Internal so the wire shape is
+  ///     asserted without a broker.</summary>
+  internal static JsonElement SampleParameters(ComputerAppRef app, bool rasterSample)
+  {
+    ArgumentNullException.ThrowIfNull(app);
+    return JsonSerializer.SerializeToElement(new
+    {
+      app_ref = AppRef(app),
+      include_screenshot = false,
+      snapshot_mode = "force_full",
+      raster_sample = rasterSample,
+    }, BrokerWire.Options);
+  }
+
+  /// <summary>One watcher tick's reply, or null when the broker could not be reached.</summary>
+  private async Task<BrokerReply?> SampleReplyAsync(ComputerAppRef app, bool rasterSample, CancellationToken ct)
+  {
     try
     {
-      reply = await _supervisor.RequestEnvelopeAsync("capture_app",
-          JsonSerializer.SerializeToElement(new
-          {
-            app_ref = AppRef(app),
-            include_screenshot = false,
-            snapshot_mode = "force_full",
-          }, BrokerWire.Options), ct).ConfigureAwait(false);
+      return await _supervisor.RequestEnvelopeAsync("capture_app",
+          SampleParameters(app, rasterSample), ct).ConfigureAwait(false);
     }
     catch (Exception ex) when (ex is not OperationCanceledException)
     {
-      return false;
+      return null;
     }
+  }
 
-    if (reply.Error is not null || ObservedSurface.From(reply) is not ObservedSurface.AppWindow window)
-    {
-      return false;
-    }
-
-    List<LedgerElementRef> refs = [.. window.Capture.Elements.Select(static e =>
-        new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds, e.Handle))];
-    WindowWatch watch;
+  /// <summary>The watcher's state for one window, created on the first sample.</summary>
+  private WindowWatch WatchFor(LedgerKey key, ComputerAppRef app)
+  {
     lock (_changeGate)
     {
-      if (!_changeLogs.TryGetValue(key, out WindowWatch? existing))
+      if (!_changeLogs.TryGetValue(key, out WindowWatch? watch))
       {
-        existing = new WindowWatch(new WindowChangeLog(), NarrationFor(app));
-        _changeLogs[key] = existing;
+        watch = new WindowWatch(new WindowChangeLog(), NarrationFor(app), new RasterSampleGate());
+        _changeLogs[key] = watch;
       }
 
-      watch = existing;
+      return watch;
     }
+  }
 
-    ChangeEntry? change;
+  /// <summary>Feeds one capture's element table to the window's change log.</summary>
+  private static ChangeEntry? ObserveTree(WindowWatch watch, CaptureAppResult capture)
+  {
+    List<LedgerElementRef> refs = [.. capture.Elements.Select(static e =>
+        new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds, e.Handle))];
     lock (watch.Log)
     {
-      change = watch.Log.Observe(refs, DateTimeOffset.UtcNow);
+      return watch.Log.Observe(refs, DateTimeOffset.UtcNow);
     }
+  }
 
+  /// <summary>Feeds one raster sample to the window's change log.</summary>
+  private static ChangeEntry? ObserveRaster(WindowWatch watch, RasterSample sample)
+  {
+    lock (watch.Log)
+    {
+      return watch.Log.ObserveRaster(sample, DateTimeOffset.UtcNow);
+    }
+  }
+
+  /// <summary>Asks the window's narrator about one recorded change, when a narration seam is
+  ///     wired.</summary>
+  private static void Narrate(WindowWatch watch, ChangeEntry? change, CancellationToken ct)
+  {
     if (change is not null && watch.Narration is not null)
     {
       _ = Task.Run(() => watch.Narration.NarrateAsync(watch.Log, change, ct), CancellationToken.None);
     }
-
-    return true;
   }
 
   /// <summary>The window's narrator, or null when no narration seam is wired.</summary>
   private ChangeNarration? NarrationFor(ComputerAppRef app) =>
       _narrator is null ? null : new ChangeNarration(_narrator, ChangeNarration.WindowLabel(app));
 
-  /// <summary>One window's watcher state: the change log the samples feed and the narrator
-  ///     that puts the changes it records into words.</summary>
-  private sealed record WindowWatch(WindowChangeLog Log, ChangeNarration? Narration);
+  /// <summary>One window's watcher state: the change log the samples feed, the narrator that
+  ///     puts the changes it records into words, and the gate that decides when a raster
+  ///     sample is worth its cost.</summary>
+  private sealed record WindowWatch(WindowChangeLog Log, ChangeNarration? Narration, RasterSampleGate Raster);
 
   /// <summary>Stops every background watcher.</summary>
   private void StopWatchers()

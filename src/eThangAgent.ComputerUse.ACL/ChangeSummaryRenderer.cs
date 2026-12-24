@@ -22,9 +22,7 @@ public static class ChangeSummaryRenderer
         .Append(entries.Count == 1 ? " change" : " changes").Append("):");
     foreach (ChangeEntry entry in entries)
     {
-      _ = text.Append('\n').Append("  ").Append(entry.StateId).Append(": ")
-          .Append(entry.Added.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" added, ")
-          .Append(entry.Removed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append(" removed");
+      _ = text.Append('\n').Append("  ").Append(entry.StateId).Append(": ").Append(Detail(entry));
       if (entry.Narration is { Length: > 0 } narration)
       {
         _ = text.Append("\n    what changed: ").Append(narration);
@@ -48,6 +46,32 @@ public static class ChangeSummaryRenderer
 
     return text.ToString();
   }
+
+  /// <summary>The detail after the state id: what the change did to the element table
+  ///     and what the pixel comparison showed.</summary>
+  private static string Detail(ChangeEntry entry)
+  {
+    List<string> parts = [];
+    if (entry.Added.Count > 0 || entry.Removed.Count > 0)
+    {
+      parts.Add(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+          $"{entry.Added.Count} added, {entry.Removed.Count} removed"));
+    }
+
+    if (entry.Raster is { } raster)
+    {
+      parts.Add(RasterClause(raster));
+    }
+
+    return string.Join(", ", parts);
+  }
+
+  /// <summary>What the pixel comparison showed: a resize, or the share of the window that
+  ///     changed.</summary>
+  private static string RasterClause(RasterChange raster) => raster.Resized
+      ? "the window's size changed"
+      : string.Create(System.Globalization.CultureInfo.InvariantCulture,
+          $"pixels changed, about {Math.Round(raster.Fraction * 100)}% of the window");
 
   private static string Row(LedgerElementRef element) =>
       element.Title.Length == 0

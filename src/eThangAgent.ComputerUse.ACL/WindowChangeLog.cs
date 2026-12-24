@@ -2,11 +2,12 @@ namespace eThangAgent.ComputerUse.ACL;
 
 /// <summary>One recorded change between two samples of a window: what appeared and what
 ///     disappeared, the watcher's own monotonic state id, whether the change was transient
-///     (an element that appeared and disappeared before the model looked), and the narration
-///     the change was given, or null when it has none.</summary>
+///     (an element that appeared and disappeared before the model looked), the narration
+///     the change was given, or null when it has none, and the pixel difference a raster
+///     sample showed, or null when the change was an element change.</summary>
 public sealed record ChangeEntry(DateTimeOffset At, string StateId, int Sequence,
     IReadOnlyList<LedgerElementRef> Added, IReadOnlyList<LedgerElementRef> Removed, bool Transient,
-    string? Narration = null);
+    string? Narration = null, RasterChange? Raster = null);
 
 /// <summary>The watcher's change gate and log for one window: a sample identical to the
 ///     previous one is discarded, a sample that differs yields one entry, and the log keeps
@@ -24,6 +25,7 @@ public sealed class WindowChangeLog
   private readonly List<ChangeEntry> _entries = [];
   private readonly HashSet<LedgerElementRef> _addedSinceModelLook = [];
   private List<LedgerElementRef>? _previous;
+  private RasterSample? _previousRaster;
   private int _sequence;
   private int _lastLookSequence;
 
@@ -85,9 +87,29 @@ public sealed class WindowChangeLog
       _ = _addedSinceModelLook.Remove(element);
     }
 
+    return Record(at, added, remaining, transient, raster: null);
+  }
+
+  /// <summary>Feeds one raster sample to the gate: the first sample is the baseline and
+  ///     yields nothing, a sample showing the same picture within tolerance yields nothing,
+  ///     and a sample showing a different picture yields one entry with no element rows and
+  ///     the pixel difference it showed.</summary>
+  public ChangeEntry? ObserveRaster(RasterSample sample, DateTimeOffset at)
+  {
+    ArgumentNullException.ThrowIfNull(sample);
+    RasterChange? change = RasterDiff.Compare(_previousRaster, sample);
+    _previousRaster = sample;
+    return change is null ? null : Record(at, [], [], transient: false, change);
+  }
+
+  /// <summary>Records one entry under the next sequence number, trims the log to its
+  ///     capacity, and returns the entry.</summary>
+  private ChangeEntry Record(DateTimeOffset at, List<LedgerElementRef> added,
+      List<LedgerElementRef> removed, bool transient, RasterChange? raster)
+  {
     int sequence = ++_sequence;
     ChangeEntry entry = new(at, "w-" + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
-        sequence, added, remaining, transient);
+        sequence, added, removed, transient, Raster: raster);
     _entries.Add(entry);
     while (_entries.Count > _capacity)
     {

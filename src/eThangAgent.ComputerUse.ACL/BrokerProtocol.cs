@@ -334,6 +334,10 @@ public sealed record CaptureAppResult(
   ///     holds it, because input aimed at a window that is not in front is refused.</summary>
   public CaptureAppFocus? Foreground { get; init; }
 
+  /// <summary>The coarse grid of colours the broker sampled from the window's raster, or null
+  ///     when the capture was not asked for one.</summary>
+  public RasterSample? RasterSample { get; init; }
+
   /// <summary>Parses the reply's result as a capture_app result; null when the result is
   ///     absent, not an object, or missing required keys of the wrong kinds.</summary>
   public static CaptureAppResult? From(BrokerReply reply)
@@ -350,6 +354,7 @@ public sealed record CaptureAppResult(
         root, out string? stateId, out string? snapshotMode, out CaptureAppApp? app, out CaptureAppWindow? window)
     && TryParseElements(root, out List<CaptureAppElement>? elements)
     && TryParseScreenshot(root, out CaptureAppScreenshot? screenshot)
+    && TryParseRasterSample(root, out RasterSample? rasterSample)
       ? new CaptureAppResult(stateId, snapshotMode, Wire.StrOr(root, "base_state_id"), app, window,
           elements, screenshot, Wire.StrOr(root, "effect_evidence"))
       {
@@ -358,6 +363,7 @@ public sealed record CaptureAppResult(
         ElementTruncated = Wire.Bool(root, "element_truncated"),
         PointerBlock = CaptureAppPointerBlock.FromRoot(root),
         Foreground = ForegroundOf(root),
+        RasterSample = rasterSample,
       }
       : null;
 
@@ -425,6 +431,20 @@ public sealed record CaptureAppResult(
 
     screenshot = CaptureAppScreenshot.From(shotEl);
     return screenshot is not null;
+  }
+
+  /// <summary>Reads the optional raster sample: absent or non-object yields none; a present
+  ///     object that fails its typed parse fails the whole capture.</summary>
+  private static bool TryParseRasterSample(JsonElement root, out RasterSample? sample)
+  {
+    sample = null;
+    if (!root.TryGetProperty("raster_sample", out JsonElement sampleEl) || sampleEl.ValueKind != JsonValueKind.Object)
+    {
+      return true;
+    }
+
+    sample = RasterSample.From(sampleEl);
+    return sample is not null;
   }
 }
 

@@ -37,7 +37,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | `http_request` | Send an HTTP(S) request with an explicit method, headers, and body |
 | `mcp` | List, call, add, update, and remove MCP servers |
 | `lsp` | Navigate language-server symbols, references, implementations, and renames |
-| `computer` | Observe and control the desktop when the host enables it. A background watcher records what changes in an observed window between looks, and an observe result carries a "changed since your last look" section; the `changes` action reads that log without a full observe. Each recorded change is put into one sentence by the session's own model (or a narration model set in preferences), shown as a `what changed:` line beside the element rows. State-changing actions return the post-action state by default (`return_state` defaults to `compact`). |
+| `computer` | Observe and control the desktop when the host enables it. A background watcher records what changes in an observed window between looks, and an observe result carries a "changed since your last look" section; the `changes` action reads that log without a full observe. A window whose accessibility tree never moves - a game, a video, a canvas - is compared by its pixels instead, and a change there reads as a pixel line with no element rows. Each recorded change is put into one sentence by the session's own model (or a narration model set in preferences), shown as a `what changed:` line beside the element rows. State-changing actions return the post-action state by default (`return_state` defaults to `compact`). |
 
 ## Git
 

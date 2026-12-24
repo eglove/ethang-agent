@@ -142,6 +142,8 @@ internal sealed class SettingsPersistence(IAppPreferenceStore? preferences, IApi
         Normalize(update.OpenRouterBaseUrlText)).ConfigureAwait(false);
     await PersistPreferenceAsync(AgentPreferenceKeys.ComputerUseEnabled,
         update.ComputerUse ? "true" : "false").ConfigureAwait(false);
+    await PersistPreferenceAsync(AgentPreferenceKeys.NarrationModel,
+        Normalize(update.NarrationModelText)).ConfigureAwait(false);
     // Retention window (issue #246): '0' is stored as the zero-hour window, which the sweep reads
     // as 'delete nothing'; blank deletes the key so the thirty-day default applies.
     await PersistPreferenceAsync(RetentionSweep.WindowHoursKey,
