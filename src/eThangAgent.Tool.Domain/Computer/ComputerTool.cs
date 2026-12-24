@@ -23,7 +23,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
   [
     "list_apps", "list_windows", "list_monitors", "observe", "click", "drag", "scroll", "type",
     "set_value", "select_text", "select_option", "key", "paste", "perform_action", "stop",
-    "locate_image", "read_text", "key_sequence", "read_clipboard",
+    "locate_image", "read_text", "key_sequence", "read_clipboard", "changes",
   ];
 
   /// <inheritdoc />
@@ -33,7 +33,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
       [
         new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
         new ToolParameter("action", ToolParameterType.Text,
-            "Exactly one of list_apps, list_windows, list_monitors, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop, locate_image, read_text (case-sensitive)."),
+            "Exactly one of list_apps, list_windows, list_monitors, observe, click, drag, scroll, type, set_value, select_text, select_option, key, paste, perform_action, stop, locate_image, read_text, key_sequence, read_clipboard, changes (case-sensitive)."),
         new ToolParameter("app_ref", ToolParameterType.ObjectValue,
             "Object selecting the surface: exactly one of name (string), pid (integer), aumid (string), or monitor (integer display index), optionally plus window_id (integer) for an app. Required for list_windows and observe; optional elsewhere. The bare-string shorthand is not accepted."),
         new ToolParameter("target", ToolParameterType.ObjectValue,
@@ -58,7 +58,7 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         new ToolParameter("strategy", ToolParameterType.Text,
             "Optional: auto | a11y | event (default auto). Accepted on click, scroll, type, set_value, and key."),
         new ToolParameter("return_state", ToolParameterType.Text,
-            "Optional: compact | full | none (default none) - request the post-action element tree. Accepted on every action except list_apps, list_windows, observe, and stop."),
+            "Optional: compact | full | none (default compact) - request the post-action element tree. Accepted on every action except list_apps, list_windows, observe, and stop. Use none to opt out of the post-action state when you do not need it."),
         new ToolParameter("from_target", ToolParameterType.ObjectValue,
             "Required, drag only: the drag start target, same shape as target."),
         new ToolParameter("to", ToolParameterType.ObjectValue,
@@ -138,9 +138,9 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" A value matching no option is NOT_SELECTABLE listing the option names that do exist (at most 20, with the remainder counted), so you can name one of them instead of observing again.")
         .Append(" A target supporting neither the SelectionItem nor the ExpandCollapse pattern is NOT_SELECTABLE naming the patterns it does advertise: a plain text edit carries no option, and set_value or type is the action for it.")
         .Append(" perform_action accepts action_name 'select' when the element advertises SelectionItem, which selects that one list item or radio button without naming an option.")
-        .Append(" locate_image takes template_path (an image file to find inside the window's raster) and min_score (0..1, default 0.8);")
-        .Append(" read_text takes an optional region {x, y, width, height} in raster pixels.")
+        .Append(" locate_image takes template_path (an image file to find inside the window's raster) and min_score (0..1, default 0.8);").Append(" read_text takes an optional region {x, y, width, height} in raster pixels.")
         .Append(" read_clipboard takes no argument and returns the host clipboard's text as a `clipboard: <N> character(s)` line followed by the text verbatim, or `(the clipboard holds no text)` when it is empty: it is the read half of paste, so a copy made in any app (ctrl+c, or a Copy menu) arrives as text without a screenshot or an accessibility tree.")
+        .Append(ChangesContract)
         .Append(" These two are the vision path for surfaces that expose pixels instead of an accessibility tree - a remote desktop, a video frame, a drawing:")
         .Append(" they render one line per finding carrying x, y, width, height, centre, and score (matches) or confidence (words), all in RASTER pixels - the same space a coordinate target accepts, so a reported centre is usable as-is.")
         .Append(" A template with no visual variation is refused rather than matched everywhere.")
@@ -191,6 +191,11 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
         .Append(" CONTROLLER_BUSY, CONTROL_STOPPED, HELPER_UNAVAILABLE, VERSION_MISMATCH, TIMEOUT, INVALID_APP, LAUNCH_FAILED, INTERNAL. Parser errors use Error [Code]: too.");
     return d.ToString();
   }
+
+  /// <summary>The changes contract: what the watcher's change log answers, and how an
+  ///     observe result carries the same section.</summary>
+  private const string ChangesContract =
+      " changes takes app_ref and returns what the background watcher saw change in that window since your last observation, without a full observe: one line per change naming how many elements were added and removed, one row per element, and a transient line when an element appeared and disappeared while you were thinking. An observe result carries the same section automatically when the watcher recorded changes since your last look. A window nothing changed in says so rather than returning an empty success.";
 
   /// <summary>The display contract: what a monitor ref observes, what it does NOT do (bring a
   ///     window forward or demand a foreground), and how a display is named.</summary>

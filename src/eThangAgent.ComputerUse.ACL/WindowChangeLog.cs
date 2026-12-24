@@ -1,0 +1,110 @@
+namespace eThangAgent.ComputerUse.ACL;
+
+/// <summary>One recorded change between two samples of a window: what appeared and what
+///     disappeared, the watcher's own monotonic state id, and whether the change was
+///     transient (an element that appeared and disappeared before the model looked).</summary>
+public sealed record ChangeEntry(DateTimeOffset At, string StateId, int Sequence,
+    IReadOnlyList<LedgerElementRef> Added, IReadOnlyList<LedgerElementRef> Removed, bool Transient);
+
+/// <summary>The watcher's change gate and log for one window: a sample identical to the
+///     previous one is discarded, a sample that differs yields one entry, and the log keeps
+///     the most recent entries up to a fixed capacity.
+///     <para>THE GATE IS SEPARATE FROM THE OBSERVATION LEDGER. The ledger's model-visible
+///     baseline is what index validation is measured against; the watcher samples in the
+///     background and must never move that baseline, so it keeps its own previous sample and
+///     its own state ids.</para></summary>
+public sealed class WindowChangeLog
+{
+  /// <summary>How many entries the log keeps by default.</summary>
+  public const int DefaultCapacity = 50;
+
+  private readonly int _capacity;
+  private readonly Queue<ChangeEntry> _entries = new();
+  private readonly HashSet<LedgerElementRef> _addedSinceModelLook = [];
+  private List<LedgerElementRef>? _previous;
+  private int _sequence;
+  private int _lastLookSequence;
+
+  /// <summary>Creates a log keeping at most <paramref name="capacity"/> entries.</summary>
+  public WindowChangeLog(int capacity = DefaultCapacity)
+  {
+    if (capacity < 1)
+    {
+      throw new ArgumentOutOfRangeException(nameof(capacity), capacity, "capacity must be >= 1.");
+    }
+
+    _capacity = capacity;
+  }
+
+  /// <summary>The recorded changes, oldest first.</summary>
+  public IReadOnlyList<ChangeEntry> Snapshot() => [.. _entries];
+
+  /// <summary>Feeds one sample to the gate. The first sample is the baseline and yields
+  ///     nothing; a sample identical to the previous one yields nothing; a sample that
+  ///     differs yields one entry naming what was added and removed.</summary>
+  public ChangeEntry? Observe(IReadOnlyList<LedgerElementRef> elements, DateTimeOffset at)
+  {
+    ArgumentNullException.ThrowIfNull(elements);
+    if (_previous is null)
+    {
+      _previous = [.. elements];
+      return null;
+    }
+
+    List<LedgerElementRef> remaining = [.. _previous];
+    List<LedgerElementRef> added = [];
+    foreach (LedgerElementRef element in elements)
+    {
+      int match = remaining.IndexOf(element);
+      if (match >= 0)
+      {
+        remaining.RemoveAt(match);
+      }
+      else
+      {
+        added.Add(element);
+      }
+    }
+
+    _previous = [.. elements];
+    if (added.Count == 0 && remaining.Count == 0)
+    {
+      return null;
+    }
+
+    bool transient = remaining.Any(_addedSinceModelLook.Contains);
+    foreach (LedgerElementRef element in added)
+    {
+      _ = _addedSinceModelLook.Add(element);
+    }
+
+    foreach (LedgerElementRef element in remaining)
+    {
+      _ = _addedSinceModelLook.Remove(element);
+    }
+
+    int sequence = ++_sequence;
+    ChangeEntry entry = new(at, "w-" + sequence.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        sequence, added, remaining, transient);
+    _entries.Enqueue(entry);
+    while (_entries.Count > _capacity)
+    {
+      _ = _entries.Dequeue();
+    }
+
+    return entry;
+  }
+
+  /// <summary>The changes recorded since the model last looked, oldest first.</summary>
+  public IReadOnlyList<ChangeEntry> SinceLastLook() =>
+      [.. _entries.Where(entry => entry.Sequence > _lastLookSequence)];
+
+  /// <summary>Records that the model has looked at the window: an element added before
+  ///     this point is no longer a candidate for a transient change, and the changes on
+  ///     record are no longer 'since the last look'.</summary>
+  public void MarkModelLook()
+  {
+    _addedSinceModelLook.Clear();
+    _lastLookSequence = _sequence;
+  }
+}

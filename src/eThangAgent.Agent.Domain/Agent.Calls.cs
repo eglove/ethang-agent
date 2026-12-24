@@ -26,6 +26,8 @@ public partial class Agent
     // number the row one ahead of the call it describes.
     await RecordUsageTelemetryAsync(response, state, callbacks).ConfigureAwait(false);
     state.Iteration++;
+    state.ModelCalls++;
+    state.ModelMs += response.DurationMs ?? 0;
     callbacks?.OnIterationEnd?.Invoke();
     await SurfaceServerToolCallsAsync(response, callbacks, ct).ConfigureAwait(false);
     if (response.ToolCalls.Count > 0)

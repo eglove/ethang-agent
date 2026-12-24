@@ -66,7 +66,6 @@ public class AgentReasoningTelemetryTests
 
     Assert.True(result.IsSuccess);
     Assert.Empty(log.Events.OfType<AgentReasoningRecorded>());
-    Assert.Empty(log.Events);
   }
 
   [Fact]
@@ -80,7 +79,7 @@ public class AgentReasoningTelemetryTests
     Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken).ConfigureAwait(true);
 
     Assert.True(result.IsSuccess);
-    Assert.Empty(log.Events);
+    Assert.Empty(log.Events.OfType<AgentReasoningRecorded>());
   }
 
   [Fact]

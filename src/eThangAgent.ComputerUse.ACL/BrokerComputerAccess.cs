@@ -25,6 +25,9 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   private readonly BrokerSupervisor _supervisor = supervisor ?? throw new ArgumentNullException(nameof(supervisor));
   private readonly IVisionAccess _vision = vision ?? throw new ArgumentNullException(nameof(vision));
   private readonly ObservationLedger _ledger = new();
+  private readonly Dictionary<LedgerKey, WindowChangeLog> _changeLogs = [];
+  private readonly Dictionary<LedgerKey, CancellationTokenSource> _watchers = [];
+  private readonly Lock _changeGate = new();
   private readonly FrameRegistry _frames = new();
   private readonly DeliveredSizeMemory _deliveredSizes = new();
   private readonly ObservedBoxSpaces _boxes = new();
@@ -120,13 +123,21 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
           JsonSerializer.SerializeToElement(new { app_ref = AppRef(list.App) }, BrokerWire.Options), ct)
         .ConfigureAwait(false),
       ComputerCommand.Observe observe => await ObserveAsync(observe, ct).ConfigureAwait(false),
-      ComputerCommand.LocateImage locate => await LocateImageAsync(locate, ct).ConfigureAwait(false),
-      ComputerCommand.ReadText read => await ReadTextAsync(read, ct).ConfigureAwait(false),
+      ComputerCommand.LocateImage or ComputerCommand.ReadText => await VisionAsync(command, ct).ConfigureAwait(false),
       ComputerCommand.ReadClipboard => await ReadClipboardAsync(ct).ConfigureAwait(false),
       ComputerCommand.Stop => await StopAsync(ct).ConfigureAwait(false),
       _ => await ActionAsync(command, ct).ConfigureAwait(false),
     };
   }
+
+  /// <summary>Dispatches the two vision commands, so the execute switch carries one arm for
+  ///     both.</summary>
+  private Task<ComputerOutcome> VisionAsync(ComputerCommand command, CancellationToken ct) => command switch
+  {
+    ComputerCommand.LocateImage locate => LocateImageAsync(locate, ct),
+    ComputerCommand.ReadText read => ReadTextAsync(read, ct),
+    _ => throw new InvalidOperationException("unreachable: VisionAsync is called for vision commands only."),
+  };
 
   /// <summary>Captures the window's raster and searches it for the template: the
   ///     vision path that makes a canvas addressable. The raster is the broker's PNG,
@@ -223,8 +234,187 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       : outcome;
   }
 
-  private async Task<ComputerOutcome> ObserveAsync(ComputerCommand.Observe command, CancellationToken ct) =>
-    await RequestAsync("capture_app", ObserveParameters(command), ct, command.Region, command.DocumentText).ConfigureAwait(false);
+  /// <summary>Observes one window, and folds in what the background watcher saw change
+  ///     since the model last looked: the change summary is taken before the look is marked,
+  ///     so the section describes the interval that just ended. The watcher is started on the
+  ///     first observation of a window.</summary>
+  private async Task<ComputerOutcome> ObserveAsync(ComputerCommand.Observe command, CancellationToken ct)
+  {
+    ComputerOutcome outcome = await RequestAsync("capture_app", ObserveParameters(command), ct,
+        command.Region, command.DocumentText).ConfigureAwait(false);
+    if (outcome is not ComputerOutcome.Observation observation)
+    {
+      return outcome;
+    }
+
+    LedgerKey key = LedgerKeyFor(command.App);
+    string summary = TakeChangeSummary(key);
+    StartWatcher(key, command.App);
+    return summary.Length == 0
+        ? observation
+        : observation with { TreeText = observation.TreeText + "\n" + summary };
+  }
+
+  /// <summary>Reads the watcher's change summary for a window and marks the model's look, so
+  ///     the next summary describes only what changed after this observation.</summary>
+  private string TakeChangeSummary(LedgerKey key)
+  {
+    WindowChangeLog? log;
+    lock (_changeGate)
+    {
+      _ = _changeLogs.TryGetValue(key, out log);
+    }
+
+    if (log is null)
+    {
+      return "";
+    }
+
+    lock (log)
+    {
+      string summary = ChangeSummaryRenderer.Render(log.SinceLastLook());
+      log.MarkModelLook();
+      return summary;
+    }
+  }
+
+  /// <summary>The changes action: what the watcher saw change since the model last looked,
+  ///     without a full observe. A window nothing changed in says so.</summary>
+  private Task<ComputerOutcome> ChangesAsync(ComputerCommand.Changes command, CancellationToken ct)
+  {
+    _ = ct;
+    LedgerKey key = LedgerKeyFor(command.App);
+    WindowChangeLog? log;
+    lock (_changeGate)
+    {
+      _ = _changeLogs.TryGetValue(key, out log);
+    }
+
+    string text = "no changes since your last look.";
+    if (log is not null)
+    {
+      lock (log)
+      {
+        string summary = ChangeSummaryRenderer.Render(log.SinceLastLook());
+        if (summary.Length > 0)
+        {
+          text = summary;
+        }
+      }
+    }
+
+    return Task.FromResult<ComputerOutcome>(new ComputerOutcome.Observation(text, "s-changes", [], null, null, null));
+  }
+
+  /// <summary>Starts the background sampling loop for one window, once: the first observation
+  ///     of a window starts it and later observations leave it running.</summary>
+  private void StartWatcher(LedgerKey key, ComputerAppRef app)
+  {
+    if (key.Pid == 0 || key.WindowId == 0)
+    {
+      return;
+    }
+
+    lock (_changeGate)
+    {
+      if (_watchers.ContainsKey(key))
+      {
+        return;
+      }
+
+      CancellationTokenSource cts = new();
+      _watchers[key] = cts;
+      _ = Task.Run(() => WatchLoopAsync(key, app, cts.Token), CancellationToken.None);
+    }
+  }
+
+  /// <summary>The sampling loop: one tree-only capture per tick, fed to the window's change
+  ///     log. A window that answers nothing for several consecutive ticks stops the loop.</summary>
+  private async Task WatchLoopAsync(LedgerKey key, ComputerAppRef app, CancellationToken ct)
+  {
+    using PeriodicTimer timer = new(TimeSpan.FromMilliseconds(500));
+    int failures = 0;
+    try
+    {
+      while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+      {
+        if (await SampleAsync(key, app, ct).ConfigureAwait(false))
+        {
+          failures = 0;
+        }
+        else if (++failures >= 5)
+        {
+          return;
+        }
+      }
+    }
+    catch (OperationCanceledException)
+    {
+      // The watcher was stopped (stop, dispose, or session end).
+    }
+  }
+
+  /// <summary>One watcher sample: a tree-only capture, parsed into element refs and fed to the
+  ///     window's change log. Returns false when the sample could not be taken.</summary>
+  private async Task<bool> SampleAsync(LedgerKey key, ComputerAppRef app, CancellationToken ct)
+  {
+    BrokerReply reply;
+    try
+    {
+      reply = await _supervisor.RequestEnvelopeAsync("capture_app",
+          JsonSerializer.SerializeToElement(new
+          {
+            app_ref = AppRef(app),
+            include_screenshot = false,
+            snapshot_mode = "force_full",
+          }, BrokerWire.Options), ct).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is not OperationCanceledException)
+    {
+      return false;
+    }
+
+    if (reply.Error is not null || ObservedSurface.From(reply) is not ObservedSurface.AppWindow window)
+    {
+      return false;
+    }
+
+    List<LedgerElementRef> refs = [.. window.Capture.Elements.Select(static e =>
+        new LedgerElementRef(e.Role, e.Title ?? "", e.Bounds, e.Handle))];
+    WindowChangeLog log;
+    lock (_changeGate)
+    {
+      if (!_changeLogs.TryGetValue(key, out WindowChangeLog? existing))
+      {
+        existing = new WindowChangeLog();
+        _changeLogs[key] = existing;
+      }
+
+      log = existing;
+    }
+
+    lock (log)
+    {
+      _ = log.Observe(refs, DateTimeOffset.UtcNow);
+    }
+
+    return true;
+  }
+
+  /// <summary>Stops every background watcher.</summary>
+  private void StopWatchers()
+  {
+    lock (_changeGate)
+    {
+      foreach (CancellationTokenSource cts in _watchers.Values)
+      {
+        cts.Cancel();
+        cts.Dispose();
+      }
+
+      _watchers.Clear();
+    }
+  }
 
   /// <summary>The observe wire parameters. The paging window travels ONLY when the caller
   ///     named one: a present zero reads at the broker as a page of one element and as a
@@ -298,6 +488,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
     if (outcome is ComputerOutcome.Receipt)
     {
       _leaseGeneration = null;
+      StopWatchers();
     }
 
     return outcome;
@@ -308,6 +499,11 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   ///     take the lease, then dispatch the method with its parameters.</summary>
   private async Task<ComputerOutcome> ActionAsync(ComputerCommand command, CancellationToken ct)
   {
+    if (command is ComputerCommand.Changes changes)
+    {
+      return await ChangesAsync(changes, ct).ConfigureAwait(false);
+    }
+
     (ComputerOutcome.Failure? failure, ResolvedTarget primary, ResolvedTarget to) = ResolveTargets(command);
     if (failure is not null)
     {
@@ -1158,6 +1354,7 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   ///     the caller's concern and this is a no-op.</summary>
   public async ValueTask DisposeAsync()
   {
+    StopWatchers();
     if (_ownsSupervisor)
     {
       await _supervisor.DisposeAsync().ConfigureAwait(false);

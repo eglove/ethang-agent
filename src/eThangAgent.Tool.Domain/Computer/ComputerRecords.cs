@@ -100,6 +100,10 @@ public abstract record ComputerCommand
   /// <summary>Reads the host clipboard's text: what a copy in any app left there.</summary>
   public sealed record ReadClipboard() : ComputerCommand;
 
+  /// <summary>Reads the watcher's change log for one window: what changed since the model
+  ///     last looked, without a full observe.</summary>
+  public sealed record Changes(ComputerAppRef App) : ComputerCommand;
+
   /// <summary>Stops computer control and releases the controller lease.</summary>
 #pragma warning disable CA1716 // Named decision: 'Stop' is the model-facing action name (the spec's closed action set); the VB-only collision is accepted to keep the wire name.
   public sealed record Stop(string? Reason) : ComputerCommand;
