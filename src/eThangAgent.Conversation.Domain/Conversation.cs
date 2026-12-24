@@ -127,7 +127,7 @@ public class Conversation(IEnumerable<Message>? seed = null)
   ///     </summary>
   /// <param name="text">The assistant message's text.</param>
   /// <param name="parts">Content parts, or null for none.</param>
-  /// <param name="reasoningJson">The provider's reasoning item, or null for none.</param>
+  /// <param name="reasoningJson">The provider's reasoning payload, or null for none.</param>
   public void AddAssistantMessageUnlessHeld(string text, IReadOnlyList<MessagePart>? parts = null,
       string? reasoningJson = null)
   {

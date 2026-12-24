@@ -46,6 +46,21 @@ public class ResponsesApiReasoningEchoTests
   }
 
   [Fact]
+  public void BuildInput_AssistantMessageCarryingAPayloadFromAnotherWire_EmitsNoReasoningItem()
+  {
+    DateTimeOffset sentAt = new(2026, 1, 15, 8, 30, 5, TimeSpan.Zero);
+    Message assistant = new(Role.Assistant, "plain", sentAt,
+        ReasoningJson: /*lang=json,strict*/ "\"The user greeted me.\"");
+    ModelRequest request = new([
+        new Message(Role.User, "hi", sentAt),
+        assistant]);
+
+    string json = Serialize(ResponsesApiRequestCore.BuildInput(request));
+
+    Assert.DoesNotContain("reasoning", json, StringComparison.OrdinalIgnoreCase);
+  }
+
+  [Fact]
   public void ParseResponse_ReasoningItem_CapturesTheItemVerbatim()
   {
     using JsonDocument doc = JsonDocument.Parse(ParseBody);

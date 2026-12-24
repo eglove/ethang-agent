@@ -30,17 +30,19 @@ public sealed record ModelResponse(
   ///     raw trace exists only when the provider streams one.</para></summary>
   public string? Reasoning { get; init; }
 
-  /// <summary>The provider's own reasoning item for this response, as the verbatim JSON text the
-  ///     wire delivered it in — or null when the response carried no reasoning item at all.
+  /// <summary>The provider's own reasoning payload for this response, as JSON text — or null when
+  ///     the response carried nothing echoable.
   ///     <para>THIS IS THE CONTEXT CHANNEL, and it is a different fact from <see cref="Reasoning"/>.
   ///     <see cref="Reasoning"/> is accumulated display text: fragments concatenated across a
-  ///     stream, with no structure the wire would recognize. This member is the item itself, kept
-  ///     byte-for-byte so the next request can echo it back unchanged — which is what the
-  ///     Responses API requires, since a reasoning item is only valid replayed verbatim.</para>
-  ///     <para>A PROVIDER THAT RETURNS PLAINTEXT REASONING INSTEAD HAS NO ITEM TO KEEP: some
-  ///     surfaces report reasoning as text on the message rather than as a structured item, and
-  ///     that text stays on <see cref="Reasoning"/>. Null here means "nothing echoable", which is
-  ///     why it is not fabricated from the display text.</para></summary>
+  ///     stream, with no structure the wire would recognize.</para>
+  ///     <para>THE PAYLOAD'S SHAPE IS THE WIRE'S. The Responses API delivers a reasoning item — a
+  ///     JSON object whose <c>type</c> is <c>reasoning</c> — kept byte-for-byte, because a
+  ///     reasoning item is only valid replayed verbatim. The chat-completions wire carries
+  ///     reasoning as the string member <c>reasoning_content</c>, so its payload is that string's
+  ///     JSON text. Each request builder echoes only the shape its own wire carries.</para>
+  ///     <para>NULL MEANS NOTHING ECHOABLE: a provider that returned no reasoning, or one whose
+  ///     wire has no echoable form, leaves this null rather than fabricating a payload from the
+  ///     display text.</para></summary>
   public string? ReasoningItemJson { get; init; }
 
   /// <summary>The provider the wire reported as having served this response, or null when it

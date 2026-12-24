@@ -280,6 +280,136 @@ public class LocalModelProviderTests
     Assert.True(sent.ValueOrNull.DurationMs >= 0);
   }
 
+  /// <summary>A reasoning payload the local wire keeps: the reasoning text as JSON text,
+  ///     which is what the chat-completions wire's string member carries.</summary>
+  private const string ReasoningPayload = /*lang=json,strict*/ "\"The user greeted me.\"";
+
+  [Fact]
+  public async Task AReasoningModel_KeepsItsReasoningAsTheMessagesEchoablePayload()
+  {
+    const string reasoningBody = """
+      { "model": "qwen4-35b-a3b", "choices": [ { "index": 0,
+        "message": { "role": "assistant", "content": "Hi there.",
+          "reasoning_content": "The user greeted me." }, "finish_reason": "stop" } ] }
+      """;
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(reasoningBody);
+
+    Result<ModelResponse> sent = await Provider(handler).SendAsync(Config(), Ask("hi"),
+        TestContext.Current.CancellationToken);
+
+    Assert.Equal(ReasoningPayload, sent.ValueOrNull!.ReasoningItemJson);
+  }
+
+  [Fact]
+  public async Task AResponseWithNoReasoning_KeepsNoEchoablePayload()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(CompletionBody);
+
+    Result<ModelResponse> sent = await Provider(handler).SendAsync(Config(), Ask("hi"),
+        TestContext.Current.CancellationToken);
+
+    Assert.Null(sent.ValueOrNull!.ReasoningItemJson);
+  }
+
+  [Fact]
+  public async Task AnAssistantMessageCarryingReasoning_SendsItBackAsReasoningContent()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(CompletionBody);
+    ModelRequest request = new(
+    [
+        new Message(Role.User, "hi", DateTimeOffset.UnixEpoch),
+        new Message(Role.Assistant, "Hi there.", DateTimeOffset.UnixEpoch,
+            ReasoningJson: ReasoningPayload),
+        new Message(Role.User, "and again", DateTimeOffset.UnixEpoch),
+    ]);
+
+    _ = await Provider(handler).SendAsync(Config(), request,
+        TestContext.Current.CancellationToken);
+
+    JsonElement messages = handler.BodyJson().GetProperty("messages");
+    Assert.Equal("The user greeted me.",
+        messages[1].GetProperty("reasoning_content").GetString());
+  }
+
+  [Fact]
+  public async Task AnAssistantMessageWithNoReasoning_CarriesNoReasoningContentMember()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(CompletionBody);
+    ModelRequest request = new(
+    [
+        new Message(Role.User, "hi", DateTimeOffset.UnixEpoch),
+        new Message(Role.Assistant, "Hi there.", DateTimeOffset.UnixEpoch),
+    ]);
+
+    _ = await Provider(handler).SendAsync(Config(), request,
+        TestContext.Current.CancellationToken);
+
+    JsonElement messages = handler.BodyJson().GetProperty("messages");
+    Assert.False(messages[1].TryGetProperty("reasoning_content", out _));
+  }
+
+  [Fact]
+  public async Task AMessageThatIsNotAnAssistantMessage_NeverCarriesReasoningContent()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(CompletionBody);
+    ModelRequest request = new(
+    [
+        new Message(Role.User, "hi", DateTimeOffset.UnixEpoch, ReasoningJson: ReasoningPayload),
+    ]);
+
+    _ = await Provider(handler).SendAsync(Config(), request,
+        TestContext.Current.CancellationToken);
+
+    JsonElement messages = handler.BodyJson().GetProperty("messages");
+    Assert.False(messages[0].TryGetProperty("reasoning_content", out _));
+  }
+
+  [Fact]
+  public async Task APayloadFromAnotherWire_IsNotSentAsReasoningContent()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Json(CompletionBody);
+    ModelRequest request = new(
+    [
+        new Message(Role.User, "hi", DateTimeOffset.UnixEpoch),
+        new Message(Role.Assistant, "Hi there.", DateTimeOffset.UnixEpoch,
+            ReasoningJson: /*lang=json,strict*/ "{\"id\":\"rs_1\",\"type\":\"reasoning\",\"encrypted_content\":\"abc\"}"),
+    ]);
+
+    _ = await Provider(handler).SendAsync(Config(), request,
+        TestContext.Current.CancellationToken);
+
+    JsonElement messages = handler.BodyJson().GetProperty("messages");
+    Assert.False(messages[1].TryGetProperty("reasoning_content", out _));
+  }
+
+  [Fact]
+  public async Task AReasoningAnswer_RoundTripsIntoTheNextRequestsAssistantMessage()
+  {
+    const string reasoningBody = """
+      { "model": "qwen4-35b-a3b", "choices": [ { "index": 0,
+        "message": { "role": "assistant", "content": "Hi there.",
+          "reasoning_content": "The user greeted me." }, "finish_reason": "stop" } ] }
+      """;
+    FakeHttpMessageHandler first = FakeHttpMessageHandler.Json(reasoningBody);
+    Result<ModelResponse> answer = await Provider(first).SendAsync(Config(), Ask("hi"),
+        TestContext.Current.CancellationToken);
+
+    FakeHttpMessageHandler second = FakeHttpMessageHandler.Json(CompletionBody);
+    ModelRequest followUp = new(
+    [
+        new Message(Role.User, "hi", DateTimeOffset.UnixEpoch),
+        new Message(Role.Assistant, answer.ValueOrNull!.Content ?? "", DateTimeOffset.UnixEpoch,
+            ReasoningJson: answer.ValueOrNull.ReasoningItemJson),
+        new Message(Role.User, "and again", DateTimeOffset.UnixEpoch),
+    ]);
+    _ = await Provider(second).SendAsync(Config(), followUp,
+        TestContext.Current.CancellationToken);
+
+    JsonElement messages = second.BodyJson().GetProperty("messages");
+    Assert.Equal("The user greeted me.",
+        messages[1].GetProperty("reasoning_content").GetString());
+  }
+
   [Fact]
   public async Task AServerThatIsNotRunning_IsANamedFailure()
   {

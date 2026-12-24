@@ -137,16 +137,20 @@ internal static class LocalStreamReader
     /// <summary>The assembled response.</summary>
     /// <param name="firstTokenMs">When the first delta arrived.</param>
     public ModelResponse Build(long? firstTokenMs)
-        => new(
-            _content.Length == 0 ? null : _content.ToString(),
-            [.. _calls.Select(call => new ToolCallRequest(call.Id, call.Name, call.Arguments))],
-            _finish,
-            _usage)
-        {
-          Reasoning = _reasoning.Length == 0 ? null : _reasoning.ToString(),
-          ServedModelId = _servedModel,
-          FirstTokenMs = firstTokenMs,
-        };
+    {
+      string? reasoning = _reasoning.Length == 0 ? null : _reasoning.ToString();
+      return new(
+          _content.Length == 0 ? null : _content.ToString(),
+          [.. _calls.Select(call => new ToolCallRequest(call.Id, call.Name, call.Arguments))],
+          _finish,
+          _usage)
+      {
+        Reasoning = reasoning,
+        ReasoningItemJson = LocalReasoning.Payload(reasoning),
+        ServedModelId = _servedModel,
+        FirstTokenMs = firstTokenMs,
+      };
+    }
 
     /// <summary>Applies one choice's delta.</summary>
     /// <param name="choice">The choice element.</param>
@@ -167,7 +171,7 @@ internal static class LocalStreamReader
       }
 
       Append(StringMember(delta, "content"), _content, onContentDelta);
-      Append(StringMember(delta, "reasoning_content"), _reasoning, onReasoningDelta);
+      Append(StringMember(delta, LocalReasoning.Member), _reasoning, onReasoningDelta);
       ApplyToolCalls(delta);
     }
 

@@ -365,7 +365,12 @@ public sealed class LocalModelProvider(HttpClient http, LocalServerConfiguration
     return Result.Success(messages);
   }
 
-  /// <summary>One conversation message on the wire.</summary>
+  /// <summary>One conversation message on the wire.
+  ///     <para>AN ASSISTANT MESSAGE CARRYING A REASONING PAYLOAD GOES OUT WITH
+  ///     <c>reasoning_content</c>: a server whose chat template preserves reasoning in history
+  ///     reads it back, and one that does not know the member ignores it. A message with no
+  ///     payload, and every message that is not an assistant message, carries no such member.
+  ///     </para></summary>
   /// <param name="message">The message.</param>
   /// <param name="plan">The resend decision for the whole request.</param>
   /// <param name="index">The message's index in the request.</param>
@@ -385,6 +390,12 @@ public sealed class LocalModelProvider(HttpClient http, LocalServerConfiguration
     if (message.ToolCalls is { Count: > 0 } calls)
     {
       wire["tool_calls"] = new List<object>(calls.Select(WireToolCall));
+    }
+
+    if (message.Role == Role.Assistant
+        && LocalReasoning.Text(message.ReasoningJson) is { } reasoning)
+    {
+      wire[LocalReasoning.Member] = reasoning;
     }
 
     return wire;
