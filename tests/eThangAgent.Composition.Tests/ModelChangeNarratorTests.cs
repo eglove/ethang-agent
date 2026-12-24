@@ -63,7 +63,7 @@ public class ModelChangeNarratorTests
   public async Task Narrate_ConfiguredNarrationModel_IsAskedThroughTheSameProvider()
   {
     RecordingProvider provider = new(new ModelResponse("words", []));
-    ModelChangeNarrator narrator = new(() => Session, provider, "vendor/cheap-model");
+    ModelChangeNarrator narrator = new(() => Session, provider, new ModelSelectionEntry("vendor/cheap-model"));
     _ = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
     Assert.Equal("vendor/cheap-model", provider.SentConfig!.ModelId);
   }
@@ -120,6 +120,44 @@ public class ModelChangeNarratorTests
     NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
     Assert.Null(outcome.Words);
     Assert.Contains("tokens", outcome.Problem!, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task Narrate_NarrationModelOnAnotherVendor_IsAskedThroughThatVendorsProvider()
+  {
+    RecordingProvider session = new(new ModelResponse("session words", []));
+    RecordingProvider local = new(new ModelResponse("local words", []));
+    ModelChangeNarrator narrator = new(() => Session, session,
+        new ModelSelectionEntry("ornith/model", ModelVendors.Local), new FixedResolver(local));
+
+    NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
+
+    Assert.Equal("local words", outcome.Words);
+    Assert.Equal(0, session.CallCount);
+    Assert.Equal("ornith/model", local.SentConfig!.ModelId);
+  }
+
+  [Fact]
+  public async Task Narrate_NarrationModelOnAVendorThisSessionCannotReach_IsANamedProblem()
+  {
+    RecordingProvider session = new(new ModelResponse("session words", []));
+    ModelChangeNarrator narrator = new(() => Session, session,
+        new ModelSelectionEntry("ornith/model", ModelVendors.Local));
+
+    NarrationOutcome outcome = await narrator.NarrateAsync(Request(), TestContext.Current.CancellationToken);
+
+    Assert.Null(outcome.Words);
+    Assert.Contains("vendor", outcome.Problem!, StringComparison.Ordinal);
+    Assert.Equal(0, session.CallCount);
+  }
+
+  private sealed class FixedResolver(IModelProvider provider) : IModelProviderResolver
+  {
+    public Result<IModelProvider> Resolve(string vendorId, ModelConfig config)
+        => Result.Success(provider);
+
+    public Result<IModelCatalog> Catalog(string vendorId)
+        => Result.Failure<IModelCatalog>(new DomainError("NoCatalog", "this fake serves no catalog."));
   }
 
   private sealed class RecordingProvider : IModelProvider

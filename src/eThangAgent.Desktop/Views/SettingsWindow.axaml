@@ -508,18 +508,11 @@
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Classes="section-title" Text="Sub-agents"/>
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
-                  <StackPanel Grid.Column="0" Spacing="4">
-                    <TextBlock Classes="field-label" Text="Max concurrent agents"/>
-                    <TextBox x:Name="MaxConcurrentAgentsBox" Text="{Binding MaxConcurrentAgentsText}"
-                             PlaceholderText="4"/>
-                  </StackPanel>
-                  <StackPanel Grid.Column="1" Spacing="4">
-                    <TextBlock Classes="field-label" Text="Default sub-agent model"/>
-                    <TextBox x:Name="DefaultModelBox" Text="{Binding DefaultModelText}"
-                             PlaceholderText="No default — spawns pass a model explicitly"/>
-                  </StackPanel>
-                </Grid>
+                <StackPanel Spacing="4">
+                  <TextBlock Classes="field-label" Text="Max concurrent agents"/>
+                  <TextBox x:Name="MaxConcurrentAgentsBox" Text="{Binding MaxConcurrentAgentsText}"
+                           PlaceholderText="4"/>
+                </StackPanel>
                 <StackPanel Spacing="4">
                   <TextBlock Classes="field-label" Text="Root turn idle bound"/>
                   <TextBox x:Name="RootTurnIdleBox" Text="{Binding RootTurnIdleText}"
@@ -528,13 +521,6 @@
                 <CheckBox x:Name="ComputerUseCheck" Content="Enable computer use (desktop automation tool)"
                           IsChecked="{Binding ComputerUse}"
                           ToolTip.Tip="Adds the 'computer' tool to newly opened agents. Applies to sessions opened from now on."/>
-                <StackPanel Spacing="4">
-                  <TextBlock Classes="field-label" Text="Change narration model"/>
-                  <TextBox x:Name="NarrationModelBox" Text="{Binding NarrationModelText}"
-                           PlaceholderText="blank = the session's own model"/>
-                  <TextBlock Classes="muted"
-                      Text="The computer tool's background watcher puts each change it records into one sentence. This names the model that sentence is asked through, on the session's own provider; blank asks the session's model instead."/>
-                </StackPanel>
               </StackPanel>
             </Border>
 

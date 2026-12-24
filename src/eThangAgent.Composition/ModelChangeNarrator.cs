@@ -16,7 +16,7 @@ namespace eThangAgent.Composition;
 ///     spent its budget reasoning, or it replied with nothing. No model serving yet is
 ///     nothing to say.</para></summary>
 public sealed class ModelChangeNarrator(Func<ModelConfig?> currentConfig, IModelProvider provider,
-    string? narrationModel = null) : IChangeNarrator
+    ModelSelectionEntry? narrationModel = null, IModelProviderResolver? resolver = null) : IChangeNarrator
 {
   /// <summary>The most output tokens one narration may spend.</summary>
   public const int NarrationMaxTokens = 600;
@@ -31,6 +31,7 @@ public sealed class ModelChangeNarrator(Func<ModelConfig?> currentConfig, IModel
   private readonly Func<ModelConfig?> _currentConfig =
       currentConfig ?? throw new ArgumentNullException(nameof(currentConfig));
   private readonly IModelProvider _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+  private readonly IModelProviderResolver? _resolver = resolver;
 
   /// <inheritdoc />
   public async Task<NarrationOutcome> NarrateAsync(ChangeNarrationRequest request,
@@ -44,12 +45,31 @@ public sealed class ModelChangeNarrator(Func<ModelConfig?> currentConfig, IModel
 
     ModelRequest ask = new([new Message(Role.User, Describe(request), DateTimeOffset.UtcNow)],
         SystemPrompt: Instruction);
+    ModelConfig config = NarrationConfig(session);
+    Result<IModelProvider> asked = ProviderFor(config);
+    if (!asked.IsSuccess)
+    {
+      return NarrationOutcome.NoSentence(Bounded(asked.Error.Message));
+    }
+
     Result<ModelResponse> response =
-        await _provider.SendAsync(NarrationConfig(session), ask, ct).ConfigureAwait(false);
+        await asked.Value.SendAsync(config, ask, ct).ConfigureAwait(false);
     return response.IsSuccess
         ? Outcome(response.Value)
         : NarrationOutcome.NoSentence(Bounded(response.Error.Message));
   }
+
+  /// <summary>The provider that serves the narration: the session's own when the choice names
+  ///     no vendor, and the vendor's own when it does.</summary>
+  /// <param name="config">The narration's model configuration.</param>
+  private Result<IModelProvider> ProviderFor(ModelConfig config)
+      => (narrationModel?.Vendor, _resolver) switch
+      {
+        ({ } vendor, { } resolved) => resolved.Resolve(vendor, config),
+        ({ } vendor, null) => Result.Failure<IModelProvider>(new DomainError("NarrationVendorUnresolved",
+            $"the narration model is served by {vendor}, and this session has no provider for that vendor.")),
+        _ => Result.Success(_provider),
+      };
 
   /// <summary>What one answer narrates: its words, or the reason it carries none.</summary>
   /// <param name="answer">The model's answer.</param>
@@ -77,7 +97,7 @@ public sealed class ModelChangeNarrator(Func<ModelConfig?> currentConfig, IModel
   ///     when one is named, a capped output budget, and no reasoning.</summary>
   private ModelConfig NarrationConfig(ModelConfig session) => session with
   {
-    ModelId = narrationModel is { Length: > 0 } chosen ? chosen : session.ModelId,
+    ModelId = narrationModel is { } chosen ? chosen.ModelId : session.ModelId,
     MaxTokens = Math.Min(session.MaxTokens, NarrationMaxTokens),
     Effort = ReasoningEffort.None,
   };

@@ -11,9 +11,7 @@ namespace eThangAgent.Composition;
 public static class AgentPreferenceKeys
 {
   public const string MaxConcurrentAgents = "subagent_max_concurrent_agents";
-  public const string DefaultModel = "subagent_default_model";
   public const string ComputerUseEnabled = "computer_use_enabled";
-  public const string NarrationModel = "computer_narration_model";
   public const string VerificationGateEnabled = "verification_gate_enabled";
   public const string SkillRegistryDefaultTarget = "skill_registry:default_target";
   public const string WatchdogTickInterval = "subagent_watchdog_tick_interval";
@@ -46,7 +44,6 @@ public static class AgentSettingsLoader
   {
     ArgumentNullException.ThrowIfNull(preferences);
 
-    string? defaultModel = await preferences.GetAsync(AgentPreferenceKeys.DefaultModel).ConfigureAwait(false);
     string? maxConcurrentStored = await preferences.GetAsync(AgentPreferenceKeys.MaxConcurrentAgents).ConfigureAwait(false);
     string maxConcurrent = maxConcurrentStored ??
         AgentSettingsDefaults.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture);
@@ -61,7 +58,6 @@ public static class AgentSettingsLoader
     string? cloudflareApiToken = await preferences.GetAsync(CloudflareSettings.ApiTokenPreferenceKey).ConfigureAwait(false);
     string? cloudflareGatewayId = await preferences.GetAsync(CloudflareSettings.GatewayIdPreferenceKey).ConfigureAwait(false);
     string? localServerBaseUrl = await preferences.GetAsync(LocalServerSettings.BaseUrlPreferenceKey).ConfigureAwait(false);
-    string? narrationModel = await preferences.GetAsync(AgentPreferenceKeys.NarrationModel).ConfigureAwait(false);
 
     bool computerUse;
     AgentRunOptions subAgents;
@@ -70,7 +66,7 @@ public static class AgentSettingsLoader
     WatchdogSettings? watchdog;
     try
     {
-      subAgents = AgentRunConfiguration.Bind(defaultModel, maxConcurrent, rootTurnIdle);
+      subAgents = AgentRunConfiguration.Bind(null, maxConcurrent, rootTurnIdle);
       watchdog = AgentRunConfiguration.BindWatchdog(tick, idle, wrapUp);
       computerUse = ParseComputerUseEnabled(computerUseStored);
       verificationGate = ParseVerificationGateEnabled(verificationGateStored);
@@ -96,8 +92,7 @@ public static class AgentSettingsLoader
         Watchdog: watchdog,
         SkillRegistryDefaultTarget: registryTarget,
         Cloudflare: BindCloudflare(cloudflareAccountId, cloudflareApiToken, cloudflareGatewayId),
-        LocalServer: BindLocalServer(localServerBaseUrl),
-        NarrationModel: string.IsNullOrWhiteSpace(narrationModel) ? null : narrationModel);
+        LocalServer: BindLocalServer(localServerBaseUrl));
   }
 
   /// <summary>The stored local-server address, or null when no preference holds one.
@@ -211,8 +206,7 @@ public static class AgentSettingsLoader
         .Replace("SubAgent:Watchdog:TickInterval", AgentPreferenceKeys.WatchdogTickInterval, StringComparison.Ordinal)
         .Replace("SubAgent:Watchdog:IdleThreshold", AgentPreferenceKeys.WatchdogIdleThreshold, StringComparison.Ordinal)
         .Replace("SubAgent:Watchdog:MaxWrapUpAttempts", AgentPreferenceKeys.WatchdogMaxWrapUpAttempts, StringComparison.Ordinal)
-        .Replace("SubAgent:MaxConcurrentAgents", AgentPreferenceKeys.MaxConcurrentAgents, StringComparison.Ordinal)
-        .Replace("SubAgent:DefaultModel", AgentPreferenceKeys.DefaultModel, StringComparison.Ordinal);
+        .Replace("SubAgent:MaxConcurrentAgents", AgentPreferenceKeys.MaxConcurrentAgents, StringComparison.Ordinal);
   }
 
   private static async Task<Uri> ReadBaseUrlAsync(

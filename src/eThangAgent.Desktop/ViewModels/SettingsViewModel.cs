@@ -77,11 +77,6 @@ internal sealed record SettingsValues
   public CommitStyle CommitStyle { get; init; } = CommitStyle.Conventional;
   public string? WorkspaceRoot { get; init; }
   public string? MaxConcurrentAgentsText { get; init; }
-  public string? DefaultModelText { get; init; }
-
-  /// <summary>The model the change narration is asked through, or null when the session's own
-  ///     model serves.</summary>
-  public string? NarrationModelText { get; init; }
   public string? WatchdogTickText { get; init; }
   public string? RootTurnIdleText { get; init; }
   public string? WatchdogIdleText { get; init; }
@@ -138,7 +133,7 @@ internal sealed record SettingsValues
 }
 
 internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle CommitStyle,
-    string? MaxConcurrentAgentsText = null, string? DefaultModelText = null,
+    string? MaxConcurrentAgentsText = null,
     string? WatchdogTickText = null, string? WatchdogIdleText = null, string? WatchdogWrapUpText = null,
     string? OpenRouterBaseUrlText = null,
     bool ComputerUse = false,
@@ -153,8 +148,7 @@ internal sealed record SettingsUpdate(string? OpenRouterApiKey, CommitStyle Comm
     string? CloudflareAccountId = null,
     string? CloudflareApiToken = null,
     string? CloudflareGatewayId = null,
-    string? LocalServerBaseUrl = null,
-    string? NarrationModelText = null);
+    string? LocalServerBaseUrl = null);
 
 /// <summary>View-model behind the settings modal: the API-key field, a reveal toggle,
 ///     and their shared validation.
@@ -364,20 +358,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
   [NotifyPropertyChangedFor(nameof(ValidationError))]
   [NotifyPropertyChangedFor(nameof(CanSave))]
   public partial string MaxConcurrentAgentsText { get; set; }
-
-  /// <summary>The default child-agent model as raw text — blank means no default
-  ///     (spawns must then pass a model explicitly).</summary>
-  [ObservableProperty]
-  [NotifyPropertyChangedFor(nameof(ValidationError))]
-  [NotifyPropertyChangedFor(nameof(CanSave))]
-  public partial string DefaultModelText { get; set; }
-
-  /// <summary>The model the change narration is asked through as raw text - blank means the
-  ///     session's own model serves.</summary>
-  [ObservableProperty]
-  [NotifyPropertyChangedFor(nameof(ValidationError))]
-  [NotifyPropertyChangedFor(nameof(CanSave))]
-  public partial string NarrationModelText { get; set; }
 
   /// <summary>True enables the 'computer' tool (desktop automation) for newly opened agents.</summary>
   [ObservableProperty]
@@ -701,14 +681,13 @@ internal sealed partial class SettingsViewModel : ObservableObject
   ///     projections as branches.</summary>
   private SettingsUpdate BuildUpdate() => new(
       Normalize(OpenRouterKey), SelectedCommitStyle.Style,
-      Normalize(MaxConcurrentAgentsText), Normalize(DefaultModelText),
+      Normalize(MaxConcurrentAgentsText),
       Normalize(WatchdogTickText), Normalize(WatchdogIdleText), Normalize(WatchdogWrapUpText),
       Normalize(OpenRouterBaseUrlText), ComputerUse,
       CloudflareAccountId: Normalize(CloudflareAccountId),
       CloudflareApiToken: Normalize(CloudflareApiToken),
       CloudflareGatewayId: Normalize(CloudflareGatewayId),
       LocalServerBaseUrl: Normalize(LocalServerBaseUrl),
-      NarrationModelText: Normalize(NarrationModelText),
       SkillRegistryDefaultTarget: SkillRegistryTarget,
       OpenRouterManagementKey: Normalize(OpenRouterManagementKey),
       RootTurnIdleText: Normalize(RootTurnIdleText),
@@ -971,8 +950,6 @@ internal sealed partial class SettingsViewModel : ObservableObject
   private void SeedAgentKnobs(SettingsValues values)
   {
     MaxConcurrentAgentsText = values.MaxConcurrentAgentsText ?? string.Empty;
-    DefaultModelText = values.DefaultModelText ?? string.Empty;
-    NarrationModelText = values.NarrationModelText ?? string.Empty;
     ComputerUse = values.ComputerUse;
     WatchdogTickText = values.WatchdogTickText ?? string.Empty;
     RootTurnIdleText = values.RootTurnIdleText ?? string.Empty;
@@ -1067,9 +1044,7 @@ internal sealed partial class SettingsViewModel : ObservableObject
 
   partial void OnMaxConcurrentAgentsTextChanged(string value) => SaveCommand.NotifyCanExecuteChanged();
 
-  partial void OnDefaultModelTextChanged(string value) => SaveCommand.NotifyCanExecuteChanged();
 
-  partial void OnNarrationModelTextChanged(string value) => SaveCommand.NotifyCanExecuteChanged();
 
   partial void OnWatchdogTickTextChanged(string value) => SaveCommand.NotifyCanExecuteChanged();
 

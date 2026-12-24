@@ -200,13 +200,26 @@ internal partial class MainWindow : Window
   /// <summary>The workspace page over the bound workspace's stored lists, or null when the shell
   ///     has no bound workspace.</summary>
   private static async Task<WorkspaceSettingsViewModel?> BuildWorkspaceSettingsAsync(MainViewModel shell)
-      => shell.WorkspaceRoot is not { } root
-          ? null
-          : new WorkspaceSettingsViewModel(root,
-              await shell.GetWorkspaceSessionFilesAsync(root),
-              await shell.GetWorkspaceSkillDirectoriesAsync(root),
-              await shell.GetTrustedDirectoriesAsync(root),
-              await shell.GetWorkspaceWorkflowDirectoriesAsync(root));
+  {
+    if (shell.WorkspaceRoot is not { } root)
+    {
+      return null;
+    }
+
+    ModelPickerViewModel? search = shell.BuildWorkspaceModelSearch();
+    if (search is not null)
+    {
+      await search.LoadAsync();
+    }
+
+    return new WorkspaceSettingsViewModel(root,
+        await shell.GetWorkspaceSessionFilesAsync(root),
+        await shell.GetWorkspaceSkillDirectoriesAsync(root),
+        await shell.GetTrustedDirectoriesAsync(root),
+        await shell.GetWorkspaceWorkflowDirectoriesAsync(root),
+        await shell.ReadWorkspaceModelChoicesAsync(root),
+        search);
+  }
 
   private async Task ApplyWorkspaceSaveAsync(MainViewModel shell, WorkspaceSettingsSave save)
   {
@@ -232,14 +245,12 @@ internal partial class MainWindow : Window
       CommitStyle = _vm.ConfiguredCommitStyle,
       WorkspaceRoot = _vm.SelectedTab?.Container.WorkspaceRoot,
       MaxConcurrentAgentsText = _vm.ConfiguredMaxConcurrentAgents,
-      DefaultModelText = _vm.ConfiguredDefaultModel,
       RootTurnIdleText = _vm.ConfiguredRootTurnIdle,
       WatchdogTickText = _vm.ConfiguredWatchdogTick,
       WatchdogIdleText = _vm.ConfiguredWatchdogIdle,
       WatchdogWrapUpText = _vm.ConfiguredWatchdogWrapUp,
       OpenRouterBaseUrlText = _vm.ConfiguredOpenRouterBaseUrl,
       ComputerUse = _vm.ConfiguredComputerUse,
-      NarrationModelText = _vm.ConfiguredNarrationModel,
       SkillRegistryDefaultTarget = await _vm.GetSkillRegistryDefaultTargetAsync(),
       OpenRouterManagementKey = _vm.ConfiguredOpenRouterManagementKey,
       PathToolsText = await _vm.GetPathToolsTextAsync(),

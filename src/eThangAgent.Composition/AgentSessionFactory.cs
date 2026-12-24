@@ -117,19 +117,15 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
     string full = validated.Value.WorkspaceRoot;
     string anchor = validated.Value.AnchorRoot;
 
-    (string? globalFiles, string? workspaceFiles) = await ReadSessionFilesAsync(full, ct).ConfigureAwait(false);
-    (string? globalDirectories, string? workspaceDirectories) = await ReadSkillDirectoriesAsync(full, ct).ConfigureAwait(false);
-    string? trustedDirectories = await ReadTrustedDirectoriesAsync(full, ct).ConfigureAwait(false);
-    string? pathTools = await ReadPathToolsAsync(ct).ConfigureAwait(false);
+    (StoredPreferenceLists stored, ModelSelectionEntry? narrationModel) =
+        await ReadLaunchPreferencesAsync(full, ct).ConfigureAwait(false);
     // A workspace IS its directory path: nothing is written into the user's directory to
     // identify it, so the identity is derived rather than resolved.
     string workspaceId = WorkspaceIdentity.For(full);
 
     ServiceProvider services = BuildContainer(workspaceId, anchor, providerName, conversationSeed,
-        ResolveBootstrapModel(providerName),
-        new StoredPreferenceLists(globalFiles, workspaceFiles, globalDirectories, workspaceDirectories,
-            trustedDirectories, pathTools));
-    services.GetService<SessionFilesCarrier>()?.Fill(globalFiles, workspaceFiles);
+        ResolveBootstrapModel(providerName), stored);
+    FillCarriers(services, stored, narrationModel);
     // THE SESSION'S CHECKOUT IS AMBIENT WHILE IT IS BEING BUILT, and only then: the exec engine
     // and the completion gate read the anchor scope, so setting it here is what makes a group
     // member's scripts run in its own worktree rather than in the checkout its siblings write.
@@ -294,18 +290,14 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
 
     string providerName = record.Provider;
 
-    (string? globalFiles, string? workspaceFiles) = await ReadSessionFilesAsync(workspaceRoot, ct).ConfigureAwait(false);
-    (string? globalDirectories, string? workspaceDirectories) = await ReadSkillDirectoriesAsync(workspaceRoot, ct).ConfigureAwait(false);
-    string? trustedDirectories = await ReadTrustedDirectoriesAsync(workspaceRoot, ct).ConfigureAwait(false);
-    string? pathTools = await ReadPathToolsAsync(ct).ConfigureAwait(false);
+    (StoredPreferenceLists stored, ModelSelectionEntry? narrationModel) =
+        await ReadLaunchPreferencesAsync(workspaceRoot, ct).ConfigureAwait(false);
     // A resumed session keeps ITS OWN identity: the persisted record names the workspace the
     // conversation belongs to, and re-resolving would mint a different id for a directory whose
     // marker was deleted - forking a live session's records away from the workspace it ran in.
     ServiceProvider services = BuildContainer(record.WorkspaceId, workspaceRoot, providerName, transcript.Value,
-        ResolveBootstrapModel(providerName),
-        new StoredPreferenceLists(globalFiles, workspaceFiles, globalDirectories, workspaceDirectories,
-            trustedDirectories, pathTools));
-    services.GetService<SessionFilesCarrier>()?.Fill(globalFiles, workspaceFiles);
+        ResolveBootstrapModel(providerName), stored);
+    FillCarriers(services, stored, narrationModel);
     try
     {
 
@@ -588,6 +580,21 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
     return await preferences.GetAsync(PathToolPreferences.Key, ct).ConfigureAwait(false);
   }
 
+  /// <summary>Reads one workspace's stored narration model. Optional like every other launch
+  ///     preference: a store miss returns null and the session narrates with its own model. A
+  ///     stored value that does not parse reads as no choice - narration is advisory, and a
+  ///     corrupt row must not stop a session from opening.</summary>
+  /// <param name="workspaceRoot">The workspace the choice is keyed by.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<ModelSelectionEntry?> ReadNarrationModelAsync(string workspaceRoot, CancellationToken ct)
+  {
+    SqliteAppPreferenceStore preferences = new(_database ?? new AppDatabase());
+    string? stored = await preferences.GetAsync(WorkspaceModelPreferences.NarrationKey(workspaceRoot), ct)
+        .ConfigureAwait(false);
+    Result<ModelSelectionEntry?> parsed = WorkspaceModelPreferences.Parse(stored);
+    return parsed.IsSuccess ? parsed.Value : null;
+  }
+
   /// <summary>Reads one workspace's stored trusted-directory list (issue #96). Optional
   ///     like every other launch preference: a store miss returns null and the session
   ///     opens with no external roots approved.</summary>
@@ -733,6 +740,35 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
     services.GetRequiredService<TrustedDirectoriesCarrier>().Fill(stored.TrustedDirectories);
     services.GetRequiredService<PathToolsCarrier>().Fill(stored.PathTools);
     return services;
+  }
+
+  /// <summary>Fills the per-container carriers the host supervisor overlays onto the settings
+  ///     it serializes: the session-file lists and the workspace's narration model.</summary>
+  /// <param name="services">The container just built.</param>
+  /// <param name="stored">The stored lists the build carried.</param>
+  /// <param name="narration">The workspace's narration model, or null.</param>
+  private static void FillCarriers(ServiceProvider services, StoredPreferenceLists stored,
+      ModelSelectionEntry? narration)
+  {
+    services.GetService<SessionFilesCarrier>()?.Fill(stored.GlobalSessionFiles, stored.WorkspaceSessionFiles);
+    services.GetService<WorkspaceModelCarrier>()?.Fill(narration);
+  }
+
+  /// <summary>Every stored preference a container build carries, read once per open: the two
+  ///     session-file lists, the two skill-directory lists, the trusted-directory list, the
+  ///     ticked-tool list, and the workspace's narration model.</summary>
+  /// <param name="workspaceRoot">The workspace the reads are keyed by.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<(StoredPreferenceLists Lists, ModelSelectionEntry? Narration)> ReadLaunchPreferencesAsync(
+      string workspaceRoot, CancellationToken ct)
+  {
+    (string? globalFiles, string? workspaceFiles) = await ReadSessionFilesAsync(workspaceRoot, ct).ConfigureAwait(false);
+    (string? globalDirectories, string? workspaceDirectories) = await ReadSkillDirectoriesAsync(workspaceRoot, ct).ConfigureAwait(false);
+    string? trustedDirectories = await ReadTrustedDirectoriesAsync(workspaceRoot, ct).ConfigureAwait(false);
+    string? pathTools = await ReadPathToolsAsync(ct).ConfigureAwait(false);
+    ModelSelectionEntry? narration = await ReadNarrationModelAsync(workspaceRoot, ct).ConfigureAwait(false);
+    return (new StoredPreferenceLists(globalFiles, workspaceFiles, globalDirectories, workspaceDirectories,
+        trustedDirectories, pathTools), narration);
   }
 
   /// <summary>The raw stored preference lists a container build carries: the two

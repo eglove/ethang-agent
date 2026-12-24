@@ -401,14 +401,12 @@ internal static class DesktopHost
       CommitStyle = boot.CommitStyle,
       MaxConcurrentAgentsText =
           settings.SubAgents.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture),
-      DefaultModelText = settings.SubAgents.DefaultModel,
       RootTurnIdleText = settings.SubAgents.RootTurnBudget?.Idle.ToString("c"),
       WatchdogTickText = settings.Watchdog?.TickInterval?.ToString("c"),
       WatchdogIdleText = settings.Watchdog?.IdleThreshold?.ToString("c"),
       WatchdogWrapUpText =
           settings.Watchdog?.MaxWrapUpAttempts?.ToString(CultureInfo.InvariantCulture),
       ComputerUse = settings.ComputerUse,
-      NarrationModelText = settings.NarrationModel,
       RetentionWindowText = boot.RetentionWindowText,
       PathToolsText = boot.PathToolsText,
       GlobalSessionFiles = boot.GlobalSessionFiles,

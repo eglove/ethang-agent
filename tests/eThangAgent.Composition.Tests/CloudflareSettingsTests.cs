@@ -297,7 +297,6 @@ public class CloudflareSettingsTests
   private static string[] NonSecretKeys() =>
   [
       AgentPreferenceKeys.MaxConcurrentAgents,
-      AgentPreferenceKeys.DefaultModel,
       AgentPreferenceKeys.ComputerUseEnabled,
       AgentPreferenceKeys.VerificationGateEnabled,
       AgentPreferenceKeys.SkillRegistryDefaultTarget,

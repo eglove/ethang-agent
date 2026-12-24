@@ -455,10 +455,6 @@ internal sealed partial class MainViewModel : ObservableObject
   public string? ConfiguredMaxConcurrentAgents =>
       _settings?.SubAgents.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture);
 
-  /// <summary>The default sub-agent model the settings modal prefills (null when
-  ///     unset — spawns must then pass a model explicitly).</summary>
-  public string? ConfiguredDefaultModel => _settings?.SubAgents.DefaultModel;
-
   /// <summary>The watchdog tick-interval text the settings modal prefills in constant
   ///     format (null when the knob is unset — the watchdog default applies).</summary>
   /// <summary>The configured root-turn idle bound as constant-format text, or null when
@@ -496,10 +492,6 @@ internal sealed partial class MainViewModel : ObservableObject
   public string? ConfiguredLocalServerBaseUrl => _settings?.LocalServer?.BaseUrl;
 
   public bool ConfiguredComputerUse => _settings?.ComputerUse ?? false;
-
-  /// <summary>The model the change narration is asked through, or null when the session's own
-  ///     model serves.</summary>
-  public string? ConfiguredNarrationModel => _settings?.NarrationModel;
 
   /// <summary>The commit style the settings modal prefills; the stored choice, or the
   ///     Conventional default when none is stored (matching the tool-side default).
@@ -1507,7 +1499,7 @@ internal sealed partial class MainViewModel : ObservableObject
     try
     {
       subAgents = AgentRunConfiguration.Bind(
-          Normalize(update.DefaultModelText),
+          null,
           Normalize(update.MaxConcurrentAgentsText)
               ?? AgentSettingsDefaults.MaxConcurrentAgents.ToString(CultureInfo.InvariantCulture),
           Normalize(update.RootTurnIdleText));
@@ -1530,8 +1522,7 @@ internal sealed partial class MainViewModel : ObservableObject
         subAgents,
         Watchdog: watchdog,
         Cloudflare: BindCloudflare(update),
-        LocalServer: BindLocalServer(update),
-        NarrationModel: Normalize(update.NarrationModelText));
+        LocalServer: BindLocalServer(update));
   }
 
   /// <summary>The Cloudflare credential a store-less rebind carries, or null when the update
@@ -1773,8 +1764,122 @@ internal sealed partial class MainViewModel : ObservableObject
     // every other workspace's reach the moment one approves something.
     await PersistTrustedDirectoriesAsync(TrustedDirectoryPreferences.WorkspaceKey(root.Value),
         save.TrustedDirectories);
+    await PersistWorkspaceModelsAsync(root.Value, save.Models).ConfigureAwait(true);
 
     return Result.Success(true);
+  }
+
+  /// <summary>The three model choices one workspace holds, for the workspace settings page: the
+  ///     main model from the workspace's stored choice, and the two workspace-scoped rows.
+  ///     </summary>
+  /// <param name="workspaceRoot">The workspace the choices are keyed by.</param>
+  public async Task<WorkspaceModelChoices> ReadWorkspaceModelChoicesAsync(string workspaceRoot)
+  {
+    ModelChoice? stored = await ReadStoredChoiceAsync(PreferredProviderId, workspaceRoot)
+        .ConfigureAwait(true);
+    return new WorkspaceModelChoices(
+        stored?.Entries is { Count: > 0 } entries ? entries[0] : null,
+        await ReadWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(workspaceRoot)).ConfigureAwait(true),
+        await ReadWorkspaceModelAsync(WorkspaceModelPreferences.NarrationKey(workspaceRoot)).ConfigureAwait(true));
+  }
+
+  /// <summary>The single-choice model search the workspace settings page picks from, or null
+  ///     when no catalog is reachable.</summary>
+  public ModelPickerViewModel? BuildWorkspaceModelSearch() =>
+      SelectedTabCatalogLoader is { } loadCatalog
+          ? new ModelPickerViewModel(loadCatalog, [], vendors: OfferedModelVendors,
+              sessionVendor: PreferredProviderId)
+          {
+            SingleChoice = true,
+          }
+          : null;
+
+  /// <summary>One workspace model row as stored, or null when the workspace chose none. A
+  ///     stored value that does not parse reads as no choice.</summary>
+  /// <param name="key">The preference key.</param>
+  private async Task<ModelSelectionEntry?> ReadWorkspaceModelAsync(string key)
+  {
+    if (AppPreferences is null)
+    {
+      return null;
+    }
+
+    string? stored = await AppPreferences.GetAsync(key).ConfigureAwait(true);
+    Result<ModelSelectionEntry?> parsed = WorkspaceModelPreferences.Parse(stored);
+    return parsed.IsSuccess ? parsed.Value : null;
+  }
+
+  /// <summary>The model choice a model-launched sibling runs on: the workspace's default
+  ///     sub-agent model, or null when the workspace chose none. A user-launched agent never
+  ///     reads it: that agent runs on the workspace's main model.
+  ///     <para>A stored value that does not parse reads as no choice, so a corrupt row leaves
+  ///     the launch on the workspace's main model rather than refusing it.</para></summary>
+  /// <param name="workspaceRoot">The workspace the choice is keyed by.</param>
+  private async Task<ModelChoice?> ReadSubAgentModelChoiceAsync(string workspaceRoot)
+      => await ReadWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(workspaceRoot))
+              .ConfigureAwait(true) is { } entry
+          ? new ModelChoice { Entries = [entry] }
+          : null;
+
+  /// <summary>Persists the three model choices a workspace settings save carries: the two
+  ///     workspace-scoped rows, and the main model through the workspace's stored choice so its
+  ///     routing variant, retention tier, and sampling knobs are kept.</summary>
+  /// <param name="workspaceRoot">The workspace the rows are keyed by.</param>
+  /// <param name="models">The choices the window confirmed, or null when it carried none.</param>
+  private async Task PersistWorkspaceModelsAsync(string workspaceRoot, WorkspaceModelChoices? models)
+  {
+    if (models is null)
+    {
+      return;
+    }
+
+    await PersistWorkspaceModelAsync(WorkspaceModelPreferences.SubAgentKey(workspaceRoot),
+        models.SubAgentModel).ConfigureAwait(true);
+    await PersistWorkspaceModelAsync(WorkspaceModelPreferences.NarrationKey(workspaceRoot),
+        models.NarrationModel).ConfigureAwait(true);
+    if (models.MainModel is { } main)
+    {
+      await PersistMainModelAsync(workspaceRoot, main).ConfigureAwait(true);
+    }
+  }
+
+  /// <summary>Writes one workspace model row: a chosen model serializes, and no choice deletes
+  ///     the key.</summary>
+  /// <param name="key">The preference key.</param>
+  /// <param name="entry">The model and the vendor that serves it, or null to clear.</param>
+  private async Task PersistWorkspaceModelAsync(string key, ModelSelectionEntry? entry)
+  {
+    if (AppPreferences is not { } preferences)
+    {
+      return;
+    }
+
+    // Named decision (CA1031): preference persistence must not take the shell down.
+#pragma warning disable CA1031 // Do not catch general exception types
+    try
+    {
+      _ = entry is { } chosen
+          ? await preferences.SetAsync(key, WorkspaceModelPreferences.Serialize(chosen)).ConfigureAwait(true)
+          : await preferences.DeleteAsync(key).ConfigureAwait(true);
+    }
+    catch (Exception ex)
+    {
+      await Console.Error.WriteLineAsync(
+          $"workspace model preference write failed for '{key}': {ex.Message}").ConfigureAwait(true);
+    }
+#pragma warning restore CA1031
+  }
+
+  /// <summary>Writes the workspace's main model choice over whatever the stored choice already
+  ///     holds, so a pick keeps the routing variant, retention tier, and sampling knobs.</summary>
+  /// <param name="workspaceRoot">The workspace the choice is keyed by.</param>
+  /// <param name="main">The model the user chose.</param>
+  private async Task PersistMainModelAsync(string workspaceRoot, ModelSelectionEntry main)
+  {
+    ModelChoice? stored = await ReadStoredChoiceAsync(PreferredProviderId, workspaceRoot)
+        .ConfigureAwait(true);
+    ModelChoice merged = (stored ?? new ModelChoice()) with { Entries = [main] };
+    await WriteStoredChoiceAsync(PreferredProviderId, workspaceRoot, merged).ConfigureAwait(true);
   }
 
   /// <summary>Resolves the launch choice's workspace root to its full path, or

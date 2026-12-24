@@ -1,4 +1,5 @@
 using eThangAgent.AgentDomain;
+using eThangAgent.ModelDomain;
 using eThangAgent.OpenRouter.ACL;
 
 namespace eThangAgent.Composition;
@@ -113,7 +114,7 @@ public sealed record AgentSettings(
     string? PathTools = null,
     CloudflareSettings? Cloudflare = null,
     LocalServerSettings? LocalServer = null,
-    string? NarrationModel = null)
+    ModelSelectionEntry? NarrationModel = null)
 {
   // Watchdog (W1.2): null means no SubAgent:Watchdog configuration — the host watchdog
   // runs WatchdogOptions.Default. The value travels to the child host inside the
@@ -243,6 +244,14 @@ public sealed record AgentSettings(
   public AgentSettings WithSkillRegistryDefaultTarget(string? target) => this with
   {
     SkillRegistryDefaultTarget = target,
+  };
+
+  /// <summary>Returns the same settings with the narration model replaced. Null clears it: the
+  ///     session's own model then serves the narration.</summary>
+  /// <param name="model">The model and the vendor that serves it, or null to clear.</param>
+  public AgentSettings WithNarrationModel(ModelSelectionEntry? model) => this with
+  {
+    NarrationModel = model,
   };
 
   public AgentSettings WithWorkspaceRoot(string? workspaceRoot) => this with
