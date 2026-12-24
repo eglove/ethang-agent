@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using eThangAgent.SharedKernel;
 
 namespace eThangAgent.ToolDomain;
@@ -10,7 +11,7 @@ namespace eThangAgent.ToolDomain;
 /// candidate by casing or separators: hosts that hand over roots
 /// with a trailing separator (folder pickers do) must not flip every equal-root
 /// resolution into a false PathOutsideWorkspace.</summary>
-public sealed class WorkspacePathResolver : IPathResolver
+public sealed class WorkspacePathResolver : IPathResolver, IWorkspaceRooted
 {
   private readonly string _root;
 
@@ -22,6 +23,13 @@ public sealed class WorkspacePathResolver : IPathResolver
     }
 
     _root = NormalizeRoot(root);
+  }
+
+  /// <inheritdoc />
+  public bool TryGetWorkspaceRoot([NotNullWhen(true)] out string? root)
+  {
+    root = _root;
+    return true;
   }
 
   public Result<string> Resolve(string path)

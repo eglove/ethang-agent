@@ -7,6 +7,29 @@ namespace eThangAgent.ToolDomain;
 ///     parse-failure path - never on a successful compile.</summary>
 public static class ExecParseHints
 {
+  /// <summary>What a script may call without qualification. A name the compiler reports as
+  ///     missing is almost always a tool the model expected to be a global (Read, Write, ...)
+  ///     or a helper that does not exist.</summary>
+  private const string ScriptSurfaceHint =
+      "hint: a program has only these top-level members - Output(value), Tail(text, chars), "
+      + "Shell(exe, args...), Workspace, ResolvePath(path), and Tools (Tools.Invoke(\"name\", args), "
+      + "Tools.read(...), Tools.List(), Tools.Describe(name)). Every other capability is reached "
+      + "through Tools.";
+
+  /// <summary>The hints for one parse failure: the raw-string mistakes the program text shows,
+  ///     plus the script surface when a diagnostic names a member that does not exist.</summary>
+  public static IReadOnlyList<string> Analyze(string programText, IReadOnlyList<ExecParseError> errors)
+  {
+    ArgumentNullException.ThrowIfNull(errors);
+    List<string> hints = [.. Analyze(programText)];
+    if (errors.Any(error => error.Message.Contains("does not exist in the current context", StringComparison.Ordinal)))
+    {
+      hints.Add(ScriptSurfaceHint);
+    }
+
+    return hints;
+  }
+
   public static IReadOnlyList<string> Analyze(string programText)
   {
     ArgumentNullException.ThrowIfNull(programText);

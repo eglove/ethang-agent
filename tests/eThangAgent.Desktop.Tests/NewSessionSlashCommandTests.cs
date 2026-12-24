@@ -247,6 +247,33 @@ public class NewSessionSlashCommandTests
   }
 
   [Fact]
+  public async Task New_WithAReferencedSkill_PassesTheRawPromptSoTheNewSessionAnnotatesOnce()
+  {
+    // The new session resolves its own prompt: an annotation carried in here would be
+    // resolved a second time and the reference block would reach the model twice.
+    SkillInvocationService invocation = new(new FakeCatalog(Skill("deploy")));
+    RecordingCommand command = new();
+    AgentSessionViewModel vm = new(
+        (cmd, _, _, _) => Task.FromResult(Result.Success("ok")),
+        new RecordingLifecycle(new StubStore()), AgentId.NewId(), new Conversation(),
+        "test/model",
+        new AgentSessionViewModelOptions
+        {
+          WorkspaceRoot = @"C:\work\demo",
+          SkillInvocation = invocation,
+          ReferenceCatalogSource = (_, _) => [],
+          References = new ReferenceResolver(new FakeCatalog(Skill("deploy")), @"C:\work\demo"),
+          NewSessionCommand = command.Invoke,
+          UiMarshal = action => action(),
+        });
+
+    await vm.SubmitAsync("/new @deploy ship it").ConfigureAwait(true);
+    await vm.WaitForTurnAsync().ConfigureAwait(true);
+
+    Assert.Equal(["@deploy ship it"], command.Prompts);
+  }
+
+  [Fact]
   public async Task SkillNamedNew_IsNotReachableThroughSlash_TheCommandRuns()
   {
     (AgentSessionViewModel vm, Conversation conversation, List<string> turns, RecordingCommand command) =

@@ -80,6 +80,47 @@ public class CSharpScriptExecEngineTests
   }
 
   [Fact]
+  public async Task FileNotFound_NamesTheWorkspacePathsThatExist()
+  {
+    // A raw File.* read of a guessed directory names where the file actually is.
+    string root = TestTempRoot.CreateDirectory("exec-suggest").FullName;
+    string real = Path.Combine(root, "src", "ChildHost");
+    _ = Directory.CreateDirectory(real);
+    await File.WriteAllTextAsync(Path.Combine(real, "RootRunHost.cs"), "// body",
+        TestContext.Current.CancellationToken);
+    CSharpScriptExecEngine engine = new(CapabilityRegistry.Create([]), workspaceRoot: () => root);
+
+    ExecRunResult run = await engine.ExecuteAsync(
+        new ExecProgram("System.IO.File.ReadAllText(System.IO.Path.Combine(Workspace, \"src/Desktop/RootRunHost.cs\"));"),
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.NotEmpty(run.ErrorLines);
+    Assert.Contains("src/ChildHost/RootRunHost.cs", run.ErrorLines[0], StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task FileNotFound_InAnExistingDirectory_NamesTheWorkspacePathsThatExist()
+  {
+    // The directory exists and the file does not: the fault is FileNotFoundException, and the
+    // error still names the same-named file elsewhere in the workspace.
+    string root = TestTempRoot.CreateDirectory("exec-suggest-file").FullName;
+    string here = Path.Combine(root, "src", "Here");
+    string there = Path.Combine(root, "src", "There");
+    _ = Directory.CreateDirectory(here);
+    _ = Directory.CreateDirectory(there);
+    await File.WriteAllTextAsync(Path.Combine(there, "RootRunHost.cs"), "// body",
+        TestContext.Current.CancellationToken);
+    CSharpScriptExecEngine engine = new(CapabilityRegistry.Create([]), workspaceRoot: () => root);
+
+    ExecRunResult run = await engine.ExecuteAsync(
+        new ExecProgram("System.IO.File.ReadAllText(System.IO.Path.Combine(Workspace, \"src/Here/RootRunHost.cs\"));"),
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.NotEmpty(run.ErrorLines);
+    Assert.Contains("src/There/RootRunHost.cs", run.ErrorLines[0], StringComparison.Ordinal);
+  }
+
+  [Fact]
   public async Task NestedToolMissingBudget_BudgetlessGlobals_CarriesAttribution()
   {
     CSharpScriptExecEngine engine = new(CapabilityRegistry.Create([new BareActionProvider()]),

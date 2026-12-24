@@ -78,7 +78,23 @@ public sealed class ReadTool(IPathResolver resolver, IFileSystemAccess files, Re
     Result<FileRead> read = await _files.ReadLinesAsync(path, args.StartLine, args.EndLine, ct).ConfigureAwait(false);
     return read.IsSuccess
       ? HandleRead(args, path, read.Value)
-      : Err(read.Error);
+      : Err(Missing(read.Error, path));
+  }
+
+  /// <summary>A missing file names the workspace paths that DO exist under that file name, so
+  ///     the next call is the right one instead of a guess at the directory.</summary>
+  private DomainError Missing(DomainError error, string path)
+  {
+    if (!string.Equals(error.Code, "FileNotFound", StringComparison.Ordinal)
+        || !_resolver.TryGetWorkspaceRoot(out string? root))
+    {
+      return error;
+    }
+
+    IReadOnlyList<string> nearest = WorkspacePathSuggestions.Nearest(root, path);
+    return nearest.Count == 0
+        ? error
+        : new DomainError(error.Code, $"{error.Message} The workspace has: {string.Join(", ", nearest)}.");
   }
 
   private ToolResult HandleRead(ReadToolInput args, string path, FileRead file)

@@ -91,7 +91,7 @@ public sealed class ExecTool(IExecEngine engine, ExecOptions options,
 
     if (parse.Value.Count > 0)
     {
-      IReadOnlyList<string> hints = ExecParseHints.Analyze(exec.Text);
+      IReadOnlyList<string> hints = ExecParseHints.Analyze(exec.Text, parse.Value);
       return ExecResultFormatter.ParseErrors(parse.Value, hints);
     }
 

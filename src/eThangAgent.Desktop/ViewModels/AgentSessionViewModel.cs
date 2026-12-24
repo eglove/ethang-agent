@@ -1047,7 +1047,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     string annotation = string.Empty;
     if (_references is not null)
     {
-      ReferenceResolution resolved = await _references.ResolveAsync(input, CancellationToken.None).ConfigureAwait(true);
+      ReferenceResolution resolved = await _references.ResolveAsync(input, LoadedSkillNames(), CancellationToken.None).ConfigureAwait(true);
       foreach (string notice in resolved.Notices)
       {
         Transcript.AddNotice(notice);
@@ -1073,6 +1073,13 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     _runningTurn = ExecuteTurnAsync(messageText, annotation);
     await _runningTurn.ConfigureAwait(true);
   }
+
+  /// <summary>The skill names whose bodies this conversation already carries, so a
+  ///     reference to one is named as loaded instead of as an instruction to load it.</summary>
+  private IReadOnlyCollection<string> LoadedSkillNames() =>
+      ReferenceResolver.LoadedSkillNames(_conversation.Messages
+          .Where(message => message.Role == Role.Tool)
+          .Select(message => message.Content));
 
   /// <summary>The message text with its reference annotation appended, or the text alone when
   ///     the message names nothing.</summary>
@@ -1137,9 +1144,9 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     }
 
     // The prompt is a message like any other, so its references resolve first; a reference
-    // that resolves to nothing posts a notice and the command still runs. The annotation
-    // rides the prompt itself, because the new session runs the turn and a pre-turn entry
-    // queued here would never be consumed.
+    // that resolves to nothing posts a notice and the command still runs. The prompt goes on
+    // UNANNOTATED: the new session resolves it and annotates it once, and an annotation
+    // carried in here would be resolved a second time and doubled.
     if (_references is not null)
     {
       ReferenceResolution resolved = await _references.ResolveAsync(prompt, CancellationToken.None).ConfigureAwait(true);
@@ -1148,7 +1155,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
         Transcript.AddNotice(notice);
       }
 
-      prompt = WithAnnotation(resolved.MessageText, resolved.Annotation);
+      prompt = resolved.MessageText;
     }
 
     Transcript.AddNotice("[new session: starting a fresh session with the prompt you gave.]");
