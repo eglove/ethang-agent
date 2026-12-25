@@ -30,6 +30,23 @@ public class CapabilityReferenceRendererTests
     Assert.DoesNotContain("Read lines from a text file", text, StringComparison.Ordinal);
   }
 
+  [Fact]
+  public void Render_OneProviderManyActions_JoinsNamesWithCommaSpace()
+  {
+    StubRegistry registry = new(new ProviderCapabilities("agent",
+        [new ActionDescriptor("read", "sum", "desc", []), new ActionDescriptor("grep", "sum", "desc", [])]));
+
+    string text = CapabilityReferenceRenderer.Render(registry);
+
+    Assert.Equal(
+        "## Available actions\nagent: read, grep\n" + CapabilityReferenceRenderer.DetailLine,
+        text);
+  }
+
+  [Fact]
+  public void Render_NullRegistry_Throws()
+      => Assert.Throws<ArgumentNullException>(() => CapabilityReferenceRenderer.Render(null!));
+
   private sealed class StubRegistry(params ProviderCapabilities[] providers) : ICapabilityRegistry
   {
     public IReadOnlyList<ProviderCapabilities> Providers { get; } = providers;

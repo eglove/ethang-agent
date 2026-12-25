@@ -23,6 +23,24 @@ public class AgentToolsProviderTests
   }
 
   [Fact]
+  public void Constructor_NullBindings_Throws()
+  {
+    ArgumentNullException ex = Assert.Throws<ArgumentNullException>(() => new AgentToolsProvider("agent", null!));
+
+    Assert.Equal("bindings", ex.ParamName);
+  }
+
+  [Theory]
+  [InlineData("")]
+  [InlineData("   ")]
+  public void RootedAt_BlankAnchor_Throws(string anchor)
+  {
+    ArgumentException ex = Assert.Throws<ArgumentException>(() => Create().RootedAt(anchor));
+
+    Assert.Contains("Anchor must be a non-empty workspace root.", ex.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public void Actions_MappedFromToolDefinitions()
   {
     ActionDescriptor action = Assert.Single(Create().Actions);
