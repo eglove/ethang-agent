@@ -144,18 +144,20 @@ public class OperatingGuidancePromptTests
       Assert.Contains(StakeholderVoicePromptProvider.Guidance, SessionPrompt(), StringComparison.Ordinal);
 
   [Fact]
-  public void References_NameAPointerAndLeaveTheFetchToTheModel()
+  public void References_NameAPointerAndSayANamedSkillIsLoaded()
   {
-    // A reference is a name the user wrote, not content the harness fetched - for a file AND
-    // for a skill. The guidance must not read as an instruction to load either one, because
-    // the model may already hold it.
+    // A reference is a name the user wrote, not content the harness fetched. A skill the user
+    // named is loaded before the model acts on the message; a file is read when it is needed.
+    // The guidance must not license skipping a named skill, because a model that reads the
+    // annotation as content treats the skill as already in context.
     string guidance = ReferencesPromptProvider.Guidance;
 
     Assert.Contains("@name", guidance, StringComparison.Ordinal);
     Assert.Contains("[references]", guidance, StringComparison.Ordinal);
     Assert.Contains("WITHOUT loading it", guidance, StringComparison.Ordinal);
-    Assert.Contains("Fetch one only when you need it", guidance, StringComparison.Ordinal);
-    Assert.Contains("may already hold the file or the skill", guidance, StringComparison.Ordinal);
+    Assert.Contains("A skill the user named is loaded with skill_view before you act", guidance, StringComparison.Ordinal);
+    Assert.Contains("unless the annotation says it is already loaded", guidance, StringComparison.Ordinal);
+    Assert.DoesNotContain("Fetch one only when you need it", guidance, StringComparison.Ordinal);
     Assert.Contains("skill_view", guidance, StringComparison.Ordinal);
   }
 

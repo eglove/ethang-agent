@@ -425,10 +425,44 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     // No engine-side [ScriptError] tag: ScriptToolException messages already carry
     // their Error [CODE] tag, and the result formatter owns the "exec error
     // [ScriptError]:" gutter — tagging here too double-wraps the surface.
-    return new ExecRunResult(ExecRunStatus.Completed, output, [ex.Message],
+    string message = MissingFileMessage(ex, globals.Workspace) ?? ex.Message;
+    return new ExecRunResult(ExecRunStatus.Completed, output, [message],
         NestedDispatchCount: globals.NestedDispatchCount,
         WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
         Images: globals.Images(), DroppedImageCount: globals.DroppedImageCount);
+  }
+
+  /// <summary>A raw File.* call on a path that does not exist names the workspace paths that
+  ///     do, so the next call is the right one instead of a guess at the directory. Null for
+  ///     every other fault, which keeps its own message.</summary>
+  private static string? MissingFileMessage(Exception ex, string workspace)
+  {
+    string? missing = MissingPathOf(ex);
+    if (missing is null)
+    {
+      return null;
+    }
+
+    IReadOnlyList<string> nearest = WorkspacePathSuggestions.Nearest(workspace, missing);
+    return nearest.Count == 0
+        ? null
+        : $"{ex.Message} The workspace has: {string.Join(", ", nearest)}.";
+  }
+
+  /// <summary>The path a missing-file fault names: the exception's own FileName, or the path
+  ///     quoted in a missing-directory message (which carries no FileName property).</summary>
+  private static string? MissingPathOf(Exception ex) => ex switch
+  {
+    FileNotFoundException { FileName: { Length: > 0 } file } => file,
+    DirectoryNotFoundException => QuotedPath(ex.Message),
+    _ => null,
+  };
+
+  private static string? QuotedPath(string message)
+  {
+    int open = message.IndexOf('\'', StringComparison.Ordinal);
+    int close = open < 0 ? -1 : message.IndexOf('\'', open + 1, StringComparison.Ordinal);
+    return close > open ? message[(open + 1)..close] : null;
   }
 
   /// <summary>Unloads the collectible context once the run settles: the submission's

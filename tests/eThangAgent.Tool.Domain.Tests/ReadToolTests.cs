@@ -1,4 +1,5 @@
 using eThangAgent.SharedKernel;
+using eThangAgent.TestSupport;
 
 namespace eThangAgent.ToolDomain.Tests;
 
@@ -258,6 +259,27 @@ public class ReadToolTests
 
     Assert.True(result.IsError);
     Assert.Contains("File not found", result.Content, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task FileNotFound_NamesTheWorkspacePathsThatExist()
+  {
+    // A guessed directory is the commonest wasted call: the error names where the file
+    // actually is.
+    string root = TestTempRoot.CreateDirectory("read-suggest").FullName;
+    string real = Path.Combine(root, "src", "ChildHost");
+    _ = Directory.CreateDirectory(real);
+    await File.WriteAllTextAsync(Path.Combine(real, "RootRunHost.cs"), "// body", TestContext.Current.CancellationToken);
+    ReadTool tool = MakeTool(
+        Result.Failure<FileRead>(new DomainError("FileNotFound", "File not found: missing")),
+        new WorkspacePathResolver(root));
+
+    ToolResult result = await tool.ExecuteAsync(new RawToolInput("read",
+                                 /*lang=json,strict*/
+                                 """{"timeoutSeconds":120,"path":"src/Desktop/RootRunHost.cs","startLine":1,"endLine":5}"""), ct: TestContext.Current.CancellationToken);
+
+    Assert.True(result.IsError);
+    Assert.Contains("src/ChildHost/RootRunHost.cs", result.Content, StringComparison.Ordinal);
   }
 
   // ---- ToolDefinition ----
