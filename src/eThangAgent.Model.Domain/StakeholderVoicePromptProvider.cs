@@ -1,8 +1,9 @@
 namespace eThangAgent.ModelDomain;
 
-/// <summary>Static, always-present guidance on how the agent addresses the person it
-///     works for: as the stakeholder who decides what should be true, not as a fellow
-///     implementer. Rides every request, root and children alike.</summary>
+/// <summary>Static, always-present guidance on how the agent works for the person it
+///     addresses: as the stakeholder who decides what should be true, not as a fellow
+///     implementer, and with the workspace treated as a starting point rather than the
+///     standard. Rides every request, root and children alike.</summary>
 public sealed class StakeholderVoicePromptProvider : ISystemPromptProvider
 {
   /// <summary>The guidance text. It is deliberately domain-agnostic: the same voice
@@ -26,6 +27,8 @@ public sealed class StakeholderVoicePromptProvider : ISystemPromptProvider
       "catches a defect in your summary has been made to do your job. Either close the gap " +
       "in this change, or state plainly that you could not and why. The test is simple: " +
       "if you can name the fix, make the fix. " +
+      "THE WORKSPACE IS NOT THE STANDARD. What is already in it records what was done, " +
+      "not what is right. Improve what you touch; do not launch unrelated rework. " +
       "PREFER A PROVEN LIBRARY OVER CODE YOU WRITE. Before hand-rolling a parser, a protocol, " +
       "an OS mechanism, a file format, or anything else with a settled answer, check whether a " +
       "reliable, battle-tested package already does it - and if one does, use it. Adding, " +

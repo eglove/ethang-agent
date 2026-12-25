@@ -13,19 +13,13 @@ product, and the glossary.
 
 ## Architecture rules
 
-- **Seams over commitments** - every external dependency (provider, shell, file system, UI) sits behind an interface the domain owns, so an implementation behind a seam is replaceable without touching domain code.
+- **Seams over commitments** - an implementation behind a seam is replaceable without touching domain code.
 - **Strict correctness at the boundaries** - inputs crossing into the domain are validated completely: required parameters are required, types are exact, unknown input is rejected, and nothing is silently coerced, defaulted, or clamped. An exception is acceptable only as a named decision that carries its reasoning.
 - **Reversibility by construction** - never foreclose an alternative frontend, platform, provider, storage engine, or orchestration topology; choose the seam.
-- **The codebase is not the standard** - existing code records what was done, not what is right. Improve what you touch; do not launch unrelated refactors.
-- **Lean, event-driven operations** - react to what happened instead of polling, stream instead of loading, and don't hold what you're not using.
-- **The database is the only artifact** - the harness adds nothing to the user's machine outside its own database: no config files, marker files, artifact directories, scratch files, or caches on disk. A workspace is identified by its directory path and nothing else, so opening one writes nothing into it.
-- **Mechanical solutions first** - when a task can be done by a tool, a validation, a specification, or an automated gate, build that instead of asking the model to do it by hand.
-- **Proven libraries over custom logic** - reach for a library first; a bespoke implementation is the exception that has to justify itself. Adding, removing, and updating packages are normal engineering decisions, not changes that need approval. A library still sits behind an ACL the domain owns, and it is adopted because its actual contract was read and tested against.
-- **DDD** - organize around business domains, not technical concerns. Each domain owns its models, logic, and boundaries and communicates through well-defined contracts, never by reaching into another domain's internals. Enforce consistency through aggregate roots, and communicate cross-domain side effects through domain events.
+- **Lean, event-driven operations** - stream instead of loading, and don't hold what you're not using.
+- **DDD** - organize around business domains, not technical concerns. Enforce consistency through aggregate roots, and communicate cross-domain side effects through domain events.
 - **CQRS** - commands mutate state and return nothing, going through domain logic, validation, and specification evaluation; queries return data with no side effects.
 - **Specification pattern** - business rules and validation logic live in composable Specification objects evaluated against domain objects before mutations are applied.
-- **Anti-corruption layers** - every external system sits behind an ACL implementing an interface the domain owns, translating between the domain's ubiquitous language and the external system's concepts. ACLs share no domain code with each other; shared infrastructure may live in its own infrastructure project.
-- **Packaging & wiring** - each domain and each ACL is its own project; dependency injection wires implementations at the composition root; domains depend only on interfaces and contain no DI container references. `DoctrineTests.Architecture` checks the project graph - every src project is classified, a domain references only domains and the shared kernel, and an ACL reaches another ACL only through the allowlisted shared infrastructure - and the build fails first on a domain referencing an ACL or the DI container.
 
 ## Development Conventions
 
@@ -93,12 +87,10 @@ deciding whether to argue with a rule or satisfy it.
 
 - **Gates** fail mechanically and name what to fix: the build's analyzers, `dotnet format`,
 the pre-commit hook, the CI jobs, `DoctrineTests`, the `TimedWaitAnalyzer` and the
-`ProcessLaunchAnalyzer`. Where a bullet above says a rule is enforced, the check is the
-source of truth and this file is its summary.
+`ProcessLaunchAnalyzer`. The check is the source of truth and this file is its summary.
 - **Standards** are judgment the harness cannot check: seams over commitments, strict
-correctness at the boundaries, reversibility, mechanical solutions first, proven libraries,
-immutability, error handling, tool design, deadlock vigilance, and preferring tools over
-scripts. They are held by review, not by a test.
+correctness at the boundaries, reversibility, immutability, error handling, tool design,
+deadlock vigilance, and preferring tools over scripts. They are held by review, not by a test.
 
 ## Where the rest lives
 

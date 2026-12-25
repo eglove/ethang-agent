@@ -40,6 +40,9 @@ public sealed partial class DoctrineTests
   [GeneratedRegex(@"\bProcess\s*\.\s*Start\s*\(|\bProcessStartInfo\b|\bAssembly\s*\.\s*Load\w*\s*\(|\bCSharpCompilation\b|\bCSharpScript\b|\bActivator\s*\.\s*CreateInstance\b|\bHttpClient\b|\bWebClient\b|\bHttpRequestMessage\b|\[\s*(?:DllImport|LibraryImport)(?:Attribute)?\b|\bFile\s*\.\s*(?:WriteAll\w*|AppendAll\w*|Create\w*|Delete|Move|Copy|Replace|SetAttributes)\s*\(|\bDirectory\s*\.\s*(?:CreateDirectory|Delete|Move)\s*\(")]
   private static partial Regex CapabilityCallPattern();
 
+  [GeneratedRegex(@"\bFile\s*\.\s*(?:WriteAll\w*|AppendAll\w*|Create\w*|Delete|Move|Copy|Replace|SetAttributes)\s*\(|\bDirectory\s*\.\s*(?:CreateDirectory|Delete|Move)\s*\(")]
+  private static partial Regex FileMutationPattern();
+
   [GeneratedRegex(@"ListRecentAsync|CountKindForAgentAsync")]
   private static partial Regex AuditReadPattern();
 
@@ -216,6 +219,54 @@ public sealed partial class DoctrineTests
     Assert.True(violations.Count == 0,
         "a domain reaching a capability API directly instead of through the ACL that owns it: "
         + string.Join(", ", violations));
+  }
+
+  /// <summary>The harness adds nothing to the user's machine outside its own database: file and
+  ///     directory mutation appears only in the files that legitimately write - the workspace
+  ///     file system ACL, the app database, the language-server and toolchain installers, the
+  ///     broker launcher, the document writers and the composition that supervises them. A new
+  ///     writer is a new artifact on a user's disk, so it must be named here.</summary>
+  [Fact]
+  public void Artifacts_FileMutationAppearsOnlyInAllowlistedFiles()
+  {
+    string[] allowlist =
+    [
+        "src/eThangAgent.Composition/ILanguageServerInstaller.cs",
+        "src/eThangAgent.Composition/RemoteHostSupervisor.cs",
+        "src/eThangAgent.ComputerUse.Host/BrokerLauncher.cs",
+        "src/eThangAgent.FileSystem.ACL/DirectFileSystemAccess.cs",
+        "src/eThangAgent.FileSystem.ACL/DirectGitAccess.cs",
+        "src/eThangAgent.FileSystem.ACL/GitSkillRegistryAccess.cs",
+        "src/eThangAgent.FileSystem.ACL/GitWorktreeAccess.cs",
+        "src/eThangAgent.FileSystem.ACL/SessionImageStore.cs",
+        "src/eThangAgent.Lsp.ACL/LspArchiveInstallStrategy.cs",
+        "src/eThangAgent.Lsp.ACL/LspNuGetInstallStrategy.cs",
+        "src/eThangAgent.Lsp.ACL/LspToolchainInstallStrategy.cs",
+        "src/eThangAgent.PDF.ACL/PdfManipulator.cs",
+        "src/eThangAgent.Presentation.ACL/DirectPptxAccess.cs",
+        "src/eThangAgent.Presentation.ACL/PptxComments.cs",
+        "src/eThangAgent.Presentation.ACL/PptxDeckBuilder.cs",
+        "src/eThangAgent.Storage.ACL/AppDatabase.cs",
+    ];
+
+    List<string> violations = [];
+    foreach (string file in SourceFiles("src"))
+    {
+      string relative = Path.GetRelativePath(RepoRoot(), file).Replace('\\', '/');
+      if (allowlist.Contains(relative))
+      {
+        continue;
+      }
+
+      if (File.ReadAllLines(file).Any(line => !IsComment(line) && FileMutationPattern().IsMatch(line)))
+      {
+        violations.Add(relative);
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "a file or directory mutation outside the artifact allowlist (the harness writes nothing "
+        + "outside its database and the workspace files the user asked for): " + string.Join(", ", violations));
   }
   /// <summary>R5.3: audit is not state. Decision makers never read the audit trail to
   ///     decide — the one designed exception is attempt derivation (counting

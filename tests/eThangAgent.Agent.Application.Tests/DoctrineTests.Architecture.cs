@@ -36,8 +36,28 @@ public sealed partial class DoctrineTests
       "eThangAgent.Workflow.ACL -> eThangAgent.Roslyn.ACL",
   ];
 
+  /// <summary>The packages a domain may reference: the provider-neutral AI abstractions and
+  ///     nothing else. An implementation package in a domain would put the concrete provider,
+  ///     transport or storage behind the seam the domain owns.</summary>
+  private static readonly string[] AllowedDomainPackages =
+  [
+      "Microsoft.Extensions.AI",
+      "Microsoft.Extensions.AI.Abstractions",
+      "Microsoft.Agents.AI",
+      "Microsoft.Agents.AI.Abstractions",
+  ];
+
   [GeneratedRegex(@"<ProjectReference\s+Include=""([^""]+)""")]
   private static partial Regex ProjectReferencePattern();
+
+  [GeneratedRegex(@"\binterface\s+(I\w+)")]
+  private static partial Regex InterfaceDeclarationPattern();
+
+  [GeneratedRegex(@"\b(?:class|record|struct)\s+\w+[^{;]*?:\s*([^{;]+)")]
+  private static partial Regex BaseListPattern();
+
+  [GeneratedRegex(@"InternalsVisibleTo\s+Include=""([^""]+)""")]
+  private static partial Regex InternalsVisibleToPattern();
 
   private static string KindOf(string project) => project switch
   {
@@ -152,5 +172,89 @@ public sealed partial class DoctrineTests
 
     Assert.True(violations.Count == 0,
         "a tooling project referencing another project: " + string.Join(", ", violations));
+  }
+
+  /// <summary>A domain references the provider-neutral AI abstractions and nothing else: an
+  ///     implementation package in a domain would put the concrete provider, transport or
+  ///     storage behind the seam the domain owns.</summary>
+  [Fact]
+  public void Architecture_DomainPackagesAreProviderNeutral()
+  {
+    List<string> violations = [];
+    foreach ((string name, _, string[] packages) in SrcProjects().Where(p => KindOf(p.Name) == "domain"))
+    {
+      violations.AddRange(packages
+          .Where(package => !AllowedDomainPackages.Contains(package, StringComparer.Ordinal))
+          .Select(package => name + " references " + package));
+    }
+
+    Assert.True(violations.Count == 0,
+        "a domain referencing a package outside the provider-neutral allowlist: " + string.Join(", ", violations));
+  }
+
+  /// <summary>Every ACL implements at least one interface the domain side owns - a *.Domain
+  ///     project or the shared kernel. The seam is the domain's and the ACL is the implementation
+  ///     behind it; a project that implements no domain contract is not an ACL.</summary>
+  [Fact]
+  public void Architecture_EveryAclImplementsAnInterfaceTheDomainOwns()
+  {
+    HashSet<string> owned = [];
+    string[] domainSide = [.. Directory.EnumerateDirectories(Path.Combine(RepoRoot(), "src"))
+        .Select(directory => Path.GetFileName(directory))
+        .Where(name => name.EndsWith(".Domain", StringComparison.Ordinal)
+            || name.Equals("eThangAgent.SharedKernel", StringComparison.Ordinal))];
+    foreach (string project in domainSide)
+    {
+      foreach (string file in SourceFiles("src", project))
+      {
+        foreach (Match match in InterfaceDeclarationPattern().Matches(File.ReadAllText(file)))
+        {
+          _ = owned.Add(match.Groups[1].Value);
+        }
+      }
+    }
+
+    List<string> violations = [];
+    foreach ((string name, _, _) in SrcProjects().Where(p => KindOf(p.Name) == "acl"))
+    {
+      bool implements = SourceFiles("src", name).Any(file =>
+          BaseListPattern().Matches(File.ReadAllText(file))
+              .Select(match => match.Groups[1].Value)
+              .Any(list => list.Split([',', ' ', '\n', '\r', '\t'], StringSplitOptions.RemoveEmptyEntries)
+                  .Any(token => !token.Contains('<', StringComparison.Ordinal) && owned.Contains(token))));
+      if (!implements)
+      {
+        violations.Add(name);
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "an ACL implementing no interface the domain owns: " + string.Join(", ", violations));
+  }
+
+  /// <summary>A domain opens its internals to test projects and to nothing else: another
+  ///     production project reaching into a domain's internals is the domain contract bypassed.</summary>
+  [Fact]
+  public void Architecture_DomainsGrantInternalsVisibleToOnlyToTestProjects()
+  {
+    HashSet<string> testProjects = [.. Directory.EnumerateFiles(Path.Combine(RepoRoot(), "tests"), "*.csproj",
+        SearchOption.AllDirectories).Select(file => Path.GetFileNameWithoutExtension(file))];
+
+    List<string> violations = [];
+    foreach (string project in ProjectFiles("src").Where(p => p.EndsWith(".Domain.csproj", StringComparison.Ordinal)))
+    {
+      string name = Path.GetFileNameWithoutExtension(project);
+      foreach (Match match in InternalsVisibleToPattern().Matches(File.ReadAllText(project)))
+      {
+        string target = match.Groups[1].Value;
+        if (!testProjects.Contains(target))
+        {
+          violations.Add(name + " -> " + target);
+        }
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "a domain granting InternalsVisibleTo outside a test project: " + string.Join(", ", violations));
   }
 }
