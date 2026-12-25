@@ -1,0 +1,12 @@
+<Project>
+  <!-- Chain to the repo-root props so warning and analyzer policy has one source of truth. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', $(MSBuildThisFileDirectory)..))" />
+
+  <!-- The harness's own analyzers run on src as well as on tests: the process-launch rule (no
+       shell intermediary, no conversation host queried by image name) governs production code.
+       The analyzer project itself is excluded so it does not reference itself. -->
+  <ItemGroup Condition="'$(MSBuildProjectName)' != 'eThangAgent.Analyzers'">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)eThangAgent.Analyzers/eThangAgent.Analyzers.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+</Project>
