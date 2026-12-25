@@ -4,6 +4,7 @@ namespace eThangAgent.MutationGate.Tests;
 
 /// <summary>The mutation ratchet: a project's baseline rises only to a whole number two
 ///     consecutive runs both reached, and never falls.</summary>
+[Trait("Category", "Property")]
 public sealed class MutationRatchetTests
 {
   [Fact]

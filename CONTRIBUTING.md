@@ -24,6 +24,30 @@ Security reports do not go in the issue tracker: follow [SECURITY.md](SECURITY.m
    maintainer merges it. It is squashed, so one pull request is one commit on
    `master`.
 
+## Running the gates locally
+
+The build enforces the analyzers as errors; CI runs the rest. These commands reproduce them:
+
+```text
+dotnet format eThangAgent.slnx --verify-no-changes --severity warn
+dotnet test eThangAgent.slnx --max-parallel-test-modules <cores> --filter-not-trait Category=Process
+dotnet test --solution eThangAgent.Batch.slnf --max-parallel-test-modules <cores>
+dotnet test tests/eThangAgent.Composition.Tests
+dotnet test tests/eThangAgent.Storage.ACL.Tests
+dotnet test --solution eThangAgent.slnx --filter-trait Category=Property
+pnpm --dir site run check
+```
+
+Regenerate the coverage and mutation baselines by hand:
+
+```text
+dotnet dotnet-coverage collect "dotnet test eThangAgent.slnx --no-build" -f cobertura -o artifacts/coverage/coverage.xml
+dotnet run --project tools/eThangAgent.CoverageGate -- --baseline coverage-baseline.json --report artifacts/coverage/coverage.xml
+dotnet stryker --project eThangAgent.State.Domain.csproj -t mtp   # from tests/eThangAgent.State.Domain.Tests
+```
+
+The property coverage baseline (`property-coverage-baseline.json`) is regenerated with `--file-baseline property-coverage-baseline.json --update` over the Property-trait run's report; its `required` list names the invariant surfaces that must be covered by that run.
+
 ## Requirements for an acceptable change
 
 The conventions every change is held to are the README's [Development

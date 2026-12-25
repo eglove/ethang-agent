@@ -6,6 +6,7 @@ namespace eThangAgent.ToolDomain.Tests;
 /// <summary>The workspace resolver's containment rule over arbitrary input: a path either
 ///     resolves inside the workspace root or is refused. The generator mixes relative and
 ///     rooted forms, '..' segments, and a sibling whose name shares the root's prefix.</summary>
+[Trait("Category", "Property")]
 public class WorkspacePathResolverPropertyTests
 {
   private const string Root = @"C:\work\ws";

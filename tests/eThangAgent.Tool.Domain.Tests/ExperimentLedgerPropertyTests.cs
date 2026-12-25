@@ -4,6 +4,7 @@ namespace eThangAgent.ToolDomain.Tests;
 
 /// <summary>Property tests for the ledger reader: arbitrary stored text in, never an exception,
 ///     and counts that agree with the lines it returns.</summary>
+[Trait("Category", "Property")]
 public class ExperimentLedgerPropertyTests
 {
   [Fact]

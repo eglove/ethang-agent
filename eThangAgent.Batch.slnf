@@ -23,6 +23,7 @@
       "tests/eThangAgent.Mcp.ACL.Tests/eThangAgent.Mcp.ACL.Tests.csproj",
       "tests/eThangAgent.Model.Domain.Tests/eThangAgent.Model.Domain.Tests.csproj",
       "tests/eThangAgent.MutationGate.Tests/eThangAgent.MutationGate.Tests.csproj",
+      "tests/eThangAgent.CoverageGate.Tests/eThangAgent.CoverageGate.Tests.csproj",
       "tests/eThangAgent.OpenRouter.ACL.Tests/eThangAgent.OpenRouter.ACL.Tests.csproj",
       "tests/eThangAgent.PDF.ACL.Tests/eThangAgent.PDF.ACL.Tests.csproj",
       "tests/eThangAgent.Presentation.ACL.Tests/eThangAgent.Presentation.ACL.Tests.csproj",

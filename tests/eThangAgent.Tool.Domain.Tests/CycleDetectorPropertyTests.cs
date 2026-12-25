@@ -5,6 +5,7 @@ namespace eThangAgent.ToolDomain.Tests;
 
 /// <summary>Property tests for the cycle detector: arbitrary graphs never throw, an all-deferred
 ///     graph never reports a deadlock risk, and an eager self-edge is never clean.</summary>
+[Trait("Category", "Property")]
 public class CycleDetectorPropertyTests
 {
   private static readonly Gen<string> GenNode = Gen.Int[0, 4].Select(i => $"n{i}");

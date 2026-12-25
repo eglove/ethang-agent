@@ -8,6 +8,7 @@ namespace eThangAgent.Storage.ACL.Tests;
 /// <summary>The read-only connection is the enforcement backstop behind the lexical gate:
 ///     over arbitrary SQL - including the writable-CTE form the gate deliberately does not
 ///     parse - the database is never changed.</summary>
+[Trait("Category", "Property")]
 public sealed class SqliteFileAccessPropertyTests : IDisposable
 {
   private readonly string _root = TestTempRoot.CreateDirectory("ethang-sq-prop").FullName;

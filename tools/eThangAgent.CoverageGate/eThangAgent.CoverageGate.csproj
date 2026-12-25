@@ -4,4 +4,7 @@
     <AssemblyName>eThangAgent.CoverageGate</AssemblyName>
     <RootNamespace>eThangAgent.CoverageGate</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="eThangAgent.CoverageGate.Tests" />
+  </ItemGroup>
 </Project>

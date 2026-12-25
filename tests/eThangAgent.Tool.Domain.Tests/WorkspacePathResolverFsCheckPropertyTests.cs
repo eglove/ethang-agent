@@ -7,6 +7,7 @@ namespace eThangAgent.ToolDomain.Tests;
 /// <summary>The workspace resolver's containment rule fuzzed with FsCheck's generators and
 ///     shrinkers: an arbitrary string either resolves inside the workspace root, is refused
 ///     with a domain error, or fails the property.</summary>
+[Trait("Category", "Property")]
 public class WorkspacePathResolverFsCheckPropertyTests
 {
   private const string Root = @"C:\work\ws";

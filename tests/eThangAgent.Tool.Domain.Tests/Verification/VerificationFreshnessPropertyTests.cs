@@ -5,6 +5,7 @@ namespace eThangAgent.ToolDomain.Tests.Verification;
 
 /// <summary>Property tests for the freshness predicate: a run that started before the newest
 ///     change never satisfies it, and nothing changed always does.</summary>
+[Trait("Category", "Property")]
 public class VerificationFreshnessPropertyTests
 {
   private static readonly Gen<ShellExecutionRecord> GenRun =
