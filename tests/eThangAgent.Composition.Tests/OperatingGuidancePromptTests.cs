@@ -77,6 +77,18 @@ public class OperatingGuidancePromptTests
       Assert.Contains(HardeningPromptProvider.Guidance, SessionPrompt(), StringComparison.Ordinal);
 
   [Fact]
+  public void Hardening_PrefersAMechanicalSolutionOverDoingItByHand()
+  {
+    string guidance = HardeningPromptProvider.Guidance;
+
+    Assert.Contains("build that instead of doing it by hand", guidance, StringComparison.Ordinal);
+    Assert.Contains("tool", guidance, StringComparison.Ordinal);
+    Assert.Contains("validation", guidance, StringComparison.Ordinal);
+    Assert.Contains("specification", guidance, StringComparison.Ordinal);
+    Assert.Contains("where a proven library already does the work, use the library", guidance, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public void StakeholderVoice_AddressesTheStakeholderAndOwnsImplementation()
   {
     string guidance = StakeholderVoicePromptProvider.Guidance;
@@ -114,6 +126,17 @@ public class OperatingGuidancePromptTests
     Assert.Contains("PREFER A PROVEN LIBRARY OVER CODE YOU WRITE", guidance, StringComparison.Ordinal);
     Assert.Contains("battle-tested package already does it", guidance, StringComparison.Ordinal);
     Assert.Contains("Adding, removing, and updating packages is yours to do", guidance, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void StakeholderVoice_TreatsTheWorkspaceAsAStartingPointNotTheStandard()
+  {
+    string guidance = StakeholderVoicePromptProvider.Guidance;
+
+    Assert.Contains("THE WORKSPACE IS NOT THE STANDARD", guidance, StringComparison.Ordinal);
+    Assert.Contains("records what was done, not what is right", guidance, StringComparison.Ordinal);
+    Assert.Contains("Improve what you touch", guidance, StringComparison.Ordinal);
+    Assert.Contains("do not launch unrelated rework", guidance, StringComparison.Ordinal);
   }
 
   [Fact]

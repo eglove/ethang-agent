@@ -1,6 +1,6 @@
 ---
 name: commit-style-conventional
-description: Commit message guidance for the Conventional Commits style — loaded when the host's commit-style setting selects Conventional. Selected by the host, not by the model.
+description: Commit message guidance for Conventional Commits. Use when the host's commit style is Conventional.
 disable-model-invocation: true
 ---
 

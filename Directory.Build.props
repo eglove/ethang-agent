@@ -6,7 +6,7 @@
 
     <!-- The single version every assembly, the release archive and the winget
          manifest carry. A release tag must match it. -->
-    <Version>0.7.1</Version>
+    <Version>0.7.2</Version>
 
     <!-- Lets a non-Windows host restore and build the Windows-targeted projects; a no-op on
          Windows. The dependency submission workflow restores every project on a Linux runner. -->

@@ -8,6 +8,7 @@ namespace eThangAgent.FileSystem.ACL.Tests;
 /// <summary>Multi-hunk edits are all or nothing over arbitrary input: a hunk that does not
 ///     match leaves the file byte-identical, and a run that succeeds applied every hunk.
 ///     </summary>
+[Trait("Category", "Property")]
 public sealed class HunkEditPropertyTests : IDisposable
 {
   private readonly string _root = TestTempRoot.CreateDirectory("ethang-hunk-prop").FullName;

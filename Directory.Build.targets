@@ -1,0 +1,20 @@
+<Project>
+  <!-- Architecture guard: a domain project references other domains and the shared kernel, and
+       nothing else - never an ACL, a host, an application or the DI container. The full graph
+       (including the ACL-to-ACL allowlist) is checked by DoctrineTests.Architecture; this target
+       fails the build on the domain edges that need no allowlist, so the violation surfaces
+       before any test runs. -->
+  <Target Name="EnforceDomainReferenceRules" BeforeTargets="BeforeBuild"
+          Condition="$(MSBuildProjectName.EndsWith('.Domain'))">
+    <ItemGroup>
+      <_ForbiddenDomainReference Include="@(ProjectReference)"
+          Condition="'%(ProjectReference.OutputItemType)' != 'Analyzer' And !$([System.String]::Copy('%(ProjectReference.Filename)').EndsWith('.Domain')) And '%(ProjectReference.Filename)' != 'eThangAgent.SharedKernel'" />
+      <_ForbiddenDomainPackage Include="@(PackageReference)"
+          Condition="'%(PackageReference.Identity)' == 'Microsoft.Extensions.DependencyInjection' Or '%(PackageReference.Identity)' == 'Microsoft.Extensions.DependencyInjection.Abstractions'" />
+    </ItemGroup>
+    <Error Condition="'@(_ForbiddenDomainReference)' != ''"
+           Text="$(MSBuildProjectName) is a domain project and may reference only another domain or the shared kernel: @(_ForbiddenDomainReference)" />
+    <Error Condition="'@(_ForbiddenDomainPackage)' != ''"
+           Text="$(MSBuildProjectName) is a domain project and must not reference the DI container: @(_ForbiddenDomainPackage)" />
+  </Target>
+</Project>

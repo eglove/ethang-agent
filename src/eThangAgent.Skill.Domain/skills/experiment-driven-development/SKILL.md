@@ -1,6 +1,6 @@
 ---
 name: experiment-driven-development
-description: Run a workflow node as an experiment with an external verdict - the ledger carries what was learned, and a handoff puts the judgement in fresh eyes. Use when a workflow exists whose nodes each deserve their own session and a verdict the implementer cannot self-grade.
+description: Run a workflow node as an experiment with an external verdict. Use when each node deserves its own session and the implementer cannot self-grade.
 ---
 
 # Experiment-Driven Development

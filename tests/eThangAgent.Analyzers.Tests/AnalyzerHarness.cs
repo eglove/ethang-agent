@@ -51,8 +51,12 @@ internal static class AnalyzerHarness
         : throw new InvalidOperationException("the stub test framework did not compile");
   }
 
-  /// <summary>Runs the analyzer over <paramref name="source"/> and answers its diagnostics.</summary>
-  public static async Task<ImmutableArray<Diagnostic>> DiagnoseAsync(string source)
+  /// <summary>Runs the timed-wait analyzer over <paramref name="source"/> and answers its diagnostics.</summary>
+  public static Task<ImmutableArray<Diagnostic>> DiagnoseAsync(string source)
+      => DiagnoseAsync(source, new TimedWaitAnalyzer());
+
+  /// <summary>Runs one analyzer over <paramref name="source"/> and answers its diagnostics.</summary>
+  public static async Task<ImmutableArray<Diagnostic>> DiagnoseAsync(string source, DiagnosticAnalyzer analyzer)
   {
     CSharpParseOptions parseOptions = new(LanguageVersion.Latest);
     SyntaxTree tree = CSharpSyntaxTree.ParseText(Preamble + source, parseOptions);
@@ -62,6 +66,7 @@ internal static class AnalyzerHarness
       MetadataReference.CreateFromFile(typeof(Task).Assembly.Location),
       MetadataReference.CreateFromFile(typeof(Thread).Assembly.Location),
       MetadataReference.CreateFromFile(typeof(System.Diagnostics.Stopwatch).Assembly.Location),
+      MetadataReference.CreateFromFile(typeof(System.Diagnostics.Process).Assembly.Location),
       MetadataReference.CreateFromFile(typeof(Enumerable).Assembly.Location),
       MetadataReference.CreateFromFile(typeof(System.Runtime.GCSettings).Assembly.Location),
       Framework,
@@ -75,7 +80,7 @@ internal static class AnalyzerHarness
         new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
 
     CompilationWithAnalyzers withAnalyzers = compilation.WithAnalyzers(
-        [new TimedWaitAnalyzer()],
+        [analyzer],
         new CompilationWithAnalyzersOptions(
             new AnalyzerOptions([]),
             onAnalyzerException: null,

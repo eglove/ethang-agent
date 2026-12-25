@@ -61,13 +61,26 @@ public sealed class SkillsBootstrapPromptProvider(ISkillCatalog catalog,
 
     string skillsMarkdown =
         $"---\nname: {skills.Name}\ndescription: {skills.Description}\n---\n\n{skills.Body}";
-    string body = $"{skillsMarkdown}\n\n{mapping.Body}\n\nActive commit style guidance (the user's host setting; the git_commit tool " +
-        $"enforces it):\n\n{commitStyle.Body}\n\n{OriginNotice}\n\n{AlreadyActiveNotice}";
+    string body = $"{skillsMarkdown}\n\n{mapping.Body}\n\n{StyleLine(commitStyle.Name)}\n\n{OriginNotice}\n\n{AlreadyActiveNotice}";
 
     // Delimited and labelled as the harness's own text, so it cannot be read as a
     // workspace file.
     return SystemPromptSections.Render(SystemPromptSections.HarnessBootstrap, HarnessBootstrapAttributes, body);
   }
+
+  /// <summary>One line naming the active style and the skill that carries its rules: the
+  ///     git_commit tool validates every message and returns typed errors naming the rule, so the
+  ///     always-on prompt needs the style's name rather than its body.</summary>
+  private static string StyleLine(string skillName) =>
+      $"Active commit style: {StyleLabel(skillName)} - the git_commit tool enforces it; " +
+      $"skill_view(\"{skillName}\") carries the full rules.";
+
+  private static string StyleLabel(string skillName) => skillName switch
+  {
+    CommitStyleSkillPrefix + "gitmoji" => "Gitmoji",
+    CommitStyleSkillPrefix + "none" => "None (description alone)",
+    _ => "Conventional Commits",
+  };
 
   /// <summary>Resolves which commit-style guidance skill to inject: the wired
   ///     provider's live choice, or the Conventional default when no provider is

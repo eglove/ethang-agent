@@ -103,25 +103,17 @@ public class DesktopE2ETests
     Assert.NotNull(host.Mock.LastChatRequestBody);
     Assert.Contains("\"instructions\"", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
     Assert.Contains("writing C# programs", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    // Stable fragments only: parameter lists change with legitimate descriptor
-    // evolution; action names and summaries are the durable contract.
-    Assert.Contains("get(", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    Assert.Contains("Read a durable state value", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    // THE NAME INDEX, NOT THE ACTION DETAIL: the prompt names what exists and sends the model to
+    // Tools.List() / Tools.Describe() for parameters and summaries, so no per-action detail rides
+    // every request.
+    Assert.Contains("## Available actions", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.Contains("agent: read, read_image, docx", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.Contains("state: get, set, delete", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
     Assert.Contains(
-        "verify(ids: String[]): Run attached evidence fail-closed and certify.",
+        "Call Tools.List() for every action with its parameters",
         host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    Assert.Contains(
-        "read(timeoutSeconds: WholeNumber, path: Text, startLine: WholeNumber, endLine: WholeNumber, force: Flag): Read lines from a text file.",
-        host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    Assert.Contains(
-        "db_query(timeoutSeconds: WholeNumber, sql: Text, maxRows: WholeNumber): Run one read-only SQL query",
-        host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    Assert.Contains(
-        "sqlite_query(timeoutSeconds: WholeNumber, path: Text, sql: Text, maxRows: WholeNumber): Run one read-only SQL query against any SQLite file in the workspace.",
-        host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    Assert.Contains(
-        "db_schema(timeoutSeconds: WholeNumber, includeCounts: Flag): List the tables, columns, and indexes",
-        host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.DoesNotContain("startLine: WholeNumber", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.DoesNotContain("Read a durable state value", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
   }
 
   [Fact]

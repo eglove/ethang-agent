@@ -1,6 +1,6 @@
 ---
 name: receiving-code-review
-description: Treat review feedback as information: verify each point before acting, then implement. Use when receiving code review comments.
+description: Treat review feedback as information: verify each point, then implement. Use when receiving code review comments.
 ---
 
 # Code Review Reception

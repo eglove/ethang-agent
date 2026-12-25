@@ -263,6 +263,7 @@ public sealed class InstallScriptTests
 
     private static async Task<ScriptResult> RunScriptAsync(string script, string[] arguments)
     {
+#pragma warning disable ETA0003 // The installer IS a PowerShell script a person runs; this test runs it end to end.
       ProcessStartInfo start = new("powershell.exe")
       {
         RedirectStandardOutput = true,
@@ -279,6 +280,7 @@ public sealed class InstallScriptTests
       {
         start.ArgumentList.Add(argument);
       }
+#pragma warning restore ETA0003
 
       using Process process = new() { StartInfo = start };
       Assert.True(process.Start(), "powershell could not be started");

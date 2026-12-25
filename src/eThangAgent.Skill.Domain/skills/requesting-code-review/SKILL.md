@@ -1,6 +1,6 @@
 ---
 name: requesting-code-review
-description: Request structured code review of completed work before integrating it. Use when finishing a task, feature, or fix that another reviewer should check.
+description: Request structured code review of completed work before integrating it. Use when finishing a task another reviewer should check.
 ---
 
 # Requesting Code Review

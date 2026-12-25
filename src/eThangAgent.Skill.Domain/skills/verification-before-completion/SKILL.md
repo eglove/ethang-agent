@@ -1,6 +1,6 @@
 ---
 name: verification-before-completion
-description: Verify claims with real evidence — builds, tests, output — before declaring work complete. Use when about to claim work is done, fixed, or passing.
+description: Verify claims with real evidence - builds, tests, output - before declaring work complete. Use when about to claim work is done.
 ---
 
 # Verification Before Completion

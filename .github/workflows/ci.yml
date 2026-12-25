@@ -215,6 +215,66 @@ jobs:
             ./TestResults/**/*.log
           if-no-files-found: ignore
 
+  # Formatting: the build enforces analyzers as errors; this job verifies the formatting the
+  # build does not. The full command is deliberate - whitespace leaves IMPORTS unfixed.
+  format:
+    name: Format
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Verify formatting
+        run: dotnet format eThangAgent.slnx --verify-no-changes --severity warn
+
+  # The property and fuzz tests are the generated-input check on the named invariant surfaces:
+  # this job runs only the Property-trait subset under coverage and holds each surface in
+  # property-coverage-baseline.json to its baseline.
+  property-coverage:
+    name: Property coverage gate
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Build
+        run: dotnet build eThangAgent.slnx -c Release --nologo
+
+      - name: Restore tools
+        run: dotnet tool restore
+
+      - name: Property tests under coverage
+        run: dotnet dotnet-coverage collect "dotnet test --solution eThangAgent.slnx -c Release --no-build --filter-trait Category=Property --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -s coverage-settings.xml -f cobertura -o artifacts/coverage/property.xml --nologo
+
+      - name: Property coverage gate
+        run: dotnet run --project tools/eThangAgent.CoverageGate -c Release -- --file-baseline property-coverage-baseline.json --report artifacts/coverage/property.xml --ratchet
+
+      - name: Upload property baseline
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: property-coverage-baseline
+          path: property-coverage-baseline.json
+          if-no-files-found: error
+
   # The coverage gate: each test job collects its own cobertura report, so the suite runs
   # once. This job merges the three reports and compares every production assembly against
   # the checked-in baseline, raising a baseline the run beat. The MTP coverage extension
@@ -495,7 +555,7 @@ jobs:
   # of its own.
   ratchet:
     name: Ratchet baselines
-    needs: [coverage, mutation]
+    needs: [coverage, mutation, property-coverage]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -528,6 +588,12 @@ jobs:
           path: artifacts/ratchet/scores
           merge-multiple: true
 
+      - name: Download property coverage baseline
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: property-coverage-baseline
+          path: artifacts/ratchet/property
+
       - name: Download the previous run's mutation scores
         continue-on-error: true
         env:
@@ -553,6 +619,15 @@ jobs:
             Set-Content coverage-baseline.json $measured
           }
 
+      - name: Apply the property coverage ratchet
+        shell: pwsh
+        run: |
+          $measured = (Get-Content artifacts/ratchet/property/property-coverage-baseline.json -Raw).Trim()
+          if ($measured -ne (Get-Content property-coverage-baseline.json -Raw).Trim()) {
+            Write-Host 'property coverage baseline raised'
+            Set-Content property-coverage-baseline.json $measured
+          }
+
       - name: Commit and open the ratchet pull request
         env:
           GH_TOKEN: ${{ github.token }}
@@ -562,12 +637,52 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add mutation-baseline.json coverage-baseline.json
+          git add mutation-baseline.json coverage-baseline.json property-coverage-baseline.json
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { Write-Host 'baselines unchanged'; exit 0 }
           git commit -m 'chore(ci): ratchet coverage and mutation baselines'
           git push "https://x-access-token:$env:GH_TOKEN@github.com/$env:GH_REPO.git" "HEAD:$env:BRANCH"
           gh pr create --head $env:BRANCH --base master --title 'chore(ci): ratchet coverage and mutation baselines' --body 'The measured coverage and mutation scores rose above the checked-in baselines.'
+
+  # A change that alters the app bumps <Version> against the current release, and the tag job
+  # turns that bump into a release. A pull request that touches src/ without a bump would ship
+  # with the next bump instead of its own release, so the bump is checked here.
+  version-bump:
+    name: Version bump
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Require a version bump when src changes
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "$BASE_REF"
+          head=$(grep -oP '(?<=<Version>)[^<]+' Directory.Build.props)
+          base=$(git show "origin/$BASE_REF:Directory.Build.props" | grep -oP '(?<=<Version>)[^<]+')
+          if git diff --name-only "origin/$BASE_REF...HEAD" -- src/ | grep -q .; then
+            if [ "$head" = "$base" ]; then
+              echo "::error::src/ changed but <Version> is still $head - bump it in Directory.Build.props."
+              exit 1
+            fi
+            highest=$(printf '%s\n%s\n' "$base" "$head" | sort -V | tail -n 1)
+            if [ "$highest" != "$head" ]; then
+              echo "::error::<Version> $head is not higher than $base on $BASE_REF - two branches that bump to the same version ship one release."
+              exit 1
+            fi
+            echo "version bumped: $base -> $head"
+          else
+            echo "no src change; no bump required"
+          fi
 
   # The version bump is the release trigger. A push to master whose <Version> carries no tag
   # yet is tagged once every check on that commit is green, so cutting a release is a version
@@ -575,7 +690,7 @@ jobs:
   # tag is pushed with a GitHub App token: the release workflow runs off that tag push.
   tag:
     name: Tag release
-    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, nuget-audit, zizmor, build-site]
+    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site, version-bump]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -681,11 +796,8 @@ jobs:
       - name: Install
         run: pnpm install --dir site --frozen-lockfile
 
-      - name: Typecheck
-        run: pnpm --dir site run typecheck
-
-      - name: Build
-        run: pnpm --dir site run build
+      - name: Check
+        run: pnpm --dir site run check
 
       - name: Deploy
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
@@ -701,7 +813,7 @@ jobs:
   # token starts no workflow run, and the trunk's push-triggered jobs would not run on it.
   approve:
     name: Approve
-    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, nuget-audit, zizmor, build-site]
+    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site, version-bump]
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 90

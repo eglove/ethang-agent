@@ -5,6 +5,7 @@ namespace eThangAgent.WorkflowDomain.Tests;
 /// <summary>The journal's identity rule over arbitrary record sequences: a step id names one
 ///     call, so recording the same id twice replaces its row in place, the order is
 ///     first-seen, and a replay answers from the last record for that id.</summary>
+[Trait("Category", "Property")]
 public class WorkflowJournalPropertyTests
 {
   private static readonly Gen<string> GenId = Gen.Int[0, 4].Select(i => "step-" + i);

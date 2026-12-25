@@ -1,6 +1,6 @@
 ---
 name: commit-style-none
-description: Commit message guidance for the plain style (no prefix) — loaded when the host's commit-style setting selects None. Selected by the host, not by the model.
+description: Commit message guidance for the plain style (no prefix). Use when the host's commit style is None.
 disable-model-invocation: true
 ---
 

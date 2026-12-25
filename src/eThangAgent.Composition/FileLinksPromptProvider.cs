@@ -11,10 +11,10 @@ public sealed class FileLinksPromptProvider : ISystemPromptProvider
 {
   /// <summary>The guidance text, naming the link form and where it opens.</summary>
   public const string Guidance =
-      "Your answer is rendered as markdown, and a link whose target is a workspace-relative " +
-      "path opens that file in the workspace's Files tab: [Program.cs](src/Program.cs) opens " +
-      "the file, and [the retry loop](src/RunLoop.cs#L142) lands on line 142. Use that form " +
-      "when you name a file the reader should look at. An http(s) link opens in the browser.";
+      "Your answer renders as markdown: a link whose target is a workspace-relative path " +
+      "opens that file in the workspace's Files tab - [Program.cs](src/Program.cs) opens the " +
+      "file, [the retry loop](src/RunLoop.cs#L142) lands on line 142. Use that form when you " +
+      "name a file the reader should look at; an http(s) link opens in the browser.";
 
   public string Build() => Guidance;
 }

@@ -5,6 +5,7 @@ namespace eThangAgent.ToolDomain.Tests;
 
 /// <summary>Property tests for the experiment tool's strict argument parser: arbitrary text in,
 ///     never an exception, and a success always carries the fields the action requires.</summary>
+[Trait("Category", "Property")]
 public class ExperimentInputPropertyTests
 {
   [Fact]

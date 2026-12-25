@@ -32,6 +32,7 @@
     <Project Path="tests/eThangAgent.Presentation.ACL.Tests/eThangAgent.Presentation.ACL.Tests.csproj" />
     <Project Path="tests/eThangAgent.Vision.ACL.Tests/eThangAgent.Vision.ACL.Tests.csproj" />
     <Project Path="tests/eThangAgent.MutationGate.Tests/eThangAgent.MutationGate.Tests.csproj" />
+    <Project Path="tests/eThangAgent.CoverageGate.Tests/eThangAgent.CoverageGate.Tests.csproj" />
   </Folder>
   <Project Path="src/eThangAgent.Agent.Application/eThangAgent.Agent.Application.csproj" />
   <Project Path="src/eThangAgent.Analyzers/eThangAgent.Analyzers.csproj" />

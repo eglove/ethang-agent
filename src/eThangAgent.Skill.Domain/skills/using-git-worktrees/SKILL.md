@@ -1,6 +1,6 @@
 ---
 name: using-git-worktrees
-description: Isolate feature work in a git worktree off the current HEAD. Use when starting work that must not disturb the working tree, or when running evals and experiments.
+description: Isolate feature work in a git worktree off the current HEAD. Use when work must not disturb the working tree, or when running evals.
 ---
 
 # Using Git Worktrees

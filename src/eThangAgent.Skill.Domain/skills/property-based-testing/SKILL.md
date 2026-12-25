@@ -1,6 +1,6 @@
 ---
 name: property-based-testing
-description: State a property that must hold for all inputs and let a generator search for the counterexample — the falsifiable prediction for parsers, invariants, and round-trips. Use when a contract must hold for every input, when a bug was found by one example, or when a refactor must preserve behavior.
+description: State a property that must hold for all inputs and let a generator search for the counterexample. Use for parsers, invariants, and round-trips.
 ---
 
 # Property-Based Testing

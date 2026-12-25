@@ -11,7 +11,7 @@ namespace eThangAgent.CoverageGate;
 internal static class Program
 {
   private const string Usage =
-      "usage: eThangAgent.CoverageGate --baseline <file> --report <cobertura.xml> [--report <file>] [--update] [--ratchet]";
+      "usage: eThangAgent.CoverageGate (--baseline <file> | --file-baseline <file>) --report <cobertura.xml> [--report <file>] [--update] [--ratchet]";
 
   private const double MinimumForNewAssembly = 80.0;
   private const double Tolerance = 5.0;
@@ -23,6 +23,7 @@ internal static class Program
   private static readonly JsonSerializerOptions BaselineJson = new()
   {
     WriteIndented = true,
+    NewLine = "\n",
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
   };
 
@@ -32,6 +33,11 @@ internal static class Program
     {
       Console.Error.WriteLine(Usage);
       return 2;
+    }
+
+    if (options.FileBaseline.Length > 0)
+    {
+      return RunFileGate(options);
     }
 
     if (!TryReadCoverage(options.Reports, out Dictionary<string, Coverage> coverage, out string readError))
@@ -69,6 +75,56 @@ internal static class Program
     if (options.Ratchet)
     {
       return ApplyRatchet(options.Baseline, coverage, baseline);
+    }
+
+    Write(Clean);
+    return 0;
+  }
+
+  private static int RunFileGate(Options options)
+  {
+    if (!FileCoverageGate.TryReadBaseline(options.FileBaseline, out FileBaseline baseline, out string baselineError))
+    {
+      Console.Error.WriteLine(baselineError);
+      return 1;
+    }
+
+    if (!FileCoverageGate.TryReadCoverage(options.Reports, out Dictionary<string, FileCoverage> coverage, out string coverageError))
+    {
+      Console.Error.WriteLine(coverageError);
+      return 1;
+    }
+
+    if (options.Update)
+    {
+      FileBaseline updated = FileCoverageGate.Update(coverage, baseline);
+      FileCoverageGate.WriteBaseline(options.FileBaseline, updated);
+      Console.WriteLine($"{Written}: {options.FileBaseline} ({updated.Files.Count} files)");
+      return 0;
+    }
+
+    FileCoverageGate.WriteHeader();
+    FileCoverageGate.PrintRows(coverage, baseline);
+    List<string> regressions = FileCoverageGate.Regressions(coverage, baseline);
+    if (regressions.Count > 0)
+    {
+      foreach (string regression in regressions)
+      {
+        Console.Error.WriteLine($"property coverage regression: {regression}");
+      }
+
+      return 1;
+    }
+
+    if (options.Ratchet)
+    {
+      FileBaseline raised = FileCoverageGate.Ratchet(coverage, baseline, out bool changed);
+      if (changed)
+      {
+        FileCoverageGate.WriteBaseline(options.FileBaseline, raised);
+        Console.WriteLine($"{Written}: {options.FileBaseline} ({raised.Files.Count} files)");
+        return 0;
+      }
     }
 
     Write(Clean);
@@ -185,7 +241,7 @@ internal static class Program
 
   private static bool TryParse(string[] args, out Options options)
   {
-    options = new Options(string.Empty, [], false, false);
+    options = new Options(string.Empty, string.Empty, [], false, false);
     Parsed parsed = new();
     int index = 0;
     while (index < args.Length)
@@ -196,12 +252,14 @@ internal static class Program
       }
     }
 
-    if (parsed.Baseline.Length == 0 || (!parsed.Update && parsed.Reports.Count == 0))
+    if ((parsed.Baseline.Length == 0 && parsed.FileBaseline.Length == 0)
+        || (parsed.Baseline.Length > 0 && parsed.FileBaseline.Length > 0)
+        || (!parsed.Update && parsed.Reports.Count == 0))
     {
       return false;
     }
 
-    options = new Options(parsed.Baseline, parsed.Reports, parsed.Update, parsed.Ratchet);
+    options = new Options(parsed.Baseline, parsed.FileBaseline, parsed.Reports, parsed.Update, parsed.Ratchet);
     return true;
   }
 
@@ -213,6 +271,10 @@ internal static class Program
     {
       case "--baseline" when hasValue:
         parsed.Baseline = args[index + 1];
+        index += 2;
+        return true;
+      case "--file-baseline" when hasValue:
+        parsed.FileBaseline = args[index + 1];
         index += 2;
         return true;
       case "--report" when hasValue:
@@ -235,6 +297,8 @@ internal static class Program
   private sealed class Parsed
   {
     public string Baseline { get; set; } = string.Empty;
+
+    public string FileBaseline { get; set; } = string.Empty;
 
     public List<string> Reports { get; } = [];
 
@@ -405,10 +469,10 @@ internal static class Program
   private static void WriteBaseline(string path, Dictionary<string, double> assemblies)
   {
     string json = JsonSerializer.Serialize(new BaselineFile(assemblies), BaselineJson);
-    File.WriteAllText(path, json + Environment.NewLine);
+    File.WriteAllText(path, json + "\n");
   }
 
-  private sealed record Options(string Baseline, IReadOnlyList<string> Reports, bool Update, bool Ratchet);
+  private sealed record Options(string Baseline, string FileBaseline, IReadOnlyList<string> Reports, bool Update, bool Ratchet);
 
   private sealed record BaselineFile(Dictionary<string, double> Assemblies);
 

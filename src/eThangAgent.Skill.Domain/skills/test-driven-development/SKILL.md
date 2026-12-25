@@ -1,6 +1,6 @@
 ---
 name: test-driven-development
-description: Drive new code with failing tests written first, then minimal passing implementations, then refactoring. Use when implementing any feature or bugfix with testable behavior.
+description: Drive new code with failing tests written first, then minimal passing implementations, then refactoring. Use when implementing a feature or bugfix.
 ---
 
 # Test-Driven Development (TDD)

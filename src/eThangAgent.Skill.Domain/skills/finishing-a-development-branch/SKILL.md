@@ -1,6 +1,6 @@
 ---
 name: finishing-a-development-branch
-description: Complete a branch: merge, clean up worktrees, confirm the build, and hand off. Use when implementation is done and all tests pass.
+description: Complete a branch: merge, clean up worktrees, confirm the build, and hand off. Use when implementation is done and tests pass.
 ---
 
 # Finishing a Development Branch

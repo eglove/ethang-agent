@@ -28,12 +28,10 @@ public sealed class TrustedDirectoriesPromptProvider(IReadOnlyList<TrustedDirect
   ///     from treating an approval as a licence beyond it.</summary>
   private string Render() =>
       "Trusted directories: the user approved these external roots for this workspace, so " +
-      "the file tools reach them directly - no exec workaround is needed and none should " +
-      "be used. " +
+      "the file tools reach them directly - no exec workaround is needed. " +
       string.Join("; ", _trusted.Select(t =>
           $"'{t.Root}' ({(t.Editable ? "read and write" : "read only")})")) +
-      ". Their paths are absolute: pass them to read/edit/write/find_files as-is. A root " +
-      "marked read only accepts every reading tool and refuses writes with " +
-      "Error [TrustedRootReadOnly]; nothing outside the workspace and these roots is " +
-      "reachable by the mutating tools.";
+      ". Their paths are absolute: pass them to read/edit/write/find_files as-is. A read-only " +
+      "root refuses writes with Error [TrustedRootReadOnly]; nothing outside the workspace and " +
+      "these roots is reachable by the mutating tools.";
 }
