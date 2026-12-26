@@ -31,6 +31,8 @@ public sealed class BrokerSupervisor(string hostPath, string pipeName, string wo
   private readonly List<(Process Process, nint Job)> _processes = [];
   private NdjsonPipeClient? _client;
   private Task<NdjsonPipeClient>? _connecting;
+  private NdjsonPipeClient? _sampleClient;
+  private Task<NdjsonPipeClient>? _sampleConnecting;
   private string _token = NewToken();
   private int _crashes;
   private int _generation;
@@ -145,6 +147,145 @@ public sealed class BrokerSupervisor(string hostPath, string pipeName, string wo
     }
   }
 
+  /// <summary>Executes one ambient sample request on its OWN connection to the broker, so a
+  ///     watcher capture never queues ahead of a model-issued action on the primary
+  ///     connection. A sample connection lost in flight is discarded and the request is
+  ///     retried once on a fresh connection. A sample failure never consumes the broker's
+  ///     restart budget, never advances the connection generation, and never touches the
+  ///     primary connection.</summary>
+  public async Task<BrokerReply> RequestSampleEnvelopeAsync(string method, JsonElement? parameters, CancellationToken ct = default)
+  {
+    ObjectDisposedException.ThrowIf(_disposed, this);
+    try
+    {
+      // The primary connection owns the broker's lifetime and the token it was spawned under.
+      _ = await GetClientAsync(ct).ConfigureAwait(false);
+      return await SampleRoundTripAsync(method, parameters, ct).ConfigureAwait(false);
+    }
+    catch (BrokerEnvelopeException)
+    {
+      throw;
+    }
+    catch (BrokerTimeoutException ex)
+    {
+      throw new BrokerEnvelopeException(ComputerErrorCodes.Timeout, "sample connection never became ready: " + Inner(ex), ex);
+    }
+    catch (Exception ex) when (ex is BrokerSupervisorException or BrokerAuthException or BrokerVersionException or BrokerConnectionClosedException)
+    {
+      throw new BrokerEnvelopeException(ComputerErrorCodes.HelperUnavailable, "sample connection failed: " + Inner(ex), ex);
+    }
+  }
+
+  /// <summary>One sample request, retried once on a fresh sample connection when the cached
+  ///     one was lost.</summary>
+  private async Task<BrokerReply> SampleRoundTripAsync(string method, JsonElement? parameters, CancellationToken ct)
+  {
+    NdjsonPipeClient sample = await GetSampleClientAsync(ct).ConfigureAwait(false);
+    try
+    {
+      return await sample.RequestAsync(method, parameters, ct).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is BrokerConnectionClosedException or BrokerProtocolException or IOException)
+    {
+      await DiscardSampleClientAsync(sample).ConfigureAwait(false);
+      return await RetrySampleAsync(method, parameters, ct).ConfigureAwait(false);
+    }
+  }
+
+  /// <summary>The one retry a lost sample connection earns: a fresh connection, and a typed
+  ///     failure when that one is lost too.</summary>
+  private async Task<BrokerReply> RetrySampleAsync(string method, JsonElement? parameters, CancellationToken ct)
+  {
+    NdjsonPipeClient fresh = await GetSampleClientAsync(ct).ConfigureAwait(false);
+    try
+    {
+      return await fresh.RequestAsync(method, parameters, ct).ConfigureAwait(false);
+    }
+    catch (Exception ex) when (ex is BrokerConnectionClosedException or BrokerProtocolException or IOException)
+    {
+      await DiscardSampleClientAsync(fresh).ConfigureAwait(false);
+      throw new BrokerEnvelopeException(ComputerErrorCodes.HelperUnavailable, "sample connection lost twice: " + Inner(ex), ex);
+    }
+  }
+
+  /// <summary>The cached sample connection, or the single in-flight connect that makes one.</summary>
+  private Task<NdjsonPipeClient> GetSampleClientAsync(CancellationToken ct)
+  {
+    _gate.Enter();
+    try
+    {
+      if (_sampleClient is not null)
+      {
+        return Task.FromResult(_sampleClient);
+      }
+
+      if (_sampleConnecting is { IsFaulted: true } or { IsCanceled: true })
+      {
+        _sampleConnecting = null;
+      }
+
+      _sampleConnecting ??= ConnectSampleAsync(_token, _generation, ct);
+      return _sampleConnecting;
+    }
+    finally
+    {
+      _gate.Exit();
+    }
+  }
+
+  /// <summary>Opens the sample connection: authenticate + hello against the running broker
+  ///     with the token the primary connection was spawned under. A connect that outlives
+  ///     the connection generation it started in is discarded.</summary>
+  private async Task<NdjsonPipeClient> ConnectSampleAsync(string token, int generation, CancellationToken ct)
+  {
+    NdjsonPipeClient fresh = await NdjsonPipeClient
+        .ConnectAsync(_pipeName, token, ProtocolVersion, Platform, _notReady, ct).ConfigureAwait(false);
+    bool stale;
+    _gate.Enter();
+    try
+    {
+      stale = _disposed || _generation != generation;
+      if (!stale)
+      {
+        _sampleClient = fresh;
+        _sampleConnecting = null;
+      }
+    }
+    finally
+    {
+      _gate.Exit();
+    }
+
+    if (stale)
+    {
+      await fresh.DisposeAsync().ConfigureAwait(false);
+      throw new BrokerConnectionClosedException("the sample connection outlived its broker connection generation.");
+    }
+
+    return fresh;
+  }
+
+  /// <summary>Drops one sample connection and disposes it; a different client already cached
+  ///     is left alone.</summary>
+  private async Task DiscardSampleClientAsync(NdjsonPipeClient dead)
+  {
+    _gate.Enter();
+    try
+    {
+      if (ReferenceEquals(_sampleClient, dead))
+      {
+        _sampleClient = null;
+        _sampleConnecting = null;
+      }
+    }
+    finally
+    {
+      _gate.Exit();
+    }
+
+    await dead.DisposeAsync().ConfigureAwait(false);
+  }
+
   private static string Inner(Exception ex) => ex.InnerException?.Message ?? ex.Message;
 
   private async Task<BrokerReply> RoundTripEnvelopeAsync(string method, JsonElement? parameters, CancellationToken ct)
@@ -239,12 +380,16 @@ public sealed class BrokerSupervisor(string hostPath, string pipeName, string wo
   private async Task KillAsync()
   {
     NdjsonPipeClient? dead;
+    NdjsonPipeClient? deadSample;
     _gate.Enter();
     try
     {
       dead = _client;
       _client = null;
       _connecting = null;
+      deadSample = _sampleClient;
+      _sampleClient = null;
+      _sampleConnecting = null;
       _generation++;
     }
     finally
@@ -255,6 +400,11 @@ public sealed class BrokerSupervisor(string hostPath, string pipeName, string wo
     if (dead is not null)
     {
       await dead.DisposeAsync().ConfigureAwait(false);
+    }
+
+    if (deadSample is not null)
+    {
+      await deadSample.DisposeAsync().ConfigureAwait(false);
     }
 
     foreach ((Process process, nint job) in SnapshotProcesses())

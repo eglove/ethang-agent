@@ -97,12 +97,54 @@ public class SnapshotDiffingWireTests
     }
   }
 
-  private static BrokerResponse Capture(SteadyStateObserver observer, bool disableDiffing = false)
+  [Fact]
+  public void SampleCapture_AnswersFullRows_WithoutAdvancingTheModelBaseline()
+  {
+    using SteadyStateObserver observer = new();
+    _ = Capture(observer);
+    observer.Mutate("ed-1", "typed text");
+
+    BrokerResponse sampled = Capture(observer, sample: true);
+    Assert.Equal("full", SnapshotMode(sampled));
+    Assert.Equal("typed text", Elements(sampled)[1].GetProperty("value").GetString());
+
+    // The model's next capture still diffs against the table the MODEL last saw.
+    BrokerResponse model = Capture(observer);
+    Assert.Equal("delta", SnapshotMode(model));
+    Assert.Equal("typed text", Elements(model)[0].GetProperty("value").GetString());
+  }
+
+  [Fact]
+  public void SampleCapture_DoesNotDrainThePointerTrail()
+  {
+    using SteadyStateObserver observer = new();
+    observer.RecordPointer(new PointerEventRecord("click", 10, 20));
+    BrokerResponse sampled = Capture(observer, sample: true);
+    bool hasPointer = sampled.Result!.Value.TryGetProperty("pointer", out JsonElement pointerEl) && pointerEl.ValueKind != JsonValueKind.Null;
+    Assert.False(hasPointer, "a sample reports no pointer block");
+
+    BrokerResponse model = Capture(observer);
+    JsonElement events = model.Result!.Value.GetProperty("pointer").GetProperty("events");
+    Assert.Equal(1, events.GetArrayLength());
+  }
+
+  [Fact]
+  public void SampleCapture_LeavesTheModelElementCacheAlone()
+  {
+    using SteadyStateObserver observer = new();
+    _ = Capture(observer);
+    Assert.Equal(2, observer.CachedElementCount);
+    _ = Capture(observer, sample: true);
+    Assert.Equal(2, observer.CachedElementCount);
+  }
+
+  private static BrokerResponse Capture(SteadyStateObserver observer, bool disableDiffing = false, bool sample = false)
   {
     PipeServer server = new(new BrokerConfig("ignored-pipe", "t"), observer);
     _ = server.Dispatch(0, "authenticate", TokenJson().RootElement, connectionId: 1);
     string snapshotMode = disableDiffing ? "force_full" : "auto";
-    string parameters = "{" + Quote("app_ref") + ":{" + Quote("pid") + ":1}," + Quote("snapshot_mode") + ":" + Quote(snapshotMode) + "}";
+    string parameters = "{" + Quote("app_ref") + ":{" + Quote("pid") + ":1}," + Quote("snapshot_mode") + ":" + Quote(snapshotMode)
+        + (sample ? "," + Quote("sample") + ":true" : "") + "}";
     return server.Dispatch(2, "capture_app", JsonElement.Parse(parameters), connectionId: 1);
   }
 
