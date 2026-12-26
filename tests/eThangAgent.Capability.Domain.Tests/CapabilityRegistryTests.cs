@@ -48,6 +48,7 @@ public class CapabilityRegistryTests
     InvalidOperationException ex = Assert.Throws<InvalidOperationException>(
         () => CapabilityRegistry.Create([new FakeProvider("agent", Act("read.file"))]));
     Assert.Contains("is invalid", ex.Message, StringComparison.Ordinal);
+    Assert.Contains("use [A-Za-z0-9_] only.", ex.Message, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -91,6 +92,35 @@ public class CapabilityRegistryTests
     Assert.False(result.IsSuccess);
     Assert.Equal("UnknownAction", result.Error.Code);
     Assert.Contains("grep, read", result.Error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Resolve_ProviderRefToUnknownAction_FailsUnknownAction()
+  {
+    CapabilityRegistry registry = CapabilityRegistry.Create([new FakeProvider("agent", Act("read"))]);
+
+    Result<ResolvedCapability> result = registry.Resolve("agent.missing");
+
+    Assert.False(result.IsSuccess);
+    Assert.Equal("UnknownAction", result.Error.Code);
+  }
+
+  [Fact]
+  public void Resolve_NullName_Throws()
+  {
+    CapabilityRegistry registry = CapabilityRegistry.Create([new FakeProvider("agent", Act("read"))]);
+
+    ArgumentNullException ex = Assert.Throws<ArgumentNullException>(() => registry.Resolve(null!));
+    Assert.Equal("nameOrRef", ex.ParamName);
+  }
+
+  [Fact]
+  public async Task InvokeAsync_NullCapability_Throws()
+  {
+    CapabilityRegistry registry = CapabilityRegistry.Create([new FakeProvider("agent", Act("read"))]);
+
+    _ = await Assert.ThrowsAsync<ArgumentNullException>(
+        () => registry.InvokeAsync(null!, "{}", ct: TestContext.Current.CancellationToken));
   }
 
   [Fact]
