@@ -64,6 +64,10 @@ public sealed partial class DoctrineTests
   [GeneratedRegex(@"Path\.GetTempPath\(\)|Directory\.CreateTempSubdirectory\(")]
   private static partial Regex AmbientTempPattern();
 
+  // A process started with dotnet as its file name: a fixture build the tests run for themselves.
+  [GeneratedRegex(@"\bnew\s+(?:ProcessStartInfo\s*)?\(\s*""dotnet""")]
+  private static partial Regex DotnetProcessPattern();
+
   [GeneratedRegex(@"Environment\.SetEnvironmentVariable\s*\(\s*""ETHANG_AGENT_DB""")]
   private static partial Regex DatabaseGlobalWritePattern();
 
@@ -397,6 +401,38 @@ public sealed partial class DoctrineTests
     Assert.True(violations.Count == 0,
         "tests reading the ambient temp directory instead of the run root (use TestTempRoot.Root "
         + "for a path and TestTempRoot.CreateDirectory for a directory): " + string.Join(", ", violations));
+  }
+
+  /// <summary>A fixture build runs outside the coverage session. dotnet-coverage configures its
+  ///     profiler through environment variables every child process inherits, so a build a test
+  ///     starts is instrumented: the compiler loads the repository's analyzers and reports them
+  ///     under the line numbering of the configuration it built. A Debug build's sequence points
+  ///     differ from the Release build the tests run against, the merged report counts both, and
+  ///     the file's coverage collapses against a line count no test could reach. The one place
+  ///     that starts a build is FixtureBuild, which strips the profiler's environment.</summary>
+  [Fact]
+  public void FixtureBuilds_RunOutsideTheCoverageSession()
+  {
+    string[] allowlist = ["tests/eThangAgent.TestSupport/FixtureBuild.cs"];
+
+    List<string> violations = [];
+    foreach (string file in SourceFiles("tests"))
+    {
+      string relative = Path.GetRelativePath(RepoRoot(), file).Replace('\\', '/');
+      if (allowlist.Contains(relative))
+      {
+        continue;
+      }
+
+      if (DotnetProcessPattern().IsMatch(File.ReadAllText(file)))
+      {
+        violations.Add(relative);
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "tests starting a dotnet process directly instead of FixtureBuild.Run, which keeps a "
+        + "fixture build out of the coverage report: " + string.Join(", ", violations));
   }
 
   /// <summary>Issue #370: the suite runs as three commands - the batch filter plus the two heavyweight
