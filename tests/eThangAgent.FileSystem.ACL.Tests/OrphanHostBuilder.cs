@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using eThangAgent.TestSupport;
 
 namespace eThangAgent.FileSystem.ACL.Tests;
@@ -24,17 +23,8 @@ internal static class OrphanHostBuilder
         return known;
       }
 
-      ProcessStartInfo build = new("dotnet", ["build", projectPath, "-v", "q", "--nologo"])
-      {
-        RedirectStandardOutput = true,
-        RedirectStandardError = true,
-        UseShellExecute = false,
-      };
-      using Process process = Process.Start(build)!;
-      string output = process.StandardOutput.ReadToEnd();
-      string error = process.StandardError.ReadToEnd();
-      process.WaitForExit();
-      Assert.True(process.ExitCode == 0, $"the orphan writer did not build: {output}{error}");
+      (int exitCode, string output) = FixtureBuild.Run(projectPath);
+      Assert.True(exitCode == 0, "the orphan writer did not build: " + output);
       string exe = OrphanCrashHost.Executable(projectPath);
       Assert.True(File.Exists(exe), $"the orphan writer built but its executable is not at '{exe}'");
       Built[projectPath] = exe;
