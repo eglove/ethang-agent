@@ -1,163 +1,43 @@
-// SkillActivationEval: the headless skill-activation eval runner (skill-routing Phase 1,
-// Task 9). Drives ONE real agent session per prompts.json entry against a real provider,
-// then extracts the skill_view tool calls the model made from the persisted transcript.
-// The phase-4 after-baseline (plan Task 15) runs this OUTSIDE the test suite: a mock
-// provider cannot measure real activation. Not part of eThangAgent.slnx by design.
-//
-// Usage: dotnet run --project tools/SkillActivationEval -- <workspaceRoot> <providerName> <outPath>
-//   workspaceRoot  an EXISTING empty directory; one fresh subdirectory is created per prompt
-//                  and each session is anchored there.
-//   providerName   exactly 'OpenRouter' (passed through to the session factory's provider
-//                  selection; z.ai and Local were retired with their providers).
-//   outPath        where the JSON result array is written.
-// The provider API key comes from the ETHANG_EVAL_KEY environment variable. Eval sessions
-// persist in the runner's OWN app database, never in the interactive app's database.
-//
-// The runner SCORES its own rows (see EvalRow.Correct): an unscored row is not a result,
-// and comparing output against prompts.json by hand is how a scoring bug survived a run.
 using System.Globalization;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using eThangAgent.Agent.Application;
 using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
+using eThangAgent.Local.ACL;
+using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
-using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.AI.Evaluation;
+using Microsoft.Extensions.AI.Evaluation.Quality;
+using Microsoft.Extensions.AI.Evaluation.Reporting;
+using Microsoft.Extensions.AI.Evaluation.Reporting.Storage;
 
-namespace SkillActivationEval;
+namespace eThangAgent.Evals;
 
+/// <summary>The headless eval runner: drives one real agent session per prompt against a local
+///     model server, then scores each session with Microsoft.Extensions.AI.Evaluation and writes
+///     the result to a reporting store.
+///     <para>Usage: dotnet run --project tools/eThangAgent.Evals -- &lt;workspaceRoot&gt; &lt;baseUrl&gt; &lt;resultsRoot&gt;</para>
+///     <para>The provider is the Local server provider and nothing else: the address is the
+///     argument, the model under test is ETHANG_EVAL_MODEL, and no credential is read.</para></summary>
 internal static class Program
 {
   private const int UsageExitCode = 2;
-  private const int PromptHeadChars = 80;
-  private const string EvalKeyVariable = "ETHANG_EVAL_KEY";
+  private const int FailedRunExitCode = 1;
   private const string ModelVariable = "ETHANG_EVAL_MODEL";
-  private const string EvalDatabaseFileName = "skill-activation-eval.db";
   private const string BudgetVariable = "ETHANG_EVAL_PROMPT_BUDGET_SECONDS";
+  private const string PromptIdsVariable = "ETHANG_EVAL_PROMPT_IDS";
+  private const string JudgeVariable = "ETHANG_EVAL_JUDGE";
+  private const string PromptsFileName = "prompts.json";
+  private const string EvalDatabaseFileName = "evals.db";
   private const int DefaultPromptBudgetSeconds = 600;
   private const int MinPromptBudgetSeconds = 30;
+  private const int JudgeMaxTokens = 2048;
 
-  /// <summary>One self-contained extraction over persisted tool-call payloads. Stored
-  ///     meta_json is System.Text.Json of MessageMeta; each ToolCall.Arguments value is
-  ///     ITSELF a JSON string, so quotes inside it ride as multi-layer escapes
-  ///     (backslash-u0022 stacked two or more deep in real rows - a historical session
-  ///     invoked skills THROUGH exec, which nests one layer deeper). Unescape LOOPS
-  ///     until the text stops changing, then matches the invocation in the forms it
-  ///     actually takes: a JSON tool call ="name": "systematic-debugging"= (the key
-  ///     quoted, after the layers are stripped) and a C# exec call
-  ///     Tools.Invoke(="skill_view"=, new { name = ="brainstorming"= }). Sample of a
-  ///     real stored fragment, one layer stripped (backslashes elided, the = marks the
-  ///     outer string boundary): =Tools.Invoke("skill_view", new { name =
-  ///     "brainstorming" })=. Bounded so a pathological row can never hang the run.</summary>
-  private static readonly Regex JsonToolCallPattern = new(
-      "skill_view.{0,200}?[\"']?name[\"']?\\s*[=:]\\s*\"(?<skill>[A-Za-z0-9._-]+)\"",
-      RegexOptions.Compiled,
-      TimeSpan.FromSeconds(1));
-
-  private static readonly Regex ExecInvokePattern = new(
-      "Tools\\.Invoke\\(\\s*[\"']skill_view[\"']\\s*,\\s*new\\s*\\{[^{}]*?name\\s*=\\s*\"(?<skill>[A-Za-z0-9._-]+)\"[^{}]*\\}\\s*\\)",
-      RegexOptions.Compiled,
-      TimeSpan.FromSeconds(1));
-
-  /// <summary>Decodes one escape layer of a JSON payload: \uXXXX, the short forms
-  ///     (\\, \" and friends), and nothing else. An unrecognized sequence passes
-  ///     through verbatim - Regex.Unescape would THROW on the unknown escapes real
-  ///     rows carry (file paths such as ..\name inside exec programs), so the
-  ///     decoder here is total by construction.</summary>
-  internal static string UnescapeOneLayer(string text)
-  {
-    StringBuilder sb = new(text.Length);
-    int i = 0;
-    while (i < text.Length)
-    {
-      int consumed = TryDecodeEscape(text, i, sb);
-      if (consumed == 0)
-      {
-        _ = sb.Append(text[i]);
-        i++;
-        continue;
-      }
-
-      i += consumed;
-    }
-
-    return sb.ToString();
-  }
-
-  /// <summary>Decodes the escape sequence starting at <paramref name="index" />, appending
-  ///     its decoded text to <paramref name="sb" /> and returning the characters consumed —
-  ///     or 0 when the position is not an escape this decoder understands. An UNKNOWN
-  ///     escape consumes both characters and passes them through verbatim: real rows carry
-  ///     file paths such as ..\\name, and Regex.Unescape would throw on them, so the
-  ///     decoder is total by construction.</summary>
-  private static int TryDecodeEscape(string text, int index, StringBuilder sb)
-  {
-    if (text[index] != '\\' || index + 1 >= text.Length)
-    {
-      return 0;
-    }
-
-    char next = text[index + 1];
-    if (TryDecodeUnicode(text, index, sb) is { } unicodeLength)
-    {
-      return unicodeLength;
-    }
-
-    _ = sb.Append(ShortForm(next));
-    return 2;
-  }
-
-  /// <summary>The \\uXXXX form: four hex digits after 'u'. Returns the characters
-  ///     consumed (6) when the sequence decodes, or null when it is not one.</summary>
-  private static int? TryDecodeUnicode(string text, int index, StringBuilder sb)
-  {
-    if (text[index + 1] != 'u' || index + 5 >= text.Length
-        || !int.TryParse(text.AsSpan(index + 2, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int code))
-    {
-      return null;
-    }
-
-    _ = sb.Append((char)code);
-    return 6;
-  }
-
-  /// <summary>The single-character short forms. An UNKNOWN escape passes its character
-  ///     through verbatim (real rows carry file paths such as ..\\name).</summary>
-  private static char ShortForm(char escape) => escape switch
-  {
-    'n' => '\n',
-    'r' => '\r',
-    't' => '\t',
-    _ => escape,
-  };
-
-  /// <summary>Strips escape layers until the text stops changing: real rows stack
-  ///     backslash-u0022 two or more deep, and a single pass leaves inner layers
-  ///     encoded. Bounded at 8 passes - far past any real depth.</summary>
-  internal static string UnescapeLayers(string text)
-  {
-    string current = text;
-    for (int i = 0; i < 8; i++)
-    {
-      string next = UnescapeOneLayer(current);
-      if (next == current)
-      {
-        return current;
-      }
-
-      current = next;
-    }
-
-    return current;
-  }
-
-
-  /// <summary>Entry point: validates the exact three-argument interface, runs every
-  ///     prompt sequentially, writes the JSON array to <paramref name="args"/>[2].</summary>
+  /// <summary>Entry point: validates the three-argument interface, runs every selected prompt
+  ///     in order, and reports the score. Exits non-zero when a prompt produced no score.</summary>
+  /// <param name="args">workspaceRoot, baseUrl, resultsRoot.</param>
   public static async Task<int> Main(string[] args)
   {
     ArgumentNullException.ThrowIfNull(args);
@@ -169,137 +49,105 @@ internal static class Program
     }
 
     string workspaceRoot = Path.GetFullPath(args[0]);
-    string outPath = Path.GetFullPath(args[2]);
-    string? resolved = ResolveProviderId(args[1]);
-    if (await ValidateInvocationAsync(workspaceRoot, args[1], resolved).ConfigureAwait(false) is { } refusal)
+    string baseUrl = args[1];
+    string resultsRoot = Path.GetFullPath(args[2]);
+    if (ValidateInvocation(workspaceRoot, baseUrl) is { } refusal)
     {
       await Console.Error.WriteLineAsync(refusal).ConfigureAwait(false);
       return UsageExitCode;
     }
 
-    // ValidateInvocationAsync returned null, so the id resolved to a known provider.
-    string providerId = resolved!;
+    if (!TryReadPrompts(out List<EvalPrompt> prompts, out string? promptError))
+    {
+      await Console.Error.WriteLineAsync(promptError).ConfigureAwait(false);
+      return UsageExitCode;
+    }
 
-    // The eval's OWN app database beside the executable - never the interactive app's
-    // database, never in-memory (extraction reads the file after sessions are disposed).
-    //
-    // DELETED FIRST, and that is load-bearing: the file outlives a run, so a
-    // workspace-scoped row from an EARLIER run silently joins the next one's catalog. An
-    // eval whose inputs drift between runs measures nothing comparable.
+    string model = Environment.GetEnvironmentVariable(ModelVariable)!;
     string databasePath = Path.Combine(AppContext.BaseDirectory, EvalDatabaseFileName);
     DeleteStaleDatabase(databasePath);
     AppDatabase database = new(databasePath);
-    if (!IsConfigured(providerId))
+    AgentSettings settings = (await AgentSettingsLoader.LoadAsync(new SqliteAppPreferenceStore(database)).ConfigureAwait(false))
+        .WithLocalServer(baseUrl);
+    _ = Directory.CreateDirectory(resultsRoot);
+
+    using HttpClient judgeHttp = new();
+    using ChatClientAdapter? judge = UseJudge() ? BuildJudgeClient(baseUrl, model, judgeHttp) : null;
+    List<IEvaluator> evaluators = [new SkillActivationEvaluator()];
+    if (judge is not null)
     {
-      await Console.Error.WriteLineAsync($"eval needs the {EvalKeyVariable} environment variable for provider '{args[1]}'.").ConfigureAwait(false);
-      return UsageExitCode;
+      // Named decision (AIEVAL001): the AI-based evaluator is marked experimental upstream and
+      // rides behind ETHANG_EVAL_JUDGE so the deterministic metric never depends on it.
+#pragma warning disable AIEVAL001 // Type is for evaluation purposes only and is subject to change or removal in future updates
+      evaluators.Add(new TaskAdherenceEvaluator());
+#pragma warning restore AIEVAL001
     }
 
-    // A run with no model measures NOTHING (every prompt fails NoModelSelected), so this
-    // is a refusal at the door rather than a table of identical failures that reads like a
-    // finding. The harness never substitutes a model, and neither does the eval.
-    if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ModelVariable)))
-    {
-      await Console.Error.WriteLineAsync($"eval needs the {ModelVariable} environment variable naming the model under test.").ConfigureAwait(false);
-      return UsageExitCode;
-    }
+    ReportingConfiguration reporting = DiskBasedReportingConfiguration.Create(
+        resultsRoot,
+        evaluators,
+        chatConfiguration: judge is null ? null : new ChatConfiguration(judge),
+        enableResponseCaching: true,
+        executionName: ExecutionName(model));
 
-    AgentSettings settings = (await BuildSettingsAsync(providerId, database).ConfigureAwait(false))!;
-
-    await RunAllAsync(workspaceRoot, providerId, settings, database, outPath).ConfigureAwait(false);
-    return 0;
-  }
-
-  /// <summary>Runs every prompt sequentially and writes the scored JSON array. Sequential
-  ///     on purpose: the eval measures activation, and parallel sessions would contend for
-  ///     the provider's rate limit (measured: free tiers answer 429 under any concurrency).</summary>
-  private static async Task RunAllAsync(string workspaceRoot, string providerId,
-      AgentSettings settings, AppDatabase database, string outPath)
-  {
-    List<EvalPrompt> prompts = ReadPrompts();
+    List<RowResult> rows = [];
     int budgetSeconds = ResolveBudgetSeconds();
-    await Console.Out.WriteLineAsync($"per-prompt budget: {budgetSeconds}s (override with {BudgetVariable})").ConfigureAwait(false);
-    List<EvalRow> rows = [];
+    await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
+        $"model: {model}  server: {baseUrl}  prompts: {prompts.Count}  per-prompt budget: {budgetSeconds}s")).ConfigureAwait(false);
     foreach (EvalPrompt prompt in prompts)
     {
-      await Console.Error.WriteLineAsync($"prompt {prompt.Id} started (budget {budgetSeconds}s)").ConfigureAwait(false);
-      EvalRow row = await RunPromptAsync(prompt, workspaceRoot, providerId, settings, database, budgetSeconds).ConfigureAwait(false);
+      await Console.Error.WriteLineAsync($"prompt {prompt.Id} started").ConfigureAwait(false);
+      RowResult row = await RunPromptAsync(prompt, workspaceRoot, settings, database, reporting, budgetSeconds).ConfigureAwait(false);
       rows.Add(row);
       await Console.Out.WriteLineAsync(row.SummaryLine).ConfigureAwait(false);
     }
 
-    string json = JsonSerializer.Serialize(rows, EvalJsonOptions);
-    await File.WriteAllTextAsync(outPath, json, Encoding.UTF8).ConfigureAwait(false);
-    await Console.Out.WriteLineAsync($"wrote {rows.Count} row(s) to {outPath}").ConfigureAwait(false);
     await PrintScoreAsync(rows).ConfigureAwait(false);
-    await PrintHistoryAsync(rows).ConfigureAwait(false);
+    await Console.Out.WriteLineAsync($"results: {resultsRoot}").ConfigureAwait(false);
+    return rows.Any(row => row.Correct is null) ? FailedRunExitCode : 0;
   }
 
-  /// <summary>Records this run's score and prints the delta against the previous run of the
-  ///     same prompt set on the same model: the number a recorded prediction is checked
-  ///     against.</summary>
-  private static async Task PrintHistoryAsync(List<EvalRow> rows)
-  {
-    if (rows.Count == 0)
-    {
-      return;
-    }
-
-    string model = Environment.GetEnvironmentVariable(ModelVariable) ?? "unknown";
-    string promptsPath = Path.Combine(AppContext.BaseDirectory, "prompts.json");
-    string fingerprint = EvalHistory.PromptSetFingerprint(promptsPath);
-    int correct = rows.Count(row => row.Correct);
-    EvalHistory.Score? previous = EvalHistory.RecordAndCompare(model, fingerprint, correct, rows.Count);
-    if (previous is null)
-    {
-      await Console.Out.WriteLineAsync($"history: first run of this prompt set on {model}").ConfigureAwait(false);
-      return;
-    }
-
-    double delta = Math.Round((100.0 * correct / rows.Count) - previous.Percent, 1);
-    await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
-        $"history: previous {previous.Correct}/{previous.Total} ({previous.Percent}%) on {previous.RunAt}, delta {delta:+0.0;-0.0;0.0} points")).ConfigureAwait(false);
-  }
-
-  /// <summary>Runs ONE prompt in a fresh anchored session, disposes the session, and then
-  ///     extracts the skill_view calls from that session's persisted transcript rows.
-  ///     A failure on this prompt is reported per-row (empty skills plus an error field)
+  /// <summary>Runs one prompt in a fresh anchored session, evaluates it through the reporting
+  ///     configuration, and returns the scored row. A failure on this prompt is reported per row
   ///     and never aborts the run.</summary>
-  private static async Task<EvalRow> RunPromptAsync(EvalPrompt prompt, string evalRoot,
-      string providerName, AgentSettings settings, AppDatabase database, int budgetSeconds)
+  private static async Task<RowResult> RunPromptAsync(EvalPrompt prompt, string evalRoot,
+      AgentSettings settings, AppDatabase database, ReportingConfiguration reporting, int budgetSeconds)
+  {
+    SessionOutcome outcome = await RunSessionAsync(prompt, evalRoot, settings, database, budgetSeconds).ConfigureAwait(false);
+    await using ScenarioRun run = await reporting
+        .CreateScenarioRunAsync(prompt.Id, iterationName: "1").ConfigureAwait(false);
+    EvaluationResult result = await run.EvaluateAsync(
+        [new ChatMessage(ChatRole.User, prompt.Prompt)],
+        BuildResponse(outcome),
+        [new SkillActivationContext(prompt.Expected, prompt.ExpectNone, outcome.Error)]).ConfigureAwait(false);
+    return result.TryGet(SkillActivationEvaluator.MetricName, out BooleanMetric? metric)
+        ? new RowResult(prompt.Id, metric.Value, metric.Reason ?? string.Empty)
+        : new RowResult(prompt.Id, null, "the evaluator returned no skill-activation metric");
+  }
+
+  /// <summary>Drives one session: creates it anchored at a fresh directory, selects the model
+  ///     under test, sends the prompt under the budget, persists the exchange, and reads back
+  ///     the activated skills and the model that served the turn.</summary>
+  private static async Task<SessionOutcome> RunSessionAsync(EvalPrompt prompt, string evalRoot,
+      AgentSettings settings, AppDatabase database, int budgetSeconds)
   {
     string sessionWorkspace = Path.Combine(evalRoot, $"prompt-{prompt.Id}");
     _ = Directory.CreateDirectory(sessionWorkspace);
     AgentSessionFactory factory = new(settings, database);
     using CancellationTokenSource budget = new(TimeSpan.FromSeconds(budgetSeconds));
-    List<AgentSession> createdSessions = [];
-    AppDatabase? sessionDatabase = null;
-    string? sessionId = null;
-    string? error = null;
+    AgentSession? session = null;
     try
     {
-      Result<AgentSession> created = await factory.CreateAsync(sessionWorkspace, providerName).ConfigureAwait(false);
+      Result<AgentSession> created = await factory.CreateAsync(sessionWorkspace, Providers.Local).ConfigureAwait(false);
       if (!created.IsSuccess)
       {
-        return new EvalRow(prompt.Id, Head(prompt.Prompt), [], prompt.Expected, prompt.ExpectNone, null, null, created.Error.Message);
+        return new SessionOutcome([], null, $"[{created.Error.Code}] {created.Error.Message}");
       }
 
-      // The container registers THE database the factory passed in; resolve it here so
-      // extraction keeps working after disposal.
-      AgentSession session = created.Value;
-      sessionDatabase = session.Services.GetRequiredService<AppDatabase>();
-      createdSessions.Add(session);
-      sessionId = session.RootId.ToString();
+      session = created.Value;
+      string model = Environment.GetEnvironmentVariable(ModelVariable)!;
+      session.Preferences?.Entries = [new ModelSelectionEntry(model, Providers.Local)];
 
-      // The eval must NAME its model: the harness deliberately never substitutes one
-      // (a session with no selection fails NoModelSelected), so an eval that does not set
-      // the preference measures nothing at all. EVAL_MODEL is the runner's own knob -
-      // the eval is an instrument, and the model under test is its input.
-      string? evalModel = Environment.GetEnvironmentVariable(ModelVariable);
-      if (!string.IsNullOrWhiteSpace(evalModel) && session.Preferences is not null)
-      {
-        session.Preferences.ModelIds = [evalModel];
-      }
       Result<string> result;
       try
       {
@@ -307,85 +155,57 @@ internal static class Program
       }
       catch (OperationCanceledException)
       {
-        return new EvalRow(prompt.Id, Head(prompt.Prompt), [], prompt.Expected, prompt.ExpectNone, null, sessionId,
-            $"prompt budget exhausted after {budgetSeconds}s - the turn was cancelled before completing");
-      }
-      if (!result.IsSuccess)
-      {
-        return new EvalRow(prompt.Id, Head(prompt.Prompt), [], prompt.Expected, prompt.ExpectNone, null, sessionId,
-            $"[{result.Error.Code}] {result.Error.Message}");
+        return new SessionOutcome([], null,
+            string.Create(CultureInfo.InvariantCulture, $"prompt budget exhausted after {budgetSeconds}s - the turn was cancelled before completing"));
       }
 
-      // The handler does not persist the transcript (the Desktop view-model layer owns
-      // RootSessionLifecycle.AppendExchangeAsync); a headless runner replicates that
-      // contract here so the transcript rows exist for extraction and later resume.
+      if (!result.IsSuccess)
+      {
+        return new SessionOutcome([], null, $"[{result.Error.Code}] {result.Error.Message}");
+      }
+
       await session.Lifecycle.AppendExchangeAsync(
-          session.RootId, session.Conversation, alreadyPersisted: 0, assistantText: AssistantText(result),
+          session.RootId, session.Conversation, alreadyPersisted: 0, assistantText: result.Value ?? string.Empty,
           reportError => Console.Error.WriteLine(reportError)).ConfigureAwait(false);
-      await session.Lifecycle.CompleteAsync(session.RootId,
-          reportError => Console.Error.WriteLine(reportError)).ConfigureAwait(false);
+      await session.Lifecycle.CompleteAsync(
+          session.RootId, reportError => Console.Error.WriteLine(reportError)).ConfigureAwait(false);
+      string modelUsed = await ReadModelUsedAsync(database, session.RootId).ConfigureAwait(false);
+      return new SessionOutcome(SkillActivation.Extract(session.Conversation.Messages), modelUsed, null);
     }
     // Named decision (CA1031): one prompt's fault is a per-row report, never a run abort.
 #pragma warning disable CA1031 // Do not catch general exception types
     catch (Exception ex)
     {
-      error = ex.Message;
+      await Console.Error.WriteLineAsync(ex.ToString()).ConfigureAwait(false);
+      return new SessionOutcome([], null, ex.Message);
     }
 #pragma warning restore CA1031 // Do not catch general exception types
     finally
     {
-      foreach (AgentSession s in createdSessions)
+      if (session is not null)
       {
-        await s.Services.DisposeAsync().ConfigureAwait(false);
+        await session.Services.DisposeAsync().ConfigureAwait(false);
       }
     }
-
-    // Post-disposal extraction over the container's database: assistant rows whose
-    // meta_json contains 'skill_view', plus the root row's model_used stamp.
-    if (error is not null || sessionDatabase is null)
-    {
-      return new EvalRow(prompt.Id, Head(prompt.Prompt), [], prompt.Expected, prompt.ExpectNone, null, sessionId, error ?? "session was not created");
-    }
-
-    string modelUsed = await ReadModelUsedAsync(sessionDatabase, new AgentId(Guid.Parse(sessionId!, CultureInfo.InvariantCulture))).ConfigureAwait(false);
-    List<string> activated = ExtractSkillViews(sessionDatabase, new AgentId(Guid.Parse(sessionId!, CultureInfo.InvariantCulture)));
-    return new EvalRow(prompt.Id, Head(prompt.Prompt), activated, prompt.Expected, prompt.ExpectNone, modelUsed, sessionId, null);
   }
 
-  /// <summary>Extracts the skill_view name arguments from the session's persisted
-  ///     assistant messages. Assistant rows whose meta_json contains 'skill_view' carry
-  ///     ToolCalls; each call's Arguments is itself a JSON string, so its quotes appear
-  ///     once more escaped (backslash-u0022) inside meta_json. Unescape the layers first,
-  ///     then collect the first name argument after each skill_view occurrence.
-  ///     Self-contained on purpose: no shared code with the Tool Domain.</summary>
-  private static List<string> ExtractSkillViews(AppDatabase database, AgentId sessionId)
+  /// <summary>The response the evaluators score: the session's answer, with one skill_view
+  ///     function call per activated skill so the deterministic evaluator reads the same tool
+  ///     calls the session made.</summary>
+  private static ChatResponse BuildResponse(SessionOutcome outcome)
   {
-    using SqliteConnection connection = database.OpenReadOnly();
-    using SqliteCommand command = connection.CreateCommand();
-    command.CommandText = "SELECT meta_json FROM agent_messages WHERE agent_id = $id AND role = 'Assistant' AND meta_json LIKE '%skill_view%' ORDER BY seq;";
-    _ = command.Parameters.AddWithValue("$id", sessionId.ToString());
-    List<string> names = [];
-    using SqliteDataReader reader = command.ExecuteReader();
-    while (reader.Read())
+    ChatMessage message = new(ChatRole.Assistant, string.Empty);
+    foreach (string skill in outcome.Activated)
     {
-      string unescaped = UnescapeLayers(reader.GetString(0));
-      foreach (Match match in JsonToolCallPattern.Matches(unescaped).Cast<Match>()
-          .Concat(ExecInvokePattern.Matches(unescaped).Cast<Match>()))
-      {
-        string name = match.Groups["skill"].Value;
-        if (!names.Contains(name))
-        {
-          names.Add(name);
-        }
-      }
+      message.Contents.Add(new FunctionCallContent(
+          $"skill_view:{skill}", "skill_view", new Dictionary<string, object?> { ["name"] = skill }));
     }
-    return names;
+
+    return new ChatResponse(message) { ModelId = outcome.ModelUsed };
   }
 
-  /// <summary>Reads the root row's model_used stamp. Session creation stamps the resolved
-  ///     bootstrap model; the root resolver updates it at selection and with a user model
-  ///     choice. The sentinel 'unassigned' appears only on rows persisted before the
-  ///     creation-time stamp or when no model was known at creation.</summary>
+  /// <summary>Reads the root row's model_used stamp, which the root resolver updates at model
+  ///     selection.</summary>
   private static async Task<string> ReadModelUsedAsync(AppDatabase database, AgentId sessionId)
   {
     SqliteAgentStore store = new(database);
@@ -393,51 +213,47 @@ internal static class Program
     return record.IsSuccess ? record.Value.ModelUsed : "unknown";
   }
 
-  /// <summary>The eval's own configuration gate: an OpenRouter/zai run demands the
-  ///     ETHANG_EVAL_KEY variable; a Local run demands its base URL variable. The
-  ///     factory's own HasXxx gates cannot see a MISSING EVAL KEY (a null key keeps
-  ///     the provider configured with credentials absent), so the runner checks its
-  ///     own variables before any session is built.</summary>
-  private static bool IsConfigured(string providerId) => providerId switch
+  /// <summary>The judge client: the harness's own provider adapter over the same local server,
+  ///     so an AI-based evaluator calls the model through the same wire path a session does.</summary>
+  private static ChatClientAdapter BuildJudgeClient(string baseUrl, string model, HttpClient http)
   {
-    Providers.OpenRouter =>
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(EvalKeyVariable)),
-    _ => false,
-  };
-  /// <summary>Maps the CLI's display spellings (OpenRouter | zai | Local - the brief's
-  ///     exact interface) onto the provider ids the composition knows. Anything else is
-  ///     null: the caller reports usage. Case-sensitive by contract.</summary>
-  private static string? ResolveProviderId(string providerName) => providerName switch
+    Result<ModelConfig> created = ModelConfig.Create(model, JudgeMaxTokens, 0f, contextWindow: null);
+    return created.IsSuccess
+        ? new ChatClientAdapter(new LocalModelProvider(http, new LocalServerConfiguration(baseUrl)), created.Value)
+        : throw new InvalidOperationException($"the judge model config was refused: {created.Error.Message}");
+  }
+
+  /// <summary>True when the run asks for the AI-based evaluators alongside the deterministic
+  ///     one.</summary>
+  private static bool UseJudge() =>
+      string.Equals(Environment.GetEnvironmentVariable(JudgeVariable), "1", StringComparison.Ordinal);
+
+  /// <summary>The execution name: the model under test and the run's UTC start, in characters a
+  ///     directory name accepts.</summary>
+  private static string ExecutionName(string model)
   {
-    "OpenRouter" => Providers.OpenRouter,
-    _ => null,
-  };
-  /// <summary>Builds the settings the way the Desktop does (AgentSettingsLoader over app
-  ///     preferences for every non-secret knob), then overlays the eval key from
-  ///     ETHANG_EVAL_KEY through the same WithApiKeys seam the Desktop uses. Unknown
-  ///     providers return null - the caller reports usage.</summary>
-  private static async Task<AgentSettings?> BuildSettingsAsync(string providerName, AppDatabase database)
-  {
-    string? key = Environment.GetEnvironmentVariable(EvalKeyVariable);
-    AgentSettings loaded = await AgentSettingsLoader.LoadAsync(new SqliteAppPreferenceStore(database)).ConfigureAwait(false);
-    return providerName switch
+    StringBuilder name = new(model.Length + 24);
+    foreach (char c in model)
     {
-      Providers.OpenRouter => loaded.WithApiKeys(key),
-      _ => null,
-    };
+      _ = name.Append(char.IsLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '-');
+    }
+
+    return name.Append(' ').Append(DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH-mm-ssZ", CultureInfo.InvariantCulture)).ToString();
   }
 
-  private static List<EvalPrompt> ReadPrompts()
+  /// <summary>Reads the prompt set and selects the prompts this run is scoped to.</summary>
+  private static bool TryReadPrompts(out List<EvalPrompt> prompts, out string? error)
   {
-    string promptsPath = Path.Combine(AppContext.BaseDirectory, "prompts.json");
-    string json = File.ReadAllText(promptsPath);
-    List<EvalPrompt>? parsed = JsonSerializer.Deserialize<List<EvalPrompt>>(json, EvalJsonOptions);
-    return parsed ?? [];
+    prompts = PromptSet.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, PromptsFileName)));
+    string? raw = Environment.GetEnvironmentVariable(PromptIdsVariable);
+    IReadOnlyList<string> ids = string.IsNullOrWhiteSpace(raw)
+        ? []
+        : [.. raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+    return PromptSet.TrySelect(prompts, ids, out prompts, out error);
   }
 
-  /// <summary>The per-prompt hard deadline: a turn that wedges anywhere (provider,
-  ///     network, console) becomes a per-row failure instead of a silent infinite
-  ///     hang. Configurable for slow models; never unbounded.</summary>
+  /// <summary>The per-prompt hard deadline: a turn that wedges anywhere (server, network,
+  ///     console) becomes a per-row failure instead of a silent infinite hang.</summary>
   private static int ResolveBudgetSeconds()
   {
     string? raw = Environment.GetEnvironmentVariable(BudgetVariable);
@@ -446,14 +262,11 @@ internal static class Program
         : DefaultPromptBudgetSeconds;
   }
 
-  private static string Head(string text) =>
-      text.Length <= PromptHeadChars ? text : text[..PromptHeadChars];
-
-  /// <summary>Prints the accuracy summary the run exists to produce: overall, split
-  ///     into task rows (a skill should activate) and abstention rows (none should).
-  ///     The split is the point - a matcher that never abstains and a matcher that never
-  ///     activates can post the same overall number and mean opposite things.</summary>
-  private static async Task PrintScoreAsync(List<EvalRow> rows)
+  /// <summary>Prints the accuracy summary: overall, split into task rows (a skill should
+  ///     activate) and abstention rows (none should). The split is the point - a model that
+  ///     never abstains and one that never activates can post the same overall number and mean
+  ///     opposite things.</summary>
+  private static async Task PrintScoreAsync(List<RowResult> rows)
   {
     if (rows.Count == 0)
     {
@@ -461,29 +274,19 @@ internal static class Program
       return;
     }
 
-    int taskTotal = rows.Count(r => !r.ExpectNone);
-    int taskHit = rows.Count(r => !r.ExpectNone && r.Correct);
-    int noneTotal = rows.Count(r => r.ExpectNone);
-    int noneHit = rows.Count(r => r.ExpectNone && r.Correct);
-    int hit = rows.Count(r => r.Correct);
+    int scored = rows.Count(row => row.Correct is not null);
+    int correct = rows.Count(row => row.Correct == true);
     await Console.Out.WriteLineAsync().ConfigureAwait(false);
     await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture,
-        $"score: {hit}/{rows.Count} correct ({100.0 * hit / rows.Count:F0}%)  tasks {taskHit}/{taskTotal}  abstain {noneHit}/{noneTotal}")).ConfigureAwait(false);
-    foreach (EvalRow row in rows.Where(r => !r.Correct))
+        $"score: {correct}/{rows.Count} correct ({100.0 * correct / rows.Count:F0}%)  scored {scored}/{rows.Count}")).ConfigureAwait(false);
+    foreach (RowResult row in rows.Where(row => row.Correct != true))
     {
       await Console.Out.WriteLineAsync("    FAIL " + row.SummaryLine).ConfigureAwait(false);
     }
   }
 
-  /// <summary>The turn's final assistant text for the persistence contract. The runner has
-  ///     no streaming surface, so the response's own text is the answer; an empty response
-  ///     still satisfies the non-null contract (the slice, not this string, is what persists).</summary>
-  private static string AssistantText(Result<string> result) =>
-      result.IsSuccess ? result.Value ?? string.Empty : string.Empty;
-
   /// <summary>Deletes a previous run's eval database, retrying briefly. A file that stays
-  ///     locked is REPORTED and the run continues on the existing database: a stale catalog
-  ///     is a caveat on the results, never a reason to lose them.</summary>
+  ///     locked is reported and the run continues on the existing database.</summary>
   private static void DeleteStaleDatabase(string databasePath)
   {
     for (int attempt = 0; attempt < 5; attempt++)
@@ -510,83 +313,74 @@ internal static class Program
     }
   }
 
-  /// <summary>The invocation checks Main used to inline: an unknown provider, a missing
-  ///     workspace root, and a NON-EMPTY root (which would silently carry a previous run's
-  ///     workspace-scoped state into the next). Returns the refusal text, or null when the
+  /// <summary>The invocation checks: the workspace root exists and is empty, the server address
+  ///     parses, and the model under test is named. Returns the refusal text, or null when the
   ///     invocation is valid.</summary>
-  private static Task<string?> ValidateInvocationAsync(string workspaceRoot, string providerName, string? providerId)
-  {
-    if (providerId is null)
-    {
-      return Task.FromResult<string?>($"unknown provider '{providerName}'. Known providers: OpenRouter.");
-    }
+  private static string? ValidateInvocation(string workspaceRoot, string baseUrl) =>
+      WorkspaceRefusal(workspaceRoot) ?? AddressRefusal(baseUrl) ?? ModelRefusal();
 
-    if (!Directory.Exists(workspaceRoot))
-    {
-      return Task.FromResult<string?>($"workspace root not found: '{workspaceRoot}'");
-    }
+  /// <summary>The refusal for a workspace root that is missing or not empty, or null.</summary>
+  private static string? WorkspaceRefusal(string workspaceRoot) =>
+      !Directory.Exists(workspaceRoot)
+          ? $"workspace root not found: '{workspaceRoot}'"
+          : EmptyRootRefusal(workspaceRoot);
 
-    // The anchor must be an EXISTING EMPTY directory: one fresh subdirectory per prompt,
-    // and a reused root would silently carry a previous run's workspace-scoped state.
-    bool empty = !Directory.EnumerateFileSystemEntries(workspaceRoot).Any();
-    return Task.FromResult(empty ? null : $"workspace root must be an empty directory: '{workspaceRoot}'");
-  }
+  /// <summary>The refusal for a workspace root that already carries entries, or null.</summary>
+  private static string? EmptyRootRefusal(string workspaceRoot) =>
+      Directory.EnumerateFileSystemEntries(workspaceRoot).Any()
+          ? $"workspace root must be an empty directory: '{workspaceRoot}'"
+          : null;
+
+  /// <summary>The refusal for a server address that does not parse, or null.</summary>
+  private static string? AddressRefusal(string baseUrl) =>
+      LocalServerConfiguration.TryParse(baseUrl, out _, out string? error)
+          ? null
+          : $"local server address refused: {error}";
+
+  /// <summary>The refusal for an unnamed model under test, or null.</summary>
+  private static string? ModelRefusal() =>
+      string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(ModelVariable))
+          ? $"eval needs the {ModelVariable} environment variable naming the model under test"
+          : null;
 
   private static async Task PrintUsage()
   {
-    await Console.Out.WriteLineAsync("SkillActivationEval - headless skill-activation eval runner");
-    await Console.Out.WriteLineAsync();
-    await Console.Out.WriteLineAsync("usage: dotnet run --project tools/SkillActivationEval -- <workspaceRoot> <providerName> <outPath>");
-    await Console.Out.WriteLineAsync("  workspaceRoot  existing EMPTY directory; one fresh subdirectory is created per prompt");
-    await Console.Out.WriteLineAsync("  providerName   'OpenRouter' (the only wired provider)");
-    await Console.Out.WriteLineAsync("  outPath        path of the JSON result file to write");
-    await Console.Out.WriteLineAsync($"  API key        {EvalKeyVariable} environment variable");
-    await Console.Out.WriteLineAsync($"  model          {ModelVariable} environment variable (REQUIRED: the harness never substitutes a model, so an unset model measures nothing)");
-    await Console.Out.WriteLineAsync($"  per-prompt cap {BudgetVariable} seconds (default {DefaultPromptBudgetSeconds}; minimum {MinPromptBudgetSeconds})");
+    await Console.Out.WriteLineAsync("eThangAgent.Evals - headless eval runner against a local model server").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync().ConfigureAwait(false);
+    await Console.Out.WriteLineAsync("usage: dotnet run --project tools/eThangAgent.Evals -- <workspaceRoot> <baseUrl> <resultsRoot>").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync("  workspaceRoot  existing EMPTY directory; one fresh subdirectory is created per prompt").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync("  baseUrl        the local model server's address, e.g. http://127.0.0.1:9931").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync("  resultsRoot    directory the reporting store writes results into").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync($"  model          {ModelVariable} environment variable (REQUIRED: the harness never substitutes a model)").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync($"  prompt subset  {PromptIdsVariable} comma-separated prompt ids (default: every prompt)").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync($"  per-prompt cap {BudgetVariable} seconds (default {DefaultPromptBudgetSeconds}; minimum {MinPromptBudgetSeconds})").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync($"  judge          {JudgeVariable}=1 adds the AI-based evaluators (Task Adherence) beside the deterministic one").ConfigureAwait(false);
   }
-
-  private static JsonSerializerOptions EvalJsonOptions { get; } = new()
-  {
-    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
-    WriteIndented = true,
-  };
 }
-/// <summary>One prompts.json entry (Task 1's eval prompt set). Expected skills and the
-///     expectNone flag ride along for the after-baseline's comparison; the runner itself
-///     only needs the id and the prompt text, and reports what actually activated.</summary>
-// Named decision (CA1812): JsonSerializer materializes EvalPrompt instances during
-// deserialization - the analyzer cannot see that construction site.
-#pragma warning disable CA1812 // Avoid uninstantiated internal classes
-internal sealed record EvalPrompt(string Id, string Prompt, string[] Expected, bool ExpectNone);
-#pragma warning restore CA1812 // Avoid uninstantiated internal classes
 
-/// <summary>One output row: the JSON entry shape the brief pins, plus the score.
-///     <para>The runner SCORES because an unscored row is not a result: a reader had to
-///     compare every line against prompts.json by hand, which is how a scoring bug (an
-///     empty-string 'no skill' compared against null) survived a whole run and reported
-///     0/5 abstentions while the transcript showed NONE on all five.</para></summary>
-internal sealed record EvalRow(
-    string Id,
-    string Prompt,
-    IReadOnlyList<string> ActivatedSkills,
-    IReadOnlyList<string> ExpectedSkills,
-    bool ExpectNone,
-    string? ModelUsed,
-    string? SessionId,
-    string? Error)
+/// <summary>What one session produced: the skills it activated, the model that served it, and
+///     the failure that stopped it, if any.</summary>
+/// <param name="Activated">The skill names the session activated.</param>
+/// <param name="ModelUsed">The model the session's root row records.</param>
+/// <param name="Error">The session's failure, or null when it completed.</param>
+internal sealed record SessionOutcome(IReadOnlyList<string> Activated, string? ModelUsed, string? Error);
+
+/// <summary>One scored row: the prompt's id, whether it matched its expectation (null when it
+///     could not be scored), and the evaluator's reason.</summary>
+/// <param name="Id">The prompt's identifier.</param>
+/// <param name="Correct">Whether the row matched its expectation, or null when unscored.</param>
+/// <param name="Reason">The evaluator's reason.</param>
+internal sealed record RowResult(string Id, bool? Correct, string Reason)
 {
-  /// <summary>Whether this row matched its expectation. A task row is correct when ANY
-  ///     expected skill activated (the prompt set lists alternatives where more than one
-  ///     answer is defensible); an abstention row is correct when NOTHING activated. An
-  ///     errored row is never correct.</summary>
-  [JsonIgnore]
-  public bool Correct => Error is null && (ExpectNone
-      ? ActivatedSkills.Count == 0
-      : ActivatedSkills.Any(a => ExpectedSkills.Contains(a, StringComparer.OrdinalIgnoreCase)));
-
-  /// <summary>The one-line console table row: id | PASS/fail | got | want | model.</summary>
-  [JsonIgnore]
+  /// <summary>The one-line console table row: id | PASS/fail | reason.</summary>
   public string SummaryLine => string.Create(CultureInfo.InvariantCulture,
-      $"{Id} | {(Correct ? "PASS" : "fail")} | got {(ActivatedSkills.Count == 0 ? "-" : string.Join(",", ActivatedSkills))} | want {(ExpectNone ? "NONE" : string.Join(",", ExpectedSkills))} | {ModelUsed ?? "-"}{(Error is null ? string.Empty : " | error: " + Error)}");
+      $"{Id} | {Verdict} | {Reason}");
+
+  /// <summary>The row's verdict word.</summary>
+  private string Verdict => Correct switch
+  {
+    true => "PASS",
+    false => "fail",
+    _ => "unscored",
+  };
 }

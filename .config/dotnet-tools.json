@@ -15,6 +15,13 @@
         "dotnet-coverage"
       ],
       "rollForward": false
+    },
+    "Microsoft.Extensions.AI.Evaluation.Console": {
+      "version": "11.1.0",
+      "commands": [
+        "aieval"
+      ],
+      "rollForward": false
     }
   }
 }
