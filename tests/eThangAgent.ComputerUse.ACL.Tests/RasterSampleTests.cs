@@ -140,6 +140,8 @@ public class RasterSampleTests
     Assert.True(asked.GetProperty("raster_sample").GetBoolean());
     Assert.False(plain.GetProperty("raster_sample").GetBoolean());
     Assert.False(asked.GetProperty("include_screenshot").GetBoolean());
+    Assert.True(asked.GetProperty("sample").GetBoolean());
+    Assert.True(plain.GetProperty("sample").GetBoolean());
   }
 
   [Fact]

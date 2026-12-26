@@ -410,8 +410,10 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
   }
 
   /// <summary>The capture request one watcher tick sends: the element tree always, and the
-  ///     raster sample only when the gate asked for one. Internal so the wire shape is
-  ///     asserted without a broker.</summary>
+  ///     raster sample only when the gate asked for one. It is marked as a sample, so the
+  ///     broker answers with the full table without advancing the model-facing diff
+  ///     baseline or element cache. Internal so the wire shape is asserted without a
+  ///     broker.</summary>
   internal static JsonElement SampleParameters(ComputerAppRef app, bool rasterSample)
   {
     ArgumentNullException.ThrowIfNull(app);
@@ -421,15 +423,18 @@ public sealed class BrokerComputerAccess(BrokerSupervisor supervisor, IVisionAcc
       include_screenshot = false,
       snapshot_mode = "force_full",
       raster_sample = rasterSample,
+      sample = true,
     }, BrokerWire.Options);
   }
 
-  /// <summary>One watcher tick's reply, or null when the broker could not be reached.</summary>
+  /// <summary>One watcher tick's reply, or null when the broker could not be reached. The
+  ///     sample travels on its own broker connection, so it never queues ahead of a
+  ///     model-issued action on the primary connection.</summary>
   private async Task<BrokerReply?> SampleReplyAsync(ComputerAppRef app, bool rasterSample, CancellationToken ct)
   {
     try
     {
-      return await _supervisor.RequestEnvelopeAsync("capture_app",
+      return await _supervisor.RequestSampleEnvelopeAsync("capture_app",
           SampleParameters(app, rasterSample), ct).ConfigureAwait(false);
     }
     catch (Exception ex) when (ex is not OperationCanceledException)

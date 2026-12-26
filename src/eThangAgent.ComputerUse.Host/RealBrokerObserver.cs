@@ -196,19 +196,20 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     bool forceFull = parameters is { } pf && pf.TryGetProperty("snapshot_mode", out JsonElement modeEl)
         && modeEl.ValueKind == JsonValueKind.String && modeEl.GetString() == "force_full";
     bool rasterSample = RequestFlag(parameters, "raster_sample");
+    bool sample = RequestFlag(parameters, "sample");
 
     int? requestedOffset = RequestInt(parameters, "offset");
     int? requestedLimit = RequestInt(parameters, "limit");
 
     if (RequestMonitor(parameters) is { } monitorIndex)
     {
-      return CaptureMonitor(monitorIndex, includeScreenshot, forceFull, requestedOffset, requestedLimit);
+      return CaptureMonitor(monitorIndex, includeScreenshot, forceFull, requestedOffset, requestedLimit, sample);
     }
 
     ReadAppRef(parameters, out string? reqName, out string? reqAumid, out int? reqWindowId);
     CaptureRequest request = new(pid, includeScreenshot, forceFull, reqName, reqAumid, reqWindowId,
         requestedOffset ?? 0, requestedLimit ?? UiaWalkWindow.DefaultLimit,
-        Paged: requestedOffset is not null || requestedLimit is not null, rasterSample);
+        Paged: requestedOffset is not null || requestedLimit is not null, rasterSample, sample);
     return CaptureResolved(request);
   }
 
@@ -229,9 +230,11 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
   /// <summary>Captures one display: its raster, and the element tree of every top-level
   ///     window that intersects it, walked as ONE index space so a control on the display is
   ///     addressed exactly as it is inside a single window. No window is brought forward and
-  ///     no app is named: the capture reports which window holds focus instead.</summary>
+  ///     no app is named: the capture reports which window holds focus instead. A sample
+  ///     capture answers the full table without advancing the model-facing diff baseline or
+  ///     element cache.</summary>
   internal JsonElement? CaptureMonitor(int index, bool includeScreenshot, bool forceFull,
-      int? requestedOffset, int? requestedLimit)
+      int? requestedOffset, int? requestedLimit, bool sample = false)
   {
     if (!MonitorFacts.TryResolve(index, out MonitorRow monitor, out string failure))
     {
@@ -247,11 +250,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       });
     }
 
-    lock (_gate)
-    {
-      _elementCache.Clear();
-      _elementCache.AddRange(walk.Cache);
-    }
+    RememberElements(walk, sample);
 
     string stateId = NewStateId();
     JsonElement? screenshot = includeScreenshot ? CaptureScreenRaster(monitor.Bounds) : null;
@@ -260,7 +259,8 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     // different page would name a base whose rows are not the ones this answer carries.
     bool paging = requestedOffset is not null || requestedLimit is not null;
     (string snapshotMode, string? baseStateId, List<object> rowsToSend) = DecideSnapshot(
-        SurfaceId.OfMonitor(index), stateId, forceFull || paging, walk, FingerprintsFor(walk));
+        SurfaceId.OfMonitor(index), stateId, forceFull || paging || sample, walk, FingerprintsFor(walk),
+        advanceBaseline: !sample);
 
     UiaWalkWindow window = UiaWalkWindow.Select(walk.Rows.Count, requestedOffset ?? 0,
         requestedLimit ?? UiaWalkWindow.DefaultLimit) with
@@ -282,7 +282,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       element_offset = window.Offset,
       element_total = window.Total,
       element_truncated = window.Truncated,
-      pointer = PointerObject(stateId),
+      pointer = PointerBlockFor(stateId, sample),
       screenshot,
     };
     return JsonSerializer.SerializeToElement(envelope);
@@ -382,7 +382,8 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       int Offset,
       int Limit,
       bool Paged,
-      bool RasterSample);
+      bool RasterSample,
+      bool Sample);
 
   private JsonElement? CaptureResolved(CaptureRequest request)
   {
@@ -411,11 +412,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       });
     }
 
-    lock (_gate)
-    {
-      _elementCache.Clear();
-      _elementCache.AddRange(walk.Cache);
-    }
+    RememberElements(walk, request.Sample);
 
     string stateId = NewStateId();
     WindowRaster? raster = CaptureRasterFor(request, target, rect);
@@ -431,7 +428,8 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
     // not the ones this answer carries. Paging therefore disables diffing.
     bool paging = request.Paged;
     (string snapshotMode, string? baseStateId, List<object> rowsToSend) =
-      DecideSnapshot(SurfaceId.OfWindow(target), stateId, request.ForceFull || paging, walk, fingerprints);
+      DecideSnapshot(SurfaceId.OfWindow(target), stateId, request.ForceFull || paging || request.Sample, walk, fingerprints,
+          advanceBaseline: !request.Sample);
 
     // The window is applied AFTER the snapshot decision: the diff is computed over the
     // whole tree so a page boundary never reads as a structural change, and only the
@@ -456,7 +454,7 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       element_offset = window.Offset,
       element_total = window.Total,
       element_truncated = window.Truncated,
-      pointer = PointerObject(stateId),
+      pointer = PointerBlockFor(stateId, request.Sample),
       screenshot,
       raster_sample = rasterSample,
     };
@@ -484,6 +482,35 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       return _surfaces.Observe(
           resolvedPid.ToString(System.Globalization.CultureInfo.InvariantCulture), target,
           SurfaceClassifier.KindFor(WindowClassName(target), title));
+    }
+  }
+
+  /// <summary>Stores the walk's elements as the cache index resolution reads. An ambient
+  ///     sample leaves the cache as the last model-facing capture left it.</summary>
+  private void RememberElements(UiaWalk walk, bool sample)
+  {
+    if (sample)
+    {
+      return;
+    }
+
+    lock (_gate)
+    {
+      _elementCache.Clear();
+      _elementCache.AddRange(walk.Cache);
+    }
+  }
+
+  /// <summary>How many elements the last model-facing capture cached for index
+  ///     resolution; an ambient sample leaves the cache unchanged.</summary>
+  internal int CachedElementCount
+  {
+    get
+    {
+      lock (_gate)
+      {
+        return _elementCache.Count;
+      }
     }
   }
 
@@ -547,7 +574,8 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
   ///     => delta naming the changed rows (baseline advances); structural change =>
   ///     full (baseline advances). Serialized rows parse into fingerprints once here.</summary>
   private (string SnapshotMode, string? BaseStateId, List<object> RowsToSend) DecideSnapshot(
-      SurfaceId surface, string stateId, bool forceFull, UiaWalk walk, List<string> fingerprints)
+      SurfaceId surface, string stateId, bool forceFull, UiaWalk walk, List<string> fingerprints,
+      bool advanceBaseline = true)
   {
     List<object> rows = [.. walk.Rows];
     lock (_gate)
@@ -555,8 +583,13 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
       bool havePrevious = _lastAcceptedTables.TryGetValue(surface, out (string StateId, List<string> Fingerprints) previous);
       if (!havePrevious || forceFull)
       {
-        // First walk or client disable_diffing: a full snapshot IS the new baseline.
-        _lastAcceptedTables[surface] = (stateId, fingerprints);
+        // First walk, client disable_diffing, or an ambient sample: a full snapshot;
+        // the baseline advances only for a model-facing capture.
+        if (advanceBaseline)
+        {
+          _lastAcceptedTables[surface] = (stateId, fingerprints);
+        }
+
         return ("full", null, rows);
       }
 
@@ -850,6 +883,11 @@ public partial class RealBrokerObserver : IBrokerObserver, IBrokerPointerTrail, 
         _ => "stable",
       },
     });
+
+  /// <summary>The pointer block for one capture: an ambient sample reports none, so it
+  ///     neither drains the trail nor stamps the state id.</summary>
+  private JsonElement? PointerBlockFor(string stateId, bool sample) =>
+      sample ? null : PointerObject(stateId);
 
   /// <summary>The pointer block this observation reports: the cursor's screen position and
   ///     the events dispatched since the previous observation, newest last. Draining CLEARS
