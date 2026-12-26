@@ -328,7 +328,9 @@ jobs:
   # solution context analyses every project in the solution before mutating anything. On a
   # pull request the run is scoped to the files the branch changed (--since) and reports
   # without gating; on a trunk push it mutates the whole project and fails below the
-  # project's minimum in mutation-baseline.json.
+  # project's minimum in mutation-baseline.json. Stryker refuses to run when its high
+  # threshold is below its low one, so the high threshold follows the baseline instead of a
+  # fixed number.
   mutation:
     name: Mutation (Stryker, ${{ matrix.project }})
     runs-on: windows-latest
@@ -369,11 +371,13 @@ jobs:
           if ('${{ github.event_name }}' -eq 'pull_request') {
             "STRYKER_SCOPE=--since:origin/$env:GITHUB_BASE_REF" | Out-File -FilePath $env:GITHUB_ENV -Append
             'STRYKER_BREAK=0' | Out-File -FilePath $env:GITHUB_ENV -Append
+            'STRYKER_HIGH=80' | Out-File -FilePath $env:GITHUB_ENV -Append
           }
           else {
             $minimum = (Get-Content mutation-baseline.json -Raw | ConvertFrom-Json).projects.'${{ matrix.project }}'
             'STRYKER_SCOPE=' | Out-File -FilePath $env:GITHUB_ENV -Append
             "STRYKER_BREAK=$minimum" | Out-File -FilePath $env:GITHUB_ENV -Append
+            "STRYKER_HIGH=$([math]::Max(80, [int]$minimum))" | Out-File -FilePath $env:GITHUB_ENV -Append
           }
 
       - name: Run Stryker
@@ -391,7 +395,7 @@ jobs:
             '--break-on-initial-test-failure'
             '--break-at', $env:STRYKER_BREAK
             '--threshold-low', $env:STRYKER_BREAK
-            '--threshold-high', '80'
+            '--threshold-high', $env:STRYKER_HIGH
           )
           if ($env:STRYKER_SCOPE) { $arguments += $env:STRYKER_SCOPE.Split(' ') }
           dotnet @arguments
