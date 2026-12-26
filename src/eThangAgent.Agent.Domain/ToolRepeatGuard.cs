@@ -78,7 +78,7 @@ public sealed class ToolRepeatGuard
     // The breakers observe EVERY call; the identical-args failure nudge (disjoint
     // thresholds: 2 and 5 vs the breakers' 3 and 13) takes precedence when both
     // would speak.
-    GuardOutcome breaker = Breaker(name, isError);
+    GuardOutcome breaker = Breaker(name, isError, errorContent);
     string key = name + '\u001f' + arguments;
     GuardOutcome success = Success(name, key, isError);
     GuardOutcome outcome = Combine(breaker, success);
@@ -160,7 +160,7 @@ public sealed class ToolRepeatGuard
   ///     tool across any arguments; a success or a different tool's call resets it.
   ///     Nudges at BreakerNudgeAt, escalates to CRITICAL at BreakerCriticalAt, and sets
   ///     EndTurn on the next breaker-counted call after the critical fired.</summary>
-  private GuardOutcome Breaker(string name, bool isError)
+  private GuardOutcome Breaker(string name, bool isError, string errorContent)
   {
     if (!isError)
     {
@@ -191,10 +191,21 @@ public sealed class ToolRepeatGuard
     }
 
     GuardOutcome breakerNudge = _breakerStreak == BreakerNudgeAt
-        ? new GuardOutcome($"[repeat guard] Tool '{name}' has now failed {_breakerStreak} consecutive calls (any arguments). Stop using this tool for now: fix the arguments, re-read the tool's usage documentation, or take a different approach entirely.", false, false)
+        ? new GuardOutcome(BreakerNudgeLine(name, errorContent), false, false)
         : GuardOutcome.Quiet;
     return breakerNudge;
   }
+
+  /// <summary>The breaker's nudge text. A compile error is a self-correcting iteration of the
+  ///     one tool the model has: it says fix the program and retry, never 'stop using this
+  ///     tool' - exec is the only tool, and a model that obeys the generic line has nowhere
+  ///     to go.</summary>
+  private static string BreakerNudgeLine(string name, string errorContent) =>
+      errorContent.Contains("[ExecParseError]", StringComparison.Ordinal)
+          ? $"[repeat guard] Tool '{name}' has now failed {BreakerNudgeAt} consecutive calls (any arguments). "
+              + "The program did not compile: read the diagnostics in the last result, fix the program, and retry - exec is the only tool, so switching tools is not an option."
+          : $"[repeat guard] Tool '{name}' has now failed {BreakerNudgeAt} consecutive calls (any arguments). "
+              + "Stop using this tool for now: fix the arguments, re-read the tool's usage documentation, or take a different approach entirely.";
 
   /// <summary>The success-repetition breaker (2026-10-08 incident): tracks consecutive
   ///     byte-identical SUCCESSFUL calls of one tool. A failure, a different tool, or

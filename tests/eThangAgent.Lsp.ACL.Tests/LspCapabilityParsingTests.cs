@@ -83,7 +83,11 @@ public class LspCapabilityParsingTests
     transport.EnqueueIncomingForTest("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"kind\":\"full\",\"items\":[]}}");
     LspDiagnosticsService service = new(transport, new LspDiagnosticStore(), LspCapabilities.None);
     _ = await service.PullAsync("file:///C:/ws/a.cs", Ct);
-    Assert.Contains("textDocument/diagnostic", System.Text.Encoding.UTF8.GetString(output.ToArray()), StringComparison.Ordinal);
+    // The scripted answer can settle the request before the handler's write loop flushes
+    // the request to the output stream: wait for the bytes rather than reading once.
+    await LspTestWait.UntilAsync(
+        () => System.Text.Encoding.UTF8.GetString(output.ToArray()).Contains("textDocument/diagnostic", StringComparison.Ordinal),
+        "the pull request on the wire");
   }
 }
 

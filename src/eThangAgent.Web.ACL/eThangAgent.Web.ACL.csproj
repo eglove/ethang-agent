@@ -3,6 +3,9 @@
     <PackageReference Include="HtmlAgilityPack" Version="1.13.1" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="eThangAgent.Web.ACL.Tests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../eThangAgent.Tool.Domain/eThangAgent.Tool.Domain.csproj" />
     <ProjectReference Include="../eThangAgent.SharedKernel/eThangAgent.SharedKernel.csproj" />
   </ItemGroup>

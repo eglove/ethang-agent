@@ -16,19 +16,29 @@ public static class ExecParseHints
       + "Tools.read(...), Tools.List(), Tools.Describe(name)). Every other capability is reached "
       + "through Tools.";
 
-  /// <summary>The hints for one parse failure: the raw-string mistakes the program text shows,
-  ///     plus the script surface when a diagnostic names a member that does not exist.</summary>
-  public static IReadOnlyList<string> Analyze(string programText, IReadOnlyList<ExecParseError> errors)
-  {
-    ArgumentNullException.ThrowIfNull(errors);
-    List<string> hints = [.. Analyze(programText)];
-    if (errors.Any(error => error.Message.Contains("does not exist in the current context", StringComparison.Ordinal)))
-    {
-      hints.Add(ScriptSurfaceHint);
-    }
+  /// <summary>The C# reserved keywords a model reaches for as variable names - the ones
+  ///     Roslyn reports as 'Keyword X is not available in the current context' or
+  ///     'Invalid expression term X' and that leave a cascade of misleading diagnostics.</summary>
+  private static readonly HashSet<string> ReservedKeywords =
+  [
+    with(StringComparer.Ordinal),
+    "abstract", "as", "base", "bool", "break", "byte", "case", "catch", "char",
+    "checked", "class", "const", "continue", "decimal", "default", "delegate", "do",
+    "double", "else", "enum", "event", "explicit", "extern", "false", "finally",
+    "fixed", "float", "for", "foreach", "goto", "if", "implicit", "in", "int",
+    "interface", "internal", "is", "lock", "long", "namespace", "new", "null",
+    "object", "operator", "out", "override", "params", "private", "protected",
+    "public", "readonly", "ref", "return", "sbyte", "sealed", "short", "sizeof",
+    "stackalloc", "static", "string", "struct", "switch", "this", "throw", "true",
+    "try", "typeof", "uint", "ulong", "unchecked", "unsafe", "ushort", "using",
+    "virtual", "void", "volatile", "while",
+  ];
 
-    return hints;
-  }
+  /// <summary>The hint for a ShellResult type diagnostic: Shell returns a ShellResult, not a
+  ///     string, and the compiler's own message never says which member holds the text.</summary>
+  private const string ShellResultHint =
+      "hint: Shell(...) returns a ShellResult, not a string - read r.Stdout (string), "
+      + "r.Stderr (string), r.ExitCode (int)";
 
   public static IReadOnlyList<string> Analyze(string programText)
   {
@@ -55,6 +65,88 @@ public static class ExecParseHints
     }
 
     return hints;
+  }
+
+  /// <summary>The hints for one parse failure: the raw-string mistakes the program text shows,
+  ///     the keyword a variable name collided with, the ShellResult member names when the
+  ///     compiler complains about Shell's return type, and the script surface when a
+  ///     diagnostic names a member that does not exist (never for a syntax-error cascade).</summary>
+  public static IReadOnlyList<string> Analyze(string programText, IReadOnlyList<ExecParseError> errors)
+  {
+    ArgumentNullException.ThrowIfNull(errors);
+    List<string> hints = [.. Analyze(programText)];
+    HashSet<string> namedKeywords = [with(StringComparer.Ordinal)];
+    bool shellResultNamed = false;
+    foreach (ExecParseError error in errors)
+    {
+      if (KeywordFrom(error.Message) is { } keyword
+          && ReservedKeywords.Contains(keyword)
+          && namedKeywords.Add(keyword))
+      {
+        hints.Add($"hint (line {error.Line}): '{keyword}' is a C# keyword and cannot be a variable name - rename the variable");
+      }
+
+      if (!shellResultNamed && error.Message.Contains("ShellResult", StringComparison.Ordinal))
+      {
+        shellResultNamed = true;
+        hints.Add(ShellResultHint);
+      }
+    }
+
+    if (namedKeywords.Count == 0 && !shellResultNamed && IsMissingNameDiagnostic(errors))
+    {
+      hints.Add(ScriptSurfaceHint);
+    }
+
+    return hints;
+  }
+
+  /// <summary>True when a diagnostic names a missing member and the errors are not a
+  ///     syntax-error cascade: Roslyn emits 'does not exist in the current context' for
+  ///     names it could not see because a syntax error broke the declaration around them,
+  ///     and the surface hint then teaches a false rule (a model once concluded `var` was
+  ///     banned because `var out = ...` cascaded into 'The name var does not exist').</summary>
+  private static bool IsMissingNameDiagnostic(IReadOnlyList<ExecParseError> errors) =>
+      !errors.Any(error => IsSyntaxCascade(error.Message)
+          || error.Message.Contains("does not exist in the namespace", StringComparison.Ordinal))
+      && errors.Any(error => error.Message.Contains("does not exist in the current context", StringComparison.Ordinal)
+          && !error.Message.Contains("'var'", StringComparison.Ordinal));
+
+  /// <summary>True for the diagnostic shapes a broken declaration produces as a cascade.
+  ///     </summary>
+  private static bool IsSyntaxCascade(string message) =>
+      message.Contains("; expected", StringComparison.Ordinal)
+      || message.Contains(") expected", StringComparison.Ordinal)
+      || message.Contains(", expected", StringComparison.Ordinal)
+      || message.Contains("Invalid expression term", StringComparison.Ordinal)
+      || message.Contains("Invalid token", StringComparison.Ordinal)
+      || message.Contains("Member definition", StringComparison.Ordinal)
+      || message.Contains("Syntax error", StringComparison.Ordinal)
+      || message.Contains("Newline in constant", StringComparison.Ordinal)
+      || message.Contains("Type and identifier are both required", StringComparison.Ordinal)
+      || message.Contains("'in' expected", StringComparison.Ordinal);
+
+  /// <summary>The keyword a diagnostic names, when it names one: the 'Keyword X is not
+  ///     available' and 'Invalid expression term X' shapes both quote it.</summary>
+  private static string? KeywordFrom(string message)
+  {
+    string? keyword = QuotedAfter(message, "Keyword '");
+    return keyword ?? QuotedAfter(message, "Invalid expression term '");
+  }
+
+  /// <summary>The text between <paramref name="marker"/> and the next single quote, or null.
+  ///     </summary>
+  private static string? QuotedAfter(string message, string marker)
+  {
+    int at = message.IndexOf(marker, StringComparison.Ordinal);
+    if (at < 0)
+    {
+      return null;
+    }
+
+    int start = at + marker.Length;
+    int end = message.IndexOf('\'', start, StringComparison.Ordinal);
+    return end > start ? message[start..end] : null;
   }
 
   /// <summary>Classifies one triple-quote line and emits its hint, if any.

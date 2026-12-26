@@ -159,6 +159,13 @@ public static class ExecGuide
 
     Working directory is the agent workspace.
 
+    Shell returns a ShellResult, not a string: r.ExitCode (int), r.Stdout (string),
+    r.Stderr (string). Split or search r.Stdout, never r.
+
+    Every Shell call runs in a kill-on-close job: a process it starts dies when the
+    call returns. A browser, dev server, or MCP server started with Shell cannot
+    survive to the next call — a persistent server goes through the `mcp` action.
+
     ### What your program changed
 
     Every completed run reports the workspace files it actually changed:

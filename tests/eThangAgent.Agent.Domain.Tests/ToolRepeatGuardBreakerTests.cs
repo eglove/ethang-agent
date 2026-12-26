@@ -102,4 +102,23 @@ public class ToolRepeatGuardBreakerTests
     Assert.False(after.EndTurn);
     Assert.False(after.Critical);
   }
+
+  // A compile error is an iteration of the only tool the model has: the breaker nudge must
+  // say fix the program and retry, never 'stop using this tool'.
+  [Fact]
+  public void CompileErrorBreakerNudge_SaysFixTheProgramAndRetry()
+  {
+    ToolRepeatGuard guard = new();
+    GuardOutcome nudge = GuardOutcome.Quiet;
+    for (int i = 1; i <= 3; i++)
+    {
+      nudge = guard.Observe("exec", Args(i), true,
+          "exec error [ExecParseError]: program failed validation.\nline 1, col 5: ; expected");
+    }
+
+    Assert.NotNull(nudge.NudgeLine);
+    Assert.Contains("did not compile", nudge.NudgeLine, StringComparison.Ordinal);
+    Assert.Contains("retry", nudge.NudgeLine, StringComparison.Ordinal);
+    Assert.DoesNotContain("Stop using this tool", nudge.NudgeLine, StringComparison.Ordinal);
+  }
 }

@@ -20,13 +20,13 @@ public sealed class TrifectaGate(string? workspaceRoot = null)
 
   private static readonly HashSet<string> IngressTools =
   [
-with(StringComparer.Ordinal),     "web_fetch", "http_request", "mcp", "skill_registry", "skill_search",
+with(StringComparer.Ordinal),     "web_fetch", "web_search", "http_request", "mcp", "skill_registry", "skill_search",
   ];
 
 
   private static readonly HashSet<string> OutboundTools =
   [
-with(StringComparer.Ordinal),     "web_fetch", "http_request", "mcp", "exec",
+with(StringComparer.Ordinal),     "web_fetch", "web_search", "http_request", "mcp", "exec",
   ];
 
   private static readonly HashSet<string> PrivateTools =

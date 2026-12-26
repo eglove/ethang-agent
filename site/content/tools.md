@@ -34,6 +34,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | Tool | Purpose |
 | --- | --- |
 | `web_fetch` | Fetch an HTTP(S) resource as readable text |
+| `web_search` | Search the web for ranked results (title, URL, snippet) through free engines — DuckDuckGo, then Bing, then Brave — failing over automatically when one refuses |
 | `http_request` | Send an HTTP(S) request with an explicit method, headers, and body |
 | `mcp` | List, call, add, update, and remove MCP servers |
 | `lsp` | Navigate language-server symbols, references, implementations, and renames |
@@ -116,6 +117,6 @@ Tools validate their inputs and return expected failures as tool results. The ex
 
 ## Outbound gate
 
-A session that has read untrusted content (a fetched page, an MCP result, a community skill) and private data (the app database, an arbitrary SQLite file, the screen, a file outside the workspace) may not make an outbound call: `web_fetch`, `http_request`, `mcp`, and `exec` are refused with `Error [TrifectaGate]` and the refusal says so. The combination is the vulnerability, so it is refused rather than prompted around.
+A session that has read untrusted content (a fetched page, an MCP result, a community skill) and private data (the app database, an arbitrary SQLite file, the screen, a file outside the workspace) may not make an outbound call: `web_fetch`, `web_search`, `http_request`, `mcp`, and `exec` are refused with `Error [TrifectaGate]` and the refusal says so. The combination is the vulnerability, so it is refused rather than prompted around.
 
 To grant the outbound channel for the session, quote the URL you want reached in a message — `@"https://example.com"`. The grant lasts for the session; a new session starts without it.
