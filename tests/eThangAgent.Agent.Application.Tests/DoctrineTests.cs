@@ -31,6 +31,12 @@ public sealed partial class DoctrineTests
   [GeneratedRegex(@"Thread\.Sleep|Task\.Delay")]
   private static partial Regex TimedWaitPattern();
 
+  [GeneratedRegex(@"github\.event_name\s*==\s*'([^']+)'", RegexOptions.CultureInvariant)]
+  private static partial Regex EventNameEquality();
+
+  [GeneratedRegex(@"github\.event_name\s*!=\s*'([^']+)'", RegexOptions.CultureInvariant)]
+  private static partial Regex EventNameInequality();
+
   [GeneratedRegex(@"using\s+eThangAgent\.Transport|eThangAgent\.Transport\.ACL")]
   private static partial Regex TransportReferencePattern();
 
@@ -889,6 +895,97 @@ public sealed partial class DoctrineTests
         "a Windows workflow step reads an environment variable as a shell variable, which PowerShell "
         + "expands to nothing (declare shell: bash or read $env:NAME): " + string.Join("; ", violations));
   }
+
+  /// <summary>A job whose needs lists a job that cannot run under the same trigger is skipped:
+  ///     GitHub Actions skips a job when any job in its needs was skipped, so a master-only job
+  ///     that needs a pull-request-only job never runs. The release tag job was skipped on every
+  ///     push to master after the pull-request-only version-bump gate joined its needs.</summary>
+  [Fact]
+  public void WorkflowJobs_NeverNeedAJobThatCannotRunUnderTheSameTrigger()
+  {
+    List<string> violations = [];
+    string directory = Path.Combine(RepoRoot(), ".github", "workflows");
+    foreach (string file in Directory.EnumerateFiles(directory, "*.yml").OrderBy(f => f, StringComparer.Ordinal))
+    {
+      string workflow = Path.GetFileName(file);
+      YamlMappingNode root = LoadWorkflow(file);
+      List<string> triggers = WorkflowEvents(root);
+      List<(string Name, YamlMappingNode Node)> jobs = [.. MappingEntries(root, "jobs")];
+      Dictionary<string, HashSet<string>> allowed = jobs.ToDictionary(
+          job => job.Name,
+          job => EventsAllowedBy(triggers, Scalar(job.Node, "if")),
+          StringComparer.Ordinal);
+      foreach ((string jobName, YamlMappingNode job) in jobs)
+      {
+        foreach (string needed in NeededJobs(job))
+        {
+          if (!allowed.TryGetValue(needed, out HashSet<string>? neededEvents))
+          {
+            violations.Add(workflow + " job '" + jobName + "' needs unknown job '" + needed + "'");
+            continue;
+          }
+
+          foreach (string trigger in allowed[jobName].Where(trigger => !neededEvents.Contains(trigger)))
+          {
+            violations.Add(workflow + " job '" + jobName + "' runs on '" + trigger + "' but needs '" + needed
+                + "', which cannot run on '" + trigger + "'");
+          }
+        }
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "a workflow job needs a job that cannot run under the same trigger, so GitHub Actions skips it "
+        + "(a skipped need skips the dependent job): " + string.Join("; ", violations));
+  }
+
+  /// <summary>The workflow's trigger names: the `on` key as a scalar, a sequence, or a mapping's keys.</summary>
+  private static List<string> WorkflowEvents(YamlMappingNode root)
+  {
+    YamlNode? on = root.Children
+        .FirstOrDefault(entry => entry.Key is YamlScalarNode key && key.Value is "on" or "true").Value;
+    return on switch
+    {
+      YamlScalarNode scalar when scalar.Value is { Length: > 0 } name => [name],
+      YamlSequenceNode sequence => [.. sequence.Children.OfType<YamlScalarNode>().Select(node => node.Value ?? string.Empty)],
+      YamlMappingNode mapping => [.. mapping.Children.Keys.OfType<YamlScalarNode>().Select(node => node.Value ?? string.Empty)],
+      _ => [],
+    };
+  }
+
+  /// <summary>The triggers a job's `if` allows: an event_name equality narrows to that event, an
+  ///     event_name inequality removes that event, and no event_name predicate allows every
+  ///     trigger. A job that needs a job allowed fewer triggers is skipped on the difference.</summary>
+  private static HashSet<string> EventsAllowedBy(List<string> triggers, string? condition)
+  {
+    HashSet<string> allowed = [.. triggers];
+    if (string.IsNullOrWhiteSpace(condition))
+    {
+      return allowed;
+    }
+
+    MatchCollection equalities = EventNameEquality().Matches(condition);
+    if (equalities.Count > 0)
+    {
+      HashSet<string> named = [.. equalities.Select(match => match.Groups[1].Value)];
+      allowed.IntersectWith(named);
+    }
+
+    foreach (Match inequality in EventNameInequality().Matches(condition))
+    {
+      _ = allowed.Remove(inequality.Groups[1].Value);
+    }
+
+    return allowed;
+  }
+
+  /// <summary>The jobs a job's `needs` names: a scalar, or a sequence of scalars.</summary>
+  private static List<string> NeededJobs(YamlMappingNode job) => Child(job, "needs") switch
+  {
+    YamlScalarNode scalar when scalar.Value is { Length: > 0 } name => [name],
+    YamlSequenceNode sequence => [.. sequence.Children.OfType<YamlScalarNode>().Select(node => node.Value ?? string.Empty)],
+    _ => [],
+  };
 
   private static List<string> JobViolations(string workflow, string jobName, YamlMappingNode job,
       List<string> workflowEnvironment)
