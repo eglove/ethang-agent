@@ -1,4 +1,4 @@
-using System.Diagnostics;
+using eThangAgent.TestSupport;
 
 namespace eThangAgent.ComputerUse.ACL.Tests;
 
@@ -21,15 +21,8 @@ internal static class StubHostBuilder
 
       string project = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "StubHost", "stub.csproj");
       string resolved = Path.GetFullPath(project);
-      ProcessStartInfo psi = new("dotnet", "build " + resolved + " -v q --nologo")
-      {
-        RedirectStandardOutput = true,
-        UseShellExecute = false,
-      };
-      using Process build = Process.Start(psi)!;
-      _ = build.StandardOutput.ReadToEndAsync();
-      build.WaitForExit();
-      Assert.True(build.ExitCode == 0, "stub host build failed");
+      (int exitCode, string output) = FixtureBuild.Run(resolved);
+      Assert.True(exitCode == 0, "stub host build failed: " + output);
       _hostExe = Path.Combine(Path.GetDirectoryName(resolved)!, "bin", "Debug", "net11.0", "ethang-cu-stubhost.exe");
       return _hostExe;
     }

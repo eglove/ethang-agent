@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Xunit;
 
 namespace eThangAgent.TestSupport;
@@ -31,17 +30,8 @@ public static class StubLspServer
 
       string project = Path.GetFullPath(Path.Combine(
           RepoRoot(), "tests", "StubLspServer", "FakeLspServer.csproj"));
-      ProcessStartInfo psi = new("dotnet", ["build", project, "-v", "q", "--nologo"])
-      {
-        RedirectStandardOutput = true,
-        RedirectStandardError = true,
-        UseShellExecute = false,
-      };
-      using Process build = Process.Start(psi)!;
-      string stdout = build.StandardOutput.ReadToEnd();
-      string stderr = build.StandardError.ReadToEnd();
-      build.WaitForExit();
-      Assert.True(build.ExitCode == 0, "the stub language server failed to build: " + stdout + stderr);
+      (int exitCode, string output) = FixtureBuild.Run(project);
+      Assert.True(exitCode == 0, "the stub language server failed to build: " + output);
       _outputDirectory = Path.Combine(Path.GetDirectoryName(project)!, "bin", "Debug", "net11.0");
       Assert.True(File.Exists(Path.Combine(_outputDirectory, "ethang-fake-lsp.exe")),
           "the stub language server was built but is not where its project puts it: " + _outputDirectory);

@@ -688,9 +688,11 @@ jobs:
   # yet is tagged once every check on that commit is green, so cutting a release is a version
   # bump and nothing else. A push made with the workflow token starts no workflow run, so the
   # tag is pushed with a GitHub App token: the release workflow runs off that tag push.
+  # version-bump is NOT in needs: it runs only on a pull request, and GitHub Actions skips a
+  # job whose needs lists a skipped job, which would skip the tag on every push to master.
   tag:
     name: Tag release
-    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site, version-bump]
+    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 90
