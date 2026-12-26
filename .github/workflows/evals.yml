@@ -1,0 +1,148 @@
+name: Evals
+
+# The eval job runs the skill-activation prompt set against a small local model served by
+# llama.cpp on the runner itself: no provider key, no hosted model. The nightly run scores the
+# whole prompt set; a pull request runs two abstention prompts as a smoke check of the whole
+# pipeline (session, model call, scoring, report) that finishes in minutes on four cores.
+#
+# THE RUN FAILS ONLY WHEN A PROMPT PRODUCED NO SCORE (the server never came up, a turn
+# errored, the budget ran out). The score itself is reported, never gated: a 9B model's
+# activation rate moves run to run, and a build that fails on that movement teaches nothing.
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      prompts:
+        description: 'Comma-separated prompt ids (blank runs every prompt)'
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - 'tools/eThangAgent.Evals/**'
+      - 'src/**'
+      - '.github/workflows/evals.yml'
+
+concurrency:
+  group: ${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  evals:
+    name: Evals (local model)
+    runs-on: windows-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Report disk space
+        shell: pwsh
+        run: Get-PSDrive C | Select-Object Used,Free | Format-List
+
+      # llama.cpp's own Windows CPU build, extracted whole: the executables load the DLLs
+      # beside them. The release tag is pinned so a runner never picks up a different build
+      # between runs.
+      - name: Install llama.cpp
+        shell: pwsh
+        run: |
+          $url = 'https://github.com/ggml-org/llama.cpp/releases/download/b13723/llama-b13723-bin-win-cpu-x64.zip'
+          curl.exe -sSL -o llama.zip $url
+          Expand-Archive llama.zip -DestinationPath llama
+          Remove-Item llama.zip
+
+      - name: Download the model
+        shell: pwsh
+        run: |
+          $url = 'https://huggingface.co/ornith-ai/Ornith-1.5-9B-GGUF/resolve/main/Ornith-1.5-9B-Q4_K_M.gguf'
+          curl.exe -sSL -o Ornith-1.5-9B-Q4_K_M.gguf $url
+          Get-Item Ornith-1.5-9B-Q4_K_M.gguf | Select-Object Name,Length | Format-List
+
+      # The alias is the model id the harness sees: the eval names it in ETHANG_EVAL_MODEL.
+      - name: Start the model server
+        shell: pwsh
+        run: |
+          $server = Start-Process -FilePath "$PWD\llama\llama-server.exe" -ArgumentList @(
+            '-m', 'Ornith-1.5-9B-Q4_K_M.gguf',
+            '--alias', 'ornith-1.5-9b-q4_k_m',
+            '--host', '127.0.0.1', '--port', '9931',
+            '--ctx-size', '32768', '--jinja') -PassThru -NoNewWindow `
+            -RedirectStandardOutput llama-server.log -RedirectStandardError llama-server.err
+          $deadline = (Get-Date).AddMinutes(10)
+          while ((Get-Date) -lt $deadline) {
+            try {
+              $models = Invoke-RestMethod -Uri 'http://127.0.0.1:9931/v1/models' -TimeoutSec 5
+              if ($models.data.id -contains 'ornith-1.5-9b-q4_k_m') {
+                Write-Host 'model server ready'
+                exit 0
+              }
+            } catch {
+              Start-Sleep -Seconds 3
+            }
+            if ($server.HasExited) {
+              Write-Host 'llama-server exited before it served the model'
+              Get-Content llama-server.err -Tail 50
+              exit 1
+            }
+          }
+          Write-Host 'model server did not answer within 10 minutes'
+          Get-Content llama-server.err -Tail 50
+          exit 1
+
+      - name: Build the eval runner
+        run: dotnet build tools/eThangAgent.Evals/eThangAgent.Evals.csproj -c Release --nologo
+
+      - name: Restore tools
+        run: dotnet tool restore
+
+      - name: Run evals
+        shell: pwsh
+        env:
+          ETHANG_EVAL_MODEL: ornith-1.5-9b-q4_k_m
+          ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '600'
+          ETHANG_EVAL_PROMPT_IDS: ${{ github.event_name == 'pull_request' && 'G6,G1' || inputs.prompts }}
+          ETHANG_EVAL_WORKSPACE: ${{ runner.temp }}\eval-workspace
+          ETHANG_EVAL_RESULTS: ${{ runner.temp }}\eval-results
+        run: |
+          New-Item -ItemType Directory -Force -Path $env:ETHANG_EVAL_WORKSPACE | Out-Null
+          dotnet run --project tools/eThangAgent.Evals -c Release --no-build -- `
+            $env:ETHANG_EVAL_WORKSPACE 'http://127.0.0.1:9931' $env:ETHANG_EVAL_RESULTS
+
+      - name: Generate the report
+        if: success() || failure()
+        shell: pwsh
+        env:
+          ETHANG_EVAL_RESULTS: ${{ runner.temp }}\eval-results
+          DOTNET_AIEVAL_TELEMETRY_OPTOUT: '1'
+        run: |
+          if (Test-Path $env:ETHANG_EVAL_RESULTS) {
+            dotnet aieval report -p $env:ETHANG_EVAL_RESULTS -o report.html
+          }
+
+      - name: Upload the report and results
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: evals-report
+          path: |
+            report.html
+            ${{ runner.temp }}/eval-results/**
+            llama-server.log
+            llama-server.err
+          if-no-files-found: ignore
+
+      - name: Stop the model server
+        if: always()
+        shell: pwsh
+        run: Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
