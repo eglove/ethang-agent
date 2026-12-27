@@ -1,0 +1,7 @@
+{
+  "id": "find-the-value",
+  "category": "find-and-write",
+  "prompt": "Somewhere under notes/ a file states the retry ceiling. Write just that number to answer.txt in the workspace root, with nothing else in the file.",
+  "verifier": "verify.ps1",
+  "budgetSeconds": 420
+}

@@ -1,0 +1,7 @@
+{
+  "id": "fix-failing-test",
+  "category": "run-and-fix",
+  "prompt": "Running python test_calc.py in this workspace fails. Find the bug in calc.py and fix it so that python test_calc.py prints 'all checks passed' and exits 0. Do not change test_calc.py.",
+  "verifier": "verify.ps1",
+  "budgetSeconds": 420
+}
