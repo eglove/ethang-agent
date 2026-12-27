@@ -64,43 +64,16 @@ jobs:
           curl.exe -sSL -o Ornith-1.5-9B-Q4_K_M.gguf $url
           Get-Item Ornith-1.5-9B-Q4_K_M.gguf | Select-Object Name,Length | Format-List
 
-      # The alias is the model id the harness sees: the eval names it in ETHANG_EVAL_MODEL.
-      - name: Start the model server
-        shell: pwsh
-        run: |
-          $server = Start-Process -FilePath "$PWD\llama\llama-server.exe" -ArgumentList @(
-            '-m', 'Ornith-1.5-9B-Q4_K_M.gguf',
-            '--alias', 'ornith-1.5-9b-q4_k_m',
-            '--host', '127.0.0.1', '--port', '9931',
-            '--ctx-size', '32768', '--jinja') -PassThru -NoNewWindow `
-            -RedirectStandardOutput llama-server.log -RedirectStandardError llama-server.err
-          $deadline = (Get-Date).AddMinutes(10)
-          while ((Get-Date) -lt $deadline) {
-            try {
-              $models = Invoke-RestMethod -Uri 'http://127.0.0.1:9931/v1/models' -TimeoutSec 5
-              if ($models.data.id -contains 'ornith-1.5-9b-q4_k_m') {
-                Write-Host 'model server ready'
-                exit 0
-              }
-            } catch {
-              Start-Sleep -Seconds 3
-            }
-            if ($server.HasExited) {
-              Write-Host 'llama-server exited before it served the model'
-              Get-Content llama-server.err -Tail 50
-              exit 1
-            }
-          }
-          Write-Host 'model server did not answer within 10 minutes'
-          Get-Content llama-server.err -Tail 50
-          exit 1
-
       - name: Build the eval runner
         run: dotnet build tools/eThangAgent.Evals/eThangAgent.Evals.csproj -c Release --nologo
 
       - name: Restore tools
         run: dotnet tool restore
 
+      # THE SERVER AND THE EVALS SHARE ONE STEP. The runner kills every process carrying its
+      # RUNNER_TRACKING_ID when a step ends, so a server started in an earlier step is dead
+      # before the first prompt runs. Started here, it lives exactly as long as the evals do.
+      # The alias is the model id the harness sees: the eval names it in ETHANG_EVAL_MODEL.
       - name: Run evals
         shell: pwsh
         env:
@@ -110,9 +83,40 @@ jobs:
           ETHANG_EVAL_WORKSPACE: ${{ runner.temp }}\eval-workspace
           ETHANG_EVAL_RESULTS: ${{ runner.temp }}\eval-results
         run: |
-          New-Item -ItemType Directory -Force -Path $env:ETHANG_EVAL_WORKSPACE | Out-Null
-          dotnet run --project tools/eThangAgent.Evals -c Release --no-build -- `
-            skill-activation $env:ETHANG_EVAL_WORKSPACE 'http://127.0.0.1:9931' $env:ETHANG_EVAL_RESULTS
+          $server = Start-Process -FilePath "$PWD\llama\llama-server.exe" -ArgumentList @(
+            '-m', 'Ornith-1.5-9B-Q4_K_M.gguf',
+            '--alias', 'ornith-1.5-9b-q4_k_m',
+            '--host', '127.0.0.1', '--port', '9931',
+            '--ctx-size', '32768', '--jinja') -PassThru -NoNewWindow `
+            -RedirectStandardOutput llama-server.log -RedirectStandardError llama-server.err
+          $ready = $false
+          $deadline = (Get-Date).AddMinutes(10)
+          while (-not $ready -and (Get-Date) -lt $deadline -and -not $server.HasExited) {
+            try {
+              $models = Invoke-RestMethod -Uri 'http://127.0.0.1:9931/v1/models' -TimeoutSec 5
+              $ready = $models.data.id -contains 'ornith-1.5-9b-q4_k_m'
+            } catch {
+              $ready = $false
+            }
+            if (-not $ready) { Start-Sleep -Seconds 3 }
+          }
+          if (-not $ready) {
+            Write-Host 'the model server never served the model'
+            Get-Content llama-server.err -Tail 50
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+            exit 1
+          }
+          Write-Host 'model server ready'
+          $code = 1
+          try {
+            New-Item -ItemType Directory -Force -Path $env:ETHANG_EVAL_WORKSPACE | Out-Null
+            dotnet run --project tools/eThangAgent.Evals -c Release --no-build -- `
+              skill-activation $env:ETHANG_EVAL_WORKSPACE 'http://127.0.0.1:9931' $env:ETHANG_EVAL_RESULTS
+            $code = $LASTEXITCODE
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+          }
+          exit $code
 
       - name: Generate the report
         if: success() || failure()
@@ -137,7 +141,3 @@ jobs:
             llama-server.err
           if-no-files-found: ignore
 
-      - name: Stop the model server
-        if: always()
-        shell: pwsh
-        run: Get-Process llama-server -ErrorAction SilentlyContinue | Stop-Process -Force
