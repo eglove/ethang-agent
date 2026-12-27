@@ -984,6 +984,7 @@ public sealed class ScriptTools
   public string worktree(object? args = null) => Invoke("worktree", args);
   public string command_output(object? args = null) => Invoke("command_output", args);
   public string web_fetch(object? args = null) => Invoke("web_fetch", args);
+  public string web_search(object? args = null) => Invoke("web_search", args);
   public string http_request(object? args = null) => Invoke("http_request", args);
   public string db_schema(object? args = null) => Invoke("db_schema", args);
   public string db_query(object? args = null) => Invoke("db_query", args);

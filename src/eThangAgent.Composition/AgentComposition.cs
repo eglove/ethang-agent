@@ -165,6 +165,7 @@ public static class AgentComposition
         .AddSingleton<IExecActivitySink>(_ => NullExecActivitySink.Instance)
         .AddSingleton<IWebAccess, HttpWebAccess>()
         .AddSingleton<IHttpRequestAccess, HttpRequestAccess>()
+        .AddSingleton<IWebSearchAccess, HttpWebSearchAccess>()
         .AddSingleton<ISkillRegistryAccess, GitSkillRegistryAccess>()
         .AddSingleton<ISkillsShAccess, HttpSkillsShAccess>()
         .AddSingleton<IHtmlToMarkdown, HtmlAgilityMarkdownConverter>()
@@ -441,6 +442,9 @@ public static class AgentComposition
       new AgentToolBinding(
           new HttpRequestTool(sp.GetRequiredService<IHttpRequestAccess>()),
           "Send one HTTP(S) request with an explicit method, headers, and optional body."),
+      new AgentToolBinding(
+          new WebSearchTool(sp.GetRequiredService<IWebSearchAccess>()),
+          "Search the web and return ranked results (title, URL, snippet) through free engines with automatic failover."),
       // Pure graph math, no external access: safe for sub-agents too.
       new AgentToolBinding(
           new CycleCheckTool(),

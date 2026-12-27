@@ -94,4 +94,75 @@ public class ExecParseHintsTests
     IReadOnlyList<string> hints = ExecParseHints.Analyze(program);
     Assert.DoesNotContain(hints, h => h.Contains("string array joined with newlines", StringComparison.Ordinal));
   }
+
+  // A reserved keyword used as a variable name makes Roslyn cascade into 'The name var does
+  // not exist' - the surface hint then taught a model that `var` was banned, and it wrote
+  // explicit types for the rest of the session. The keyword must be named, not the surface.
+  [Fact]
+  public void KeywordAsVariableName_NamesTheKeyword_AndSuppressesTheSurfaceHint()
+  {
+    ExecParseError[] errors =
+    [
+      new ExecParseError(1, 9, "Invalid expression term '='"),
+      new ExecParseError(2, 19, "Invalid expression term 'out'"),
+      new ExecParseError(1, 1, "The name 'var' does not exist in the current context"),
+    ];
+    IReadOnlyList<string> hints = ExecParseHints.Analyze("var out = Shell(\"git\", \"status\");\nOutput(out.Stdout);", errors);
+
+    Assert.Contains(hints, h => h.Contains("'out' is a C# keyword", StringComparison.Ordinal));
+    Assert.DoesNotContain(hints, h => h.Contains("top-level members", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void KeywordNotAvailableDiagnostic_NamesTheKeyword()
+  {
+    ExecParseError[] errors =
+    [
+      new ExecParseError(1, 8, "Invalid token 'base' in a member declaration"),
+      new ExecParseError(1, 8, "Keyword 'base' is not available in the current context"),
+    ];
+    IReadOnlyList<string> hints = ExecParseHints.Analyze("string base = \"https://example.com/\";", errors);
+
+    Assert.Contains(hints, h => h.Contains("'base' is a C# keyword", StringComparison.Ordinal));
+    Assert.DoesNotContain(hints, h => h.Contains("top-level members", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void SyntaxErrorCascade_DoesNotEmitTheSurfaceHint()
+  {
+    ExecParseError[] errors =
+    [
+      new ExecParseError(4, 35, "Syntax error, ',' expected"),
+      new ExecParseError(4, 35, "The name 'url' does not exist in the current context"),
+    ];
+    IReadOnlyList<string> hints = ExecParseHints.Analyze("var x = 1;", errors);
+
+    Assert.DoesNotContain(hints, h => h.Contains("top-level members", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void ShellResultDiagnostic_NamesTheShellResultMembers()
+  {
+    ExecParseError[] errors =
+    [
+      new ExecParseError(1, 14, "Cannot implicitly convert type 'eThangAgent.Roslyn.ACL.ShellResult' to 'string'"),
+    ];
+    IReadOnlyList<string> hints = ExecParseHints.Analyze("string res = Shell(\"git\", \"status\");", errors);
+
+    Assert.Contains(hints, h => h.Contains("r.Stdout", StringComparison.Ordinal) && h.Contains("r.ExitCode", StringComparison.Ordinal));
+    Assert.DoesNotContain(hints, h => h.Contains("top-level members", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public void MissingNamespaceDiagnostic_DoesNotEmitTheSurfaceHint()
+  {
+    ExecParseError[] errors =
+    [
+      new ExecParseError(1, 14, "The type or namespace name 'Web' does not exist in the namespace 'System'"),
+      new ExecParseError(12, 28, "The name 'HttpUtility' does not exist in the current context"),
+    ];
+    IReadOnlyList<string> hints = ExecParseHints.Analyze("using System.Web;", errors);
+
+    Assert.DoesNotContain(hints, h => h.Contains("top-level members", StringComparison.Ordinal));
+  }
 }

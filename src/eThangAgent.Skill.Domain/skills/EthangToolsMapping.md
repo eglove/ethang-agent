@@ -24,6 +24,7 @@ action; `Tools.Describe("<name>")` gives one action's contract.
 | Inspect any workspace SQLite file | `sqlite_query` (read-only SELECT/WITH, workspace-confined) |
 | Commit work | `git_commit` (never raw shell commits); the style is the user's host setting |
 | Fetch a web page | `web_fetch` |
+| Search the web | `web_search` |
 | Read a document | `docx` / `pdf` (read, render, create, edit) |
 | Read an image | `read_image` (PNG/JPEG, attached to the result as an image part) |
 | Call a configured MCP server | `mcp` (`list` / `call`) |

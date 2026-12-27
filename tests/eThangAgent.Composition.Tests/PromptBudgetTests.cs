@@ -13,10 +13,9 @@ namespace eThangAgent.Composition.Tests;
 [Trait("Category", "Process")]
 public class PromptBudgetTests
 {
-  /// <summary>The ceiling in characters. Measured at 31,564 for the harness-authored prompt
+  /// <summary>The ceiling in characters. Measured at 31,993 for the harness-authored prompt
   ///     (bootstrap, exec guide, action index, tools mapping, commit line, and the operating
-  ///     guidance), after the guide, index, mapping and style were cut. Raise it only against a
-  ///     cut of the same size.</summary>
+  ///     guidance). Raise it only against a cut of the same size.</summary>
   private const int Ceiling = 32000;
 
   private static string SessionPrompt()
