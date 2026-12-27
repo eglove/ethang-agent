@@ -545,7 +545,17 @@
     "src/eThangAgent.Workflow.Domain/WorkflowSessionOutcome.cs": 0,
     "src/eThangAgent.Workflow.Domain/WorkflowSessionRequest.cs": 0,
     "src/eThangAgent.Workflow.Domain/WorkflowStepKind.cs": 85.71,
-    "src/eThangAgent.Workflow.Domain/WorkflowStepState.cs": 77.78
+    "src/eThangAgent.Workflow.Domain/WorkflowStepState.cs": 77.78,
+    "src/eThangAgent.Tool.Domain/WebSearchInput.cs": 0,
+    "src/eThangAgent.Tool.Domain/WebSearchResponse.cs": 0,
+    "src/eThangAgent.Tool.Domain/WebSearchResult.cs": 0,
+    "src/eThangAgent.Tool.Domain/WebSearchTool.cs": 0,
+    "src/eThangAgent.Web.ACL/HtmlAgilityMarkdownConverter.cs": 0,
+    "src/eThangAgent.Web.ACL/HttpRequestAccess.cs": 0,
+    "src/eThangAgent.Web.ACL/HttpSkillsShAccess.cs": 0,
+    "src/eThangAgent.Web.ACL/HttpWebAccess.cs": 0,
+    "src/eThangAgent.Web.ACL/HttpWebSearchAccess.cs": 0,
+    "src/eThangAgent.Web.ACL/SearchResultParser.cs": 28.18
   },
   "required": [
     "src/eThangAgent.FileSystem.ACL/DirectFileSystemAccess.cs",
