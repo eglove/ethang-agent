@@ -14,8 +14,8 @@ namespace eThangAgent.Desktop.Tests;
 ///     resolvable.
 ///     <para>THE PAGE IS BUILT THE WAY THE WINDOW BUILDS IT: from the session container's own
 ///     catalog, installer, and detector, with the tab's workspace root. The installer is the
-///     harness's fake-strategy one, so an install places the in-repo stub server where the real
-///     resolver looks and no download happens.</para>
+///     harness's fake-strategy one over a per-test temp install root, so an install places the
+///     in-repo stub server where the real resolver looks and no download happens.</para>
 ///     <para>THE RESTART REUSES THE DATABASE FILE, which is the whole point of the check: a
 ///     second temp database would prove nothing about persistence.</para></summary>
 [Collection("Desktop E2E")]
@@ -28,6 +28,7 @@ public class LanguageServerSettingsE2ETests
   public async Task InstallingLuaFromThePage_SurvivesAHarnessRestartOverTheSameDatabase()
   {
     string root = TestTempRoot.CreateDirectory("lsp-settings-lua").FullName;
+    string installRoot = TestTempRoot.CreateDirectory("lsp-settings-lua-install").FullName;
     string database = Path.Combine(TestTempRoot.Root, "ethang-lsp-settings-" + Guid.NewGuid().ToString("N") + ".db");
     try
     {
@@ -39,16 +40,16 @@ public class LanguageServerSettingsE2ETests
       // still open because a harness DELETES its database file on disposal — a restart after
       // disposal would open an empty database and prove nothing about persistence.
 #pragma warning disable CA2007 // 'await using' cannot carry ConfigureAwait.
-      await using E2E.HostHarness first = await StartAsync(root, database).ConfigureAwait(true);
-      await using E2E.HostHarness restarted = await StartAsync(root, database).ConfigureAwait(true);
+      await using E2E.HostHarness first = await StartAsync(root, database, installRoot).ConfigureAwait(true);
+      await using E2E.HostHarness restarted = await StartAsync(root, database, installRoot).ConfigureAwait(true);
 #pragma warning restore CA2007
       // Both harnesses run over the one file, so neither deletes it; the run-root sweep does.
 
-      (string status, string detail) = await InstallLuaFromThePageAsync(first).ConfigureAwait(true);
+      (string status, string detail) = await InstallLuaFromThePageAsync(first, installRoot).ConfigureAwait(true);
       Assert.Equal("Installed", status);
       Assert.Contains("Installed version", detail, StringComparison.Ordinal);
 
-      LanguageServersViewModel afterRestart = Page(restarted);
+      LanguageServersViewModel afterRestart = Page(restarted, installRoot);
       await afterRestart.RefreshAsync().ConfigureAwait(true);
 
       LanguageServerRowViewModel luaAgain = Row(afterRestart, "lua");
@@ -63,6 +64,7 @@ public class LanguageServerSettingsE2ETests
     finally
     {
       TryDelete(root);
+      TryDelete(installRoot);
     }
   }
 
@@ -70,6 +72,7 @@ public class LanguageServerSettingsE2ETests
   public async Task RemovingALanguageFromThePage_LeavesTheWorkspacesOtherLanguageInstalled()
   {
     string root = TestTempRoot.CreateDirectory("lsp-settings-remove").FullName;
+    string installRoot = TestTempRoot.CreateDirectory("lsp-settings-remove-install").FullName;
     try
     {
       _ = Directory.CreateDirectory(Path.Combine(root, "src"));
@@ -79,9 +82,9 @@ public class LanguageServerSettingsE2ETests
       await File.WriteAllTextAsync(Path.Combine(root, "src", "lib.rs"), "fn greet() {}\n", Ct).ConfigureAwait(true);
 
 #pragma warning disable CA2007 // 'await using' cannot carry ConfigureAwait.
-      await using E2E.HostHarness host = await StartAsync(root, reuseDatabasePath: null).ConfigureAwait(true);
+      await using E2E.HostHarness host = await StartAsync(root, reuseDatabasePath: null, installRoot).ConfigureAwait(true);
 #pragma warning restore CA2007
-      LanguageServersViewModel page = Page(host);
+      LanguageServersViewModel page = Page(host, installRoot);
       await page.RefreshAsync().ConfigureAwait(true);
 
       await Row(page, "lua").InstallCommand.ExecuteAsync(null).ConfigureAwait(true);
@@ -103,21 +106,22 @@ public class LanguageServerSettingsE2ETests
 
       // The language that stayed installed still has a server on disk, and the one that was
       // removed does not: the removal touched only its own install directory.
-      LspServerInstaller resolver = new(LspServerInstaller.DefaultRoot, LspServerInstaller.DefaultStrategies());
+      LspServerInstaller resolver = new(installRoot, LspServerInstaller.DefaultStrategies());
       Assert.NotNull(resolver.ResolveInstalled(LspServerCatalog.ForLanguage("rust")!));
       Assert.Null(resolver.ResolveInstalled(LspServerCatalog.ForLanguage("lua")!));
     }
     finally
     {
       TryDelete(root);
+      TryDelete(installRoot);
     }
   }
 
   /// <summary>Installs Lua from the page over one harness, and answers the row's status text and
   ///     detail as the page showed them after the install.</summary>
-  private static async Task<(string Status, string Detail)> InstallLuaFromThePageAsync(E2E.HostHarness host)
+  private static async Task<(string Status, string Detail)> InstallLuaFromThePageAsync(E2E.HostHarness host, string installRoot)
   {
-    LanguageServersViewModel page = Page(host);
+    LanguageServersViewModel page = Page(host, installRoot);
     await page.RefreshAsync().ConfigureAwait(true);
 
     LanguageServerRowViewModel lua = Row(page, "lua");
@@ -133,21 +137,21 @@ public class LanguageServerSettingsE2ETests
 
   /// <summary>The page as the language-servers window builds it: the session container's own
   ///     three seams and the tab's workspace root.</summary>
-  private static LanguageServersViewModel Page(E2E.HostHarness host) =>
+  private static LanguageServersViewModel Page(E2E.HostHarness host, string installRoot) =>
       new(
           host.Services.GetRequiredService<ILanguageServerCatalog>(),
-          host.Services.GetRequiredService<ILanguageServerInstaller>(),
+          Installer(host.Services, installRoot),
           host.Services.GetRequiredService<IWorkspaceLanguageDetector>(),
           host.Vm.WorkspaceRoot);
 
   private static LanguageServerRowViewModel Row(LanguageServersViewModel page, string languageId) =>
       page.Rows.Single(row => string.Equals(row.LanguageId, languageId, StringComparison.OrdinalIgnoreCase));
 
-  private static async Task<E2E.HostHarness> StartAsync(string root, string? reuseDatabasePath)
+  private static async Task<E2E.HostHarness> StartAsync(string root, string? reuseDatabasePath, string installRoot)
   {
     E2E.HostHarness host = new();
     host.ClaimHostsForCurrentTest();
-    host.LanguageInstallerFactory = Installer;
+    host.LanguageInstallerFactory = services => Installer(services, installRoot);
     host.UiMarshal = action => action();
     host.SharesDatabaseFile = reuseDatabasePath is not null;
     string workspaceId = "lsp-settings-" + Guid.NewGuid().ToString("N");
@@ -156,14 +160,13 @@ public class LanguageServerSettingsE2ETests
   }
 
   /// <summary>The installer the page reads: the container's own catalog and preference store,
-  ///     with an install strategy that places the in-repo stub server where the real resolver
-  ///     looks. The install root is the app's own cache directory, the only root the daemon
-  ///     reads.</summary>
-  private static LanguageServerInstaller Installer(IServiceProvider services) =>
+  ///     with an install strategy that places the in-repo stub server under
+  ///     <paramref name="installRoot"/>.</summary>
+  private static LanguageServerInstaller Installer(IServiceProvider services, string installRoot) =>
       new(
           services.GetRequiredService<ILanguageServerCatalog>(),
           services.GetRequiredService<IAppPreferenceStore>(),
-          LspServerInstaller.DefaultRoot,
+          installRoot,
           new Dictionary<LspInstallKind, ILspInstallStrategy>
           {
             [LspInstallKind.Archive] = new StubInstallStrategy(),
