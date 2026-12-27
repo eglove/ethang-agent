@@ -3,6 +3,9 @@
     <!-- The git view's in-process engine: libgit2 through LibGit2Sharp, with the native
          library shipped by LibGit2Sharp.NativeBinaries. -->
     <PackageReference Include="LibGit2Sharp" Version="0.32.0" />
+    <!-- .gitignore pattern matching for the workspace search tools: the spec 2.29.2 parser,
+         no dependency on git being installed. -->
+    <PackageReference Include="Ignore" Version="0.2.1" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../eThangAgent.Agent.Domain/eThangAgent.Agent.Domain.csproj" />

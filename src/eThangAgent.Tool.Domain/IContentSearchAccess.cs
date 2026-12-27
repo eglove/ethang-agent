@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using eThangAgent.SharedKernel;
 
 namespace eThangAgent.ToolDomain;
@@ -75,9 +76,38 @@ public sealed record ContentSearchResult(
     int FilesScanned,
     bool IsTruncated);
 
-/// <summary>Text search over a directory root: the seam behind the Files view's search box. The
-///     implementation owns the exclusion rules (build output, VCS internals), the binary-file
-///     skip, and the caps; the caller owns validation of what the reader typed.</summary>
+/// <summary>One regex content query: the compiled pattern, and an optional Win32 file-name glob
+///     that limits which files are read. The caller compiles the pattern, so an invalid pattern
+///     is a failure the caller reports rather than one the search discovers.</summary>
+public sealed record ContentRegexQuery
+{
+  /// <summary>Builds a query over <paramref name="pattern"/>, optionally limited to files whose
+  ///     name matches <paramref name="includeFileName"/>.</summary>
+  /// <param name="pattern">The compiled pattern every line is matched against.</param>
+  /// <param name="includeFileName">Optional file-name glob (* and ?), matched against the file's
+  ///     own name; null reads every text file.</param>
+  /// <param name="respectGitignore">True to honour the <c>.gitignore</c> at the search root when
+  ///     one exists; false reads every file the built-in exclusions leave.</param>
+  public ContentRegexQuery(Regex pattern, string? includeFileName = null, bool respectGitignore = true)
+  {
+    Pattern = pattern ?? throw new ArgumentNullException(nameof(pattern));
+    IncludeFileName = string.IsNullOrWhiteSpace(includeFileName) ? null : includeFileName;
+    RespectGitignore = respectGitignore;
+  }
+
+  /// <summary>The compiled pattern every line is matched against.</summary>
+  public Regex Pattern { get; }
+
+  /// <summary>The file-name glob, or null when every text file is read.</summary>
+  public string? IncludeFileName { get; }
+
+  /// <summary>True to honour the <c>.gitignore</c> at the search root when one exists.</summary>
+  public bool RespectGitignore { get; }
+}
+
+/// <summary>Text search over a directory root: the seam behind the Files view's search box and the
+///     grep tool. The implementation owns the exclusion rules (build output, VCS internals), the
+///     binary-file skip, and the caps; the caller owns validation of what the reader typed.</summary>
 public interface IContentSearchAccess
 {
   /// <summary>Searches every text file under <paramref name="root"/> for lines containing
@@ -90,6 +120,19 @@ public interface IContentSearchAccess
   Task<Result<ContentSearchResult>> SearchAsync(
       string root,
       string query,
+      ContentSearchLimits limits,
+      CancellationToken ct = default);
+
+  /// <summary>Searches every text file under <paramref name="root"/> for lines matching
+  ///     <paramref name="query"/>. The same exclusions, binary skip, and caps apply as for a
+  ///     literal search; a pattern that times out on one line is a RegexTimeout failure.</summary>
+  /// <param name="root">The absolute directory to search.</param>
+  /// <param name="query">The compiled pattern and optional file-name filter.</param>
+  /// <param name="limits">The bounds the search honours.</param>
+  /// <param name="ct">Cancels the walk.</param>
+  Task<Result<ContentSearchResult>> SearchRegexAsync(
+      string root,
+      ContentRegexQuery query,
       ContentSearchLimits limits,
       CancellationToken ct = default);
 }

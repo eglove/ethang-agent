@@ -12,14 +12,6 @@ namespace eThangAgent.FileSystem.ACL;
 ///     worktrees) and a hard result cap so a flooded tree cannot flood the transcript.</summary>
 public sealed class DirectFileSearchAccess(int resultCap = 5000) : IFileSearchAccess
 {
-  /// <summary>Directory names never searched inside (exact, case-insensitive).</summary>
-  private static readonly string[] ExcludedDirectoryNames =
-  [
-    ".git", ".svn", ".hg",
-    "bin", "obj", "node_modules", "packages",
-    ".worktrees", ".venv", "__pycache__", ".idea", ".vs", ".vscode",
-  ];
-
   private readonly int _resultCap = resultCap;
 
   public Task<Result<IReadOnlyList<string>>> EnumerateFilesAsync(
@@ -95,7 +87,7 @@ public sealed class DirectFileSearchAccess(int resultCap = 5000) : IFileSearchAc
 
     foreach (string sub in Directory.EnumerateDirectories(directory, "*"))
     {
-      if (ExcludedDirectoryNames.Contains(Path.GetFileName(sub), StringComparer.OrdinalIgnoreCase))
+      if (WorkspaceTreeExclusions.IsExcluded(sub))
       {
         continue;
       }

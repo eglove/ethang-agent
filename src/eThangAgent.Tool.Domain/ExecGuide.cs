@@ -2,7 +2,7 @@ namespace eThangAgent.ToolDomain;
 
 public static class ExecGuide
 {
-  public const string Version = "2.32";
+  public const string Version = "2.33";
 
   public const string Text = """
     ## exec — writing C# programs
@@ -75,16 +75,10 @@ public static class ExecGuide
     desktop screenshot, Tools.compose_image) rides the exec result back to you as an image part,
     and the output names how many arrived.
 
-    Drawing a picture locally — no model, no provider, no network:
-
-        Tools.compose_image(new { timeoutSeconds = 60, width = 1200, height = 630,
-            background = "#0C0E14", shapes = new object[] {
-                new { kind = "rectangle", x = 40, y = 40, width = 300, height = 160, fill = "#E65A3C" },
-                new { kind = "text", text = "hello", x = 40, y = 220, font_size = 36, color = "#FFFFFF" },
-            }});
-
-    Kinds: rectangle, rounded_rectangle, ellipse, line, polyline, text. A PNG lands at the
-    absolute path the annotation names.
+    Drawing a picture locally — no model, no provider, no network: Tools.compose_image(...)
+    takes a list of shapes (rectangle, rounded_rectangle, ellipse, line, polyline, text) and
+    writes a PNG to the path the annotation names; Tools.Describe("compose_image") carries
+    the shape fields.
 
     Durable state (claims, evidence, certification):
 
@@ -148,7 +142,9 @@ public static class ExecGuide
     an argument containing spaces (a path, a commit message) reaches the target as a
     single argument, and no join-and-re-split happens anywhere. Do not pack several
     tokens into one argument — pass them as separate arguments. The native
-    exit code propagates verbatim.
+    exit code propagates verbatim. THERE IS NO SHELL: a `|` or `>` token is passed to the
+    program as a literal argument, never interpreted. Read `r.ExitCode` — a failed
+    command's empty stdout is not an empty result.
 
         var r = Shell("git", "status", "--short");
         if (r.ExitCode != 0) { Output(r.Stderr); return "not a repo?"; }
@@ -181,13 +177,15 @@ public static class ExecGuide
 
     ### File system and LINQ
 
-    Use System.IO and System.Linq:
+    FINDING THINGS IS A TOOL CALL, NOT A WALK. `Tools.grep(...)` searches contents by
+    regular expression, `Tools.find_files(...)` searches names; both skip build output and
+    VCS internals, and `grep` honours the workspace's `.gitignore` unless you pass
+    `respectGitignore: false`. A recursive `Directory.GetFiles(Workspace, "*",
+    SearchOption.AllDirectories)` walks gitignored build output too — more text than the
+    context holds. Never return an unfiltered listing.
 
-        var files = Directory.EnumerateFiles(Workspace, "*.cs", SearchOption.AllDirectories);
-        return files.Count();
-
-        var sizes = files.Select(f => new { Name = Path.GetFileName(f), Size = new FileInfo(f).Length });
-        return string.Join("\n", sizes.Select(x => $"{x.Name}: {x.Size}"));
+    System.IO and System.Linq are for individual files:
+        var size = new FileInfo(Path.Combine(Workspace, "src", "App.cs")).Length;
 
     ### How an agent comes into existence
 
@@ -352,10 +350,8 @@ public static class ExecGuide
     - Every tool call — exec and every action inside scripts — is bounded by a timeoutSeconds
       budget: a whole-second value, 1..3600. Nested calls inherit the exec call's budget unless
       they state their own.
-    - Size the budget to the work you expect, not to a number that feels safe. A budget is a
-      ceiling on how long a mistake goes unnoticed, not a promise of patience: a hung run and a
-      slow one look identical until the ceiling is reached. When a run does overrun, narrow the
-      command or split the work — a larger budget only lengthens the wait before the same failure.
+    - Size the budget to the work you expect. When a run overruns, narrow the command or split
+      the work — a larger budget only lengthens the wait before the same failure.
     - Every completed run reports what it cost against its budget, as
       `[exec: 1.2s of 600s budget]`. Read that line: it is the only evidence you get about what a
       command actually costs. A run that finishes inside a tenth of its budget earns one `[budget]`
