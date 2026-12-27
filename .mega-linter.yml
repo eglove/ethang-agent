@@ -39,7 +39,23 @@ SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: "site/"
 #
 # A workflow's git remote is built from shell variables, so lychee reads the credential
 # URL in ci.yml as a link and requests a repository that does not exist.
-SPELL_LYCHEE_ARGUMENTS: "--exclude 'stargazers$' --exclude 'security/advisories/new$' --exclude 'x-access-token'"
+# The eval job downloads a release asset and a model file; both URLs answer with a redirect to a
+# CDN, which lychee reports as a failure.
+SPELL_LYCHEE_ARGUMENTS: >-
+  --exclude 'stargazers$' --exclude 'security/advisories/new$' --exclude 'x-access-token'
+  --exclude 'llama.cpp/releases/download' --exclude 'huggingface.co/.*/resolve' --exclude '127\.0\.0\.1'
+
+# The benchmark task fixtures under tools/eThangAgent.Evals/tasks are data, not production code:
+# every workspace is a deliberately broken program the model is asked to fix, and every verifier
+# imports its workspace by path. The Python linters judge production code, so they skip the tree.
+PYTHON_BANDIT_FILTER_REGEX_EXCLUDE: "tools/eThangAgent.Evals/tasks/"
+PYTHON_BLACK_FILTER_REGEX_EXCLUDE: "tools/eThangAgent.Evals/tasks/"
+PYTHON_FLAKE8_FILTER_REGEX_EXCLUDE: "tools/eThangAgent.Evals/tasks/"
+PYTHON_ISORT_FILTER_REGEX_EXCLUDE: "tools/eThangAgent.Evals/tasks/"
+PYTHON_MYPY_FILTER_REGEX_EXCLUDE: "tools/eThangAgent.Evals/tasks/"
+PYTHON_PYLINT_FILTER_REGEX_EXCLUDE: "tools/eThangAgent.Evals/tasks/"
+PYTHON_PYRIGHT_FILTER_REGEX_EXCLUDE: "tools/eThangAgent.Evals/tasks/"
+PYTHON_RUFF_FILTER_REGEX_EXCLUDE: "tools/eThangAgent.Evals/tasks/"
 
 # The site's stylesheet uses Tailwind's at-rules and its index.html is a shell whose title the
 # framework writes per page, so the stock CSS and HTML linters have nothing to judge there.

@@ -25,6 +25,13 @@ public class LocalServerWiringTests
       new AgentRunOptions(null, 2),
       LocalServer: localAddress is null ? null : new LocalServerSettings(localAddress));
 
+  /// <summary>Settings that carry a local server and NO OpenRouter key: a user who runs only a
+  ///     local server and never signed in to a hosted vendor.</summary>
+  private static AgentSettings LocalOnlySettings() => new(
+      new OpenRouterSettings(null, UnreachableBaseUrl),
+      new AgentRunOptions(null, 2),
+      LocalServer: new LocalServerSettings("http://127.0.0.1:1234"));
+
   /// <summary>Settings with a local server named, which is what wires the vendor at all.
   ///     </summary>
   private static AgentSettings LocalSettings => Settings("http://127.0.0.1:1234");
@@ -107,6 +114,26 @@ public class LocalServerWiringTests
     LocalServerConfiguration configuration = services.GetRequiredService<LocalServerConfiguration>();
 
     Assert.Equal("http://192.168.1.9:8080/", configuration.BaseUrl.AbsoluteUri);
+  }
+
+  [Fact]
+  public void ALocalSession_Builds_WithoutAnOpenRouterKey()
+  {
+    using TestAppDatabase dbservices = TestAppDatabase.Create();
+    using ServiceProvider services = Build(dbservices, LocalOnlySettings(), Providers.Local);
+
+    _ = Assert.IsType<LocalModelProvider>(services.GetRequiredService<IModelProvider>());
+  }
+
+  [Fact]
+  public void AnOpenRouterSession_WithoutAKey_IsRefusedByName()
+  {
+    using TestAppDatabase dbservices = TestAppDatabase.Create();
+
+    InvalidOperationException refused = Assert.Throws<InvalidOperationException>(
+        () => Build(dbservices, LocalOnlySettings(), Providers.OpenRouter));
+
+    Assert.Contains("API key is not configured", refused.Message, StringComparison.Ordinal);
   }
 
   [Fact]

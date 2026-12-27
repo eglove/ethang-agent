@@ -1,0 +1,7 @@
+{
+  "id": "rename-constant",
+  "category": "multi-file-change",
+  "prompt": "The constant DEFAULT_PORT is used across config.py, server.py and client.py. Rename it to LISTEN_PORT everywhere, keeping the same value and behaviour, and make sure no file still refers to DEFAULT_PORT.",
+  "verifier": "verify.ps1",
+  "budgetSeconds": 420
+}

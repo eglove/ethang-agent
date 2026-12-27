@@ -62,6 +62,7 @@
   <Project Path="tests/eThangAgent.Local.ACL.Tests/eThangAgent.Local.ACL.Tests.csproj" />
   <Project Path="tests/eThangAgent.Provider.Wire.Tests/eThangAgent.Provider.Wire.Tests.csproj" />
   <Project Path="tests/eThangAgent.Composition.Tests/eThangAgent.Composition.Tests.csproj" />
+  <Project Path="tests/eThangAgent.Evals.Tests/eThangAgent.Evals.Tests.csproj" />
   <Project Path="tests/eThangAgent.Tool.Domain.Tests/eThangAgent.Tool.Domain.Tests.csproj" />
   <Project Path="tests/eThangAgent.FileSystem.ACL.Tests/eThangAgent.FileSystem.ACL.Tests.csproj" />
   <Project Path="tests/eThangAgent.Capability.Domain.Tests/eThangAgent.Capability.Domain.Tests.csproj" />

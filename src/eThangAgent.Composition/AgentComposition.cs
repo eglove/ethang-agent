@@ -194,7 +194,7 @@ public static class AgentComposition
       .. FileToolBindings(sp),
       .. DataToolBindings(sp),
       .. ContextAndGitToolBindings(sp),
-      .. WorkspaceToolBindings(sp),
+      .. WorkspaceToolBindings(sp, settings),
       .. ComputerToolBindings(sp, settings),
   ];
 
@@ -428,8 +428,10 @@ public static class AgentComposition
 
   /// <summary>Workspace tool bindings: user-command read-back, web fetch, the OpenRouter
   ///     management surface, the pure-graph cycle check, and MCP dispatch.</summary>
-  private static IReadOnlyList<AgentToolBinding> WorkspaceToolBindings(IServiceProvider sp) =>
-  [
+  private static List<AgentToolBinding> WorkspaceToolBindings(IServiceProvider sp, AgentSettings settings)
+  {
+    List<AgentToolBinding> bindings =
+    [
       new AgentToolBinding(
           new CommandOutputTool(sp.GetRequiredService<ICommandRunStore>()),
           "Read the stored output of a user command run (a ! command the user ran in chat)."),
@@ -443,10 +445,6 @@ public static class AgentComposition
       new AgentToolBinding(
           new WebSearchTool(sp.GetRequiredService<IWebSearchAccess>()),
           "Search the web and return ranked results (title, URL, snippet) through free engines with automatic failover."),
-      new AgentToolBinding(
-          new OpenRouterManagementTool(sp.GetRequiredService<IOpenRouterManagementAccess>()),
-          "Manage OpenRouter provisioning keys through the OpenRouter Management API (list, create, get, update, delete, current)."),
-
       // Pure graph math, no external access: safe for sub-agents too.
       new AgentToolBinding(
           new CycleCheckTool(),
@@ -471,7 +469,19 @@ public static class AgentComposition
                   sp.GetRequiredService<IFileWriteAccess>(),
                   anchor)),
           "Query language-server symbol navigation (definition, references, hover, document-symbols, workspace-symbols, implementation, rename)."),
-  ];
+    ];
+
+    // The management surface exists only when OpenRouter is configured: a container without a
+    // key has no OpenRouter configuration to build the tool over.
+    if (settings.HasOpenRouter)
+    {
+      bindings.Add(new AgentToolBinding(
+          new OpenRouterManagementTool(sp.GetRequiredService<IOpenRouterManagementAccess>()),
+          "Manage OpenRouter provisioning keys through the OpenRouter Management API (list, create, get, update, delete, current)."));
+    }
+
+    return bindings;
+  }
 
   /// <summary>Host-supplied workspace identity, the app database, the storage-backed stores, the
   ///     context-window plumbing, and the shell and user-command surface.
@@ -1473,7 +1483,18 @@ public static class AgentComposition
           + "not configured. Add them under Settings (gear icon) before opening a session with it.");
     }
 
-    IServiceCollection wired = AddOpenRouterTransport(services, settings);
+    if (!settings.HasOpenRouter && providerName == Providers.OpenRouter)
+    {
+      throw new InvalidOperationException(
+          $"Provider '{Providers.OpenRouter}' is selected but its API key is not configured. "
+          + "Add the key under Settings (gear icon) before opening a session with it.");
+    }
+
+    // A session on another provider needs no OpenRouter key: the transport is registered only
+    // when a key exists, and the resolver reports the vendor as unconfigured otherwise.
+    IServiceCollection wired = settings.HasOpenRouter
+        ? AddOpenRouterTransport(services, settings)
+        : services;
     wired = AddCloudflareTransport(wired, settings);
     wired = AddLocalTransport(wired, settings);
     wired = wired.AddSingleton<IModelProviderResolver, ProviderResolver>();
