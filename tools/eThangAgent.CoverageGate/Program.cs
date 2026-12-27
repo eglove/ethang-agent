@@ -97,7 +97,7 @@ internal static class Program
 
     if (options.Update)
     {
-      PropertyBaseline updated = PropertyCoverageGate.Update(coverage, baseline);
+      PropertyBaseline updated = PropertyCoverageGate.Update(coverage);
       PropertyCoverageGate.WriteBaseline(options.PropertyBaseline, updated);
       Console.WriteLine($"{Written}: {options.PropertyBaseline} ({Format(updated.Total)}%)");
       return 0;

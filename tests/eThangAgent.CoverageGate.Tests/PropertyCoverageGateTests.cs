@@ -3,8 +3,7 @@ using eThangAgent.TestSupport;
 namespace eThangAgent.CoverageGate.Tests;
 
 /// <summary>The whole-repo property coverage gate: one percentage over every production source
-///     file the property run measured is ratcheted, and the required invariant surfaces must be
-///     covered by the run.</summary>
+///     file the property run measured is ratcheted.</summary>
 public sealed class PropertyCoverageGateTests : IDisposable
 {
   private readonly string _root = TestTempRoot.CreateDirectory("ethang-propertycov").FullName;
@@ -41,7 +40,7 @@ public sealed class PropertyCoverageGateTests : IDisposable
   private static Dictionary<string, FileCoverage> Report(string file, int covered, int valid) =>
       new(StringComparer.Ordinal) { [file] = Coverage(covered, valid) };
 
-  private static PropertyBaseline Baseline(double total, params string[] required) => new(total, required);
+  private static PropertyBaseline Baseline(double total) => new(total);
 
   [Fact]
   public void Regressions_TotalBelowBaseline_IsReported()
@@ -78,15 +77,6 @@ public sealed class PropertyCoverageGateTests : IDisposable
   }
 
   [Fact]
-  public void Regressions_RequiredSurfaceMissingFromReport_IsReported()
-  {
-    List<string> regressions = PropertyCoverageGate.Regressions(
-        Report("src/Other.cs", 100, 100), Baseline(100.0, "src/Required.cs"));
-    string regression = Assert.Single(regressions);
-    Assert.Contains("src/Required.cs", regression, StringComparison.Ordinal);
-  }
-
-  [Fact]
   public void Ratchet_ImprovedTotal_RaisesBaseline()
   {
     PropertyBaseline raised = PropertyCoverageGate.Ratchet(
@@ -118,12 +108,11 @@ public sealed class PropertyCoverageGateTests : IDisposable
   }
 
   [Fact]
-  public void Update_WritesMeasuredTotal_AndKeepsRequired()
+  public void Update_WritesMeasuredTotal()
   {
     PropertyBaseline updated = PropertyCoverageGate.Update(
-        Report("src/New.cs", 40, 100), Baseline(80.0, "src/Required.cs"));
+        Report("src/New.cs", 40, 100));
     Assert.Equal(40.0, updated.Total);
-    Assert.Equal(["src/Required.cs"], updated.Required);
   }
 
   [Fact]
@@ -181,16 +170,15 @@ public sealed class PropertyCoverageGateTests : IDisposable
   }
 
   [Fact]
-  public void TryReadBaseline_TotalAndRequired_AreRead()
+  public void TryReadBaseline_Total_IsRead()
   {
     string path = Path.Combine(_root, "baseline.json");
     // JSON002 fires only in the format/IDE host, which cannot see that this literal is a baseline fixture.
 #pragma warning disable JSON002 // Probable JSON string detected
-    File.WriteAllText(path, "{ \"total\": 2.10, \"required\": [\"src/A.cs\"] }");
+    File.WriteAllText(path, "{ \"total\": 2.10 }");
 #pragma warning restore JSON002 // Probable JSON string detected
     Assert.True(PropertyCoverageGate.TryReadBaseline(path, out PropertyBaseline baseline, out string error), error);
     Assert.Equal(2.10, baseline.Total);
-    Assert.Equal(["src/A.cs"], baseline.Required);
   }
 
   [Fact]

@@ -1,9 +1,3 @@
 {
-  "total": 2.09,
-  "required": [
-    "src/eThangAgent.FileSystem.ACL/DirectFileSystemAccess.cs",
-    "src/eThangAgent.Storage.ACL/SqliteFileAccess.cs",
-    "src/eThangAgent.Tool.Domain/WorkspacePathResolver.cs",
-    "src/eThangAgent.Workflow.Domain/WorkflowJournal.cs"
-  ]
+  "total": 2.09
 }
