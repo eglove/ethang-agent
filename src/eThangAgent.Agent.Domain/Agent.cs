@@ -638,6 +638,16 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     return window;
   }
 
+  /// <summary>The serving model's context window in tokens, or null when it is unknown: the
+  ///     window the turn's tool results are budgeted against. The serving lookup is the answer
+  ///     when the pressure phase has already resolved it; the monitor's window and the config's
+  ///     are the fallbacks, in that order.</summary>
+  internal int? ContextWindowTokens(TurnState state)
+  {
+    ArgumentNullException.ThrowIfNull(state);
+    return state.ServingWindow ?? _contextMonitor?.Status.ContextWindow ?? Config.ContextWindow;
+  }
+
   /// <summary>Records one provider call's token accounting AND cost as TELEMETRY (issues
   ///     #270, #23), beside the reasoning trace and at the same safe point, under
   ///     <see cref="CancellationToken.None"/> — the usage of a turn about to be cancelled is

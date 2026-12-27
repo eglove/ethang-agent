@@ -119,7 +119,7 @@ public sealed class PolicyFunctionInvoker
   private object? Record(FunctionInvocationContext context, string name, string callId,
       string arguments, ITool tool, ToolResult executed)
   {
-    ToolResult result = ToolResultBudget.Apply(executed);
+    ToolResult result = ToolResultBudget.Apply(executed, _recorder.ContextWindowTokens);
     GuardOutcome outcome = _guard.Observe(
         name, ToolInvocationPolicy.CallIdentity(tool, arguments), result.IsError, result.Content);
     if (outcome.NudgeLine is { } nudge)

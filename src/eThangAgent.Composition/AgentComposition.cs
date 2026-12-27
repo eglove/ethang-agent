@@ -250,6 +250,10 @@ public static class AgentComposition
               sp.GetRequiredService<IFileSearchAccess>()),
           "Search the workspace for files by name pattern (Win32 glob: * and ?)."),
       new AgentToolBinding(
+          new GrepTool(ReadOnlyResolver(sp),
+              sp.GetRequiredService<IContentSearchAccess>()),
+          "Search the workspace's text files for lines matching a regular expression."),
+      new AgentToolBinding(
           new ComposeImageTool(sp.GetRequiredService<IImageCompositionAccess>(),
               sp.GetRequiredService<IImageStore>(),
               new SessionImageInputCapability(sp)),

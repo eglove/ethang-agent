@@ -6,7 +6,7 @@ name: Evals
 # pipeline (session, model call, scoring, report) that finishes in minutes on four cores.
 #
 # THE RUN FAILS ONLY WHEN A PROMPT PRODUCED NO SCORE (the server never came up, a turn
-# errored, the budget ran out). The score itself is reported, never gated: a 26B model's
+# errored, the budget ran out). The score itself is reported, never gated: a small model's
 # activation rate moves run to run, and a build that fails on that movement teaches nothing.
 on:
   schedule:
@@ -29,7 +29,7 @@ jobs:
   evals:
     name: Evals (local model)
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
 
     steps:
       - name: Checkout Code
@@ -60,9 +60,9 @@ jobs:
       - name: Download the model
         shell: pwsh
         run: |
-          $url = 'https://huggingface.co/ggml-org/gemma-4-26B-A4B-it-GGUF/resolve/main/gemma-4-26B-A4B-it-Q4_0.gguf'
-          curl.exe -sSL -o gemma-4-26B-A4B-it-Q4_0.gguf $url
-          Get-Item gemma-4-26B-A4B-it-Q4_0.gguf | Select-Object Name,Length | Format-List
+          $url = 'https://huggingface.co/ggml-org/gemma-4-12B-it-GGUF/resolve/main/gemma-4-12B-it-Q4_0.gguf'
+          curl.exe -sSL -o gemma-4-12B-it-Q4_0.gguf $url
+          Get-Item gemma-4-12B-it-Q4_0.gguf | Select-Object Name,Length | Format-List
 
       - name: Build the eval runner
         run: dotnet build tools/eThangAgent.Evals/eThangAgent.Evals.csproj -c Release --nologo
@@ -77,15 +77,15 @@ jobs:
       - name: Run evals
         shell: pwsh
         env:
-          ETHANG_EVAL_MODEL: gemma-4-26b-a4b-it-q4_0
-          ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '1200'
+          ETHANG_EVAL_MODEL: ggml-org/gemma-4-12B-it-GGUF:Q4_0
+          ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '2400'
           ETHANG_EVAL_PROMPT_IDS: ${{ github.event_name == 'pull_request' && 'G6,G1' || '' }}
           ETHANG_EVAL_WORKSPACE: ${{ runner.temp }}\eval-workspace
           ETHANG_EVAL_RESULTS: ${{ runner.temp }}\eval-results
         run: |
           $server = Start-Process -FilePath "$PWD\llama\llama-server.exe" -ArgumentList @(
-            '-m', 'gemma-4-26B-A4B-it-Q4_0.gguf',
-            '--alias', 'gemma-4-26b-a4b-it-q4_0',
+            '-m', 'gemma-4-12B-it-Q4_0.gguf',
+            '--alias', 'ggml-org/gemma-4-12B-it-GGUF:Q4_0',
             '--host', '127.0.0.1', '--port', '9931',
             '--ctx-size', '262144', '--jinja') -PassThru -NoNewWindow `
             -RedirectStandardOutput llama-server.log -RedirectStandardError llama-server.err
@@ -94,7 +94,7 @@ jobs:
           while (-not $ready -and (Get-Date) -lt $deadline -and -not $server.HasExited) {
             try {
               $models = Invoke-RestMethod -Uri 'http://127.0.0.1:9931/v1/models' -TimeoutSec 5
-              $ready = $models.data.id -contains 'gemma-4-26b-a4b-it-q4_0'
+              $ready = $models.data.id -contains 'ggml-org/gemma-4-12B-it-GGUF:Q4_0'
             } catch {
               $ready = $false
             }

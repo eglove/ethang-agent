@@ -65,6 +65,10 @@ public sealed class FilesViewViewModelTests : IDisposable
       LastQuery = query;
       return Task.FromResult(Outcome);
     }
+
+    public Task<Result<ContentSearchResult>> SearchRegexAsync(
+        string root, ContentRegexQuery query, ContentSearchLimits limits, CancellationToken ct = default)
+      => Task.FromResult(Outcome);
   }
 
   private FilesViewViewModel Build(

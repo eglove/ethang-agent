@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using eThangAgent.SharedKernel;
 using eThangAgent.TestSupport;
 using eThangAgent.ToolDomain;
@@ -6,7 +7,7 @@ namespace eThangAgent.FileSystem.ACL.Tests;
 
 /// <summary>Integration: the real DirectContentSearchAccess over real files — line matching,
 ///     exclusion pruning, the binary skip, and the caps.</summary>
-public sealed class DirectContentSearchAccessTests : IDisposable
+public sealed partial class DirectContentSearchAccessTests : IDisposable
 {
   private readonly string _root = Path.Combine(TestTempRoot.Root, "ethang-dcsa-" + Guid.NewGuid().ToString("N"));
 
@@ -31,6 +32,15 @@ public sealed class DirectContentSearchAccessTests : IDisposable
   }
 
   private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+  [GeneratedRegex("statusline\\w*", RegexOptions.IgnoreCase)]
+  private static partial Regex StatusLinePattern();
+
+  [GeneratedRegex("StatusLine")]
+  private static partial Regex ExactStatusLine();
+
+  [GeneratedRegex("needle")]
+  private static partial Regex Needle();
 
   [Fact]
   public async Task FindsMatchingLines_WithOneBasedLineNumbers()
@@ -188,5 +198,102 @@ public sealed class DirectContentSearchAccessTests : IDisposable
 
     _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
         search.SearchAsync(_root, "needle", ContentSearchLimits.Default, cancelled.Token));
+  }
+
+  [Fact]
+  public async Task RegexSearch_FindsLinesMatchingThePattern()
+  {
+    await File.WriteAllTextAsync(Path.Combine(_root, "App.cs"),
+        "var statusLine = 1;\nvar other = 2;\nvar StatusLineView = 3;\n", Ct);
+
+    DirectContentSearchAccess search = new();
+    Result<ContentSearchResult> result = await search.SearchRegexAsync(_root,
+        new ContentRegexQuery(StatusLinePattern()),
+        ContentSearchLimits.Default, Ct);
+
+    Assert.True(result.IsSuccess);
+    Assert.Equal(2, result.Value.Matches.Count);
+    Assert.Equal(1, result.Value.Matches[0].Line);
+    Assert.Equal(3, result.Value.Matches[1].Line);
+  }
+
+  [Fact]
+  public async Task RegexSearch_CaseSensitivePattern_MatchesOnlyExactCase()
+  {
+    await File.WriteAllTextAsync(Path.Combine(_root, "App.cs"), "statusLine\nStatusLine\n", Ct);
+
+    DirectContentSearchAccess search = new();
+    Result<ContentSearchResult> result = await search.SearchRegexAsync(_root,
+        new ContentRegexQuery(ExactStatusLine()), ContentSearchLimits.Default, Ct);
+
+    Assert.True(result.IsSuccess);
+    ContentMatch match = Assert.Single(result.Value.Matches);
+    Assert.Equal(2, match.Line);
+  }
+
+  [Fact]
+  public async Task RegexSearch_IncludeGlob_LimitsWhichFilesAreRead()
+  {
+    await File.WriteAllTextAsync(Path.Combine(_root, "App.cs"), "needle\n", Ct);
+    await File.WriteAllTextAsync(Path.Combine(_root, "notes.md"), "needle\n", Ct);
+
+    DirectContentSearchAccess search = new();
+    Result<ContentSearchResult> result = await search.SearchRegexAsync(_root,
+        new ContentRegexQuery(Needle(), includeFileName: "*.cs"),
+        ContentSearchLimits.Default, Ct);
+
+    Assert.True(result.IsSuccess);
+    ContentMatch match = Assert.Single(result.Value.Matches);
+    Assert.EndsWith("App.cs", match.Path, StringComparison.Ordinal);
+    Assert.Equal(1, result.Value.FilesScanned);
+  }
+
+  [Fact]
+  public async Task RegexSearch_GitignoreAtTheRoot_PrunesIgnoredPaths()
+  {
+    _ = Directory.CreateDirectory(Path.Combine(_root, "generated"));
+    _ = Directory.CreateDirectory(Path.Combine(_root, "src"));
+    await File.WriteAllTextAsync(Path.Combine(_root, ".gitignore"), "generated/\n*.log\n", Ct);
+    await File.WriteAllTextAsync(Path.Combine(_root, "src", "Keep.cs"), "needle\n", Ct);
+    await File.WriteAllTextAsync(Path.Combine(_root, "generated", "Skip.cs"), "needle\n", Ct);
+    await File.WriteAllTextAsync(Path.Combine(_root, "trace.log"), "needle\n", Ct);
+
+    DirectContentSearchAccess search = new();
+    Result<ContentSearchResult> result = await search.SearchRegexAsync(_root,
+        new ContentRegexQuery(Needle()), ContentSearchLimits.Default, Ct);
+
+    Assert.True(result.IsSuccess);
+    ContentMatch match = Assert.Single(result.Value.Matches);
+    Assert.EndsWith("Keep.cs", match.Path, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task RegexSearch_RespectGitignoreFalse_SearchesIgnoredPaths()
+  {
+    _ = Directory.CreateDirectory(Path.Combine(_root, "generated"));
+    await File.WriteAllTextAsync(Path.Combine(_root, ".gitignore"), "generated/\n", Ct);
+    await File.WriteAllTextAsync(Path.Combine(_root, "generated", "Skip.cs"), "needle\n", Ct);
+
+    DirectContentSearchAccess search = new();
+    Result<ContentSearchResult> result = await search.SearchRegexAsync(_root,
+        new ContentRegexQuery(Needle(), respectGitignore: false),
+        ContentSearchLimits.Default, Ct);
+
+    Assert.True(result.IsSuccess);
+    ContentMatch match = Assert.Single(result.Value.Matches);
+    Assert.EndsWith("Skip.cs", match.Path, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public async Task RegexSearch_NoGitignoreFile_SearchesEveryFile()
+  {
+    await File.WriteAllTextAsync(Path.Combine(_root, "a.txt"), "needle\n", Ct);
+
+    DirectContentSearchAccess search = new();
+    Result<ContentSearchResult> result = await search.SearchRegexAsync(_root,
+        new ContentRegexQuery(Needle()), ContentSearchLimits.Default, Ct);
+
+    Assert.True(result.IsSuccess);
+    _ = Assert.Single(result.Value.Matches);
   }
 }

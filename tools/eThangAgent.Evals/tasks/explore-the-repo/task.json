@@ -1,0 +1,7 @@
+{
+  "id": "explore-the-repo",
+  "category": "explore",
+  "prompt": "Somewhere under src/ a method decides what the status line shows for the context window. Write the path of the file that declares it (relative to the workspace root, with forward slashes) on the first line of answer.txt, and the method's name on the second line, with nothing else in the file.",
+  "verifier": "verify.ps1",
+  "budgetSeconds": 420
+}

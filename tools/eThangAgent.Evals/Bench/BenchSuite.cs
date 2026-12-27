@@ -78,7 +78,7 @@ internal static class BenchSuite
           string workspace = Path.Combine(runDir, "workspace");
           _ = Directory.CreateDirectory(Path.Combine(runDir, "tmp"));
           await File.WriteAllTextAsync(Path.Combine(runDir, "prompt.txt"), task.Prompt).ConfigureAwait(false);
-          task.Seed(workspace);
+          await task.SeedAsync(workspace).ConfigureAwait(false);
           await Console.Error.WriteLineAsync($"{task.Id} | {arm} | seed {seed} started").ConfigureAwait(false);
           BenchRun run = new(baseUrl, model, temperature, seed, Math.Min(budgetSeconds, task.BudgetSeconds));
           ArmOutcome outcome = await RunIsolatedAsync(jail, arm, workspace, runDir, run).ConfigureAwait(false);

@@ -179,12 +179,18 @@ public class AgentPressurePruneTests
   [Fact]
   public async Task Ceiling_FallbackPruneImpossible_StatesTheFailure_AndTheTurnContinues()
   {
-    // The turn's own tool produces a 400,000-character result: against the 200,000-token
-    // window (800,000-character budget, 40% target) the kept list is over target, and the only
-    // result large enough to compress is the one the model has just been handed.
+    // The turn's own tools produce three 150,000-character results in one batch: each is
+    // inside the per-result budget (a quarter of the 200,000-token window), and together they
+    // put the kept list over the 40% target with every candidate in the exchange the model has
+    // just been handed.
     LatePressureMonitor monitor = new(SmallWindow, 85.0, 170_000);
     ScriptedProvider provider = new(
-        Result.Success(new ModelResponse(null, [new ToolCallRequest("c1", "read", "{}")],
+        Result.Success(new ModelResponse(null,
+            [
+                new ToolCallRequest("c1", "read", "{}"),
+                new ToolCallRequest("c2", "read", "{}"),
+                new ToolCallRequest("c3", "read", "{}"),
+            ],
             Usage: new TokenUsage(170_000, 10))),
         Result.Success(new ModelResponse("done", [])),
         Result.Success(new ModelResponse("done again", [])));
@@ -193,7 +199,7 @@ public class AgentPressurePruneTests
     IReadOnlyList<Message> before = [.. conversation.Messages];
     List<string> systemMessages = [];
     Agent agent = new(provider, conversation, Config,
-        new ToolRegistry([new FakeTool("read", new string('c', 400_000))]),
+        new ToolRegistry([new FakeTool("read", new string('c', 150_000))]),
         new AgentOptions { ContextMonitor = monitor });
 
     Result<string> result = await agent.SendMessage("go",

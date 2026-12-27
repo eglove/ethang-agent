@@ -28,4 +28,9 @@
     <!-- The prompt set rides the build output so the runner reads the SAME file. -->
     <Content Include="prompts.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- A task's workspace is data the bench seeds, never source this runner compiles: a task
+         that models a C# repository carries .cs files of its own. -->
+    <Compile Remove="tasks/**/*.cs" />
+  </ItemGroup>
 </Project>

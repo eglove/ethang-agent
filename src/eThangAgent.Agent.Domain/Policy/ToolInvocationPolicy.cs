@@ -96,7 +96,7 @@ public sealed class ToolInvocationPolicy
   ///     mistake the unknown-tool message corrects.</summary>
   private static HashSet<string> ExecActionNames() =>
   [
-    "read", "write", "edit", "find_files", "web_fetch", "web_search", "mcp", "lsp", "docx", "pdf", "pptx",
+    "read", "write", "edit", "find_files", "grep", "web_fetch", "web_search", "mcp", "lsp", "docx", "pdf", "pptx",
     "compose_image", "db_schema", "db_query", "sqlite_query", "skill_view", "skill_list", "skill_search",
     "skill_lint", "skill_registry", "skill_invoke", "experiment", "context_edit", "git_status",
     "working_diff", "git_commit", "worktree", "command_output", "openrouter_management", "cycle_check",

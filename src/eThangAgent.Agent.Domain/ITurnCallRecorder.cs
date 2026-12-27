@@ -57,6 +57,10 @@ public interface ITurnCallRecorder
   /// <summary>The over-provisioned nudge, or null when it must stay quiet.</summary>
   string? BudgetNudgeLine(ToolResult result);
 
+  /// <summary>The serving model's context window in tokens, or null when it is unknown: the
+  ///     bound a tool result is sized against.</summary>
+  int? ContextWindowTokens { get; }
+
   /// <summary>True when the work has left this conversation: a launch the handoff asked for
   ///     started the successor, or a plan this session wrote has started.</summary>
   bool TurnMustEnd { get; }

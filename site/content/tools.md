@@ -17,6 +17,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | `write_markdown` | Normalize Markdown or write it to a workspace file |
 | `edit` | Replace exact text; apply multiple hunks atomically |
 | `find_files` | Find workspace files by name pattern |
+| `grep` | Search workspace text files for lines matching a regular expression; honours the workspace's `.gitignore` unless told not to |
 | `read_image` | Read a PNG or JPEG and attach it to the result |
 | `compose_image` | Draw a PNG from validated shapes and text |
 | `image_transform` | Resize, crop, rotate, convert, or inspect one image |

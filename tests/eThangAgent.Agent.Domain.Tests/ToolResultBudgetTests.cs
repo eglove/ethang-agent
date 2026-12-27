@@ -117,9 +117,50 @@ public class ToolResultBudgetTests
   }
 
   [Fact]
+  public void LimitBytes_IsAQuarterOfTheWindowAtFourBytesPerToken()
+  {
+    Assert.Equal(262_144, ToolResultBudget.LimitBytes(262_144));
+    Assert.Equal(2_048, ToolResultBudget.LimitBytes(2_048));
+    Assert.Equal(1_000_000, ToolResultBudget.LimitBytes(1_000_000));
+    Assert.Equal(ToolResultBudget.MaxBytes, ToolResultBudget.LimitBytes(4_000_000));
+  }
+
+  [Fact]
+  public void LimitBytes_UnknownOrNonPositiveWindow_IsTheFlatCeiling()
+  {
+    Assert.Equal(ToolResultBudget.MaxBytes, ToolResultBudget.LimitBytes(null));
+    Assert.Equal(ToolResultBudget.MaxBytes, ToolResultBudget.LimitBytes(0));
+    Assert.Equal(ToolResultBudget.MaxBytes, ToolResultBudget.LimitBytes(-1));
+  }
+
+  [Fact]
+  public void Apply_WithinTheFlatCeilingButOverTheWindow_IsRefused()
+  {
+    // 200 KiB of text is far under the 2 MiB ceiling and far over a quarter of an 8k window:
+    // the window is what decides, so the result is refused rather than admitted.
+    ToolResult result = new(new string('a', 200 * 1024), false, "exec");
+
+    ToolResult applied = ToolResultBudget.Apply(result, contextWindowTokens: 8192);
+
+    Assert.True(applied.IsError);
+    Assert.StartsWith("Error [ToolResultTooLarge]:", applied.Content, StringComparison.Ordinal);
+    Assert.Contains("8192-token context window", applied.Content, StringComparison.Ordinal);
+    Assert.Contains("line range", applied.Content, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Apply_AtTheWindowLimit_ReturnsTheSameInstance()
+  {
+    int limit = ToolResultBudget.LimitBytes(8192);
+    ToolResult result = new(new string('a', limit), false, "read");
+
+    Assert.Same(result, ToolResultBudget.Apply(result, contextWindowTokens: 8192));
+  }
+
+  [Fact]
   public async Task Turn_WithinBudgetToolResult_ReachesBothConsumersUntouched()
   {
-    string content = new('a', ToolResultBudget.MaxBytes);
+    string content = new('a', ToolResultBudget.LimitBytes(8192));
     ToolResult original = new(content, false, "read");
     Agent agent = BuildAgent(original);
     List<(string Full, ToolResult? Rich)> observed = [];

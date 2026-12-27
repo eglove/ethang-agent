@@ -76,6 +76,9 @@ internal sealed class TurnCallRecorder(Agent agent, Agent.TurnState state, TurnC
   /// <summary>The over-provisioned nudge, or null when it must stay quiet.</summary>
   public string? BudgetNudgeLine(ToolResult result) => agent.BudgetNudgeLine(result);
 
+  /// <summary>The serving model's context window in tokens, or null when it is unknown.</summary>
+  public int? ContextWindowTokens => agent.ContextWindowTokens(state);
+
   /// <summary>True when the work has left this conversation.</summary>
   public bool TurnMustEnd => Agent.TurnMustEnd;
 }

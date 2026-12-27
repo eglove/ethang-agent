@@ -10,7 +10,7 @@ public partial class ExecGuideTests
   [Fact]
   public void Guide_IsVersionedAndNonEmpty()
   {
-    Assert.Equal("2.32", ExecGuide.Version);
+    Assert.Equal("2.33", ExecGuide.Version);
     Assert.True(ExecGuide.Text.Length >= 500);
   }
 
@@ -323,6 +323,35 @@ public partial class ExecGuideTests
         Task.FromResult(Result.Success<IReadOnlyList<ExecParseError>>([]));
     public Task<ExecRunResult> ExecuteAsync(ExecProgram program, CancellationToken ct = default) =>
         Task.FromResult(new ExecRunResult(ExecRunStatus.Completed, "", []));
+  }
+
+  [Fact]
+  public void Guide_DirectsFindingThingsToTools_NotARecursiveWalk()
+  {
+    int start = ExecGuide.Text.IndexOf("### File system", StringComparison.Ordinal);
+    int end = ExecGuide.Text.IndexOf("### How an agent comes into existence", StringComparison.Ordinal);
+    Assert.True(start >= 0 && end > start, "File system section missing");
+    string section = ExecGuide.Text[start..end];
+
+    // A recursive GetFiles over the workspace walks gitignored build output and exhausts
+    // the context window; the guide sends content and name searches to the tools that
+    // prune it, and names the walk only to warn against returning one.
+    Assert.Contains("Tools.grep(", section, StringComparison.Ordinal);
+    Assert.Contains("Tools.find_files(", section, StringComparison.Ordinal);
+    Assert.Contains("Never return an unfiltered listing", section, StringComparison.Ordinal);
+    Assert.DoesNotContain("var files = Directory.EnumerateFiles(Workspace, \"*.cs\", SearchOption.AllDirectories);", section, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Guide_SaysThereIsNoShell()
+  {
+    int start = ExecGuide.Text.IndexOf("### Running external commands", StringComparison.Ordinal);
+    int end = ExecGuide.Text.IndexOf("### File system", StringComparison.Ordinal);
+    Assert.True(start >= 0 && end > start, "Running external commands section missing");
+    string section = ExecGuide.Text[start..end];
+
+    Assert.Contains("THERE IS NO SHELL", section, StringComparison.Ordinal);
+    Assert.Contains("literal argument, never interpreted", section, StringComparison.Ordinal);
   }
 
   [Fact]
