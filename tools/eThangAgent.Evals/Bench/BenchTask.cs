@@ -44,6 +44,30 @@ internal sealed record BenchTask(string Id, string Prompt, string Category, stri
     return tasks;
   }
 
+  /// <summary>The deadline for a task's own seed script.</summary>
+  private const int SeedTimeoutSeconds = 300;
+
+  /// <summary>Seeds the task's workspace: copies the starting files, then runs the task's own
+  ///     <c>seed.ps1</c> when it has one, so a task whose workspace is mostly generated noise
+  ///     keeps the repository small. A seed script that fails aborts the run, because a task
+  ///     that starts from a half-built workspace would score the wrong thing.</summary>
+  /// <param name="workspacePath">The fresh workspace directory to seed.</param>
+  public async Task SeedAsync(string workspacePath)
+  {
+    Seed(workspacePath);
+    string seedScript = Path.Combine(TaskDirectory, "seed.ps1");
+    if (!File.Exists(seedScript))
+    {
+      return;
+    }
+
+    (bool ok, string output) = await PowerShellScript.RunAsync(seedScript, workspacePath, SeedTimeoutSeconds).ConfigureAwait(false);
+    if (!ok)
+    {
+      throw new InvalidOperationException($"the seed script failed: {output}");
+    }
+  }
+
   /// <summary>Copies the task's starting workspace into <paramref name="workspacePath"/>, which
   ///     must not exist yet.</summary>
   /// <param name="workspacePath">The fresh workspace directory to seed.</param>

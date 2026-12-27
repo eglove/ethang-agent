@@ -49,7 +49,7 @@ internal static class BenchArms
       "You are a coding agent working in a workspace. Use the tools to complete the user's task.";
 
   /// <summary>The tools a minimal arm is given.</summary>
-  private static readonly string[] MinimalTools = ["read", "write", "edit", "find_files", "exec"];
+  private static readonly string[] MinimalTools = ["read", "write", "edit", "find_files", "grep", "exec"];
 
   /// <summary>Runs one arm on one task in <paramref name="workspacePath"/>.</summary>
   /// <param name="arm">The arm's name.</param>
