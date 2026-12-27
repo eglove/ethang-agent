@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Measurement instrument only: it is NOT part of eThangAgent.slnx (the
-         SkillActivationEval precedent - a diagnostic must not break the
+         eThangAgent.Evals precedent - a diagnostic must not break the
          solution gates), and it opts out of the repo-wide analyzer-as-error
          gate so the probe itself never blocks the build it measures. -->
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>

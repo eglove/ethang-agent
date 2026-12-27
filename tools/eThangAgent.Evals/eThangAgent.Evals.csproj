@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- Headless eval console: standalone instrument, NOT in eThangAgent.slnx (it must not
+         break the solution gates). Like ChildHost it suppresses the UI-host-only
+         ConfigureAwait rule. -->
+    <NoWarn>$(NoWarn);CA2007</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.AI.Evaluation" Version="11.1.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.Evaluation.Quality" Version="11.1.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.Evaluation.Reporting" Version="11.1.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="eThangAgent.Evals.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/eThangAgent.Composition/eThangAgent.Composition.csproj" />
+    <!-- The full-harness arm drives a real session, which runs its turn in the out-of-process
+         conversation host: the host rides the build output beside the runner. -->
+    <ProjectReference Include="../../src/eThangAgent.ChildHost/eThangAgent.ChildHost.csproj" />
+    <ProjectReference Include="../../src/eThangAgent.Storage.ACL/eThangAgent.Storage.ACL.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The prompt set rides the build output so the runner reads the SAME file. -->
+    <Content Include="prompts.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

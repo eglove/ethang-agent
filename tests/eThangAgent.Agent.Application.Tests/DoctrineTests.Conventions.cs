@@ -178,6 +178,36 @@ public sealed partial class DoctrineTests
         + string.Join(", ", violations));
   }
 
+  /// <summary>Every YAML file in the repository ends with exactly one newline: yamllint's
+  ///     empty-lines rule fails the YAML lint on a trailing blank line.</summary>
+  [Fact]
+  public void Conventions_YamlFiles_EndWithExactlyOneNewline()
+  {
+    string[] skippedDirectories = [".git", "bin", "obj", "node_modules", "dist", ".wrangler", "artifacts", "TestResults"];
+    List<string> violations = [];
+    IEnumerable<string> files = Directory.EnumerateFiles(RepoRoot(), "*.yml", SearchOption.AllDirectories)
+        .Concat(Directory.EnumerateFiles(RepoRoot(), "*.yaml", SearchOption.AllDirectories));
+    foreach (string file in files.OrderBy(f => f, StringComparer.Ordinal))
+    {
+      string relative = Path.GetRelativePath(RepoRoot(), file).Replace('\\', '/');
+      if (relative.Split('/').Any(part => skippedDirectories.Contains(part, StringComparer.Ordinal)))
+      {
+        continue;
+      }
+
+      string text = File.ReadAllText(file);
+      string ending = text[text.TrimEnd('\r', '\n').Length..];
+      if (ending is not ("\n" or "\r\n"))
+      {
+        violations.Add(relative);
+      }
+    }
+
+    Assert.True(violations.Count == 0,
+        "a YAML file that does not end with exactly one newline (yamllint fails on a trailing blank line): "
+        + string.Join(", ", violations));
+  }
+
   /// <summary>A property or fuzz test carries the Property trait, and a file carrying the trait uses
   ///     CsCheck or FsCheck: the trait makes the subset selectable and measurable, and an unearned
   ///     trait would take an example test into the property coverage run.</summary>

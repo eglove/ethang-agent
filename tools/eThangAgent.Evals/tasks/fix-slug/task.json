@@ -1,0 +1,7 @@
+{
+  "id": "fix-slug",
+  "category": "single-file-fix",
+  "prompt": "The slugify function in slug.py is wrong: it keeps punctuation and does not collapse runs of spaces. Fix it so that slugify('Hello, World!') returns 'hello-world', slugify('  Two   Spaces ') returns 'two-spaces', and slugify('Already-a-slug') returns 'already-a-slug'. Do not change the function's name or signature.",
+  "verifier": "verify.ps1",
+  "budgetSeconds": 420
+}
