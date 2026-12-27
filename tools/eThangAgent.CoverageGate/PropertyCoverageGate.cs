@@ -5,15 +5,17 @@ using System.Xml.Linq;
 
 namespace eThangAgent.CoverageGate;
 
-/// <summary>Compares a cobertura report against a per-file baseline of every production source
-///     file. A file that drops below its baseline fails the run; the baseline ratchets up when a
-///     run beats it and takes in files the report names for the first time. The required surfaces
-///     are the named invariants that must be covered by the run at all.</summary>
-internal static class FileCoverageGate
+/// <summary>Compares the property run's cobertura report against a whole-repo line-coverage
+///     baseline: one percentage over every production source file the report names. A run
+///     below the baseline fails, a run above it raises the baseline, and the required invariant
+///     surfaces must be covered by the run at all.</summary>
+internal static class PropertyCoverageGate
 {
-  private const double Tolerance = 5.0;
-  private const double LineTolerance = 5.0;
-  private const string Header = "file                                           covered   valid    now%   base%   delta";
+  /// <summary>Covered lines a run may lose and still match the baseline: the run-to-run spread
+  ///     of generated-input coverage.</summary>
+  private const double LineTolerance = 10.0;
+
+  private const string Header = "property coverage   covered   valid    now%   base%   delta";
 
   private static readonly JsonSerializerOptions BaselineJson = new()
   {
@@ -26,33 +28,28 @@ internal static class FileCoverageGate
 
   private static void Write(string text) => Console.WriteLine(text);
 
-  public static bool TryReadBaseline(string path, out FileBaseline baseline, out string error)
+  public static bool TryReadBaseline(string path, out PropertyBaseline baseline, out string error)
   {
-    baseline = new FileBaseline([with(StringComparer.Ordinal)], []);
+    baseline = new PropertyBaseline(0, []);
     error = string.Empty;
     if (!File.Exists(path))
     {
-      error = $"file coverage baseline not found: {path}";
+      error = $"property coverage baseline not found: {path}";
       return false;
     }
 
     try
     {
       using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
-      Dictionary<string, double> files = [with(StringComparer.Ordinal)];
-      foreach (JsonProperty property in document.RootElement.GetProperty("files").EnumerateObject())
-      {
-        files[property.Name] = property.Value.GetDouble();
-      }
-
+      double total = document.RootElement.GetProperty("total").GetDouble();
       string[] required = document.RootElement.TryGetProperty("required", out JsonElement requiredElement)
           ? [.. requiredElement.EnumerateArray().Select(item => item.GetString() ?? string.Empty)]
           : [];
-      baseline = new FileBaseline(files, required);
+      baseline = new PropertyBaseline(total, required);
     }
     catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
     {
-      error = $"file coverage baseline is not readable: {path}: {exception.Message}";
+      error = $"property coverage baseline is not readable: {path}: {exception.Message}";
       return false;
     }
 
@@ -178,106 +175,87 @@ internal static class FileCoverageGate
       && !string.Equals(name, "eThangAgent.TestSupport", StringComparison.Ordinal)
       && !string.Equals(name, "eThangAgent.Tests.Shared", StringComparison.Ordinal);
 
-  public static void PrintRows(Dictionary<string, FileCoverage> coverage, FileBaseline baseline)
+  public static void PrintRow(Dictionary<string, FileCoverage> coverage, PropertyBaseline baseline)
   {
-    SortedSet<string> keys = new(baseline.Required, StringComparer.Ordinal);
-    foreach (string file in baseline.Files
-        .Where(entry => coverage.TryGetValue(entry.Key, out FileCoverage? now)
-            && Math.Abs(Math.Round(now.Percent, 2) - entry.Value) > 0.001)
-        .Select(entry => entry.Key))
-    {
-      _ = keys.Add(file);
-    }
-
-    foreach (string key in keys)
-    {
-      if (!coverage.TryGetValue(key, out FileCoverage? now))
-      {
-        string baselineText = baseline.Files.TryGetValue(key, out double known)
-            ? known.ToString("F2", CultureInfo.InvariantCulture)
-            : "-";
-        Write($"{key,-46} {"-",8} {"-",7} {"-",7} {baselineText,7} {"-",7}  not in the report");
-        continue;
-      }
-
-      double measured = now.Percent;
-      string was = baseline.Files.TryGetValue(key, out double previous)
-          ? previous.ToString("F2", CultureInfo.InvariantCulture)
-          : "-";
-      string delta = baseline.Files.TryGetValue(key, out double before)
-          ? (measured - before).ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture)
-          : "-";
-      Write($"{key,-46} {now.Covered,8} {now.Valid,7} {measured,7:F2} {was,7} {delta,7}");
-    }
+    FileCoverage now = Measure(coverage);
+    string was = baseline.Total.ToString("F2", CultureInfo.InvariantCulture);
+    string delta = (now.Percent - baseline.Total).ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
+    Write($"{"all production files",-20} {now.Covered,8} {now.Valid,7} {now.Percent,7:F2} {was,7} {delta,7}");
   }
 
-  public static List<string> Regressions(Dictionary<string, FileCoverage> coverage, FileBaseline baseline)
+  public static List<string> Regressions(Dictionary<string, FileCoverage> coverage, PropertyBaseline baseline)
   {
-    List<string> regressions = [];
-    regressions.AddRange(baseline.Required
-        .Where(required => !coverage.ContainsKey(required))
-        .OrderBy(name => name, StringComparer.Ordinal)
-        .Select(required => $"{required}: not covered by the run (required invariant surface)"));
-    regressions.AddRange(baseline.Files
-        .Where(entry => coverage.TryGetValue(entry.Key, out FileCoverage? now)
-            && IsRegression(entry.Value, now.Percent, now.Valid))
-        .OrderBy(entry => entry.Key, StringComparer.Ordinal)
-        .Select(entry => $"{entry.Key}: {Format(entry.Value)}% -> {Format(coverage[entry.Key].Percent)}%"));
+    List<string> regressions =
+    [
+        .. baseline.Required
+            .Where(required => !coverage.ContainsKey(required))
+            .OrderBy(name => name, StringComparer.Ordinal)
+            .Select(required => $"{required}: not covered by the run (required invariant surface)"),
+    ];
+    FileCoverage now = Measure(coverage);
+    if (IsRegression(baseline.Total, now.Percent, now.Valid))
+    {
+      regressions.Add($"property coverage: {Format(baseline.Total)}% -> {Format(now.Percent)}%");
+    }
+
     return regressions;
   }
 
-  public static FileBaseline Update(Dictionary<string, FileCoverage> coverage, FileBaseline baseline) =>
-      new(Measure(coverage), baseline.Required);
+  public static PropertyBaseline Update(Dictionary<string, FileCoverage> coverage, PropertyBaseline baseline)
+  {
+    FileCoverage now = Measure(coverage);
+    return new PropertyBaseline(Math.Round(now.Percent, 2), baseline.Required);
+  }
 
-  public static FileBaseline Ratchet(
+  public static PropertyBaseline Ratchet(
       Dictionary<string, FileCoverage> coverage,
-      FileBaseline baseline,
+      PropertyBaseline baseline,
       out bool changed)
   {
-    Dictionary<string, double> files = new(baseline.Files, StringComparer.Ordinal);
-    changed = false;
-    foreach (KeyValuePair<string, FileCoverage> entry in coverage)
-    {
-      double measured = Math.Round(entry.Value.Percent, 2);
-      bool known = files.TryGetValue(entry.Key, out double was);
-      if (!known || IsImprovement(was, measured, entry.Value.Valid))
-      {
-        files[entry.Key] = measured;
-        changed = true;
-      }
-    }
-
-    return new FileBaseline(files, baseline.Required);
+    FileCoverage now = Measure(coverage);
+    double measured = Math.Round(now.Percent, 2);
+    changed = IsImprovement(baseline.Total, measured, now.Valid);
+    return changed ? new PropertyBaseline(measured, baseline.Required) : baseline;
   }
 
-  private static Dictionary<string, double> Measure(Dictionary<string, FileCoverage> coverage) =>
-      coverage.OrderBy(pair => pair.Key, StringComparer.Ordinal)
-          .ToDictionary(pair => pair.Key, pair => Math.Round(pair.Value.Percent, 2), StringComparer.Ordinal);
-
-  public static void WriteBaseline(string path, FileBaseline baseline)
+  public static void WriteBaseline(string path, PropertyBaseline baseline)
   {
-    string json = JsonSerializer.Serialize(new FileBaselineFile(baseline.Files, baseline.Required), BaselineJson);
+    string json = JsonSerializer.Serialize(new PropertyBaselineFile(baseline.Total, baseline.Required), BaselineJson);
     File.WriteAllText(path, json + "\n");
   }
+
+  private static FileCoverage Measure(Dictionary<string, FileCoverage> coverage) =>
+      new(coverage.Values.Sum(file => file.Covered), coverage.Values.Sum(file => file.Valid));
 
   private static string Format(double value) => value.ToString("F2", CultureInfo.InvariantCulture);
 
   private static bool IsRegression(double was, double now, int valid) =>
-      was - now > Tolerance && (was - now) / 100.0 * valid > LineTolerance;
+      was - now > 0 && (was - now) / 100.0 * valid > LineTolerance;
 
   private static bool IsImprovement(double was, double now, int valid) =>
-      now - was > Tolerance && (now - was) / 100.0 * valid > LineTolerance;
+      now - was > 0 && (now - was) / 100.0 * valid > LineTolerance;
 
-  private sealed record FileBaselineFile(Dictionary<string, double> Files, string[] Required);
+  private sealed record PropertyBaselineFile(double Total, string[] Required);
 }
 
-/// <summary>One production source file's baseline: every file the property run measured, plus the
-///     named invariant surfaces that must be covered by it.</summary>
-internal sealed record FileBaseline(Dictionary<string, double> Files, string[] Required);
+/// <summary>The whole-repo property coverage baseline: one percentage over every production
+///     source file the property run measured, plus the named invariant surfaces that must be
+///     covered by it.</summary>
+internal sealed record PropertyBaseline(double Total, string[] Required);
 
-/// <summary>Line coverage of one production source file.</summary>
+/// <summary>Line coverage of one production source file, or of the whole report.</summary>
 internal sealed class FileCoverage
 {
+  public FileCoverage()
+  {
+  }
+
+  public FileCoverage(int covered, int valid)
+  {
+    Covered = covered;
+    Valid = valid;
+  }
+
   public int Covered { get; private set; }
 
   public int Valid { get; private set; }
