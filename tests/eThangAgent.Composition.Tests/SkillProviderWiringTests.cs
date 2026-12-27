@@ -7,12 +7,12 @@ using Microsoft.Extensions.AI;
 
 namespace eThangAgent.Composition.Tests;
 
-/// <summary>The skill surface a turn actually carries: the provider's own tools, the system
-///     prompt it advertises into, and the load path a model takes to read a skill.
-///     <para>THE APPROVAL GATE IS THE FAILURE THIS CLASS EXISTS FOR. The runtime gates
-///     load_skill behind an approval prompt by default, and with no approval surface wired a
-///     gated call returns EMPTY text with no error - the model loads a skill and reads nothing.
-///     The tool names are asserted exactly, so a default that reappears fails here.</para>
+/// <summary>The skill surface a turn actually carries: the system prompt the provider advertises
+///     into, and the tools the turn offers.
+///     <para>ONE WAY TO READ A SKILL: the provider contributes the listing and no tools, so the
+///     turn advertises the harness's own tools and the instruction names skill_view inside
+///     exec. The tool names are asserted exactly, so a runtime tool that reappears fails here.
+///     </para>
 ///     <para>NO SKILL DIRECTORIES MEANS NO CHANGE: the provider contributes nothing, so the
 ///     request carries the harness prompt and the advertised tool surface and nothing else.
 ///     </para></summary>
@@ -38,19 +38,35 @@ public sealed class SkillProviderWiringTests : IDisposable
     }
   }
 
-  /// <summary>The runtime's three skill tools, and nothing else, arrive alongside the turn's
-  ///     own tools.</summary>
+  /// <summary>THE PROVIDER ADVERTISES, IT DOES NOT ADD TOOLS. The turn's surface is the
+  ///     harness's own tools and nothing else: the runtime's skill tools are never offered, so
+  ///     skill_view inside exec is the one way to read a skill.</summary>
   [Fact]
-  public async Task SkillsEnabledTurn_AdvertisesExactlyTheProvidersThreeTools()
+  public async Task SkillsEnabledTurn_AdvertisesOnlyTheHarnessTools()
   {
     WriteSkill(Path.Combine(_root, "release-notes"), "release-notes",
         "Write release notes for a shipped change.");
 
     Turn turn = await RunAsync([_root], script: []);
 
-    Assert.Equal(
-        ["exec", "load_skill", "read_skill_resource", "run_skill_script"],
-        turn.FirstCall.ToolNames);
+    Assert.Equal(["exec"], turn.FirstCall.ToolNames);
+  }
+
+  /// <summary>THE INSTRUCTION NAMES THE ONE ROUTE. The skills block tells the model to read a
+  ///     skill with skill_view inside exec, and never names a tool the turn does not offer.</summary>
+  [Fact]
+  public async Task SkillsEnabledTurn_InstructionNamesSkillView_AndNotTheRuntimesTools()
+  {
+    WriteSkill(Path.Combine(_root, "release-notes"), "release-notes",
+        "Write release notes for a shipped change.");
+
+    Turn turn = await RunAsync([_root], script: []);
+    string instructions = turn.FirstCall.Instructions ?? string.Empty;
+
+    Assert.Contains("skill_view", instructions, StringComparison.Ordinal);
+    Assert.DoesNotContain("load_skill", instructions, StringComparison.Ordinal);
+    Assert.DoesNotContain("read_skill_resource", instructions, StringComparison.Ordinal);
+    Assert.DoesNotContain("run_skill_script", instructions, StringComparison.Ordinal);
   }
 
   /// <summary>The skill's name and description are in the system prompt the model reads, and
@@ -69,41 +85,9 @@ public sealed class SkillProviderWiringTests : IDisposable
         StringComparison.Ordinal);
   }
 
-  /// <summary>load_skill with the schema's own parameter name returns the skill's body, which
-  ///     is the whole point of the gate being open.</summary>
-  [Fact]
-  public async Task LoadSkill_WithTheSchemasParameterName_ReturnsTheBody()
-  {
-    WriteSkill(Path.Combine(_root, "release-notes"), "release-notes",
-        "Write release notes for a shipped change.");
-    ChatMessage call = CallSkill("c1", "load_skill",
-        new Dictionary<string, object?> { ["skillName"] = "release-notes" });
-
-    Turn turn = await RunAsync([_root], script: [call, Answer("done")]);
-
-    Assert.Contains("THE-BODY-TEXT", turn.ToolResults, StringComparison.Ordinal);
-  }
-
-  /// <summary>The documented-but-wrong spelling is reported to the model as an argument
-  ///     failure rather than papered over, so the model corrects itself instead of reading an
-  ///     empty skill.</summary>
-  [Fact]
-  public async Task LoadSkill_WithTheDocumentedSpelling_IsReportedAsAnArgumentFailure()
-  {
-    WriteSkill(Path.Combine(_root, "release-notes"), "release-notes",
-        "Write release notes for a shipped change.");
-    ChatMessage call = CallSkill("c1", "load_skill",
-        new Dictionary<string, object?> { ["skill_name"] = "release-notes" });
-
-    Turn turn = await RunAsync([_root], script: [call, Answer("done")]);
-
-    Assert.DoesNotContain("THE-BODY-TEXT", turn.ToolResults, StringComparison.Ordinal);
-    Assert.Contains("Error", turn.ToolResults, StringComparison.Ordinal);
-  }
-
   /// <summary>No skill directories configured: the built-in skills still ship with the
-  ///     harness, so the request carries them and the provider's three tools. A build with no
-  ///     provider at all carries neither.</summary>
+  ///     harness, so the request carries them and no tools of the provider's own. A build with
+  ///     no provider at all carries neither.</summary>
   [Fact]
   public async Task NoSkillDirectories_AdvertisesTheBuiltInsAndNothingElse()
   {
@@ -194,12 +178,6 @@ public sealed class SkillProviderWiringTests : IDisposable
 
     return count;
   }
-
-  private static ChatMessage Answer(string text) => new(ChatRole.Assistant, text);
-
-  private static ChatMessage CallSkill(string callId, string name,
-      Dictionary<string, object?> arguments) =>
-      new(ChatRole.Assistant, [new FunctionCallContent(callId, name, arguments)]);
 
   /// <summary>The catalog the skill tools read, over the same directories the provider
   ///     advertises from.</summary>
