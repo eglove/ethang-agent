@@ -5,7 +5,9 @@ using System.Text.Json.Nodes;
 namespace FakeLspServer;
 
 /// <summary>A minimal Language Server: initialize, textDocument/documentSymbol, and
-///     textDocument/definition, answered from the file on disk. Everything else is answered
+///     textDocument/definition, answered from the file on disk. A <c>solution/open</c>
+///     notification is answered with the <c>workspace/projectInitializationComplete</c>
+///     announcement the Roslyn workspace model waits on. Everything else is answered
 ///     with the JSON-RPC method-not-found error.
 ///     <para>IT IS LANGUAGE-AGNOSTIC ON PURPOSE: a callable is any identifier immediately
 ///     followed by <c>(</c>, and a definition is the FIRST line in the file naming the
@@ -58,6 +60,12 @@ internal static class FakeServer
     JsonNode? id = root["id"];
     if (id is null)
     {
+      if (string.Equals(method, "solution/open", StringComparison.Ordinal))
+      {
+        await WriteAsync(output, gate, Notification("workspace/projectInitializationComplete"))
+            .ConfigureAwait(false);
+      }
+
       return false;
     }
 
@@ -93,6 +101,12 @@ internal static class FakeServer
     ["jsonrpc"] = "2.0",
     ["id"] = id.DeepClone(),
     ["result"] = result,
+  };
+
+  private static JsonObject Notification(string method) => new()
+  {
+    ["jsonrpc"] = "2.0",
+    ["method"] = method,
   };
 
   private static string PathOf(JsonNode root)

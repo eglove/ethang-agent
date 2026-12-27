@@ -16,7 +16,8 @@ namespace eThangAgent.Desktop.Tests;
 ///     real catalog and the real preference store with an install strategy that places the
 ///     in-repo stub server where the real resolver looks, so no download and no third-party
 ///     release page is involved and the daemon launches a real child process. The install root
-///     is the app's own cache directory, because that is the only root the daemon reads.
+///     is a per-test temp directory shared by the installer and the resolver, so the test never
+///     reads or writes the machine's own language-server cache.
 ///     </para>
 ///     <para>THE SERVE LEG RUNS OVER THE REAL PIPE THROUGH AN IN-PROCESS DAEMON, the shape the
 ///     diagnostics E2E already uses: the child daemon executable re-runs its restart hook on
@@ -64,12 +65,13 @@ public class LanguageServerE2ETests
   public async Task AWorkspaceHoldingOnlyRust_Prompts_AndSpawnsNothing()
   {
     string root = TestTempRoot.CreateDirectory("lsp-e2e-rust-prompt").FullName;
+    string installRoot = TestTempRoot.CreateDirectory("lsp-e2e-rust-prompt-install").FullName;
     try
     {
       _ = WriteRustWorkspace(root);
 
 #pragma warning disable CA2007 // 'await using' cannot carry ConfigureAwait.
-      await using E2E.HostHarness host = await StartAsync(root).ConfigureAwait(true);
+      await using E2E.HostHarness host = await StartAsync(root, installRoot).ConfigureAwait(true);
 #pragma warning restore CA2007
 
       LanguagePromptViewModel prompt = await WaitForPromptAsync(host).ConfigureAwait(true);
@@ -86,6 +88,7 @@ public class LanguageServerE2ETests
     finally
     {
       TryDelete(root);
+      TryDelete(installRoot);
     }
   }
 
@@ -93,12 +96,13 @@ public class LanguageServerE2ETests
   public async Task InstallAllOnThePrompt_InstallsRust_AndThePromptGoesAway()
   {
     string root = TestTempRoot.CreateDirectory("lsp-e2e-rust-install").FullName;
+    string installRoot = TestTempRoot.CreateDirectory("lsp-e2e-rust-install-install").FullName;
     try
     {
       _ = WriteRustWorkspace(root);
 
 #pragma warning disable CA2007 // 'await using' cannot carry ConfigureAwait.
-      await using E2E.HostHarness host = await StartAsync(root).ConfigureAwait(true);
+      await using E2E.HostHarness host = await StartAsync(root, installRoot).ConfigureAwait(true);
 #pragma warning restore CA2007
 
       LanguagePromptViewModel prompt = await WaitForPromptAsync(host).ConfigureAwait(true);
@@ -116,7 +120,7 @@ public class LanguageServerE2ETests
 
       // The language the prompt installed is served, from a real server process, over the
       // workspace's own pipe.
-      LspSymbolResult definition = await DefinitionAsync(root, ["rust"], RustFile(root), "greet").ConfigureAwait(true);
+      LspSymbolResult definition = await DefinitionAsync(root, installRoot, ["rust"], RustFile(root), "greet").ConfigureAwait(true);
       Assert.Equal(LspSymbolState.Ready, definition.State);
       Assert.Equal("rust", definition.LanguageId);
       Assert.Equal([DeclarationLine(RustSource, "greet")], [.. definition.Sites.Select(site => site.Line)]);
@@ -124,6 +128,7 @@ public class LanguageServerE2ETests
     finally
     {
       TryDelete(root);
+      TryDelete(installRoot);
     }
   }
 
@@ -131,13 +136,14 @@ public class LanguageServerE2ETests
   public async Task AWorkspaceHoldingCSharpAndRust_IsServedByTwoDistinctServerProcesses()
   {
     string root = TestTempRoot.CreateDirectory("lsp-e2e-two").FullName;
+    string installRoot = TestTempRoot.CreateDirectory("lsp-e2e-two-install").FullName;
     try
     {
       _ = WriteCSharpWorkspace(root);
       _ = WriteRustWorkspace(root);
 
 #pragma warning disable CA2007 // 'await using' cannot carry ConfigureAwait.
-      await using E2E.HostHarness host = await StartAsync(root).ConfigureAwait(true);
+      await using E2E.HostHarness host = await StartAsync(root, installRoot).ConfigureAwait(true);
 #pragma warning restore CA2007
 
       // C# is never offered: this app installs it without being asked.
@@ -147,8 +153,14 @@ public class LanguageServerE2ETests
       await prompt.InstallAllCommand.ExecuteAsync(null).ConfigureAwait(true);
       Assert.False(prompt.IsVisible);
 
+      // The C# server the app installs without being asked, through the same fake install
+      // the prompt used for Rust.
+      LspInstallResult csharpInstall = await Installer(host.Services, installRoot)
+          .InstallAsync("csharp", Ct).ConfigureAwait(true);
+      Assert.Equal(LspInstallOutcome.Installed, csharpInstall.Outcome);
+
       (LspSymbolResult rust, LspSymbolResult csharp, int processes) =
-          await DefinitionsAsync(root).ConfigureAwait(true);
+          await DefinitionsAsync(root, installRoot).ConfigureAwait(true);
 
       Assert.Equal(LspSymbolState.Ready, rust.State);
       Assert.Equal("rust", rust.LanguageId);
@@ -162,17 +174,18 @@ public class LanguageServerE2ETests
     finally
     {
       TryDelete(root);
+      TryDelete(installRoot);
     }
   }
 
-  /// <summary>Starts the harness over <paramref name="root"/> with the fake install strategy,
-  ///     a synchronous UI marshal (the prompt's detection pass is marshalled), and the app's own
-  ///     install root, which is the only root the daemon reads.</summary>
-  private static async Task<E2E.HostHarness> StartAsync(string root)
+  /// <summary>Starts the harness over <paramref name="root"/> with the fake install strategy
+  ///     and a synchronous UI marshal (the prompt's detection pass is marshalled), installing
+  ///     into <paramref name="installRoot"/>.</summary>
+  private static async Task<E2E.HostHarness> StartAsync(string root, string installRoot)
   {
     E2E.HostHarness host = new();
     host.ClaimHostsForCurrentTest();
-    host.LanguageInstallerFactory = Installer;
+    host.LanguageInstallerFactory = services => Installer(services, installRoot);
     host.UiMarshal = action => action();
     string workspaceId = "lsp-e2e-" + Guid.NewGuid().ToString("N");
     return await host.StartAsync(workspaceRoot: root, workspaceId: workspaceId).ConfigureAwait(true);
@@ -180,12 +193,12 @@ public class LanguageServerE2ETests
 
   /// <summary>The installer the prompt and the language-servers page both read: the container's
   ///     own catalog and preference store, with an install strategy that places the in-repo stub
-  ///     server where the real resolver looks.</summary>
-  private static LanguageServerInstaller Installer(IServiceProvider services) =>
+  ///     server under <paramref name="installRoot"/>.</summary>
+  private static LanguageServerInstaller Installer(IServiceProvider services, string installRoot) =>
       new(
           services.GetRequiredService<ILanguageServerCatalog>(),
           services.GetRequiredService<IAppPreferenceStore>(),
-          LspServerInstaller.DefaultRoot,
+          installRoot,
           new Dictionary<LspInstallKind, ILspInstallStrategy>
           {
             [LspInstallKind.Archive] = new StubInstallStrategy(),
@@ -240,10 +253,10 @@ public class LanguageServerE2ETests
 
   /// <summary>One language's definition answer, over the workspace's own pipe, from a real
   ///     server process started by an in-process daemon.</summary>
-  private static async Task<LspSymbolResult> DefinitionAsync(string root, string[] languages,
-      string path, string symbol)
+  private static async Task<LspSymbolResult> DefinitionAsync(string root, string installRoot,
+      string[] languages, string path, string symbol)
   {
-    (LspSymbolResult rust, LspSymbolResult csharp, int processes) = await DefinitionsAsync(root, languages, path, symbol)
+    (LspSymbolResult rust, LspSymbolResult csharp, int processes) = await DefinitionsAsync(root, installRoot, languages, path, symbol)
         .ConfigureAwait(true);
     _ = csharp;
     _ = processes;
@@ -254,7 +267,7 @@ public class LanguageServerE2ETests
   ///     named languages over the workspace's pipe, from real server processes, and reports how
   ///     many distinct processes served the workspace.</summary>
   private static async Task<(LspSymbolResult Rust, LspSymbolResult CSharp, int Processes)> DefinitionsAsync(
-      string root, string[]? languages = null, string? path = null, string? symbol = null)
+      string root, string installRoot, string[]? languages = null, string? path = null, string? symbol = null)
   {
     string[] served = languages ?? ["csharp", "rust"];
     string workspaceId = "lsp-e2e-serve-" + Guid.NewGuid().ToString("N");
@@ -262,7 +275,7 @@ public class LanguageServerE2ETests
     foreach (string language in served)
     {
       LspLanguageRow row = LspServerCatalog.ForLanguage(language)!;
-      string? resolved = new LspServerInstaller(LspServerInstaller.DefaultRoot,
+      string? resolved = new LspServerInstaller(installRoot,
           LspServerInstaller.DefaultStrategies()).ResolveInstalled(row);
       Assert.NotNull(resolved);
       launches.Add(new LspServerLaunch(row.LanguageId, resolved, row.Version));

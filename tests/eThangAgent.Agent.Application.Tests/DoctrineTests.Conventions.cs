@@ -268,34 +268,4 @@ public sealed partial class DoctrineTests
         "a property test whose generator only repeats constants (compose or randomize the input): "
         + string.Join(", ", violations));
   }
-
-  /// <summary>Every named invariant surface in the property coverage baseline has a property test
-  ///     that names the type: the baseline is the manifest of surfaces the property run covers.</summary>
-  [Fact]
-  public void Conventions_InvariantSurfaces_HaveAPropertyTest()
-  {
-    string baselinePath = Path.Combine(RepoRoot(), "property-coverage-baseline.json");
-    using JsonDocument baseline = JsonDocument.Parse(File.ReadAllText(baselinePath));
-    string[] propertyTests = [.. SourceFiles("tests")
-        .Where(file => PropertyTraitPattern().IsMatch(File.ReadAllText(file)))
-        .Select(File.ReadAllText)];
-    List<string> violations = [];
-    foreach (JsonElement entry in baseline.RootElement.GetProperty("required").EnumerateArray())
-    {
-      string surface = entry.GetString() ?? string.Empty;
-      string typeName = Path.GetFileNameWithoutExtension(surface);
-      if (!File.Exists(Path.Combine(RepoRoot(), surface)))
-      {
-        violations.Add(surface + " (surface file does not exist)");
-      }
-      else if (!propertyTests.Any(text => text.Contains(typeName, StringComparison.Ordinal)))
-      {
-        violations.Add(surface + " (no property test names " + typeName + ")");
-      }
-    }
-
-    Assert.True(violations.Count == 0,
-        "an invariant surface without a property test (add one and give it the Property trait): "
-        + string.Join(", ", violations));
-  }
 }

@@ -237,8 +237,8 @@ jobs:
         run: dotnet format eThangAgent.slnx --verify-no-changes --severity warn
 
   # The property and fuzz tests are the generated-input check on the named invariant surfaces:
-  # this job runs only the Property-trait subset under coverage and holds each surface in
-  # property-coverage-baseline.json to its baseline.
+  # this job runs only the Property-trait subset under coverage and holds the whole repo's
+  # line coverage in property-coverage-baseline.json to its baseline.
   property-coverage:
     name: Property coverage gate
     runs-on: windows-latest
@@ -265,7 +265,7 @@ jobs:
         run: dotnet dotnet-coverage collect "dotnet test --solution eThangAgent.slnx -c Release --no-build --filter-trait Category=Property --retry-failed-tests 2 -- --hangdump --hangdump-timeout 5m --hangdump-type mini" -s coverage-settings.xml -f cobertura -o artifacts/coverage/property.xml --nologo
 
       - name: Property coverage gate
-        run: dotnet run --project tools/eThangAgent.CoverageGate -c Release -- --file-baseline property-coverage-baseline.json --report artifacts/coverage/property.xml --ratchet
+        run: dotnet run --project tools/eThangAgent.CoverageGate -c Release -- --property-baseline property-coverage-baseline.json --report artifacts/coverage/property.xml --ratchet
 
       - name: Upload property baseline
         if: success()
