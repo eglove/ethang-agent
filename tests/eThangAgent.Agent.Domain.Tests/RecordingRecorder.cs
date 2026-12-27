@@ -65,5 +65,9 @@ internal sealed class RecordingRecorder : ITurnCallRecorder
 
   public string? BudgetNudgeLine(ToolResult result) => null;
 
+  /// <summary>Set by a test to stand in for the serving model's context window; null means
+  ///     unknown, which sizes a result against the flat ceiling alone.</summary>
+  public int? ContextWindowTokens { get; set; }
+
   public bool TurnMustEnd => EndTurnAfterCall;
 }
