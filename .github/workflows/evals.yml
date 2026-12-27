@@ -12,11 +12,6 @@ on:
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
-    inputs:
-      prompts:
-        description: 'Comma-separated prompt ids (blank runs every prompt)'
-        required: false
-        default: ''
   pull_request:
     paths:
       - 'tools/eThangAgent.Evals/**'
@@ -111,13 +106,13 @@ jobs:
         env:
           ETHANG_EVAL_MODEL: ornith-1.5-9b-q4_k_m
           ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '600'
-          ETHANG_EVAL_PROMPT_IDS: ${{ github.event_name == 'pull_request' && 'G6,G1' || inputs.prompts }}
+          ETHANG_EVAL_PROMPT_IDS: ${{ github.event_name == 'pull_request' && 'G6,G1' || '' }}
           ETHANG_EVAL_WORKSPACE: ${{ runner.temp }}\eval-workspace
           ETHANG_EVAL_RESULTS: ${{ runner.temp }}\eval-results
         run: |
           New-Item -ItemType Directory -Force -Path $env:ETHANG_EVAL_WORKSPACE | Out-Null
           dotnet run --project tools/eThangAgent.Evals -c Release --no-build -- `
-            $env:ETHANG_EVAL_WORKSPACE 'http://127.0.0.1:9931' $env:ETHANG_EVAL_RESULTS
+            skill-activation $env:ETHANG_EVAL_WORKSPACE 'http://127.0.0.1:9931' $env:ETHANG_EVAL_RESULTS
 
       - name: Generate the report
         if: success() || failure()

@@ -33,21 +33,11 @@ public class BenchTaskTests
   [Fact]
   public void SeedingATask_CopiesItsWorkspace()
   {
-    string root = Path.Combine(Path.GetTempPath(), "bench-seed-" + Guid.NewGuid().ToString("N"));
-    try
-    {
-      BenchTask task = BenchTask.LoadAll(TasksRoot()).First(t => t.Id == "fix-slug");
-      string workspace = Path.Combine(root, "workspace");
-      task.Seed(workspace);
+    BenchTask task = BenchTask.LoadAll(TasksRoot()).First(t => t.Id == "fix-slug");
+    string workspace = Path.Combine(TestSupport.TestTempRoot.CreateDirectory("bench-seed").FullName, "workspace");
 
-      Assert.True(File.Exists(Path.Combine(workspace, "slug.py")));
-    }
-    finally
-    {
-      if (Directory.Exists(root))
-      {
-        Directory.Delete(root, recursive: true);
-      }
-    }
+    task.Seed(workspace);
+
+    Assert.True(File.Exists(Path.Combine(workspace, "slug.py")));
   }
 }
