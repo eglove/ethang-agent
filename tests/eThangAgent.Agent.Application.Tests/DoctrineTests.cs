@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using YamlDotNet.RepresentationModel;
@@ -36,6 +37,12 @@ public sealed partial class DoctrineTests
 
   [GeneratedRegex(@"github\.event_name\s*!=\s*'([^']+)'", RegexOptions.CultureInvariant)]
   private static partial Regex EventNameInequality();
+
+  [GeneratedRegex(@"'--threshold-high',\s*(?<value>[^\r\n]+)", RegexOptions.CultureInvariant)]
+  private static partial Regex ThresholdHighPattern();
+
+  [GeneratedRegex(@"STRYKER_HIGH=\$\(\[math\]::Max\([^)]*\$minimum\)\)", RegexOptions.CultureInvariant)]
+  private static partial Regex DerivedThresholdHighPattern();
 
   [GeneratedRegex(@"using\s+eThangAgent\.Transport|eThangAgent\.Transport\.ACL")]
   private static partial Regex TransportReferencePattern();
@@ -939,6 +946,69 @@ public sealed partial class DoctrineTests
         + "(a skipped need skips the dependent job): " + string.Join("; ", violations));
   }
 
+  /// <summary>Stryker refuses to start when its high threshold is below its low one, and the
+  ///     mutation job passes a project's baseline as the low threshold: a high threshold fixed at
+  ///     80 failed the Capability job the moment the ratchet lifted its baseline to 96, before a
+  ///     single mutant ran. The high threshold follows the baseline, and every project the matrix
+  ///     mutates carries a baseline that is a percentage.</summary>
+  [Fact]
+  public void MutationWorkflow_ThresholdsNeverContradictABaseline()
+  {
+    YamlMappingNode root = LoadWorkflow(Path.Combine(RepoRoot(), ".github", "workflows", "ci.yml"));
+    YamlMappingNode job = MappingEntries(root, "jobs").Single(entry => entry.Name == "mutation").Node;
+    Dictionary<string, int> baselines = MutationBaselines();
+    List<string> violations = [.. BaselineViolations(job, baselines), .. ThresholdViolations(job, baselines)];
+    Assert.True(violations.Count == 0,
+        "the mutation job's thresholds contradict mutation-baseline.json, so Stryker refuses to run: "
+        + string.Join("; ", violations));
+  }
+
+  private static IEnumerable<string> BaselineViolations(YamlMappingNode job, Dictionary<string, int> baselines)
+  {
+    foreach ((string project, int minimum) in baselines.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+    {
+      if (minimum is < 0 or > 100)
+      {
+        yield return $"mutation-baseline.json holds {project} at {minimum}, not a percentage";
+      }
+    }
+
+    foreach (string project in MatrixProjects(job))
+    {
+      if (!baselines.ContainsKey(project))
+      {
+        yield return $"the mutation matrix mutates {project}, which mutation-baseline.json does not carry";
+      }
+    }
+  }
+
+  private static IEnumerable<string> ThresholdViolations(YamlMappingNode job, Dictionary<string, int> baselines)
+  {
+    Match high = ThresholdHighPattern().Match(StepRun(job, "Run Stryker"));
+    if (!high.Success)
+    {
+      yield return "the Run Stryker step passes no --threshold-high";
+      yield break;
+    }
+
+    string value = high.Groups["value"].Value.Trim().Trim('\'');
+    int highest = baselines.Count == 0 ? 0 : baselines.Values.Max();
+    if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int literal))
+    {
+      if (literal < highest)
+      {
+        yield return $"the Run Stryker step fixes --threshold-high at {literal}, below the highest baseline {highest}";
+      }
+
+      yield break;
+    }
+
+    if (value != "$env:STRYKER_HIGH" || !DerivedThresholdHighPattern().IsMatch(StepRun(job, "Resolve mutation scope")))
+    {
+      yield return "the Resolve mutation scope step does not derive STRYKER_HIGH from the project's baseline";
+    }
+  }
+
   /// <summary>The workflow's trigger names: the `on` key as a scalar, a sequence, or a mapping's keys.</summary>
   private static List<string> WorkflowEvents(YamlMappingNode root)
   {
@@ -1030,6 +1100,26 @@ public sealed partial class DoctrineTests
     return violations;
   }
 
+  private static Dictionary<string, int> MutationBaselines()
+  {
+    using JsonDocument document = JsonDocument.Parse(
+        File.ReadAllText(Path.Combine(RepoRoot(), "mutation-baseline.json")));
+    return document.RootElement.GetProperty("projects").EnumerateObject()
+        .ToDictionary(entry => entry.Name, entry => entry.Value.GetInt32(), StringComparer.Ordinal);
+  }
+
+  private static IEnumerable<string> MatrixProjects(YamlMappingNode job)
+      => Child(job, "strategy") is YamlMappingNode strategy
+          && Child(strategy, "matrix") is YamlMappingNode matrix
+          ? SequenceMappings(matrix, "include").Select(entry => Scalar(entry, "project")).OfType<string>()
+          : [];
+
+  private static string StepRun(YamlMappingNode job, string stepName)
+      => SequenceMappings(job, "steps")
+          .Where(step => Scalar(step, "name") == stepName)
+          .Select(step => Scalar(step, "run"))
+          .OfType<string>()
+          .SingleOrDefault() ?? string.Empty;
   private static YamlMappingNode LoadWorkflow(string file)
   {
     YamlStream stream = [];
