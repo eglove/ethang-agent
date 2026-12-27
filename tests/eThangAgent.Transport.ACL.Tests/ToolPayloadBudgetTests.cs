@@ -271,11 +271,14 @@ public sealed class ToolPayloadBudgetEmitterTests
   public async Task RunTurnAsync_ToolResultOverTheDisplayBudget_EmitsAPayloadTheSeamAccepts()
   {
     // A result inside the model-facing budget but far over the display budget: the shape
-    // the emitter is handed whenever a tool returns a large but usable body.
+    // the emitter is handed whenever a tool returns a large but usable body. The window is
+    // wide enough that a quarter of it clears the display budget, which is what makes a
+    // result both admissible and too large to frame.
     using ScriptedRootHost host = ScriptedRootHost.Start("done", [""],
         options: new ScriptedOptions(
             ToolCalls: [new ToolCallRequest("call-1", "probe", "{}")],
-            ToolResultContent: new string('x', 900_000)));
+            ToolResultContent: new string('x', 900_000),
+            ContextWindow: 1_000_000));
     List<RootTurnEvent> events = [];
 
     Result<string> result = await host.RunTurnAsync(

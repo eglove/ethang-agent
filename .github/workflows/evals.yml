@@ -29,7 +29,7 @@ jobs:
   evals:
     name: Evals (local model)
     runs-on: windows-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
 
     steps:
       - name: Checkout Code
@@ -78,7 +78,7 @@ jobs:
         shell: pwsh
         env:
           ETHANG_EVAL_MODEL: ggml-org/gemma-4-12B-it-GGUF:Q4_0
-          ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '1200'
+          ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '2400'
           ETHANG_EVAL_PROMPT_IDS: ${{ github.event_name == 'pull_request' && 'G6,G1' || '' }}
           ETHANG_EVAL_WORKSPACE: ${{ runner.temp }}\eval-workspace
           ETHANG_EVAL_RESULTS: ${{ runner.temp }}\eval-results

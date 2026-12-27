@@ -41,7 +41,10 @@ internal sealed record ScriptedOptions(
     IUsagePriceSource? UsagePrices = null,
     // The tool's own fault: a rig whose single tool throws, so a turn escapes its own tool
     // dispatch and the host's isolation catch is what answers it.
-    bool ToolFaults = false);
+    bool ToolFaults = false,
+    // The serving model's context window in tokens: the bound a tool result is sized
+    // against. Null is the rig's default window.
+    int? ContextWindow = null);
 
 #pragma warning disable CA1812 // Instantiated by the gate tests, not by this file.
 /// <summary>The optional mid-turn park a streaming test needs: an ASYNC hook that runs
@@ -119,7 +122,7 @@ internal sealed class ScriptedRootHost : IDisposable
         : new EmptyToolRegistry();
     ScriptedProvider provider = new(answer, deltas, betweenDeltas, providerError, park?.BetweenDeltas,
         options ?? new ScriptedOptions());
-    ModelConfig config = ModelConfig.Create("scripted/model", 4096, 0f, 200_000).Value!;
+    ModelConfig config = ModelConfig.Create("scripted/model", 4096, 0f, options?.ContextWindow ?? 200_000).Value!;
     AgentId rootId = AgentId.NewId();
     // The context accountant is wired exactly as production wires it (RootAgentHolder
     // builds one per resolved window): the loop's OnContextUpdate only fires when a
