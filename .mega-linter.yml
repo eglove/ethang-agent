@@ -43,7 +43,7 @@ SPELL_LYCHEE_FILTER_REGEX_EXCLUDE: "site/"
 # CDN, which lychee reports as a failure.
 SPELL_LYCHEE_ARGUMENTS: >-
   --exclude 'stargazers$' --exclude 'security/advisories/new$' --exclude 'x-access-token'
-  --exclude 'llama.cpp/releases/download' --exclude 'huggingface.co/.*/resolve'
+  --exclude 'llama.cpp/releases/download' --exclude 'huggingface.co/.*/resolve' --exclude '127\.0\.0\.1'
 
 # The benchmark task fixtures under tools/eThangAgent.Evals/tasks are data, not production code:
 # every workspace is a deliberately broken program the model is asked to fix, and every verifier
