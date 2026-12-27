@@ -4,7 +4,7 @@ using Microsoft.Agents.AI;
 namespace eThangAgent.SkillDomain;
 
 /// <summary>The skills the assembly embeds, as the runtime's own skill type: every non-manual
-///     built-in the catalog lists, carrying its body as the content load_skill returns.
+///     built-in the catalog lists, carrying its body as the skill body skill_view returns.
 ///     <para>THE BUILT-INS ARE ALWAYS ADVERTISED, because they ship with the harness rather
 ///     than with a workspace: a session that configured no skill directory still has them, and
 ///     a model that never learned they exist cannot use the harness's own procedures.</para>

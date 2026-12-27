@@ -115,7 +115,7 @@ public sealed class MafSkillSourceTests : IDisposable
     Assert.Equal(["shared", "other"], skills.Select(skill => skill.Frontmatter.Name));
   }
 
-  /// <summary>A skill's body is what load_skill returns, so the content the source
+  /// <summary>A skill's body is what skill_view returns, so the content the source
   ///     reports must carry the file's body.</summary>
   [Fact]
   public async Task SkillContent_CarriesTheFilesBody()

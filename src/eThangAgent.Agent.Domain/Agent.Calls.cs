@@ -17,7 +17,7 @@ public partial class Agent
   {
     ArgumentNullException.ThrowIfNull(response);
     _servingModelId = response.ServedModelId ?? Config.ModelId;
-    ReportUsage(new ModelRequest([.. Conversation.Messages], AdvertisedForTurn(state),
+    ReportUsage(new ModelRequest([.. Conversation.Messages], _turnPrefix.Tools,
         JoinInstructions(_turnPrefix.SystemPrompt, state.ProviderInstructions), _sessionId),
         response, callbacks);
     // The usage counts are recorded BEFORE the iteration advances: the safe point is the moment the

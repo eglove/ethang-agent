@@ -40,7 +40,8 @@ public sealed class ComposedSkillSurfaceTests
   }
 
   /// <summary>A session whose settings name a skill directory hands its turns a provider that
-  ///     advertises the skill that directory holds, with the runtime's three tools.
+  ///     advertises the skill that directory holds, names skill_view as the route to its body,
+  ///     and adds no tools of its own.
   ///     </summary>
   [Fact]
   public async Task SessionWithASkillDirectory_AdvertisesThatSkill()
@@ -69,9 +70,8 @@ public sealed class ComposedSkillSurfaceTests
       Assert.Contains("release-notes", context.Instructions, StringComparison.Ordinal);
       Assert.Contains("Write release notes for a shipped change.", context.Instructions,
           StringComparison.Ordinal);
-      Assert.Equal(
-          ["load_skill", "read_skill_resource", "run_skill_script"],
-          (context.Tools ?? []).Select(tool => tool.Name));
+      Assert.Contains("skill_view", context.Instructions, StringComparison.Ordinal);
+      Assert.False(context.Tools?.Any() ?? false);
     }
     finally
     {
@@ -99,9 +99,8 @@ public sealed class ComposedSkillSurfaceTests
 
       Assert.NotNull(context.Instructions);
       Assert.Contains("using-skills", context.Instructions, StringComparison.Ordinal);
-      Assert.Equal(
-          ["load_skill", "read_skill_resource", "run_skill_script"],
-          (context.Tools ?? []).Select(tool => tool.Name));
+      Assert.Contains("skill_view", context.Instructions, StringComparison.Ordinal);
+      Assert.False(context.Tools?.Any() ?? false);
     }
     finally
     {
