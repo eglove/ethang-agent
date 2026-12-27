@@ -3,8 +3,6 @@ using System.Globalization;
 using eThangAgent.AgentDomain;
 using eThangAgent.CapabilityDomain;
 using eThangAgent.Composition;
-using eThangAgent.ConversationDomain;
-using eThangAgent.Local.ACL;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
@@ -30,17 +28,13 @@ internal sealed record ArmOutcome(double WallSeconds, int ToolCalls, string? Err
 /// <param name="BudgetSeconds">The run's deadline.</param>
 internal sealed record BenchRun(string BaseUrl, string Model, float Temperature, int Seed, int BudgetSeconds);
 
-/// <summary>The three levels of harness a task is run under.
-///     <para><see cref="ChatOnly"/> is the model alone: the prompt, no tools, one answer.
-///     <see cref="Minimal"/> is a bare agent loop over the harness's own tool implementations -
+/// <summary>The two levels of harness a task is run under.
+///     <para><see cref="Minimal"/> is a bare agent loop over the harness's own tool implementations -
 ///     read, write, edit, find_files and exec - with a one-line system prompt and none of the
 ///     harness's scaffolding: no skills, no gates, no context management, no state or
 ///     workflows. <see cref="Full"/> is the harness unchanged.</para></summary>
 internal static class BenchArms
 {
-  /// <summary>The model alone, with no tools.</summary>
-  public const string ChatOnly = "chat-only";
-
   /// <summary>A bare loop with the core tools and a one-line prompt.</summary>
   public const string Minimal = "minimal";
 
@@ -48,7 +42,7 @@ internal static class BenchArms
   public const string Full = "full";
 
   /// <summary>Every arm, in the order a run reports them.</summary>
-  public static IReadOnlyList<string> All { get; } = [ChatOnly, Minimal, Full];
+  public static IReadOnlyList<string> All { get; } = [Minimal, Full];
 
   /// <summary>The one line a minimal arm is told.</summary>
   private const string MinimalSystemPrompt =
@@ -67,32 +61,10 @@ internal static class BenchArms
   public static Task<ArmOutcome> RunAsync(string arm, string prompt, string workspacePath,
       AgentSettings settings, AppDatabase database, BenchRun run) => arm switch
       {
-        ChatOnly => ChatOnlyAsync(prompt, run),
         Minimal => MinimalAsync(prompt, workspacePath, settings, database, run),
         Full => FullAsync(prompt, workspacePath, settings, database, run),
         _ => throw new ArgumentOutOfRangeException(nameof(arm), arm, "Unknown arm."),
       };
-
-  /// <summary>The model alone: one call, no tools.</summary>
-  private static async Task<ArmOutcome> ChatOnlyAsync(string prompt, BenchRun run)
-  {
-    using HttpClient http = new();
-    LocalModelProvider provider = new(http, new LocalServerConfiguration(run.BaseUrl));
-    ModelConfig config = Config(run);
-    ModelRequest request = new([new Message(Role.User, prompt, DateTimeOffset.UtcNow)]);
-    using CancellationTokenSource budget = new(TimeSpan.FromSeconds(run.BudgetSeconds));
-    Stopwatch clock = Stopwatch.StartNew();
-    try
-    {
-      Result<ModelResponse> response = await provider.SendAsync(config, request, budget.Token).ConfigureAwait(false);
-      return new ArmOutcome(clock.Elapsed.TotalSeconds, 0, response.IsSuccess ? null : response.Error.Message);
-    }
-    catch (OperationCanceledException)
-    {
-      return new ArmOutcome(clock.Elapsed.TotalSeconds, 0,
-          string.Create(CultureInfo.InvariantCulture, $"budget exhausted after {run.BudgetSeconds}s"));
-    }
-  }
 
   /// <summary>A bare agent loop: the core tools, a one-line prompt, no scaffolding.</summary>
   private static async Task<ArmOutcome> MinimalAsync(string prompt, string workspacePath,

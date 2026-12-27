@@ -6,6 +6,7 @@ using eThangAgent.Composition;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
 using eThangAgent.Storage.ACL;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace eThangAgent.Evals;
 
@@ -76,7 +77,8 @@ internal static class SessionRunner
 
       if (!result.IsSuccess)
       {
-        return new SessionOutcome([], null, $"[{result.Error.Code}] {result.Error.Message}", clock.Elapsed.TotalSeconds, ToolCalls(session));
+        string catalog = await CatalogStateAsync(session).ConfigureAwait(false);
+        return new SessionOutcome([], null, $"[{result.Error.Code}] {result.Error.Message} ({catalog})", clock.Elapsed.TotalSeconds, ToolCalls(session));
       }
 
       await session.Lifecycle.AppendExchangeAsync(
@@ -103,6 +105,23 @@ internal static class SessionRunner
         await session.Services.DisposeAsync().ConfigureAwait(false);
       }
     }
+  }
+
+  /// <summary>What the session's local catalog answers, for a failure that names the catalog:
+  ///     the entry count with each model's window, or the catalog's own refusal.</summary>
+  private static async Task<string> CatalogStateAsync(AgentSession session)
+  {
+    IModelProviderResolver resolver = session.Services.GetRequiredService<IModelProviderResolver>();
+    Result<IModelCatalog> catalog = resolver.Catalog(Providers.Local);
+    if (!catalog.IsSuccess)
+    {
+      return $"local catalog: [{catalog.Error.Code}] {catalog.Error.Message}";
+    }
+
+    Result<IReadOnlyList<ModelProviderEntry>> entries = await catalog.Value.GetAsync().ConfigureAwait(false);
+    return entries.IsSuccess
+        ? "local catalog: " + string.Join(", ", entries.Value.Select(entry => $"{entry.ModelId} (window {entry.ContextLength})"))
+        : $"local catalog read failed: [{entries.Error.Code}] {entries.Error.Message}";
   }
 
   /// <summary>How many tool calls the conversation carries.</summary>

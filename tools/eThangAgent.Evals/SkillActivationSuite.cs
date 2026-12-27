@@ -102,7 +102,7 @@ internal static class SkillActivationSuite
 
     await PrintScoreAsync(rows).ConfigureAwait(false);
     await Console.Out.WriteLineAsync($"results: {resultsRoot}").ConfigureAwait(false);
-    return rows.Any(row => row.Correct is null) ? FailedRunExitCode : 0;
+    return rows.Any(row => row.Correct is null || row.Errored) ? FailedRunExitCode : 0;
   }
 
   /// <summary>Runs one prompt in a fresh anchored session, evaluates it through the reporting
@@ -122,8 +122,8 @@ internal static class SkillActivationSuite
         BuildResponse(outcome),
         [new SkillActivationContext(prompt.Expected, prompt.ExpectNone, outcome.Error)]).ConfigureAwait(false);
     return result.TryGet(SkillActivationEvaluator.MetricName, out BooleanMetric? metric)
-        ? new RowResult(prompt.Id, metric.Value, metric.Reason ?? string.Empty)
-        : new RowResult(prompt.Id, null, "the evaluator returned no skill-activation metric");
+        ? new RowResult(prompt.Id, metric.Value, metric.Reason ?? string.Empty, outcome.Error is not null)
+        : new RowResult(prompt.Id, null, "the evaluator returned no skill-activation metric", outcome.Error is not null);
   }
 
   /// <summary>The response the evaluators score: the session's answer, with one skill_view
@@ -246,11 +246,12 @@ internal static class SkillActivationSuite
 }
 
 /// <summary>One scored row: the prompt's id, whether it matched its expectation (null when it
-///     could not be scored), and the evaluator's reason.</summary>
+///     could not be scored), the evaluator's reason, and whether the session itself failed.</summary>
 /// <param name="Id">The prompt's identifier.</param>
 /// <param name="Correct">Whether the row matched its expectation, or null when unscored.</param>
 /// <param name="Reason">The evaluator's reason.</param>
-internal sealed record RowResult(string Id, bool? Correct, string Reason)
+/// <param name="Errored">True when the session failed before it produced an answer.</param>
+internal sealed record RowResult(string Id, bool? Correct, string Reason, bool Errored)
 {
   /// <summary>The one-line console table row: id | PASS/fail | reason.</summary>
   public string SummaryLine => string.Create(CultureInfo.InvariantCulture,
