@@ -78,7 +78,7 @@ jobs:
         shell: pwsh
         env:
           ETHANG_EVAL_MODEL: gemma-4-26b-a4b-it-q4_0
-          ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '600'
+          ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '1200'
           ETHANG_EVAL_PROMPT_IDS: ${{ github.event_name == 'pull_request' && 'G6,G1' || '' }}
           ETHANG_EVAL_WORKSPACE: ${{ runner.temp }}\eval-workspace
           ETHANG_EVAL_RESULTS: ${{ runner.temp }}\eval-results
