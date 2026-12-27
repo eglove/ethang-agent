@@ -132,7 +132,7 @@ public sealed class MafSkillSource : AgentSkillsSource
       Directory.EnumerateFiles(folder).Any(path => Path.GetFileName(path) == SkillFileName);
 
   /// <summary>One skill file as the runtime's skill: the file's own name and description,
-  ///     and its whole text as the content load_skill returns. The runtime's file-skill type
+  ///     and its whole text as the skill body skill_view returns. The runtime's file-skill type
   ///     cannot be constructed from outside its assembly, so the shape is stated here.
   ///     </summary>
   internal sealed class SkillFile(string name, string description, string content, string path,

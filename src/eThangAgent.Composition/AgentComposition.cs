@@ -1069,9 +1069,9 @@ public static class AgentComposition
                 // The catalog lookup the pressure phase plans a prune against, so a backup
                 // model that serves an attempt is pruned against ITS window.
                 WindowSource: sp.GetRequiredService<IContextWindowSource>(),
-                // The session's skill surface: the runtime advertises the configured skills in
-                // the system prompt and serves load_skill from the same directories, so the
-                // harness's own listing provider is gone and a skill appears exactly once.
+                // The session's skill surface: the provider advertises the configured skills in
+                // the system prompt and names skill_view as the route to a body, so a skill
+                // appears exactly once and the model has one way to read it.
                 ContextProviders: sp.GetRequiredService<
                     Func<IReadOnlyList<Microsoft.Agents.AI.AIContextProvider>>>()),
             // The persisted root session id keys OpenRouter sticky sessions (prompt

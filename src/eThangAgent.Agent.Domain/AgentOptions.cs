@@ -90,12 +90,11 @@ public sealed record AgentOptions
   ///     vendor's own transport within one turn.</para></summary>
   public ModelWalkSource? ModelWalk { get; init; }
 
-  /// <summary>Context providers the runtime asks for the turn's instructions and tools. Null or
-  ///     empty means the turn asks none, so its request carries exactly the harness prompt and
-  ///     the advertised tool surface and nothing else.
-  ///     <para>A PROVIDER'S TOOLS ARE NOT THE TURN'S TOOL SURFACE. The runtime advertises what a
-  ///     provider contributes alongside the turn's own tools, and the turn's invoker passes a
-  ///     provider's function straight through, because the harness's registry never holds it.
+  /// <summary>Context providers the runtime asks for the turn's instructions. Null or empty
+  ///     means the turn asks none, so its request carries exactly the harness prompt and the
+  ///     advertised tool surface and nothing else.
+  ///     <para>A PROVIDER CONTRIBUTES INSTRUCTIONS AND NEVER A TOOL: the request advertises the
+  ///     registry's tools only, so every capability the model may reach is an exec action.
   ///     </para></summary>
   public IReadOnlyList<AIContextProvider>? ContextProviders { get; init; }
 

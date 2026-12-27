@@ -174,7 +174,7 @@ public partial class Agent
     // Snapshot, not view: Conversation.Messages is a live wrapper over the growing list, so handing
     // it out directly would let every consumer of this request (retries, logging, tests) read
     // messages added by later iterations.
-    ModelRequest request = new([.. Conversation.Messages], AdvertisedForTurn(state),
+    ModelRequest request = new([.. Conversation.Messages], _turnPrefix.Tools,
         JoinInstructions(_turnPrefix.SystemPrompt, state.ProviderInstructions), _sessionId);
     // The attempt's own provider and config when a walk entered an entry; the agent's own
     // otherwise, which is the single-model shape every unwired caller keeps.
