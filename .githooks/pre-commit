@@ -25,6 +25,13 @@ export PATH
 REPO="$(git rev-parse --show-toplevel)"
 cd "$REPO"
 
+# Block commits directly to master
+current_branch=$(git rev-parse --abbrev-ref HEAD)
+if [ "$current_branch" = "master" ]; then
+    echo "[pre-commit] Direct commits to 'master' are blocked. Please use a feature branch." >&2
+    exit 1
+fi
+
 if ! command -v editorconfig-checker >/dev/null 2>&1; then
     echo "[pre-commit] editorconfig-checker not on PATH - install it or bypass with --no-verify" >&2
     exit 1
