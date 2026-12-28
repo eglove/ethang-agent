@@ -14,7 +14,7 @@
 #
 # NOTE: checks run against working-tree bytes. If a file drifts from its LF blob
 # (CRLF tooling), the fix is: delete the file, then 'git checkout -- <file>'.
-
+#
 set -e
 PATH="/usr/bin:/mingw64/bin:$PATH"
 export PATH
@@ -91,3 +91,12 @@ fi
 
 echo "[pre-commit] OK"
 exit 0
+
+# --- Version bump check ----------------------------------------------------
+# Ensure that if Directory.Build.props is modified, the <Version> tag is updated.
+if git diff --cached --name-only | grep -q "Directory.Build.props"; then
+    if ! git diff --cached Directory.Build.props | grep -E "^<Version>"; then
+        echo "[pre-commit] Directory.Build.props was modified but <Version> tag seems not changed." >&2
+        exit 1
+    fi
+fi
