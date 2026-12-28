@@ -24,12 +24,24 @@ The interrupt action stops the current turn. The session remains open, and its t
 The **+** control adds another session in the workspace. A model can also launch an agent with `agent.launch`, and the launch states where the new agent goes.
 
 - **Beside you** (`requestedBy: "user"`): you asked for the agent, so it opens as a cell next to yours and you can see and steer it.
-- **In the background** (`requestedBy: "self"`): the model started the agent on its own initiative. It gets no cell, and its spend rolls into the statusline cost of the agent that started it — while the work runs and after the session is reopened.
+- **In the background** (`requestedBy: "self"`): the model started the agent on its own initiative. It gets no cell, and its spend rolls into the statusline cost of the agent that started it — while the work runs and after the session is reopened. It still shows in the rail's progress indicator and in **Running agents**, where you can open it in a cell, move it back to the background, or stop it.
 - **In your place**: at a context ceiling the agent hands its work to a successor, which takes over the cell the handoff came from. The old conversation stays on record in **Sessions**.
 
 A launched agent starts with the prompt it was given and inherits nothing from the caller's conversation. Each launch creates another session and host process. Use separate agents for independent work that benefits from a separate context.
 
 A workspace UI can also start a background agent with no cell or tab. See [Workspace UI context](/docs/workspace-ui-context) for that API.
+
+## Watch and stop running agents
+
+The ring at the bottom of the left rail turns while anything in the workspace is working — a cell's turn, a background agent, or a workflow run. Click it to open **Running agents**, which lists every live agent with its label, model, and current phase.
+
+Each row offers three actions:
+
+- **Open in cell** shows a background agent's progress in a cell of its tab. The agent keeps running; only where you see it changes.
+- **Move to background** closes a cell without stopping its agent. The session keeps running and stays listed in **Running agents**.
+- **Stop** force-stops the agent's current turn. The session stays open with its transcript.
+
+A model can stop any agent in the workspace by id with `agent.cancel`, including a background agent it launched.
 
 ## Read another agent's outcome
 

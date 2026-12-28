@@ -103,18 +103,21 @@
         </Button>
         <!-- The workspace's progress indicator: one ring for everything running, whatever
              started it. It sits above the close-workspace entry and stays in the rail at
-             rest, so the rail never reflows and the hover always has somewhere to land. -->
-        <Border x:Name="ActivityIndicator" DockPanel.Dock="Bottom"
-                Width="40" Height="34" Margin="0,2"
+             rest, so the rail never reflows and the hover always has somewhere to land.
+             It is also the way into the Running Agents view: one click lists what is
+             running and offers to open, background, or stop it. -->
+        <Button x:Name="ActivityIndicator" Classes="menu-item" DockPanel.Dock="Bottom"
+                Width="40" Height="34" Padding="0" Margin="0,2"
                 HorizontalAlignment="Center" Background="Transparent"
                 IsVisible="{Binding HasWorkspace}"
+                Command="{Binding OpenRunningAgentsCommand}"
                 ToolTip.Tip="{Binding Activity.Tooltip}">
           <views:ActivityRing x:Name="ActivityRing" Width="18" Height="18"
                               HorizontalAlignment="Center" VerticalAlignment="Center"
                               AgentsActive="{Binding Activity.HasAgents}"
                               WorkflowsActive="{Binding Activity.HasWorkflows}"
                               Classes.running="{Binding Activity.IsRunning}"/>
-        </Border>
+        </Button>
       </DockPanel>
     </Border>
 

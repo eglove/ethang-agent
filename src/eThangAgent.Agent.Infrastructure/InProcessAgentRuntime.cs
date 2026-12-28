@@ -274,6 +274,9 @@ public sealed class InProcessAgentRuntime : IAgentRuntime
   public IReadOnlyCollection<Guid> ActiveChildren()
       => [.. _active.Keys.Select(id => id.Value)];
 
+  /// <inheritdoc />
+  public bool Owns(AgentId agentId) => _active.ContainsKey(agentId);
+
   public void Interrupt(AgentId? agentId = null)
   {
     if (agentId is { } id)

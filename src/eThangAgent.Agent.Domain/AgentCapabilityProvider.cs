@@ -40,6 +40,7 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
     _clock = services.Clock;
     _progress = services.Progress;
     _launcher = services.Launcher;
+    _stopper = services.Stopper;
     _handlers = BuildHandlers();
   }
 
@@ -48,6 +49,7 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
   private readonly TimeProvider? _clock;
   private readonly AgentProgressLedger? _progress;
   private readonly IAgentLaunchCommand? _launcher;
+  private readonly IAgentStopCommand? _stopper;
   private readonly FrozenDictionary<string, ActionHandler> _handlers;
 
   public string Id => ProviderId;
@@ -93,7 +95,9 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
             ]),
       new("cancel", "Interrupt a running agent by id (the model-facing stop).",
             """
-            Cancels one RUNNING agent mid-run: the run's cancellation token fires, the loop repairs any half-finished tool batch, and the agent settles as interrupted - its partial transcript stays retrievable with agent.result, and agent.resume can restart it. A QUEUED agent (parked at the concurrency limit, no run yet) is removed from the queue and settles as failed reason=interrupted. Routed through the runtime's explicit-interrupt path (one of the three sanctioned cancellation sources). Fails to you: NotRunning (unknown id, or the agent already settled - nothing to cancel), NotAvailable (no runtime wired).
+            Cancels one RUNNING agent mid-run: the run's cancellation token fires, the loop repairs any half-finished tool batch, and the agent settles as interrupted - its partial transcript stays retrievable with agent.result, and agent.resume can restart it. A QUEUED agent (parked at the concurrency limit, no run yet) is removed from the queue and settles as failed reason=interrupted. Routed through the runtime's explicit-interrupt path (one of the three sanctioned cancellation sources).
+            ANY AGENT THE WORKSPACE RUNS IS ADDRESSABLE BY ID: a background agent you launched with requestedBy "self", a sibling in its own cell, and a child this session started alike. A background agent runs in a session of its own, so its stop goes through the app that holds every session; that is why the id alone is enough.
+            Fails to you: NotFound (no agent in this workspace has that id), NotRunning (the agent is idle or already settled - nothing to cancel), NotAvailable (no runtime or app wired to carry the stop).
             Output contract:
             interrupted id=<id>
             """,
@@ -178,7 +182,7 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
   ///     caller can follow up with agent.result.</summary>
   private async Task<CapabilityInvocationResult> Cancel(string json, CancellationToken ct)
   {
-    if (_runtime is null)
+    if (_runtime is null && _stopper is null)
     {
       return CapabilityInvocationResult.Fail(
           "Error [NotAvailable]: agent.cancel needs a runtime wired into this session's capability provider.");
@@ -199,14 +203,38 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
     // A QUEUED child is cancellable too (issue #238): it holds no slot yet, but it is
     // owned by the runtime and agent.cancel is the only surface that can stop it —
     // refusing here would leave a parked spawn with no way out but a blanket interrupt.
-    if (target.Value.Status is not (AgentStatus.Running or AgentStatus.Queued))
+    return target.Value.Status is AgentStatus.Running or AgentStatus.Queued
+        ? await StopAsync(id.Value, ct).ConfigureAwait(false)
+        : CapabilityInvocationResult.Fail(
+            $"Error [NotRunning]: agent {id.Value} is {StatusWord(target.Value.Status)}; nothing to cancel.");
+  }
+
+  /// <summary>Stops one agent already known to be running or queued: through this runtime when it
+  ///     owns the run, otherwise through the stop port.
+  ///     <para>AN AGENT THIS RUNTIME DOES NOT OWN runs in another container - a background agent
+  ///     the shell launched, a sibling in its own host - so an interrupt here would be a silent
+  ///     no-op. The stop port is the shell that holds every session, and its refusal is the
+  ///     answer.</para></summary>
+  /// <param name="id">The agent to stop.</param>
+  /// <param name="ct">Cancellation.</param>
+  private async Task<CapabilityInvocationResult> StopAsync(AgentId id, CancellationToken ct)
+  {
+    if (_runtime is { } runtime && runtime.Owns(id))
     {
-      return CapabilityInvocationResult.Fail(
-          $"Error [NotRunning]: agent {id.Value} is {StatusWord(target.Value.Status)}; nothing to cancel.");
+      runtime.Interrupt(id);
+      return CapabilityInvocationResult.Ok($"interrupted id={id}");
     }
 
-    _runtime.Interrupt(id.Value);
-    return CapabilityInvocationResult.Ok($"interrupted id={id.Value}");
+    if (_stopper is not null)
+    {
+      Result<AgentId> stopped = await _stopper.StopAsync(id, ct).ConfigureAwait(false);
+      return stopped.IsSuccess
+          ? CapabilityInvocationResult.Ok($"interrupted id={stopped.Value}")
+          : CapabilityInvocationResult.Fail($"Error [{stopped.Error.Code}]: {stopped.Error.Message}");
+    }
+
+    _runtime?.Interrupt(id);
+    return CapabilityInvocationResult.Ok($"interrupted id={id}");
   }
 
   private async Task<CapabilityInvocationResult> Status(string json, CancellationToken ct)

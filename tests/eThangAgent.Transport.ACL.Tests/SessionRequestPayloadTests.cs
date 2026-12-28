@@ -36,8 +36,39 @@ public class SessionRequestPayloadTests
         .OrderBy(n => n, StringComparer.Ordinal)];
 
     Assert.Equal(
-        ["Choice", "Label", "Placement", "Prompt", "RequestId", "WorkspaceId"],
+        ["Choice", "Label", "Placement", "Prompt", "RequestId", "StopAgentId", "WorkspaceId"],
         members);
+  }
+
+  /// <summary>A STOP REQUEST NAMES THE AGENT TO STOP and carries no prompt: the app starts
+  ///     nothing, stops the agent that id names, and answers with the same id.</summary>
+  [Fact]
+  public void SessionRequestPayload_StopRequest_RoundTripsAndNamesTheAgent()
+  {
+    SessionRequestPayload payload = new("req-stop", string.Empty)
+    {
+      StopAgentId = "0f8fad5b-d9cb-469f-a165-70867728950e",
+    };
+
+    string json = JsonSerializer.Serialize(payload);
+    SessionRequestPayload? parsed = JsonSerializer.Deserialize<SessionRequestPayload>(json);
+
+    Assert.NotNull(parsed);
+    Assert.Equal(payload, parsed);
+    Assert.Equal(payload.StopAgentId, parsed.StopAgentId);
+    Assert.Equal(string.Empty, parsed.Prompt);
+  }
+
+  /// <summary>A LAUNCH OMITS THE STOP MEMBER FROM THE WIRE, so a launch's serialized form is
+  ///     unchanged by the stop request existing.</summary>
+  [Fact]
+  public void SessionRequestPayload_Launch_OmitsTheStopMember()
+  {
+    SessionRequestPayload payload = new("req-launch", "go");
+
+    string json = JsonSerializer.Serialize(payload);
+
+    Assert.DoesNotContain("StopAgentId", json, StringComparison.Ordinal);
   }
 
   /// <summary>WHERE THE NEW SESSION GOES TRAVELS AS ITS OWN MEMBER: a sibling cell, the

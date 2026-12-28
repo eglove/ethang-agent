@@ -71,7 +71,7 @@ Tools validate their inputs and return expected failures as tool results. The ex
 | `agent.status` | Read an agent's current state and recent activity |
 | `agent.result` | Read a settled agent's final report |
 | `agent.resume` | Resume a settled agent with another message |
-| `agent.cancel` | Interrupt a running agent |
+| `agent.cancel` | Stop any agent in the workspace by id — a cell, a background agent, or a child you started |
 
 ## Workflows
 

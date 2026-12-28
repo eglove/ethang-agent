@@ -16,10 +16,13 @@ namespace eThangAgent.AgentDomain;
 /// <param name="Launcher">Optional port that starts an agent (issue #338). Null leaves
 ///     agent.launch unavailable rather than appearing to start something: a host that
 ///     cannot create a session must say so, not report a launch that never happened.</param>
+/// <param name="Stopper">Optional port that stops an agent this session's own runtime does
+///     not own. Null leaves agent.cancel reaching only the agents this runtime owns.</param>
 
 public sealed record AgentProviderServices(
     IAgentQueries Queries,
     IAgentRuntime? Runtime = null,
     TimeProvider? Clock = null,
     AgentProgressLedger? Progress = null,
-    IAgentLaunchCommand? Launcher = null);
+    IAgentLaunchCommand? Launcher = null,
+    IAgentStopCommand? Stopper = null);

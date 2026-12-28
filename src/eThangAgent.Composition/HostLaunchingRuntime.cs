@@ -384,6 +384,9 @@ public sealed class HostLaunchingRuntime : IAgentRuntime, IAsyncDisposable
   /// <inheritdoc />
   public void InterruptSubtree(AgentId rootOfSubtree) => RuntimeFor(rootOfSubtree)?.InterruptSubtree(rootOfSubtree);
 
+  /// <inheritdoc />
+  public bool Owns(AgentId agentId) => RuntimeFor(agentId) is not null || _settling.ContainsKey(agentId.Value);
+
   /// <summary>Interrupts one agent (or every agent this host launched). Cancelling a PARKED
   ///     agent withdraws it from the park queue and completes its settle source, so its waiter
   ///     never hangs on a run that will not happen.</summary>
