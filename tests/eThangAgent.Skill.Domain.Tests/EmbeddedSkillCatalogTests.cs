@@ -1,9 +1,10 @@
+using System.Text.RegularExpressions;
 using eThangAgent.SharedKernel;
 using eThangAgent.SkillDomain;
 
 namespace eThangAgent.Skill.Domain.Tests;
 
-public class EmbeddedSkillCatalogTests
+public partial class EmbeddedSkillCatalogTests
 {
   private readonly EmbeddedSkillCatalog _catalog = new();
 
@@ -224,6 +225,9 @@ public class EmbeddedSkillCatalogTests
     Assert.Contains("A review step always launches a new agent", r.Value.Body, StringComparison.Ordinal);
   }
 
+  [GeneratedRegex("`([a-z][a-z0-9]*(?:-[a-z0-9]+)*)`")]
+  private static partial Regex BacktickedSkillName();
+
   /// <summary>The text of one <c>##</c> section, from its heading to the next one, so an
   ///     assertion cannot be satisfied by prose in another section.</summary>
   private static string Section(string body, string heading)
@@ -290,6 +294,34 @@ public class EmbeddedSkillCatalogTests
     int presentIndex = body.IndexOf("Before starting work, present the user with what you will do", StringComparison.Ordinal);
     int gateIndex = body.IndexOf("Implementation does not begin until the user approves the plan", StringComparison.Ordinal);
     Assert.True(gateIndex > presentIndex, "the approval gate must follow the instruction to present the plan");
+  }
+
+  /// <summary>The plan skill hooks into the rest of the built-in skills: it names the loop's
+  ///     router and the skills that carry the legs after the plan. A renamed or retired skill
+  ///     would leave a dangling pointer, so every skill name it cites must resolve.</summary>
+  [Fact]
+  public async Task PlanSkill_Routes_To_The_Loop_And_Every_Skill_It_Names_Exists()
+  {
+    Result<IReadOnlyList<SkillDefinition>> all = await _catalog.ListAsync(TestContext.Current.CancellationToken);
+    Assert.True(all.IsSuccess);
+    HashSet<string> names = new(all.Value.Select(s => s.Name), StringComparer.Ordinal);
+
+    Result<SkillDefinition> plan = await _catalog.GetAsync("plan", ct: TestContext.Current.CancellationToken);
+    Assert.True(plan.IsSuccess);
+    string body = plan.Value.Body;
+
+    Assert.Contains("`scientific-method`", body, StringComparison.Ordinal);
+    Assert.Contains("`writing-workflows`", body, StringComparison.Ordinal);
+    Assert.Contains("`reviewing-workflows`", body, StringComparison.Ordinal);
+    Assert.Contains("`experiment-driven-development`", body, StringComparison.Ordinal);
+    Assert.Contains("`verification-before-completion`", body, StringComparison.Ordinal);
+    Assert.Contains("`finishing-a-development-branch`", body, StringComparison.Ordinal);
+
+    string[] cited = [.. BacktickedSkillName().Matches(body)
+        .Select(m => m.Groups[1].Value)
+        .Distinct(StringComparer.Ordinal)];
+    Assert.NotEmpty(cited);
+    Assert.All(cited, name => Assert.Contains(name, names));
   }
 
   [Fact]
