@@ -31,8 +31,8 @@
     <PackageReference Include="AvaloniaEdit.TextMate" Version="12.0.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Lucide.Avalonia" Version="0.2.36" />
-    <PackageReference Include="MarkView.Avalonia" Version="12.5.0" />
-    <PackageReference Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.5.0" />
+    <PackageReference Include="MarkView.Avalonia" Version="12.5.1" />
+    <PackageReference Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.5.1" />
   </ItemGroup>
   <ItemGroup>
     <!-- THE LAUNCHER'S OWN DEPENDENCY MANIFEST, carried into the output of the app that

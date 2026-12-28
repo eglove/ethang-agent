@@ -70,8 +70,8 @@
     <PackageReference Include="AvaloniaEdit.TextMate" Version="12.0.0" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="Lucide.Avalonia" Version="0.2.36" />
-    <PackageReference Include="MarkView.Avalonia" Version="12.5.0" />
-    <PackageReference Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.5.0" />
+    <PackageReference Include="MarkView.Avalonia" Version="12.5.1" />
+    <PackageReference Include="MarkView.Avalonia.SyntaxHighlighting" Version="12.5.1" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="11.0.1" />
   </ItemGroup>
   <!-- THE DEPLOYMENT IS ONE FOLDER OF APPS, AND ONE FRAMEWORK SET DECIDES WHICH ASSEMBLIES
