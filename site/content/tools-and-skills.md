@@ -19,6 +19,8 @@ A skill contains instructions for a kind of task. Debugging, test-driven develop
 
 Skills can ship with the harness, apply to every workspace, or belong to one workspace. When a task matches a skill, the model reads it with `skill_view` before relying on it. You can also name a skill explicitly; a named skill loads even when it was not listed automatically. The message tells the model which skill you named and whether the conversation already holds it, so a skill named twice is not read twice.
 
+Skills can route to one another. The plan skill presents proposed work for your approval and names the skills that carry the rest of the loop, so nothing starts until you approve the route.
+
 ## Installing from a repository
 
 Give the agent a repository address and it installs what the repository carries, at the global scope or the workspace's:
