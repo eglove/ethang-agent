@@ -24,7 +24,6 @@
       "tests/eThangAgent.Mcp.ACL.Tests/eThangAgent.Mcp.ACL.Tests.csproj",
       "tests/eThangAgent.Model.Domain.Tests/eThangAgent.Model.Domain.Tests.csproj",
       "tests/eThangAgent.MutationGate.Tests/eThangAgent.MutationGate.Tests.csproj",
-      "tests/eThangAgent.Release.Tests/eThangAgent.Release.Tests.csproj",
       "tests/eThangAgent.CoverageGate.Tests/eThangAgent.CoverageGate.Tests.csproj",
       "tests/eThangAgent.OpenRouter.ACL.Tests/eThangAgent.OpenRouter.ACL.Tests.csproj",
       "tests/eThangAgent.PDF.ACL.Tests/eThangAgent.PDF.ACL.Tests.csproj",
@@ -41,7 +40,8 @@
       "tests/eThangAgent.Workflow.Domain.Tests/eThangAgent.Workflow.Domain.Tests.csproj",
       "tests/eThangAgent.Workflow.ACL.Tests/eThangAgent.Workflow.ACL.Tests.csproj",
       "tests/eThangAgent.WorkspaceUi.ACL.Tests/eThangAgent.WorkspaceUi.ACL.Tests.csproj",
-      "tests/eThangAgent.Vision.ACL.Tests/eThangAgent.Vision.ACL.Tests.csproj"
+      "tests/eThangAgent.Vision.ACL.Tests/eThangAgent.Vision.ACL.Tests.csproj",
+      "tests/eThangAgent.Release.Tests/eThangAgent.Release.Tests.csproj"
     ]
   }
 }

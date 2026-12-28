@@ -50,7 +50,7 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      # One runner carries a quarter of the batch: the whole filter is 36 test projects, and
+      # One runner carries a quarter of the batch: the whole filter is 40 test projects, and
       # sixteen minutes of tests on four cores is the wall clock of the whole run.
       - name: Write the shard solution filter
         shell: pwsh
