@@ -12,6 +12,7 @@ on:
     branches:
       - main
       - master
+  merge_group:
   schedule:
     - cron: "31 4 * * 1"
 
