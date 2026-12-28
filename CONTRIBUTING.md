@@ -21,8 +21,10 @@ Security reports do not go in the issue tracker: follow [SECURITY.md](SECURITY.m
    the documentation site build.
 4. The workflow approves a pull request it did not open once every check on it is
    green; a pull request the workflow opened is approved by the maintainer. The
-   maintainer merges it. It is squashed, so one pull request is one commit on
-   `master`.
+   approval arms auto-merge, which adds the pull request to the merge queue. The
+   queue builds the pull request on the latest `master` with the pull requests
+   ahead of it, runs the required checks on that merge group, and merges it
+   squashed, so one pull request is one commit on `master`.
 
 ## Running the gates locally
 
