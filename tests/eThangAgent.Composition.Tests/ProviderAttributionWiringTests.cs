@@ -129,7 +129,7 @@ public class ProviderAttributionWiringTests
           TestContext.Current.CancellationToken).ConfigureAwait(true);
 
       Assert.True(result.IsSuccess, result.Error?.Message);
-      Assert.Equal("https://github.com/eglove/ethang-agent", server.Referer);
+      Assert.Equal("https://github.com/eThang-Org/ethang-agent", server.Referer);
       Assert.Equal("eThang Agent", server.Title);
       Assert.Equal("programming-app", server.Categories);
     }

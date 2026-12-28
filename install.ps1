@@ -23,7 +23,7 @@ Leave the user PATH alone.
 Do not create the Start Menu shortcut.
 
 .EXAMPLE
-irm https://raw.githubusercontent.com/eglove/ethang-agent/master/install.ps1 | iex
+irm https://raw.githubusercontent.com/eThang-Org/ethang-agent/master/install.ps1 | iex
 #>
 [CmdletBinding()]
 param(
@@ -37,7 +37,7 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$Repository = 'eglove/ethang-agent'
+$Repository = 'eThang-Org/ethang-agent'
 $LauncherName = 'ethang-agent.exe'
 $DesktopName = 'eThangAgent.Desktop.exe'
 $ShortcutName = 'eThang Agent.lnk'

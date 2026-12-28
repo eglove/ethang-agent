@@ -2,7 +2,7 @@
 
 **Applies to:** eThang Agent, the desktop application and the `ethang-agent` command.
 **Effective:** 2026-12-13
-**Source:** https://github.com/eglove/ethang-agent
+**Source:** https://github.com/eThang-Org/ethang-agent
 
 eThang Agent runs entirely on your own computer. It has no account system, no server operated
 by its author, and no telemetry. The only data that leaves your machine is what you direct it
@@ -81,4 +81,4 @@ Changes to this policy are made in the repository's history, which is public.
 
 ## Contact
 
-Open an issue at https://github.com/eglove/ethang-agent/issues.
+Open an issue at https://github.com/eThang-Org/ethang-agent/issues.

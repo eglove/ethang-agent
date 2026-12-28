@@ -53,7 +53,7 @@ export const HomePage = Html.component({
           h.a.class(
             "rounded-md border border-[var(--border)] px-4 py-2 text-sm font-medium no-underline"
           )
-            .attr("href", "https://github.com/eglove/ethang-agent")
+            .attr("href", "https://github.com/eThang-Org/ethang-agent")
             .attr("target", "_blank")
             .attr("rel", "noopener noreferrer")
             .children("View the source")

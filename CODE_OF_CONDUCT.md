@@ -60,7 +60,7 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement through the
-repository's [private vulnerability reporting](https://github.com/eglove/ethang-agent/security/advisories/new)
+repository's [private vulnerability reporting](https://github.com/eThang-Org/ethang-agent/security/advisories/new)
 or by opening an issue if the report does not need to be private.
 
 All complaints will be reviewed and investigated promptly and fairly.

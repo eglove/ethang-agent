@@ -2,12 +2,12 @@
 
 **Applies to:** eThang Agent, the desktop application, the `ethang-agent` command, and the
 conversation hosts it starts.
-**Source:** <https://github.com/eglove/ethang-agent>
+**Source:** <https://github.com/eThang-Org/ethang-agent>
 
 ## Reporting a vulnerability
 
 Report it privately through GitHub:
-[Report a vulnerability](https://github.com/eglove/ethang-agent/security/advisories/new).
+[Report a vulnerability](https://github.com/eThang-Org/ethang-agent/security/advisories/new).
 That opens a private advisory thread with the maintainer, where the report, the fix, and the
 disclosure are coordinated.
 
@@ -65,7 +65,7 @@ Every release publishes `eThangAgent-<version>-win-x64.zip`, its `.sha256` check
 the build provenance attestation for the archive. Verify the archive before running it:
 
 ```powershell
-gh attestation verify eThangAgent-<version>-win-x64.zip --repo eglove/ethang-agent
+gh attestation verify eThangAgent-<version>-win-x64.zip --repo eThang-Org/ethang-agent
 ```
 
 or compare its SHA-256 with the published checksum:
