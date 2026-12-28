@@ -46,6 +46,13 @@ public partial class Agent
     {
       state.RetryAttempts++;
       Result<ModelResponse> result = await StreamOnceAsync(callbacks, state, ct).ConfigureAwait(false);
+      if (state.ReasoningLoopTripped)
+      {
+        state.ReasoningLoopTripped = false;
+        BreakReasoningLoop(state, callbacks);
+        continue;
+      }
+
       if (result.IsSuccess)
       {
         state.RetryAttempts = 0;
@@ -162,15 +169,29 @@ public partial class Agent
       && TurnRetryPolicy.AllowsRetry(state.RetryAttempts, state.RetrySlept, delay);
 
   /// <summary>One attempt's provider call, with both delta observers counting what the attempt
-  ///     streamed so the rewind decision can be made from the count.</summary>
-  private Task<Result<ModelResponse>> StreamOnceAsync(TurnCallbacks? callbacks,
+  ///     streamed so the rewind decision can be made from the count. The reasoning stream is
+  ///     watched by the loop guard, which cancels this attempt's linked token when the
+  ///     reasoning repeats so the request stops mid-stream.</summary>
+  private async Task<Result<ModelResponse>> StreamOnceAsync(TurnCallbacks? callbacks,
       TurnState state, CancellationToken ct)
   {
     state.StreamedDeltas = 0;
+    state.ReasoningLoopTripped = false;
+    state.ReasoningGuard.Reset();
+    using CancellationTokenSource attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
     Action<string>? contentDelta =
         WrapStreamStamp(CountDeltas(callbacks?.OnContentDelta, state), StreamFragmentKinds.Content);
-    Action<string>? reasoningDelta =
+    Action<string>? observedReasoning =
         WrapStreamStamp(CountDeltas(callbacks?.OnReasoningDelta, state), StreamFragmentKinds.Reasoning);
+    void ReasoningDelta(string text)
+    {
+      observedReasoning?.Invoke(text);
+      if (!state.ReasoningLoopTripped && state.ReasoningGuard.Observe(text))
+      {
+        state.ReasoningLoopTripped = true;
+        attemptCts.Cancel();
+      }
+    }
     // Snapshot, not view: Conversation.Messages is a live wrapper over the growing list, so handing
     // it out directly would let every consumer of this request (retries, logging, tests) read
     // messages added by later iterations.
@@ -178,8 +199,33 @@ public partial class Agent
         JoinInstructions(_turnPrefix.SystemPrompt, state.ProviderInstructions), _sessionId);
     // The attempt's own provider and config when a walk entered an entry; the agent's own
     // otherwise, which is the single-model shape every unwired caller keeps.
-    return (state.AttemptProvider ?? _provider).SendStreamingAsync(
-        state.AttemptConfig ?? Config, request, contentDelta, reasoningDelta, ct);
+    return await (state.AttemptProvider ?? _provider).SendStreamingAsync(
+        state.AttemptConfig ?? Config, request, contentDelta, ReasoningDelta, attemptCts.Token)
+        .ConfigureAwait(false);
+  }
+
+  /// <summary>Handles one tripped reasoning loop: withdraws the looping text from the stream
+  ///     observer, then states the loop-guard nudge for the re-sent request or ends the turn
+  ///     when the nudge budget is spent.</summary>
+  private void BreakReasoningLoop(TurnState state, TurnCallbacks? callbacks)
+  {
+    WithdrawStreamedText(callbacks, state);
+    state.RetryAttempts = 0;
+    HandleReasoningLoop(state, callbacks);
+  }
+
+  /// <summary>States the loop-guard nudge for a model whose reasoning repeated itself, or ends
+  ///     the turn once the turn's nudge budget is spent.</summary>
+  internal void HandleReasoningLoop(TurnState state, TurnCallbacks? callbacks)
+  {
+    if (state.ReasoningLoopNudges >= MaxReasoningLoopNudges)
+    {
+      InjectSystemLine(ReasoningLoopStopLine, callbacks);
+      throw new ModelProviderException(new DomainError(ReasoningLoopStopCode, RuntimeErrors.ReasoningLoopStop));
+    }
+
+    state.ReasoningLoopNudges++;
+    InjectSystemLine(ReasoningLoopNudge, callbacks);
   }
 
   /// <summary>Withdraws the text a failed attempt streamed: the retry carries the same request, so a

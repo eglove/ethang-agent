@@ -87,6 +87,21 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
   ///     the conversation ends on WHY the turn stopped, never on a bare tool result.</summary>
   public const string RepeatGuardStopLine = "[repeat guard] turn ended: the same call repeated past the critical error";
 
+  /// <summary>Loop-guard nudges one turn may receive before the reasoning loop breaker ends it.</summary>
+  public const int MaxReasoningLoopNudges = 2;
+
+  /// <summary>Error code returned when the reasoning loop breaker ends the turn: the model's
+  ///     reasoning kept repeating past the nudge budget.</summary>
+  public const string ReasoningLoopStopCode = "ReasoningLoopStop";
+
+  /// <summary>Appended as a System message when the model's reasoning repeats itself: the
+  ///     looping text was withdrawn and the model is told to take the next concrete step.</summary>
+  public const string ReasoningLoopNudge =
+      "[loop guard] Your reasoning repeated the same passage several times without making progress. Stop re-checking what you already know and take the next concrete step now.";
+
+  /// <summary>Verbatim final System line appended when the reasoning loop breaker ends the turn.</summary>
+  public const string ReasoningLoopStopLine = "[loop guard] turn ended: the model's reasoning kept repeating itself";
+
   /// <summary>Verbatim prefix of the System message appended when a run finishes
   ///     well inside the budget it asked for. It states the two numbers the result already
   ///     carries and names the narrowing move; it never tells the caller to raise a budget.
@@ -385,6 +400,12 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
     // True when the repeat guard declared the call after its critical error: the run ended for
     // that reason alone, and the turn fails with RepeatGuardStop.
     public bool RepeatGuardStopped { get; set; }
+    // The reasoning-loop guard for the CURRENT attempt: reset before each attempt.
+    public ReasoningLoopGuard ReasoningGuard { get; } = new();
+    // True when the current attempt's reasoning tripped the guard and the request was cancelled.
+    public bool ReasoningLoopTripped { get; set; }
+    // Reasoning-loop nudges issued this turn: the breaker ends the turn when the budget is spent.
+    public int ReasoningLoopNudges { get; set; }
     // The turn's steering input, drained at each iteration boundary: a message typed while the
     // previous call ran reaches the model on the next one.
     public IAgentInbox? Inbox { get; set; }

@@ -69,9 +69,9 @@ public class SerializerRetentionProbe
   {
     for (int attempt = 0; attempt < 20 && assembly.IsAlive; attempt++)
     {
-      GC.Collect();
+      GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
       GC.WaitForPendingFinalizers();
-      GC.Collect();
+      GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
     }
 
     Assert.False(assembly.IsAlive,
