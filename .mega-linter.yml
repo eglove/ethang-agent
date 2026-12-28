@@ -45,6 +45,13 @@ SPELL_LYCHEE_ARGUMENTS: >-
   --exclude 'stargazers$' --exclude 'security/advisories/new$' --exclude 'x-access-token'
   --exclude 'llama.cpp/releases/download' --exclude 'huggingface.co/.*/resolve' --exclude '127\.0\.0\.1'
 
+# lychee checks github.com links through the GitHub API. Without a token, requests come
+# from the shared runner IP under GitHub's anonymous 60-per-hour limit, and github.com
+# links intermittently answer 403. MegaLinter hides GITHUB_TOKEN from linters by default,
+# so it is unhidden for lychee alone.
+SPELL_LYCHEE_UNSECURED_ENV_VARIABLES:
+  - GITHUB_TOKEN
+
 # The benchmark task fixtures under tools/eThangAgent.Evals/tasks are data, not production code:
 # every workspace is a deliberately broken program the model is asked to fix, and every verifier
 # imports its workspace by path. The Python linters judge production code, so they skip the tree.
