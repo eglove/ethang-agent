@@ -84,6 +84,13 @@ public sealed record SessionRequestPayload(string RequestId, string Prompt)
   ///     inheritance. Omitted from the wire when null, like the members above.</summary>
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
   public string? Choice { get; init; }
+
+  /// <summary>The agent a STOP request asks the app to stop, or null for a launch. When present
+  ///     the request starts nothing: <see cref="Prompt"/> is empty, the app force-stops the agent
+  ///     that id names wherever it is shown, and answers with the same id or its typed refusal
+  ///     (<c>NotFound</c>, <c>NotRunning</c>). Omitted from the wire when null.</summary>
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public string? StopAgentId { get; init; }
 }
 
 /// <summary>One root turn sent to a conversation host (spec D6): the user's input, the

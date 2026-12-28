@@ -372,6 +372,14 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   internal AgentSessionViewModel? FindCellViewModel(AgentId agentId) =>
       FindCell(agentId)?.ViewModel ?? FindDetachedViewModel(agentId);
 
+  /// <summary>One session this tab runs without a cell: the session, the view-model that
+  ///     renders it, and the caption its launch named (null when it named none).</summary>
+  /// <param name="Session">The session the tab holds.</param>
+  /// <param name="ViewModel">The view-model rendering its transcript.</param>
+  /// <param name="Label">The caption the launch named, or null.</param>
+  internal sealed record DetachedAgent(AgentSession Session, AgentSessionViewModel ViewModel,
+      string? Label);
+
   /// <summary>The sessions this tab is running WITHOUT a cell, keyed by their agent id.
   ///     <para>A WORKFLOW NODE'S SESSION IS ONE OF THESE. A run may launch dozens of nodes, and a
   ///     cell per node turns the grid into a log of work nobody asked to watch - the run's own
@@ -379,31 +387,48 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   ///     persists its transcript; it simply has no card.</para>
   ///     <para>IT IS KEYED BY SESSION, like every other per-session map on this tab, so two
   ///     detached sessions cannot displace one another.</para></summary>
-  private readonly Dictionary<AgentId, AgentSessionViewModel> _detached = [];
+  private readonly Dictionary<AgentId, DetachedAgent> _detached = [];
 
   /// <summary>Registers a session this tab runs without a cell. Calling again for the same agent
   ///     replaces the entry, so a re-registered session cannot leave the prior view-model
   ///     reachable.</summary>
-  /// <param name="agentId">The detached session's id.</param>
+  /// <param name="session">The session the tab holds.</param>
   /// <param name="viewModel">The view-model rendering it.</param>
-  public void AttachDetachedSession(AgentId agentId, AgentSessionViewModel viewModel)
+  /// <param name="label">The caption the launch named, or null.</param>
+  public void AttachDetachedSession(AgentSession session, AgentSessionViewModel viewModel,
+      string? label = null)
   {
+    ArgumentNullException.ThrowIfNull(session);
     ArgumentNullException.ThrowIfNull(viewModel);
+    DetachedAgent? prior;
     lock (_cellsGate)
     {
-      _detached[agentId] = viewModel;
+      _ = _detached.Remove(session.RootId, out prior);
+      _detached[session.RootId] = new DetachedAgent(session, viewModel, label);
     }
+    prior?.ViewModel.PropertyChanged -= OnDetachedSessionChanged;
+    viewModel.PropertyChanged += OnDetachedSessionChanged;
+    OnPropertyChanged(nameof(WorkingCount));
   }
 
   /// <summary>Forgets a detached session, so nothing resolves it again. Called when the work that
   ///     launched it is done with it.</summary>
   /// <param name="agentId">The detached session's id.</param>
-  public void DetachDetachedSession(AgentId agentId)
+  /// <returns>True when this tab ran that detached session, false when it held none.</returns>
+  public bool DetachDetachedSession(AgentId agentId)
   {
+    DetachedAgent? entry;
     lock (_cellsGate)
     {
-      _ = _detached.Remove(agentId);
+      _ = _detached.Remove(agentId, out entry);
     }
+    if (entry is null)
+    {
+      return false;
+    }
+    entry.ViewModel.PropertyChanged -= OnDetachedSessionChanged;
+    OnPropertyChanged(nameof(WorkingCount));
+    return true;
   }
 
   /// <summary>The view-model of a session this tab runs without a cell, or null when it runs
@@ -413,7 +438,7 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   {
     lock (_cellsGate)
     {
-      return _detached.GetValueOrDefault(agentId);
+      return _detached.TryGetValue(agentId, out DetachedAgent? entry) ? entry.ViewModel : null;
     }
   }
 
@@ -425,8 +450,82 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   {
     lock (_cellsGate)
     {
+      return [.. _detached.Values.Select(entry => entry.ViewModel)];
+    }
+  }
+
+  /// <summary>Every session this tab runs without a cell, with the session and caption it was
+  ///     registered with.</summary>
+  internal DetachedAgent[] DetachedAgents()
+  {
+    lock (_cellsGate)
+    {
       return [.. _detached.Values];
     }
+  }
+
+  /// <summary>Puts a background session into a cell: the same session and view-model, under the
+  ///     caption its launch named. Returns null when this tab runs no such background session.
+  ///     <para>Must run on the UI thread.</para></summary>
+  /// <param name="agentId">The background session to show.</param>
+  public AgentCellViewModel? PromoteToCell(AgentId agentId)
+  {
+    DetachedAgent? entry;
+    lock (_cellsGate)
+    {
+      _ = _detached.Remove(agentId, out entry);
+    }
+    if (entry is null)
+    {
+      return null;
+    }
+    entry.ViewModel.PropertyChanged -= OnDetachedSessionChanged;
+    AgentCellViewModel cell = new(entry.Session, entry.ViewModel, entry.Label);
+    cell.PropertyChanged += OnCellPropertyChanged;
+    lock (_cellsGate)
+    {
+      Cells.Add(cell);
+    }
+    OnPropertyChanged(nameof(WorkingCount));
+    return cell;
+  }
+
+  /// <summary>Removes a cell's card from the grid while its session keeps running: the card is
+  ///     the presentation, and nothing about the agent behind it changes.
+  ///     <para>Returns false when the cell is not this tab's.</para></summary>
+  /// <param name="cell">The card to remove.</param>
+  public bool RemoveCellKeepingSession(AgentCellViewModel cell)
+  {
+    ArgumentNullException.ThrowIfNull(cell);
+    bool removed;
+    lock (_cellsGate)
+    {
+      removed = Cells.Remove(cell);
+    }
+    if (!removed)
+    {
+      return false;
+    }
+    cell.PropertyChanged -= OnCellPropertyChanged;
+    cell.Detach();
+    OnPropertyChanged(nameof(WorkingCount));
+    return true;
+  }
+
+  /// <summary>Moves a cell's agent to the background: the card leaves the grid and the session
+  ///     keeps running, registered as a session this tab runs without a cell.
+  ///     <para>Returns false when the cell is not this tab's, or owns no container to keep
+  ///     running.</para></summary>
+  /// <param name="cell">The cell to move to the background.</param>
+  public bool MoveCellToBackground(AgentCellViewModel cell)
+  {
+    ArgumentNullException.ThrowIfNull(cell);
+    if (cell.Container is not { } session || !RemoveCellKeepingSession(cell))
+    {
+      return false;
+    }
+    AttachDetachedSession(session, cell.ViewModel, cell.Label);
+    return true;
   }
 
   /// <summary>Removes a cell the user closed (D7), whatever state its agent is in.
@@ -482,8 +581,28 @@ internal sealed partial class AgentTabViewModel : ObservableObject
   }
 
   /// <summary>How many of this tab's agents are working right now: the cells streaming a turn,
-  ///     or an agent in its own host that has not settled.</summary>
-  public int WorkingCount => Snapshot().Count(cell => cell.IsStreaming);
+  ///     an agent in its own host that has not settled, and the background sessions the tab
+  ///     runs without a cell.</summary>
+  public int WorkingCount
+  {
+    get
+    {
+      int cells = Snapshot().Count(cell => cell.IsStreaming);
+      lock (_cellsGate)
+      {
+        return cells + _detached.Values.Count(entry => entry.ViewModel.IsBusy);
+      }
+    }
+  }
+
+  /// <summary>Re-raises the working count when a background session's turn moves.</summary>
+  private void OnDetachedSessionChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+  {
+    if (e.PropertyName == nameof(AgentSessionViewModel.IsBusy))
+    {
+      OnPropertyChanged(nameof(WorkingCount));
+    }
+  }
 
   /// <summary>Re-raises the grid's own derived state when a cell's outline inputs move.
   ///     The cell raises its own properties; the tab mirrors the ones the grid binds to.</summary>

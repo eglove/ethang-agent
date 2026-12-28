@@ -347,6 +347,15 @@ public sealed class RemoteAgentRuntime : IAgentRuntime
           JsonSerializer.Serialize(new SessionResponseCommand(requestId, sessionId, errorCode, errorMessage)),
           new AgentId(Guid.NewGuid()), CancellationToken.None);
 
+  /// <inheritdoc />
+  public bool Owns(AgentId agentId)
+  {
+    lock (_owned)
+    {
+      return _owned.ContainsKey(agentId.Value);
+    }
+  }
+
   /// <inheritdoc cref="IAgentRuntime.Interrupt"/>
   public void Interrupt(AgentId? agentId = null)
       => _ = SendEnvelopeAsync("interrupt", JsonSerializer.Serialize(new InterruptCommand(agentId?.Value)), agentId ?? new AgentId(Guid.NewGuid()), CancellationToken.None);

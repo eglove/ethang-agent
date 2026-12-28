@@ -1,0 +1,50 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:eThangAgent.Desktop.ViewModels"
+        x:Class="eThangAgent.Desktop.Views.RunningAgentsWindow"
+        x:DataType="vm:RunningAgentsViewModel"
+        Title="Running agents" Width="620" Height="440" MinWidth="460" MinHeight="300"
+        CanResize="True" WindowStartupLocation="CenterOwner">
+  <Grid RowDefinitions="*,Auto" Margin="14">
+    <Panel Grid.Row="0">
+      <ScrollViewer>
+        <ItemsControl x:Name="AgentList" ItemsSource="{Binding Agents}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="vm:RunningAgentRow">
+              <Border Padding="10,8" Margin="0,0,0,6" CornerRadius="4" Background="#FF23232E">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <StackPanel Spacing="2">
+                    <TextBlock FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock FontSize="12" Opacity="0.7" Text="{Binding Detail}"/>
+                    <TextBlock FontSize="12" Opacity="0.9" Text="{Binding StateText}"/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                              VerticalAlignment="Center">
+                    <Button Content="Open in cell" FontSize="12" Padding="8,3"
+                            IsVisible="{Binding CanOpenInCell}"
+                            Command="{Binding OpenInCellCommand}"
+                            ToolTip.Tip="Show this agent's progress in a cell of its tab"/>
+                    <Button Content="Move to background" FontSize="12" Padding="8,3"
+                            IsVisible="{Binding CanMoveToBackground}"
+                            Command="{Binding MoveToBackgroundCommand}"
+                            ToolTip.Tip="Close the card without stopping the agent"/>
+                    <Button Content="Stop" FontSize="12" Padding="8,3"
+                            IsEnabled="{Binding CanStop}"
+                            Command="{Binding StopCommand}"
+                            ToolTip.Tip="Force stop this agent"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+      <TextBlock x:Name="EmptyText" Text="Nothing is running in this workspace."
+                 HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.65"
+                 IsVisible="{Binding IsEmpty}"/>
+    </Panel>
+    <TextBlock x:Name="NoticeText" Grid.Row="1" Text="{Binding Notice}" Foreground="OrangeRed"
+               FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"
+               IsVisible="{Binding HasNotice}"/>
+  </Grid>
+</Window>

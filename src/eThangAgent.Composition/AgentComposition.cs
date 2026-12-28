@@ -796,13 +796,18 @@ public static class AgentComposition
          .AddSingleton<IAgentLaunchCommand>(sp => new WireAgentLaunchPort(
              sp.GetRequiredService<SessionRequestChannel>(),
              sp.GetRequiredService<IWorkspaceContext>().WorkspaceId))
+         // THE STOP PORT: the channel a model's agent.cancel rides when the agent it names runs
+         // in another container, which is every background agent the shell launched.
+         .AddSingleton<IAgentStopCommand>(sp => new WireAgentStopPort(
+             sp.GetRequiredService<SessionRequestChannel>()))
          .AddSingleton(sp => new AgentCapabilityProvider(new AgentProviderServices(
                  sp.GetRequiredService<IAgentQueries>(),
                  sp.GetRequiredService<IAgentRuntime>(),
 
                  Clock: TimeProvider.System,
                  Progress: sp.GetRequiredService<AgentProgressLedger>(),
-                 Launcher: sp.GetRequiredService<IAgentLaunchCommand>())))
+                 Launcher: sp.GetRequiredService<IAgentLaunchCommand>(),
+                 Stopper: sp.GetRequiredService<IAgentStopCommand>())))
         .AddSingleton(_ => EvidenceOptions.Default)
         .AddSingleton<IEvidenceRunner, CSharpEvidenceRunner>()
         // The state-change publisher (issue #318) is WIRED INSIDE THE SERVICE'S OWN FACTORY,

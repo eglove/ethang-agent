@@ -52,5 +52,12 @@ public interface IAgentRuntime
   /// With no id, every active run owned by this runtime is interrupted; with an id, only that
   /// run. Unknown ids are a no-op — interruption is best-effort by design.</summary>
   void Interrupt(AgentId? agentId = null);
+
+  /// <summary>Whether this runtime holds a live run for the agent, so an interrupt reaches it.
+  ///     <para>A caller that must stop an agent by id asks this first: an id this runtime does
+  ///     not own is a no-op through <see cref="Interrupt"/>, and the agent may be running in
+  ///     another container the caller can only reach through its own stop seam.</para></summary>
+  /// <param name="agentId">The agent to look for.</param>
+  bool Owns(AgentId agentId) => false;
 }
 

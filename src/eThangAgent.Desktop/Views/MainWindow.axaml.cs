@@ -42,6 +42,7 @@ internal partial class MainWindow : Window
     // Each shell command raises its request event; the window shows the matching dialog and
     // applies the confirmed result through the shell.
     vm.SessionsRequested += async (_, _) => await ShowSessionsDialogAsync();
+    vm.RunningAgentsRequested += (_, _) => ShowRunningAgents();
     vm.SettingsRequested += async (_, _) => await ShowSettingsDialogAsync();
     vm.ModelSettingsRequested += async (_, _) => await ShowModelSettingsDialogAsync();
     vm.McpServersRequested += async (_, _) => await ShowMcpServersDialogAsync();
@@ -109,6 +110,33 @@ internal partial class MainWindow : Window
       // No clipboard available - nothing was copied.
     }
 #pragma warning restore CA1031
+  }
+
+  /// <summary>The Running Agents window this shell has open, or null when none is.</summary>
+  private RunningAgentsWindow? _runningAgentsWindow;
+
+  /// <summary>Shows the Running Agents view as a NON-MODAL window owned by this one: the user
+  ///     opens an agent in a cell and keeps watching the list, so the main window must stay
+  ///     usable. Asking again brings the open window forward instead of opening a second
+  ///     one.</summary>
+  private void ShowRunningAgents()
+  {
+    if (_runningAgentsWindow is { } open)
+    {
+      open.Activate();
+      return;
+    }
+
+    RunningAgentsViewModel viewModel = new(_vm!);
+    RunningAgentsWindow window = new(viewModel);
+    viewModel.CellOpened += (_, _) => Activate();
+    window.Closed += (_, _) =>
+    {
+      _runningAgentsWindow = null;
+      viewModel.Dispose();
+    };
+    _runningAgentsWindow = window;
+    window.Show(this);
   }
 
   /// <summary>Shows the Sessions dialog (persisted root sessions, already-open ones

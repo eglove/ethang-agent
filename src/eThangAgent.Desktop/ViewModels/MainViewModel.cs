@@ -545,8 +545,15 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <summary>The rail's skills entry: opens the skills dialog over this workspace's catalog.</summary>
   public IRelayCommand OpenSkillsCommand { get; }
 
+  /// <summary>The rail's progress indicator: opens the Running Agents view over this workspace's
+  ///     live agents.</summary>
+  public IRelayCommand OpenRunningAgentsCommand { get; }
+
   /// <summary>Raised when the shell wants the Sessions dialog shown.</summary>
   public event EventHandler? SessionsRequested;
+
+  /// <summary>Raised when the shell wants the Running Agents view shown.</summary>
+  public event EventHandler? RunningAgentsRequested;
 
   /// <summary>Raised when the shell wants the settings modal shown.</summary>
   public event EventHandler? SettingsRequested;
@@ -620,6 +627,7 @@ internal sealed partial class MainViewModel : ObservableObject
     ChooseModelSettingsCommand = CreateChooseModelSettingsCommand();
     OpenMcpServersCommand = CreateOpenMcpServersCommand();
     OpenSkillsCommand = CreateOpenSkillsCommand();
+    OpenRunningAgentsCommand = CreateOpenRunningAgentsCommand();
     ToggleResourceDetailsCommand = new RelayCommand(() => IsResourceDetailsOpen = !IsResourceDetailsOpen);
 
     InitializeProviders(options);
@@ -718,6 +726,12 @@ internal sealed partial class MainViewModel : ObservableObject
 
   private RelayCommand CreateOpenSessionsCommand() => new(
       () => SessionsRequested?.Invoke(this, EventArgs.Empty));
+
+  /// <summary>The progress indicator's command: gated on a bound workspace, because the list
+  ///     it opens is this workspace's agents.</summary>
+  private RelayCommand CreateOpenRunningAgentsCommand() => new(
+      () => RunningAgentsRequested?.Invoke(this, EventArgs.Empty),
+      () => HasWorkspace);
 
   private RelayCommand CreateOpenSettingsCommand() => new(
       () => SettingsRequested?.Invoke(this, EventArgs.Empty));
@@ -2670,6 +2684,14 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
+    // A STOP REQUEST names an agent to force-stop: it starts nothing, takes no placement, and
+    // is answered whether or not the tab is still open.
+    if (request.StopAgentId is not null)
+    {
+      AnswerStopRequest(channel, request);
+      return;
+    }
+
     if (!Tabs.Contains(tab))
     {
       Answer(channel, request, failure: new DomainError("TabClosed",
@@ -2974,7 +2996,11 @@ internal sealed partial class MainViewModel : ObservableObject
         () => cellVmRef ??
             throw new InvalidOperationException("session view-model not initialized"),
         id => cellVmRef!.Status.ModelId = id,
-        () => tab);
+        () => tab,
+        // A BACKGROUND AGENT'S OWN REQUESTS REACH THE SHELL TOO: its launches run in the
+        // background (a background agent has no cell to sit beside), and its stop requests
+        // reach any agent this window shows.
+        payload => HandleSessionRequestAsync(tab, payload, session.RootId));
     cellVmRef = cellVm;
     session.NoticeSink = message => _uiMarshal(() => cellVmRef?.AddSystemNotice(message));
     session.DeliverPendingNotices();
@@ -2993,7 +3019,7 @@ internal sealed partial class MainViewModel : ObservableObject
 
     // REGISTERED BEFORE THE TURN FIRES, so a settlement that arrives at once always resolves
     // the view-model.
-    tab.AttachDetachedSession(session.RootId, cellVm);
+    tab.AttachDetachedSession(session, cellVm, request.Label);
     _sessionOpened?.Invoke(session);
     _ = cellVm.SubmitAsync(request.Prompt);
     _ = ReleaseBackgroundAgentAsync(tab, session, cellVm);
@@ -3049,8 +3075,13 @@ internal sealed partial class MainViewModel : ObservableObject
       // Swallowed deliberately: see the named decision above.
     }
 #pragma warning restore CA1031
-    tab.DetachDetachedSession(session.RootId);
-    await DisposeOrphanedSessionAsync(session).ConfigureAwait(true);
+    // A SESSION THE USER OPENED IN A CELL IS NO LONGER THE BACKGROUND'S: removing it from
+    // the detached registry is what tells this release the cell now owns it, so the container
+    // is left alone.
+    if (tab.DetachDetachedSession(session.RootId))
+    {
+      await DisposeOrphanedSessionAsync(session).ConfigureAwait(true);
+    }
   }
 
   /// <summary>The placement a request actually lands with: a background agent has no cell to
@@ -4098,7 +4129,7 @@ internal sealed partial class MainViewModel : ObservableObject
 
       // REGISTERED BEFORE THE TURN FIRES, so a settlement watcher that resolves the session the
       // moment its turn ends always finds it.
-      tab.AttachDetachedSession(session.RootId, cellVm);
+      tab.AttachDetachedSession(session, cellVm, label);
       _sessionOpened?.Invoke(session);
       _ = cellVm.SubmitAsync(brief);
 

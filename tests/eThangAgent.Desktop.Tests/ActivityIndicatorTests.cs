@@ -11,6 +11,8 @@ using eThangAgent.Desktop.ViewModels;
 using eThangAgent.Desktop.Views;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
+using eThangAgent.StateDomain;
+using eThangAgent.Transport.ACL;
 using eThangAgent.WorkflowDomain;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -32,7 +34,7 @@ public sealed class ActivityIndicatorTests
     Window window = shell.Show();
     try
     {
-      Border indicator = Indicator(window);
+      Control indicator = Indicator(window);
       Button close = window.GetVisualDescendants().OfType<Button>()
           .First(button => button.Name == "CloseWorkspaceMenuItem");
       Assert.True(indicator.IsEffectivelyVisible, "a bound workspace shows the indicator");
@@ -67,7 +69,7 @@ public sealed class ActivityIndicatorTests
     try
     {
       AgentCellViewModel cell = Assert.Single(Assert.Single(shell.ViewModel.Tabs).Cells);
-      Border indicator = Indicator(window);
+      Control indicator = Indicator(window);
       ActivityRing ring = Ring(window);
 
       cell.ViewModel.IsBusy = true;
@@ -100,7 +102,7 @@ public sealed class ActivityIndicatorTests
     Window window = shell.Show();
     try
     {
-      Border indicator = Indicator(window);
+      Control indicator = Indicator(window);
       ActivityRing ring = Ring(window);
 
       shell.Liveness.Runs = [7];
@@ -124,6 +126,48 @@ public sealed class ActivityIndicatorTests
     }
   }
 
+  /// <summary>A BACKGROUND AGENT A MODEL LAUNCHED lights the ring: it has no cell of its own,
+  ///     and the rail must still show that something is working in this workspace.</summary>
+  [AvaloniaFact]
+  public async Task AModelLaunchedBackgroundAgent_LightsTheRing()
+  {
+    Shell shell = new(holdOpen: true);
+    _ = await shell.ViewModel.AddAgentInWorkspaceAsync().ConfigureAwait(true);
+    AgentTabViewModel tab = Assert.Single(shell.ViewModel.Tabs);
+    AgentCellViewModel caller = Assert.Single(tab.Cells);
+    Window window = shell.Show();
+    try
+    {
+      Control indicator = Indicator(window);
+      ActivityRing ring = Ring(window);
+
+      await shell.ViewModel.HandleSessionRequestAsync(tab,
+          new SessionRequestPayload("req-bg", "audit the retry path")
+          {
+            WorkspaceId = tab.WorkspaceId,
+            Placement = SessionRequestPlacements.Background,
+          },
+          caller.RootId).ConfigureAwait(true);
+      Dispatcher.UIThread.RunJobs();
+
+      Assert.True(ring.Classes.Contains("running"), "a background agent must turn the ring");
+      Assert.True(ring.AgentsActive, "a background agent draws the agents' arc");
+      Assert.Equal("1 agent running", ToolTip.GetTip(indicator) as string);
+
+      // The background agent's turn ends: the ring rests again.
+      AgentSessionViewModel background = Assert.Single(tab.DetachedSessions());
+      background.RequestStop();
+      await background.WaitForTurnAsync().ConfigureAwait(true);
+      Dispatcher.UIThread.RunJobs();
+
+      Assert.False(ring.Classes.Contains("running"), "a settled background agent leaves the ring at rest");
+      Assert.Equal("Nothing running in this workspace", ToolTip.GetTip(indicator) as string);
+    }
+    finally
+    {
+      window.Close();
+    }
+  }
   /// <summary>A read that lands after a container was disposed answers 'no run' rather than
   ///     faulting: a refresh queued before a teardown runs after it, and the container it
   ///     walks is gone.</summary>
@@ -159,7 +203,7 @@ public sealed class ActivityIndicatorTests
     Window window = shell.Show();
     try
     {
-      Border indicator = Indicator(window);
+      Control indicator = Indicator(window);
       AvaloniaHeadlessPlatform.ForceRenderTimerTick();
 
       Visual? hit = window.GetVisualsAt(CenterOf(indicator, window)).FirstOrDefault();
@@ -182,7 +226,7 @@ public sealed class ActivityIndicatorTests
     Window window = shell.Show();
     try
     {
-      Border indicator = Indicator(window);
+      Control indicator = Indicator(window);
       ToolTip.SetShowDelay(indicator, 0);
       AvaloniaHeadlessPlatform.ForceRenderTimerTick();
 
@@ -205,11 +249,11 @@ public sealed class ActivityIndicatorTests
       => control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)
           ?? throw new InvalidOperationException("the control is not in the visual tree");
 
-  /// <summary>The indicator's own border, found by its name.</summary>
+  /// <summary>The indicator's own button, found by its name.</summary>
   /// <param name="window">The hosting window.</param>
-  private static Border Indicator(Window window)
-      => window.GetVisualDescendants().OfType<Border>()
-          .First(border => border.Name == "ActivityIndicator");
+  private static Control Indicator(Window window)
+      => window.GetVisualDescendants().OfType<Control>()
+          .First(control => control.Name == "ActivityIndicator");
 
   /// <summary>The ring itself, found by its name.</summary>
   /// <param name="window">The hosting window.</param>
@@ -221,7 +265,7 @@ public sealed class ActivityIndicatorTests
   ///     liveness answer the test sets.</summary>
   private sealed class Shell
   {
-    public FakeRootTurnChannel Host { get; } = new([], holdOpen: false);
+    public FakeRootTurnChannel Host { get; }
 
     public LivenessAnswer Liveness { get; } = new();
 
@@ -231,10 +275,13 @@ public sealed class ActivityIndicatorTests
     ///     </summary>
     private readonly List<ServiceProvider> _containers = [];
 
-    public Shell()
-      => ViewModel = new MainViewModel((root, provider) =>
+    public Shell(bool holdOpen = false)
+    {
+      Host = new FakeRootTurnChannel([], holdOpen);
+      ViewModel = new MainViewModel((root, provider) =>
           Task.FromResult(Result.Success(Session(root, provider))),
           new MainViewModelOptions { WorkspaceRoot = @"C:\work\alpha" });
+    }
 
     /// <summary>Disposes every session container, leaving the cells that name them.</summary>
     public void DisposeContainers()
@@ -258,6 +305,7 @@ public sealed class ActivityIndicatorTests
     {
       ServiceProvider services = new ServiceCollection()
           .AddSingleton<IAgentStore>(new TestFixtures.StubStore())
+          .AddSingleton<IWorkspaceContext>(new FixedWorkspaceContext("ws-alpha", root))
           .AddSingleton<IRootTurnChannel>(Host)
           .AddSingleton<IWorkflowRunLiveness>(Liveness)
           .BuildServiceProvider();

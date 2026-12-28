@@ -18,13 +18,16 @@ namespace eThangAgent.Desktop.ViewModels;
 ///     </para></summary>
 internal sealed partial class MainViewModel
 {
-  /// <summary>One background session: the session, the view-model that observes its turn, and
-  ///     the watcher that answers when that turn settles.</summary>
+  /// <summary>One background session: the session, the view-model that observes its turn, the
+  ///     watcher that answers when that turn settles, the caption its launch named, and the
+  ///     cell the user opened over it (null while it runs with no cell).</summary>
   /// <param name="Session">The session the launch created.</param>
   /// <param name="ViewModel">The view-model rendering its transcript.</param>
   /// <param name="Watcher">The settlement watcher over its container's stream.</param>
+  /// <param name="Label">The caption the launch named, or null.</param>
+  /// <param name="Cell">The cell showing this session, or null when it has none.</param>
   private sealed record BackgroundSession(AgentSession Session, AgentSessionViewModel ViewModel,
-      AgentSettlementWatcher Watcher);
+      AgentSettlementWatcher Watcher, string? Label = null, AgentCellViewModel? Cell = null);
 
   /// <summary>The background sessions this shell runs, keyed by their agent id.</summary>
   private readonly Dictionary<AgentId, BackgroundSession> _background = [];
@@ -202,7 +205,7 @@ internal sealed partial class MainViewModel
 #pragma warning restore CA2000
     lock (_backgroundGate)
     {
-      _background[session.RootId] = new BackgroundSession(session, cellVm, watcher);
+      _background[session.RootId] = new BackgroundSession(session, cellVm, watcher, request.Label);
     }
 
     cellVm.PropertyChanged += OnBackgroundSessionChanged;
@@ -227,6 +230,12 @@ internal sealed partial class MainViewModel
     ArgumentNullException.ThrowIfNull(request);
     if (requesting.RootTurnChannel is not { } channel)
     {
+      return;
+    }
+
+    if (request.StopAgentId is not null)
+    {
+      AnswerStopRequest(channel, request);
       return;
     }
 
@@ -329,6 +338,13 @@ internal sealed partial class MainViewModel
     ArgumentNullException.ThrowIfNull(entry);
     entry.ViewModel.PropertyChanged -= OnBackgroundSessionChanged;
     _sessionClosed?.Invoke(entry.Session.RootId);
+    // A CARD THE USER OPENED OVER THIS SESSION BECOMES A FINISHED CARD: the session behind it
+    // is going, so the card must stop naming a container that is about to be disposed.
+    if (entry.Cell is { } cell
+        && Tabs.FirstOrDefault(tab => tab.FindCell(entry.Session.RootId) is not null) is { } tab)
+    {
+      tab.RetireCell(cell);
+    }
 #pragma warning disable CA1031 // Named decision: teardown is best effort, like CloseTabAsync.
     try
     {
