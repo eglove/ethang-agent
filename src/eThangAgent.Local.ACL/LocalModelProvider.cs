@@ -171,9 +171,10 @@ public sealed class LocalModelProvider(HttpClient http, LocalServerConfiguration
           })
           : result;
 
-  /// <summary>Builds the request body: the message list, the sampling knobs, the tools, and the
-  ///     stream flag. Every named refusal happens before a request is built, so a request this
-  ///     provider will not send costs no round trip.</summary>
+  /// <summary>Builds the request body: the message list, the sampling knobs, the tools, the
+  ///     stream flag, and on a stream the request that the server report token usage. Every
+  ///     named refusal happens before a request is built, so a request this provider will not
+  ///     send costs no round trip.</summary>
   /// <param name="config">The model this call names.</param>
   /// <param name="request">The turn's request.</param>
   /// <param name="stream">True when the caller asked for a stream.</param>
@@ -209,6 +210,7 @@ public sealed class LocalModelProvider(HttpClient http, LocalServerConfiguration
     if (stream)
     {
       body["stream"] = true;
+      body["stream_options"] = new Dictionary<string, object?> { ["include_usage"] = true };
     }
 
     return Result.Success(body);

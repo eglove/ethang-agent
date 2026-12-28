@@ -52,6 +52,18 @@ public class LocalStreamingTests
   }
 
   [Fact]
+  public async Task AStreamingCall_AsksTheServerToIncludeUsageInTheStream()
+  {
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Sse(Frames);
+
+    _ = await Provider(handler).SendStreamingAsync(Config(), Ask(),
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.True(handler.BodyJson()
+        .GetProperty("stream_options").GetProperty("include_usage").GetBoolean());
+  }
+
+  [Fact]
   public async Task AStreamingCall_EmitsEachContentDeltaInOrder()
   {
     FakeHttpMessageHandler handler = FakeHttpMessageHandler.Sse(Frames);
@@ -90,6 +102,31 @@ public class LocalStreamingTests
     Assert.Equal(FinishReason.Stop, response.FinishReason);
     Assert.Equal(5, response.Usage!.Value.InputTokens);
     Assert.Equal(3, response.Usage.Value.OutputTokens);
+  }
+
+  [Fact]
+  public async Task AUsageChunkWithNoChoices_IsAssembledWithItsCachedTokens()
+  {
+    const string frames = """
+      data: {"choices":[{"index":0,"delta":{"content":"Hi"},"finish_reason":null}]}
+
+      data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+      data: {"choices":[],"usage":{"prompt_tokens":18,"completion_tokens":2,"prompt_tokens_details":{"cached_tokens":13}}}
+
+      data: [DONE]
+
+      """;
+    FakeHttpMessageHandler handler = FakeHttpMessageHandler.Sse(frames);
+
+    Result<ModelResponse> sent = await Provider(handler).SendStreamingAsync(Config(), Ask(),
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.True(sent.IsSuccess, sent.Error?.Message);
+    TokenUsage usage = sent.ValueOrNull!.Usage!.Value;
+    Assert.Equal(18, usage.InputTokens);
+    Assert.Equal(2, usage.OutputTokens);
+    Assert.Equal(13, usage.CachedInputTokens);
   }
 
   [Fact]
