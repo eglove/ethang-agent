@@ -2,7 +2,6 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
-using System.Xml.Linq;
 
 namespace eThangAgent.Release;
 
@@ -16,19 +15,43 @@ internal static class Program
   private const string LauncherFileName = "ethang-agent.exe";
   private const string ApiFileName = "eThangAgent.Api.exe";
   private const string Usage =
-      "usage: eThangAgent.Release pack --publish <dir> --out <dir> --version <version> [--repo-root <dir>]";
+      "usage: eThangAgent.Release pack --publish <dir> --out <dir> --version <version>\n"
+      + "       eThangAgent.Release next-version --current <x.y.z> --bump <none|major|minor|patch> [--bump ...]";
 
-  private static int Main(string[] args)
+  /// <summary>Runs the tool over this process's own streams.</summary>
+  /// <param name="args">The command line.</param>
+  internal static int Main(string[] args) => Run(args, Console.Out, Console.Error);
+
+  /// <summary>Runs one command line, writing its answer to <paramref name="output"/> and its
+  ///     refusals to <paramref name="error"/>.</summary>
+  /// <param name="args">The command line.</param>
+  /// <param name="output">Where a printed answer goes.</param>
+  /// <param name="error">Where a refusal goes.</param>
+  internal static int Run(string[] args, TextWriter output, TextWriter error)
   {
-    if (args.Length == 0 || !string.Equals(args[0], "pack", StringComparison.Ordinal))
-    {
-      Console.Error.WriteLine(Usage);
-      return 2;
-    }
+    ArgumentNullException.ThrowIfNull(args);
+    ArgumentNullException.ThrowIfNull(output);
+    ArgumentNullException.ThrowIfNull(error);
 
+    return args.FirstOrDefault() switch
+    {
+      "pack" => Pack(args, output, error),
+      "next-version" => NextVersionCommand.Run(args, output, error),
+      _ => UsageError(error),
+    };
+  }
+
+  private static int UsageError(TextWriter error)
+  {
+    error.WriteLine(Usage);
+    return 2;
+  }
+
+  private static int Pack(string[] args, TextWriter output, TextWriter error)
+  {
     if (!TryParseOptions(args, out Options options))
     {
-      Console.Error.WriteLine(Usage);
+      error.WriteLine(Usage);
       return 2;
     }
 
@@ -36,7 +59,7 @@ internal static class Program
     if (!Directory.Exists(publishDir))
     {
       string missing = $"publish directory not found: {publishDir}";
-      Console.Error.WriteLine(missing);
+      error.WriteLine(missing);
       return 1;
     }
 
@@ -45,21 +68,9 @@ internal static class Program
       string executable = Path.Combine(publishDir, required);
       if (!File.Exists(executable))
       {
-        Console.Error.WriteLine($"executable not found in the publish directory: {executable}");
+        error.WriteLine($"executable not found in the publish directory: {executable}");
         return 1;
       }
-    }
-
-    if (!TryReadDeclaredVersion(options.RepoRoot, out string declared))
-    {
-      return 1;
-    }
-
-    if (!string.Equals(declared, options.Version, StringComparison.Ordinal))
-    {
-      string mismatch = $"version '{options.Version}' does not match <Version>{declared}</Version> in Directory.Build.props";
-      Console.Error.WriteLine(mismatch);
-      return 1;
     }
 
     string outDir = Path.GetFullPath(options.Out);
@@ -80,17 +91,16 @@ internal static class Program
     Line(summary, "checksum=" + checksum);
     Line(summary, "manifests=" + manifestDir);
     Line(summary, "debug-symbols-removed=" + symbolsRemoved.ToString(CultureInfo.InvariantCulture));
-    Console.WriteLine(summary.ToString());
+    output.WriteLine(summary.ToString());
     return 0;
   }
 
   private static bool TryParseOptions(string[] args, out Options options)
   {
-    options = new Options(string.Empty, string.Empty, string.Empty, ".");
+    options = new Options(string.Empty, string.Empty, string.Empty);
     string publish = string.Empty;
     string output = string.Empty;
     string version = string.Empty;
-    string repoRoot = ".";
 
     for (int index = 1; index < args.Length; index += 2)
     {
@@ -110,9 +120,6 @@ internal static class Program
         case "--version":
           version = args[index + 1];
           break;
-        case "--repo-root":
-          repoRoot = args[index + 1];
-          break;
         default:
           return false;
       }
@@ -123,34 +130,7 @@ internal static class Program
       return false;
     }
 
-    options = new Options(publish, output, version, repoRoot);
-    return true;
-  }
-
-  private static bool TryReadDeclaredVersion(string repoRoot, out string version)
-  {
-    version = string.Empty;
-    string propsPath = Path.Combine(repoRoot, "Directory.Build.props");
-    if (!File.Exists(propsPath))
-    {
-      string missing = $"Directory.Build.props not found at {Path.GetFullPath(propsPath)}";
-      Console.Error.WriteLine(missing);
-      return false;
-    }
-
-    XDocument document = XDocument.Load(propsPath);
-    string? declared = document.Descendants()
-        .Where(element => string.Equals(element.Name.LocalName, "Version", StringComparison.Ordinal))
-        .Select(element => element.Value.Trim())
-        .FirstOrDefault();
-
-    if (string.IsNullOrEmpty(declared))
-    {
-      Console.Error.WriteLine("<Version> is missing from Directory.Build.props");
-      return false;
-    }
-
-    version = declared;
+    options = new Options(publish, output, version);
     return true;
   }
 
@@ -274,5 +254,5 @@ internal static class Program
 
   private static void Line(StringBuilder builder, string value) => _ = builder.Append(value).Append('\n');
 
-  private sealed record Options(string Publish, string Out, string Version, string RepoRoot);
+  private sealed record Options(string Publish, string Out, string Version);
 }

@@ -4,4 +4,7 @@
     <AssemblyName>eThangAgent.Release</AssemblyName>
     <RootNamespace>eThangAgent.Release</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="eThangAgent.Release.Tests" />
+  </ItemGroup>
 </Project>

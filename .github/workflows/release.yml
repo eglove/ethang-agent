@@ -37,9 +37,9 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      # The tag names the version. The pack step refuses a tag that disagrees
-      # with <Version> in Directory.Build.props, so the assemblies, the archive
-      # name and the winget manifest cannot carry different versions.
+      # The tag names the version. The publish step stamps it into the assemblies
+      # and the pack step names the archive and the winget manifest with it, from
+      # the one value, so they cannot carry different versions.
       - name: Resolve version
         id: version
         shell: bash
@@ -48,7 +48,9 @@ jobs:
       # Self-contained: the package carries its own runtime, so installing it
       # never depends on what the machine already has.
       - name: Publish
-        run: dotnet publish src/eThangAgent.Desktop/eThangAgent.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/publish --nologo
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
+        run: dotnet publish src/eThangAgent.Desktop/eThangAgent.Desktop.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -p:Version=$env:VERSION -o dist/publish --nologo
 
       - name: Pack archive and winget manifests
         shell: bash

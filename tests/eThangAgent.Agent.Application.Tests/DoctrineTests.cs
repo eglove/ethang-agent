@@ -906,7 +906,7 @@ public sealed partial class DoctrineTests
   /// <summary>A job whose needs lists a job that cannot run under the same trigger is skipped:
   ///     GitHub Actions skips a job when any job in its needs was skipped, so a master-only job
   ///     that needs a pull-request-only job never runs. The release tag job was skipped on every
-  ///     push to master after the pull-request-only version-bump gate joined its needs.</summary>
+  ///     push to master after the pull-request-only release-label gate joined its needs.</summary>
   [Fact]
   public void WorkflowJobs_NeverNeedAJobThatCannotRunUnderTheSameTrigger()
   {

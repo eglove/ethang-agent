@@ -50,7 +50,7 @@ jobs:
         with:
           dotnet-version: 11.0.x
 
-      # One runner carries a quarter of the batch: the whole filter is 36 test projects, and
+      # One runner carries a quarter of the batch: the whole filter is 40 test projects, and
       # sixteen minutes of tests on four cores is the wall clock of the whole run.
       - name: Write the shard solution filter
         shell: pwsh
@@ -654,52 +654,65 @@ jobs:
           git push "https://x-access-token:$env:GH_TOKEN@github.com/$env:GH_REPO.git" "HEAD:$env:BRANCH"
           gh pr create --head $env:BRANCH --base master --title 'chore(ci): ratchet coverage and mutation baselines' --body 'The measured coverage and mutation scores rose above the checked-in baselines.'
 
-  # A change that alters the app bumps <Version> against the current release, and the tag job
-  # turns that bump into a release. A pull request that touches src/ without a bump would ship
-  # with the next bump instead of its own release, so the bump is checked here.
-  version-bump:
-    name: Version bump
-    if: github.event_name == 'pull_request'
+  # A change that alters the app names the release it ships in, and the tag job on master turns
+  # that name into the next version. A pull request that touches src/ without a release label
+  # would ship with the next release of some other change instead of its own, so the label is
+  # checked here. The label is metadata: two branches that name the same level never collide.
+  release-label:
+    name: Release label
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
 
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Require a version bump when src changes
+      - name: Require one release label when src changes
         env:
-          BASE_REF: ${{ github.base_ref }}
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_REF: ${{ github.event.merge_group.head_ref }}
         shell: bash
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "$BASE_REF"
-          head=$(grep -oP '(?<=<Version>)[^<]+' Directory.Build.props)
-          base=$(git show "origin/$BASE_REF:Directory.Build.props" | grep -oP '(?<=<Version>)[^<]+')
-          if git diff --name-only "origin/$BASE_REF...HEAD" -- src/ | grep -q .; then
-            if [ "$head" = "$base" ]; then
-              echo "::error::src/ changed but <Version> is still $head - bump it in Directory.Build.props."
-              exit 1
-            fi
-            highest=$(printf '%s\n%s\n' "$base" "$head" | sort -V | tail -n 1)
-            if [ "$highest" != "$head" ]; then
-              echo "::error::<Version> $head is not higher than $base on $BASE_REF - two branches that bump to the same version ship one release."
-              exit 1
-            fi
-            echo "version bumped: $base -> $head"
-          else
-            echo "no src change; no bump required"
+          pr="${PR:-}"
+          if [ -z "$pr" ]; then
+            pr=$(printf '%s\n' "$HEAD_REF" | sed -n 's#^\(refs/heads/\)*gh-readonly-queue/.*/pr-\([0-9][0-9]*\)-[0-9a-f][0-9a-f]*$#\2#p')
           fi
+          if [ -z "$pr" ]; then
+            echo "::error::could not resolve the pull request this run checks"
+            exit 1
+          fi
+          changed=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/pulls/${pr}/files" --jq '.[].filename' | grep -c '^src/' || true)
+          if [ "$changed" -eq 0 ]; then
+            echo "pull request #${pr} changes no src/ file; no release label required"
+            exit 0
+          fi
+          labels=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels" --jq '.[].name' | grep '^release:' || true)
+          count=$(printf '%s\n' "$labels" | grep -c '^release:' || true)
+          if [ "$count" -ne 1 ]; then
+            echo "::error::pull request #${pr} changes src/ and carries ${count} release: label(s) - add exactly one of release:major, release:minor, release:patch or release:none."
+            exit 1
+          fi
+          level="${labels#release:}"
+          case "$level" in
+            major|minor|patch|none) echo "release level: ${level}" ;;
+            *) echo "::error::release:${level} is not a release level - use release:major, release:minor, release:patch or release:none."
+               exit 1 ;;
+          esac
 
-  # The version bump is the release trigger. A push to master whose <Version> carries no tag
-  # yet is tagged once every check on that commit is green, so cutting a release is a version
-  # bump and nothing else. A push made with the workflow token starts no workflow run, so the
-  # tag is pushed with a GitHub App token: the release workflow runs off that tag push.
-  # version-bump is NOT in needs: it runs only on a pull request, and GitHub Actions skips a
-  # job whose needs lists a skipped job, which would skip the tag on every push to master.
+  # The release label is the release trigger. The next version is the last release raised by the
+  # highest release level among the pull requests merged since it, and that version is tagged
+  # once every check on the commit is green. The number is computed here instead of written in
+  # a branch: a branch that names the next version collides with every other branch that names
+  # the same one, and its guess is wrong the moment another branch merges first. A push made
+  # with the workflow token starts no workflow run, so the tag is pushed with a GitHub App
+  # token: the release workflow runs off that tag push.
+  # release-label is NOT in needs: it runs only on a pull request and a merge group, and GitHub
+  # Actions skips a job whose needs lists a skipped job, which would skip the tag on every push
+  # to master.
   tag:
     name: Tag release
     needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site]
@@ -708,25 +721,68 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
+      issues: read
+    concurrency:
+      group: release-tag
+      cancel-in-progress: false
 
     steps:
       - name: Checkout Code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
-      # A master push whose version is already tagged costs nothing: the tag exists, so every
-      # step below is skipped. A version whose bump commit failed its checks is tagged by the
-      # next green push to master.
-      - name: Resolve the untagged version
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+
+      - name: Build the release tool
+        run: dotnet build tools/eThangAgent.Release/eThangAgent.Release.csproj -c Release --nologo
+
+      # The range starts at the last tag, so a commit whose checks failed is folded into the
+      # next green push's release rather than lost. A push whose pull requests name no release
+      # level tags nothing and costs nothing.
+      - name: Resolve the next version
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("Directory.Build.props").getroot().findtext(".//Version").strip())')
-          tag="v${version}"
+          last=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+          current="${last#v}"
+          current="${current:-0.0.0}"
+          echo "last release: ${last:-none}"
+          range="HEAD"
+          if [ -n "$last" ]; then range="${last}..HEAD"; fi
+          bumps=()
+          while read -r subject; do
+            pr=$(printf '%s\n' "$subject" | sed -n 's/.*(#\([0-9][0-9]*\))$/\1/p')
+            if [ -z "$pr" ]; then continue; fi
+            label=$(gh api "repos/${GITHUB_REPOSITORY}/issues/${pr}/labels" --jq '[.[].name | select(startswith("release:"))] | .[0] // "release:none"')
+            level="${label#release:}"
+            case "$level" in
+              major|minor|patch)
+                bumps+=(--bump "$level")
+                echo "pull request #${pr}: release:${level}" ;;
+              none)
+                echo "pull request #${pr}: no release" ;;
+              *)
+                echo "::warning::pull request #${pr} carries release:${level}, which is not a release level; ignored" ;;
+            esac
+          done <<< "$(git log --format=%s "$range")"
+          if [ ${#bumps[@]} -eq 0 ]; then
+            echo "no releasing pull request since ${last:-the first release}; nothing to tag"
+            exit 0
+          fi
+          next=$(dotnet tools/eThangAgent.Release/bin/Release/net11.0/eThangAgent.Release.dll next-version --current "$current" "${bumps[@]}")
+          if [ -z "$next" ]; then
+            echo "no release level raises the version; nothing to tag"
+            exit 0
+          fi
+          tag="v${next}"
           refs=$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/${tag}" --jq '.[].ref')
           if printf '%s\n' "$refs" | grep -qx "refs/tags/${tag}"; then
             echo "tag ${tag} already exists; nothing to tag"
@@ -825,7 +881,7 @@ jobs:
   # queue; the queue merges it and its push starts the trunk's push-triggered jobs.
   approve:
     name: Approve
-    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site, version-bump]
+    needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site, release-label]
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest
     timeout-minutes: 90
