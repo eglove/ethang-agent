@@ -47,10 +47,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
-    # Give the default GITHUB_TOKEN write permission to commit and push, comment
-    # issues & post new PR; remove the ones you do not need
+    # MegaLinter posts its summary as a pull request comment. APPLY_FIXES is none, so
+    # the job never commits and contents stays read-only.
     permissions:
-      contents: write
+      contents: read
       issues: write
       pull-requests: write
 
