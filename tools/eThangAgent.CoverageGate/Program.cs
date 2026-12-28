@@ -11,7 +11,9 @@ namespace eThangAgent.CoverageGate;
 internal static class Program
 {
   private const string Usage =
-      "usage: eThangAgent.CoverageGate (--baseline <file> | --property-baseline <file>) --report <cobertura.xml> [--report <file>] [--update] [--ratchet]";
+      "usage: eThangAgent.CoverageGate (--baseline <file> | --property-baseline <file>) --report <cobertura.xml> [--report <file>] [--update] [--ratchet]\n"
+      + "       eThangAgent.CoverageGate --property-baseline <file> --report <cobertura.xml> [--measurement <file>]\n"
+      + "       eThangAgent.CoverageGate --property-baseline <file> --measured <file> [--previous <dir>] --ratchet";
 
   private const double MinimumForNewAssembly = 80.0;
   private const double Tolerance = 5.0;
@@ -89,23 +91,34 @@ internal static class Program
       return 1;
     }
 
+    if (options.Measured.Length > 0)
+    {
+      return RunPropertyRatchet(options, baseline);
+    }
+
     if (!PropertyCoverageGate.TryReadCoverage(options.Reports, out Dictionary<string, FileCoverage> coverage, out string coverageError))
     {
       Console.Error.WriteLine(coverageError);
       return 1;
     }
 
+    FileCoverage measured = PropertyCoverageGate.Measure(coverage);
     if (options.Update)
     {
-      PropertyBaseline updated = PropertyCoverageGate.Update(coverage);
+      PropertyBaseline updated = PropertyCoverageGate.Update(measured);
       PropertyCoverageGate.WriteBaseline(options.PropertyBaseline, updated);
       Console.WriteLine($"{Written}: {options.PropertyBaseline} ({Format(updated.Total)}%)");
       return 0;
     }
 
+    if (options.Measurement.Length > 0)
+    {
+      PropertyCoverageGate.WriteMeasurement(options.Measurement, measured);
+    }
+
     PropertyCoverageGate.WriteHeader();
-    PropertyCoverageGate.PrintRow(coverage, baseline);
-    List<string> regressions = PropertyCoverageGate.Regressions(coverage, baseline);
+    PropertyCoverageGate.PrintRow(measured, baseline);
+    List<string> regressions = PropertyCoverageGate.Regressions(measured, baseline);
     if (regressions.Count > 0)
     {
       foreach (string regression in regressions)
@@ -116,18 +129,43 @@ internal static class Program
       return 1;
     }
 
-    if (options.Ratchet)
+    Write(Clean);
+    return 0;
+  }
+
+  /// <summary>Raises the property baseline to the lower of this run's measurement and the
+  ///     previous run's, leaving it untouched when the previous run left no measurement.</summary>
+  private static int RunPropertyRatchet(Options options, PropertyBaseline baseline)
+  {
+    if (!PropertyCoverageGate.TryReadMeasurement(options.Measured, out FileCoverage measured, out string measuredError))
     {
-      PropertyBaseline raised = PropertyCoverageGate.Ratchet(coverage, baseline, out bool changed);
-      if (changed)
-      {
-        PropertyCoverageGate.WriteBaseline(options.PropertyBaseline, raised);
-        Console.WriteLine($"{Written}: {options.PropertyBaseline} ({Format(raised.Total)}%)");
-        return 0;
-      }
+      Console.Error.WriteLine(measuredError);
+      return 1;
     }
 
-    Write(Clean);
+    if (!PropertyCoverageGate.TryReadPreviousMeasurement(options.Previous, out FileCoverage? previous, out string previousError))
+    {
+      Console.Error.WriteLine(previousError);
+      return 1;
+    }
+
+    if (previous is null)
+    {
+      Write("property coverage ratchet: no previous measurement; baseline unchanged");
+      return 0;
+    }
+
+    PropertyCoverageGate.WriteHeader();
+    PropertyCoverageGate.PrintRow(measured, baseline);
+    PropertyBaseline raised = PropertyCoverageGate.Ratchet(measured, previous, baseline, out bool changed);
+    if (!changed)
+    {
+      Write(Clean);
+      return 0;
+    }
+
+    PropertyCoverageGate.WriteBaseline(options.PropertyBaseline, raised);
+    Console.WriteLine($"{Written}: {options.PropertyBaseline} ({Format(raised.Total)}%)");
     return 0;
   }
 
@@ -241,7 +279,7 @@ internal static class Program
 
   private static bool TryParse(string[] args, out Options options)
   {
-    options = new Options(string.Empty, string.Empty, [], false, false);
+    options = new Options(string.Empty, string.Empty, [], false, false, string.Empty, string.Empty, string.Empty);
     Parsed parsed = new();
     int index = 0;
     while (index < args.Length)
@@ -252,15 +290,46 @@ internal static class Program
       }
     }
 
-    if ((parsed.Baseline.Length == 0 && parsed.PropertyBaseline.Length == 0)
-        || (parsed.Baseline.Length > 0 && parsed.PropertyBaseline.Length > 0)
-        || (!parsed.Update && parsed.Reports.Count == 0))
+    if (!IsValid(parsed))
     {
       return false;
     }
 
-    options = new Options(parsed.Baseline, parsed.PropertyBaseline, parsed.Reports, parsed.Update, parsed.Ratchet);
+    options = new Options(
+        parsed.Baseline,
+        parsed.PropertyBaseline,
+        parsed.Reports,
+        parsed.Update,
+        parsed.Ratchet,
+        parsed.Measurement,
+        parsed.Measured,
+        parsed.Previous);
     return true;
+  }
+
+  private static bool IsValid(Parsed parsed)
+  {
+    bool property = parsed.PropertyBaseline.Length > 0;
+    bool assembly = parsed.Baseline.Length > 0;
+    return property != assembly
+        && (property ? IsValidPropertyMode(parsed) : IsValidAssemblyMode(parsed));
+  }
+
+  private static bool IsValidAssemblyMode(Parsed parsed) =>
+      parsed.Measurement.Length == 0
+      && parsed.Measured.Length == 0
+      && parsed.Previous.Length == 0
+      && (parsed.Update || parsed.Reports.Count > 0);
+
+  private static bool IsValidPropertyMode(Parsed parsed)
+  {
+    bool gate = parsed.Reports.Count > 0;
+    bool ratchet = parsed.Measured.Length > 0;
+    return gate != ratchet
+        && (!parsed.Update || gate)
+        && (parsed.Measurement.Length == 0 || gate)
+        && parsed.Ratchet == ratchet
+        && (parsed.Previous.Length == 0 || ratchet);
   }
 
   private static bool TryTake(string[] args, ref int index, Parsed parsed)
@@ -289,6 +358,18 @@ internal static class Program
         parsed.Ratchet = true;
         index++;
         return true;
+      case "--measurement" when hasValue:
+        parsed.Measurement = args[index + 1];
+        index += 2;
+        return true;
+      case "--measured" when hasValue:
+        parsed.Measured = args[index + 1];
+        index += 2;
+        return true;
+      case "--previous" when hasValue:
+        parsed.Previous = args[index + 1];
+        index += 2;
+        return true;
       default:
         return false;
     }
@@ -305,6 +386,12 @@ internal static class Program
     public bool Update { get; set; }
 
     public bool Ratchet { get; set; }
+
+    public string Measurement { get; set; } = string.Empty;
+
+    public string Measured { get; set; } = string.Empty;
+
+    public string Previous { get; set; } = string.Empty;
   }
 
   private static bool TryReadCoverage(
@@ -472,7 +559,15 @@ internal static class Program
     File.WriteAllText(path, json + "\n");
   }
 
-  private sealed record Options(string Baseline, string PropertyBaseline, IReadOnlyList<string> Reports, bool Update, bool Ratchet);
+  private sealed record Options(
+      string Baseline,
+      string PropertyBaseline,
+      IReadOnlyList<string> Reports,
+      bool Update,
+      bool Ratchet,
+      string Measurement,
+      string Measured,
+      string Previous);
 
   private sealed record BaselineFile(Dictionary<string, double> Assemblies);
 
