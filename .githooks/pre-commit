@@ -89,14 +89,44 @@ if [ "${ETHANG_FULL_GATE:-0}" = "1" ]; then
     dotnet format eThangAgent.slnx --verify-no-changes --severity warn
 fi
 
+# --- version bump gate ------------------------------------------------------
+# Mirrors the CI 'version-bump' job: a branch that changes src/ must carry a
+# <Version> in Directory.Build.props higher than the base branch's. The base is
+# the merge-base with origin/master (falling back to master), so the bump may
+# land in any commit on the branch, and the check reads the staged file the
+# commit will carry.
+base_ref=""
+for candidate in origin/master master; do
+    if git rev-parse --verify --quiet "$candidate" >/dev/null 2>&1; then
+        base_ref="$candidate"
+        break
+    fi
+done
+if [ -n "$base_ref" ]; then
+    base_commit="$(git merge-base "$base_ref" HEAD)"
+    if git diff --cached --name-only "$base_commit" -- src/ | grep -q .; then
+        head_version="$(git show :Directory.Build.props | sed -n 's/.*<Version>\([^<]*\)<\/Version>.*/\1/p' | head -n 1)"
+        base_version="$(git show "$base_commit:Directory.Build.props" | sed -n 's/.*<Version>\([^<]*\)<\/Version>.*/\1/p' | head -n 1)"
+        if [ -z "$head_version" ] || [ -z "$base_version" ]; then
+            echo "[pre-commit] could not read <Version> from Directory.Build.props - check the file by hand." >&2
+            exit 1
+        fi
+        if [ "$head_version" = "$base_version" ]; then
+            echo "[pre-commit] src/ changed but <Version> is still $head_version - bump it in Directory.Build.props." >&2
+            exit 1
+        fi
+        highest="$(printf '%s\n%s\n' "$base_version" "$head_version" | sort -V | tail -n 1)"
+        if [ "$highest" != "$head_version" ]; then
+            echo "[pre-commit] <Version> $head_version is not higher than $base_version on $base_ref - two branches that bump to the same version ship one release." >&2
+            exit 1
+        fi
+        echo "[pre-commit] version bumped: $base_version -> $head_version"
+    else
+        echo "[pre-commit] no src change; no version bump required"
+    fi
+else
+    echo "[pre-commit] no master branch to compare against - version bump check skipped" >&2
+fi
+
 echo "[pre-commit] OK"
 exit 0
-
-# --- Version bump check ----------------------------------------------------
-# Ensure that if Directory.Build.props is modified, the <Version> tag is updated.
-if git diff --cached --name-only | grep -q "Directory.Build.props"; then
-    if ! git diff --cached Directory.Build.props | grep -E "^<Version>"; then
-        echo "[pre-commit] Directory.Build.props was modified but <Version> tag seems not changed." >&2
-        exit 1
-    fi
-fi
