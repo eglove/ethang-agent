@@ -87,7 +87,7 @@ export const App = Html.component({
           h.nav.class("flex items-center gap-5 text-sm").children(
             navLink(h, AppRoute.Doc.href({ params: { slug: "getting-started" } }), "Guide"),
             navLink(h, AppRoute.Doc.href({ params: { slug: "cli" } }), "Reference"),
-            navLink(h, "https://github.com/eglove/ethang-agent", "GitHub")
+            navLink(h, "https://github.com/eThang-Org/ethang-agent", "GitHub")
           )
         )
       ),

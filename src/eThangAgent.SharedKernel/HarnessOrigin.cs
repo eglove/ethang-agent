@@ -7,7 +7,7 @@ public static class HarnessOrigin
 {
   /// <summary>The canonical repository URL.</summary>
 #pragma warning disable S1075 // the harness's public repository, not a machine-local path
-  public const string RepositoryUrl = "https://github.com/eglove/ethang-agent";
+  public const string RepositoryUrl = "https://github.com/eThang-Org/ethang-agent";
 #pragma warning restore S1075
 
   /// <summary>The harness's display name.</summary>
