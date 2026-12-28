@@ -87,6 +87,8 @@ internal static class LocalResponse
               ? new TokenUsage(
                   Integer(usage, "prompt_tokens"),
                   Integer(usage, "completion_tokens"),
+                  CachedInputTokens: NestedInteger(usage, "prompt_tokens_details",
+                      "cached_tokens"),
                   ReasoningTokens: NestedInteger(usage, "completion_tokens_details",
                       "reasoning_tokens"))
               : null;

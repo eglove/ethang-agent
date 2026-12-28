@@ -67,6 +67,7 @@ public class LocalModelProviderTests
     Assert.Equal(512, body.GetProperty("max_tokens").GetInt32());
     Assert.Equal(0.2f, body.GetProperty("temperature").GetSingle());
     Assert.False(body.TryGetProperty("stream", out _));
+    Assert.False(body.TryGetProperty("stream_options", out _));
   }
 
   [Fact]
