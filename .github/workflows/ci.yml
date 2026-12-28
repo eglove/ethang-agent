@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - master
+  merge_group:
 
 concurrency:
   group: ${{ github.ref }}-${{ github.workflow }}
@@ -219,6 +220,7 @@ jobs:
   # build does not. The full command is deliberate - whitespace leaves IMPORTS unfixed.
   format:
     name: Format
+    if: github.event_name != 'merge_group'
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -243,6 +245,7 @@ jobs:
   # master runs both reached.
   property-coverage:
     name: Property coverage gate
+    if: github.event_name != 'merge_group'
     runs-on: windows-latest
     timeout-minutes: 30
 
@@ -335,6 +338,7 @@ jobs:
   # fixed number.
   mutation:
     name: Mutation (Stryker, ${{ matrix.project }})
+    if: github.event_name != 'merge_group'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
