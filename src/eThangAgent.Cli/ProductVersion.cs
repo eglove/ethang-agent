@@ -3,9 +3,10 @@ using System.Reflection;
 namespace eThangAgent.Cli;
 
 /// <summary>The version a deployment carries.
-///     <para>READ FROM THE ASSEMBLY THE BUILD STAMPED: &lt;Version&gt; in Directory.Build.props is
-///     the single source, and the informational version carries it with the source revision
-///     appended after a '+', which is not part of the version.</para></summary>
+///     <para>READ FROM THE ASSEMBLY THE BUILD STAMPED: a release stamps the tag's version into
+///     the build, a local build carries the placeholder in Directory.Build.props, and the
+///     informational version carries the source revision appended after a '+', which is not
+///     part of the version.</para></summary>
 internal static class ProductVersion
 {
   /// <summary>The version this launcher carries.</summary>

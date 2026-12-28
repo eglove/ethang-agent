@@ -6,8 +6,9 @@
 
     <!-- The version a local build carries. A release passes the tag's version into
          the publish and pack steps, so no branch edits this line and two branches
-         never collide on it. -->
-    <Version>0.0.0-dev</Version>
+         never collide on it. It stays three plain numbers: the install script
+         compares versions with [version]::TryParse. -->
+    <Version>0.0.1</Version>
 
     <!-- Lets a non-Windows host restore and build the Windows-targeted projects; a no-op on
          Windows. The dependency submission workflow restores every project on a Linux runner. -->
