@@ -18,27 +18,40 @@ internal static class Program
       "usage: eThangAgent.Release pack --publish <dir> --out <dir> --version <version>\n"
       + "       eThangAgent.Release next-version --current <x.y.z> --bump <none|major|minor|patch> [--bump ...]";
 
-  private static int Main(string[] args)
+  /// <summary>Runs the tool over this process's own streams.</summary>
+  /// <param name="args">The command line.</param>
+  internal static int Main(string[] args) => Run(args, Console.Out, Console.Error);
+
+  /// <summary>Runs one command line, writing its answer to <paramref name="output"/> and its
+  ///     refusals to <paramref name="error"/>.</summary>
+  /// <param name="args">The command line.</param>
+  /// <param name="output">Where a printed answer goes.</param>
+  /// <param name="error">Where a refusal goes.</param>
+  internal static int Run(string[] args, TextWriter output, TextWriter error)
   {
+    ArgumentNullException.ThrowIfNull(args);
+    ArgumentNullException.ThrowIfNull(output);
+    ArgumentNullException.ThrowIfNull(error);
+
     return args.FirstOrDefault() switch
     {
-      "pack" => Pack(args),
-      "next-version" => NextVersionCommand.Run(args),
-      _ => UsageError(),
+      "pack" => Pack(args, output, error),
+      "next-version" => NextVersionCommand.Run(args, output, error),
+      _ => UsageError(error),
     };
   }
 
-  private static int UsageError()
+  private static int UsageError(TextWriter error)
   {
-    Console.Error.WriteLine(Usage);
+    error.WriteLine(Usage);
     return 2;
   }
 
-  private static int Pack(string[] args)
+  private static int Pack(string[] args, TextWriter output, TextWriter error)
   {
     if (!TryParseOptions(args, out Options options))
     {
-      Console.Error.WriteLine(Usage);
+      error.WriteLine(Usage);
       return 2;
     }
 
@@ -46,7 +59,7 @@ internal static class Program
     if (!Directory.Exists(publishDir))
     {
       string missing = $"publish directory not found: {publishDir}";
-      Console.Error.WriteLine(missing);
+      error.WriteLine(missing);
       return 1;
     }
 
@@ -55,7 +68,7 @@ internal static class Program
       string executable = Path.Combine(publishDir, required);
       if (!File.Exists(executable))
       {
-        Console.Error.WriteLine($"executable not found in the publish directory: {executable}");
+        error.WriteLine($"executable not found in the publish directory: {executable}");
         return 1;
       }
     }
@@ -78,7 +91,7 @@ internal static class Program
     Line(summary, "checksum=" + checksum);
     Line(summary, "manifests=" + manifestDir);
     Line(summary, "debug-symbols-removed=" + symbolsRemoved.ToString(CultureInfo.InvariantCulture));
-    Console.WriteLine(summary.ToString());
+    output.WriteLine(summary.ToString());
     return 0;
   }
 

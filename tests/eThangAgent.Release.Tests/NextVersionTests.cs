@@ -122,6 +122,61 @@ public sealed class NextVersionTests
     });
   }
 
+  [Fact]
+  public void Run_ALevel_PrintsTheNextVersion()
+  {
+    (int exit, string printed, string refused) = Run("next-version", "--current", "0.9.3", "--bump", "minor");
+
+    Assert.Equal(0, exit);
+    Assert.Equal("0.10.0", printed.Trim());
+    Assert.Equal(string.Empty, refused);
+  }
+
+  [Fact]
+  public void Run_NoLevelReleases_PrintsNothing()
+  {
+    (int exit, string printed, string refused) = Run("next-version", "--current", "0.9.3", "--bump", "none");
+
+    Assert.Equal(0, exit);
+    Assert.Equal(string.Empty, printed);
+    Assert.Equal(string.Empty, refused);
+  }
+
+  [Fact]
+  public void Run_NoBump_PrintsTheUsage()
+  {
+    (int exit, _, string refused) = Run("next-version", "--current", "0.9.3");
+
+    Assert.Equal(2, exit);
+    Assert.Contains("usage: eThangAgent.Release next-version", refused, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Run_AnUnknownLevel_PrintsTheUsage()
+  {
+    (int exit, _, string refused) = Run("next-version", "--current", "0.9.3", "--bump", "feat");
+
+    Assert.Equal(2, exit);
+    Assert.Contains("usage: eThangAgent.Release next-version", refused, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Run_AnUnparsableCurrentVersion_Refuses()
+  {
+    (int exit, _, string refused) = Run("next-version", "--current", "v0.9.3", "--bump", "patch");
+
+    Assert.Equal(1, exit);
+    Assert.Contains("is not three dot-separated numbers", refused, StringComparison.Ordinal);
+  }
+
+  private static (int Exit, string Output, string Error) Run(params string[] args)
+  {
+    using StringWriter output = new();
+    using StringWriter error = new();
+    int exit = Program.Run(args, output, error);
+    return (exit, output.ToString(), error.ToString());
+  }
+
   private static int Compare(ReleaseVersion left, ReleaseVersion right)
   {
     int major = left.Major.CompareTo(right.Major);

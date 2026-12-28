@@ -11,17 +11,21 @@ internal static class NextVersionCommand
 
   /// <summary>Prints the next version, or nothing when no level asks for a release. Returns 0
   ///     on a computed answer, 1 on an unparsable current version, 2 on a malformed command line.</summary>
-  public static int Run(string[] args)
+  public static int Run(string[] args, TextWriter output, TextWriter error)
   {
+    ArgumentNullException.ThrowIfNull(args);
+    ArgumentNullException.ThrowIfNull(output);
+    ArgumentNullException.ThrowIfNull(error);
+
     if (!TryParseOptions(args, out string current, out List<BumpLevel> levels))
     {
-      Console.Error.WriteLine(Usage);
+      error.WriteLine(Usage);
       return 2;
     }
 
     if (!ReleaseVersion.TryParse(current, out ReleaseVersion version))
     {
-      Console.Error.WriteLine(string.Create(CultureInfo.InvariantCulture,
+      error.WriteLine(string.Create(CultureInfo.InvariantCulture,
           $"current version '{current}' is not three dot-separated numbers"));
       return 1;
     }
@@ -32,7 +36,7 @@ internal static class NextVersionCommand
       return 0;
     }
 
-    Console.WriteLine(next.Value.Text);
+    output.WriteLine(next.Value.Text);
     return 0;
   }
 
