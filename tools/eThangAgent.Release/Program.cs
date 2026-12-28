@@ -2,7 +2,6 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
-using System.Xml.Linq;
 
 namespace eThangAgent.Release;
 
@@ -16,16 +15,27 @@ internal static class Program
   private const string LauncherFileName = "ethang-agent.exe";
   private const string ApiFileName = "eThangAgent.Api.exe";
   private const string Usage =
-      "usage: eThangAgent.Release pack --publish <dir> --out <dir> --version <version> [--repo-root <dir>]";
+      "usage: eThangAgent.Release pack --publish <dir> --out <dir> --version <version>\n"
+      + "       eThangAgent.Release next-version --current <x.y.z> --bump <none|major|minor|patch> [--bump ...]";
 
   private static int Main(string[] args)
   {
-    if (args.Length == 0 || !string.Equals(args[0], "pack", StringComparison.Ordinal))
+    return args.FirstOrDefault() switch
     {
-      Console.Error.WriteLine(Usage);
-      return 2;
-    }
+      "pack" => Pack(args),
+      "next-version" => NextVersionCommand.Run(args),
+      _ => UsageError(),
+    };
+  }
 
+  private static int UsageError()
+  {
+    Console.Error.WriteLine(Usage);
+    return 2;
+  }
+
+  private static int Pack(string[] args)
+  {
     if (!TryParseOptions(args, out Options options))
     {
       Console.Error.WriteLine(Usage);
@@ -48,18 +58,6 @@ internal static class Program
         Console.Error.WriteLine($"executable not found in the publish directory: {executable}");
         return 1;
       }
-    }
-
-    if (!TryReadDeclaredVersion(options.RepoRoot, out string declared))
-    {
-      return 1;
-    }
-
-    if (!string.Equals(declared, options.Version, StringComparison.Ordinal))
-    {
-      string mismatch = $"version '{options.Version}' does not match <Version>{declared}</Version> in Directory.Build.props";
-      Console.Error.WriteLine(mismatch);
-      return 1;
     }
 
     string outDir = Path.GetFullPath(options.Out);
@@ -86,11 +84,10 @@ internal static class Program
 
   private static bool TryParseOptions(string[] args, out Options options)
   {
-    options = new Options(string.Empty, string.Empty, string.Empty, ".");
+    options = new Options(string.Empty, string.Empty, string.Empty);
     string publish = string.Empty;
     string output = string.Empty;
     string version = string.Empty;
-    string repoRoot = ".";
 
     for (int index = 1; index < args.Length; index += 2)
     {
@@ -110,9 +107,6 @@ internal static class Program
         case "--version":
           version = args[index + 1];
           break;
-        case "--repo-root":
-          repoRoot = args[index + 1];
-          break;
         default:
           return false;
       }
@@ -123,34 +117,7 @@ internal static class Program
       return false;
     }
 
-    options = new Options(publish, output, version, repoRoot);
-    return true;
-  }
-
-  private static bool TryReadDeclaredVersion(string repoRoot, out string version)
-  {
-    version = string.Empty;
-    string propsPath = Path.Combine(repoRoot, "Directory.Build.props");
-    if (!File.Exists(propsPath))
-    {
-      string missing = $"Directory.Build.props not found at {Path.GetFullPath(propsPath)}";
-      Console.Error.WriteLine(missing);
-      return false;
-    }
-
-    XDocument document = XDocument.Load(propsPath);
-    string? declared = document.Descendants()
-        .Where(element => string.Equals(element.Name.LocalName, "Version", StringComparison.Ordinal))
-        .Select(element => element.Value.Trim())
-        .FirstOrDefault();
-
-    if (string.IsNullOrEmpty(declared))
-    {
-      Console.Error.WriteLine("<Version> is missing from Directory.Build.props");
-      return false;
-    }
-
-    version = declared;
+    options = new Options(publish, output, version);
     return true;
   }
 
@@ -274,5 +241,5 @@ internal static class Program
 
   private static void Line(StringBuilder builder, string value) => _ = builder.Append(value).Append('\n');
 
-  private sealed record Options(string Publish, string Out, string Version, string RepoRoot);
+  private sealed record Options(string Publish, string Out, string Version);
 }
