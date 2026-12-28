@@ -3,7 +3,7 @@ using eThangAgent.TestSupport;
 namespace eThangAgent.CoverageGate.Tests;
 
 /// <summary>The whole-repo property coverage gate: one percentage over every production source
-///     file the property run measured is ratcheted.</summary>
+///     file the property run measured, ratcheted from two consecutive runs.</summary>
 public sealed class PropertyCoverageGateTests : IDisposable
 {
   private readonly string _root = TestTempRoot.CreateDirectory("ethang-propertycov").FullName;
@@ -37,16 +37,13 @@ public sealed class PropertyCoverageGateTests : IDisposable
     return coverage;
   }
 
-  private static Dictionary<string, FileCoverage> Report(string file, int covered, int valid) =>
-      new(StringComparer.Ordinal) { [file] = Coverage(covered, valid) };
-
   private static PropertyBaseline Baseline(double total) => new(total);
 
   [Fact]
   public void Regressions_TotalBelowBaseline_IsReported()
   {
     List<string> regressions = PropertyCoverageGate.Regressions(
-        Report("src/A.cs", 40, 100), Baseline(80.0));
+        Coverage(30, 100), Baseline(80.0));
     string regression = Assert.Single(regressions);
     Assert.Contains("property coverage", regression, StringComparison.Ordinal);
   }
@@ -55,7 +52,7 @@ public sealed class PropertyCoverageGateTests : IDisposable
   public void Regressions_TotalAtBaseline_Passes()
   {
     List<string> regressions = PropertyCoverageGate.Regressions(
-        Report("src/A.cs", 80, 100), Baseline(80.0));
+        Coverage(80, 100), Baseline(80.0));
     Assert.Empty(regressions);
   }
 
@@ -63,7 +60,7 @@ public sealed class PropertyCoverageGateTests : IDisposable
   public void Regressions_DropWithinLineTolerance_Passes()
   {
     List<string> regressions = PropertyCoverageGate.Regressions(
-        Report("src/A.cs", 495, 1000), Baseline(50.0));
+        Coverage(460, 1000), Baseline(50.0));
     Assert.Empty(regressions);
   }
 
@@ -71,48 +68,126 @@ public sealed class PropertyCoverageGateTests : IDisposable
   public void Regressions_DropBeyondLineTolerance_IsReported()
   {
     List<string> regressions = PropertyCoverageGate.Regressions(
-        Report("src/A.cs", 480, 1000), Baseline(50.0));
+        Coverage(459, 1000), Baseline(50.0));
     string regression = Assert.Single(regressions);
     Assert.Contains("property coverage", regression, StringComparison.Ordinal);
   }
 
   [Fact]
-  public void Ratchet_ImprovedTotal_RaisesBaseline()
+  public void Ratchet_TwoRunsBothReached_RaisesToTheLower()
   {
     PropertyBaseline raised = PropertyCoverageGate.Ratchet(
-        Report("src/A.cs", 900, 1000), Baseline(80.0), out bool changed);
+        Coverage(900, 1000), Coverage(950, 1000), Baseline(80.0), out bool changed);
     Assert.True(changed);
     Assert.Equal(90.0, raised.Total);
+  }
+
+  [Fact]
+  public void Ratchet_OneHighRun_LeavesBaselineAlone()
+  {
+    PropertyBaseline raised = PropertyCoverageGate.Ratchet(
+        Coverage(950, 1000), Coverage(800, 1000), Baseline(80.0), out bool changed);
+    Assert.False(changed);
+    Assert.Equal(80.0, raised.Total);
   }
 
   [Fact]
   public void Ratchet_UnchangedTotal_LeavesBaselineAlone()
   {
     PropertyBaseline raised = PropertyCoverageGate.Ratchet(
-        Report("src/A.cs", 80, 100), Baseline(80.0), out bool changed);
+        Coverage(80, 100), Coverage(80, 100), Baseline(80.0), out bool changed);
     Assert.False(changed);
     Assert.Equal(80.0, raised.Total);
   }
 
   [Fact]
-  public void Ratchet_EveryFileCountsTowardTheOneTotal()
+  public void Ratchet_ImprovementWithinLineTolerance_LeavesBaselineAlone()
+  {
+    PropertyBaseline raised = PropertyCoverageGate.Ratchet(
+        Coverage(840, 1000), Coverage(840, 1000), Baseline(80.0), out bool changed);
+    Assert.False(changed);
+    Assert.Equal(80.0, raised.Total);
+  }
+
+  [Fact]
+  public void Update_WritesMeasuredTotal()
+  {
+    PropertyBaseline updated = PropertyCoverageGate.Update(Coverage(40, 100));
+    Assert.Equal(40.0, updated.Total);
+  }
+
+  [Fact]
+  public void Measure_EveryFileCountsTowardTheOneTotal()
   {
     Dictionary<string, FileCoverage> coverage = new(StringComparer.Ordinal)
     {
       ["src/A.cs"] = Coverage(40, 100),
       ["src/B.cs"] = Coverage(0, 100),
     };
-    PropertyBaseline raised = PropertyCoverageGate.Ratchet(coverage, Baseline(10.0), out bool changed);
-    Assert.True(changed);
-    Assert.Equal(20.0, raised.Total);
+    FileCoverage measured = PropertyCoverageGate.Measure(coverage);
+    Assert.Equal(40, measured.Covered);
+    Assert.Equal(200, measured.Valid);
+    Assert.Equal(20.0, PropertyCoverageGate.Update(measured).Total);
   }
 
   [Fact]
-  public void Update_WritesMeasuredTotal()
+  public void WriteMeasurement_RoundTripsCoveredAndValid()
   {
-    PropertyBaseline updated = PropertyCoverageGate.Update(
-        Report("src/New.cs", 40, 100));
-    Assert.Equal(40.0, updated.Total);
+    string path = Path.Combine(_root, "property-measurement.json");
+    PropertyCoverageGate.WriteMeasurement(path, Coverage(1105, 40358));
+    Assert.True(PropertyCoverageGate.TryReadMeasurement(path, out FileCoverage measurement, out string error), error);
+    Assert.Equal(1105, measurement.Covered);
+    Assert.Equal(40358, measurement.Valid);
+  }
+
+  [Fact]
+  public void TryReadMeasurement_MissingFile_ReportsError()
+  {
+    Assert.False(PropertyCoverageGate.TryReadMeasurement(Path.Combine(_root, "absent.json"), out _, out string error));
+    Assert.Contains("not found", error, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void TryReadMeasurement_CoveredExceedsValid_ReportsError()
+  {
+    string path = Path.Combine(_root, "invalid-measurement.json");
+    // JSON002 fires only in the format/IDE host, which cannot see that this literal is a fixture.
+#pragma warning disable JSON002 // Probable JSON string detected
+    File.WriteAllText(path, "{ \"covered\": 10, \"valid\": 5 }");
+#pragma warning restore JSON002 // Probable JSON string detected
+    Assert.False(PropertyCoverageGate.TryReadMeasurement(path, out _, out string error));
+    Assert.Contains("not valid", error, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void TryReadPreviousMeasurement_AbsentDirectory_YieldsNoPrevious()
+  {
+    Assert.True(PropertyCoverageGate.TryReadPreviousMeasurement(
+        Path.Combine(_root, "absent"), out FileCoverage? previous, out string error), error);
+    Assert.Null(previous);
+  }
+
+  [Fact]
+  public void TryReadPreviousMeasurement_NestedArtifact_IsRead()
+  {
+    string directory = Path.Combine(_root, "previous");
+    string nested = Directory.CreateDirectory(Path.Combine(directory, "property-coverage-measurement")).FullName;
+    PropertyCoverageGate.WriteMeasurement(Path.Combine(nested, "property-measurement.json"), Coverage(1102, 40358));
+    Assert.True(PropertyCoverageGate.TryReadPreviousMeasurement(directory, out FileCoverage? previous, out string error), error);
+    Assert.NotNull(previous);
+    Assert.Equal(1102, previous.Covered);
+  }
+
+  [Fact]
+  public void TryReadPreviousMeasurement_TwoMeasurements_ReportsError()
+  {
+    string directory = Path.Combine(_root, "two");
+    string first = Directory.CreateDirectory(Path.Combine(directory, "a")).FullName;
+    string second = Directory.CreateDirectory(Path.Combine(directory, "b")).FullName;
+    PropertyCoverageGate.WriteMeasurement(Path.Combine(first, "property-measurement.json"), Coverage(1102, 40358));
+    PropertyCoverageGate.WriteMeasurement(Path.Combine(second, "property-measurement.json"), Coverage(1105, 40358));
+    Assert.False(PropertyCoverageGate.TryReadPreviousMeasurement(directory, out _, out string error));
+    Assert.Contains("more than one", error, StringComparison.Ordinal);
   }
 
   [Fact]
