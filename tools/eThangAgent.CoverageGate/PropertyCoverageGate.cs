@@ -7,12 +7,14 @@ namespace eThangAgent.CoverageGate;
 
 /// <summary>Compares the property run's cobertura report against a whole-repo line-coverage
 ///     baseline: one percentage over every production source file the report names. A run
-///     below the baseline fails and a run above it raises the baseline.</summary>
+///     below the baseline fails; the baseline rises only to a total two consecutive runs
+///     both reached.</summary>
 internal static class PropertyCoverageGate
 {
   /// <summary>Covered lines a run may lose and still match the baseline: the run-to-run spread
-  ///     of generated-input coverage.</summary>
-  private const double LineTolerance = 10.0;
+  ///     of generated-input coverage, which measured 33 lines between runs on unchanged
+  ///     production code (1094 to 1127 covered lines of 40358).</summary>
+  private const double LineTolerance = 40.0;
 
   private const string Header = "property coverage   covered   valid    now%   base%   delta";
 
@@ -170,37 +172,35 @@ internal static class PropertyCoverageGate
       && !string.Equals(name, "eThangAgent.TestSupport", StringComparison.Ordinal)
       && !string.Equals(name, "eThangAgent.Tests.Shared", StringComparison.Ordinal);
 
-  public static void PrintRow(Dictionary<string, FileCoverage> coverage, PropertyBaseline baseline)
+  public static FileCoverage Measure(Dictionary<string, FileCoverage> coverage) =>
+      new(coverage.Values.Sum(file => file.Covered), coverage.Values.Sum(file => file.Valid));
+
+  public static void PrintRow(FileCoverage now, PropertyBaseline baseline)
   {
-    FileCoverage now = Measure(coverage);
     string was = baseline.Total.ToString("F2", CultureInfo.InvariantCulture);
     string delta = (now.Percent - baseline.Total).ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture);
     Write($"{"all production files",-20} {now.Covered,8} {now.Valid,7} {now.Percent,7:F2} {was,7} {delta,7}");
   }
 
-  public static List<string> Regressions(Dictionary<string, FileCoverage> coverage, PropertyBaseline baseline)
-  {
-    FileCoverage now = Measure(coverage);
-    return IsRegression(baseline.Total, now.Percent, now.Valid)
-        ? [$"property coverage: {Format(baseline.Total)}% -> {Format(now.Percent)}%"]
-        : [];
-  }
+  public static List<string> Regressions(FileCoverage now, PropertyBaseline baseline) =>
+      IsRegression(baseline.Total, now.Percent, now.Valid)
+          ? [$"property coverage: {Format(baseline.Total)}% -> {Format(now.Percent)}%"]
+          : [];
 
-  public static PropertyBaseline Update(Dictionary<string, FileCoverage> coverage)
-  {
-    FileCoverage now = Measure(coverage);
-    return new PropertyBaseline(Math.Round(now.Percent, 2));
-  }
+  public static PropertyBaseline Update(FileCoverage now) => new(Math.Round(now.Percent, 2));
 
+  /// <summary>Raises the baseline to the lower of this run's total and the previous run's,
+  ///     and only when that total clears the improvement bound: a total one run reached alone
+  ///     never raises the gate.</summary>
   public static PropertyBaseline Ratchet(
-      Dictionary<string, FileCoverage> coverage,
+      FileCoverage measured,
+      FileCoverage previous,
       PropertyBaseline baseline,
       out bool changed)
   {
-    FileCoverage now = Measure(coverage);
-    double measured = Math.Round(now.Percent, 2);
-    changed = IsImprovement(baseline.Total, measured, now.Valid);
-    return changed ? new PropertyBaseline(measured) : baseline;
+    double reached = Math.Round(Math.Min(measured.Percent, previous.Percent), 2);
+    changed = IsImprovement(baseline.Total, reached, measured.Valid);
+    return changed ? new PropertyBaseline(reached) : baseline;
   }
 
   public static void WriteBaseline(string path, PropertyBaseline baseline)
@@ -209,8 +209,81 @@ internal static class PropertyCoverageGate
     File.WriteAllText(path, json + "\n");
   }
 
-  private static FileCoverage Measure(Dictionary<string, FileCoverage> coverage) =>
-      new(coverage.Values.Sum(file => file.Covered), coverage.Values.Sum(file => file.Valid));
+  /// <summary>Writes one run's measured totals as the measurement the ratchet compares with
+  ///     the previous run's measurement.</summary>
+  public static void WriteMeasurement(string path, FileCoverage measured)
+  {
+    string json = JsonSerializer.Serialize(new MeasurementFile(measured.Covered, measured.Valid), BaselineJson);
+    File.WriteAllText(path, json + "\n");
+  }
+
+  public static bool TryReadMeasurement(string path, out FileCoverage measurement, out string error)
+  {
+    measurement = new FileCoverage();
+    error = string.Empty;
+    if (!File.Exists(path))
+    {
+      error = $"property coverage measurement not found: {path}";
+      return false;
+    }
+
+    try
+    {
+      using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
+      JsonElement root = document.RootElement;
+      int covered = root.GetProperty("covered").GetInt32();
+      int valid = root.GetProperty("valid").GetInt32();
+      if (covered < 0 || valid < 0 || covered > valid)
+      {
+        error = string.Create(
+            CultureInfo.InvariantCulture,
+            $"property coverage measurement is not valid: {path}: {covered} covered of {valid} valid lines");
+        return false;
+      }
+
+      measurement = new FileCoverage(covered, valid);
+    }
+    catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+    {
+      error = $"property coverage measurement is not readable: {path}: {exception.Message}";
+      return false;
+    }
+
+    return true;
+  }
+
+  /// <summary>Reads the previous run's measurement from the directory the ratchet job
+  ///     downloaded it into. A directory holding no measurement yields no previous run.</summary>
+  public static bool TryReadPreviousMeasurement(string directory, out FileCoverage? previous, out string error)
+  {
+    previous = null;
+    error = string.Empty;
+    if (directory.Length == 0 || !Directory.Exists(directory))
+    {
+      return true;
+    }
+
+    string[] files = [.. Directory.EnumerateFiles(directory, "*.json", SearchOption.AllDirectories).Order(StringComparer.Ordinal)];
+    if (files.Length == 0)
+    {
+      return true;
+    }
+
+    if (files.Length > 1)
+    {
+      error = $"property coverage measurement directory holds more than one measurement: {directory}";
+      return false;
+    }
+
+    if (!TryReadMeasurement(files[0], out FileCoverage measurement, out string readError))
+    {
+      error = readError;
+      return false;
+    }
+
+    previous = measurement;
+    return true;
+  }
 
   private static string Format(double value) => value.ToString("F2", CultureInfo.InvariantCulture);
 
@@ -221,6 +294,8 @@ internal static class PropertyCoverageGate
       now - was > 0 && (now - was) / 100.0 * valid > LineTolerance;
 
   private sealed record PropertyBaselineFile(double Total);
+
+  private sealed record MeasurementFile(int Covered, int Valid);
 }
 
 /// <summary>The whole-repo property coverage baseline: one percentage over every production
