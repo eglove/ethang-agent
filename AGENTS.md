@@ -39,7 +39,7 @@ product, and the glossary.
 - **A command is budgeted from the documented measurements**: a single test project a few minutes, the whole suite what its three commands measure at plus headroom.
 - **Version**: a change that alters the app bumps `<Version>` in `Directory.Build.props` against the trunk's version — patch for a fix, minor for a new capability, major for a breaking change — once per branch; CI checks it and tags the release.
 - **Every change leaves the build green and the tree clean**: a task is not done while the build fails, a test fails, or `git status --porcelain` shows output.
-- **Work happens on a branch, and reaches `master` through a pull request.** Cut `feat/…`, `fix/…`, `ci/…` or `docs/…` off `master`, push the branch, and open the pull request; it is merged squashed.
+- **Work happens on a branch, and reaches `master` through a pull request.** Cut `feat/…`, `fix/…`, `ci/…` or `docs/…` off `master`, push the branch, and open the pull request; it enters the merge queue and is merged squashed.
 - **Comments describe code, never decisions.** A comment states what the code does and what it guarantees — preconditions, units, invariants, non-obvious mechanics — never why a design was chosen, what was rejected, or what a future editor must do. Legacy comments that carry a decision are removed, not updated.
 - **Immutability**: domain models prefer immutability — records, init-only properties, copy constructors.
 - **Error handling**: result types, not exceptions, for expected domain failures; exceptions are for infrastructure and programmer error.

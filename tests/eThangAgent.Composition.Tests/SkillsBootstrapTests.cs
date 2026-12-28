@@ -156,7 +156,7 @@ public class SkillsBootstrapTests
     string output = Build();
 
     Assert.Contains("Harness origin: ", output, StringComparison.Ordinal);
-    Assert.Contains("https://github.com/eglove/ethang-agent", output, StringComparison.Ordinal);
+    Assert.Contains("https://github.com/eThang-Org/ethang-agent", output, StringComparison.Ordinal);
     Assert.Contains(HarnessOrigin.RepositoryUrl, output, StringComparison.Ordinal);
   }
 

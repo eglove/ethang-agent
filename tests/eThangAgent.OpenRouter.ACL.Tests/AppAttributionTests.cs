@@ -17,7 +17,7 @@ public class AppAttributionTests
 
     OpenRouterAppAttribution.Apply(http);
 
-    Assert.Equal("https://github.com/eglove/ethang-agent",
+    Assert.Equal("https://github.com/eThang-Org/ethang-agent",
         http.DefaultRequestHeaders.GetValues("HTTP-Referer").Single());
     Assert.Equal("eThang Agent",
         http.DefaultRequestHeaders.GetValues("X-OpenRouter-Title").Single());

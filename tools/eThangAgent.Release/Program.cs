@@ -11,7 +11,7 @@ internal static class Program
 {
   private const string PackageIdentifier = "eThang.agent";
   private const string ManifestSchemaVersion = "1.12.0";
-  private const string Repository = "eglove/ethang-agent";
+  private const string Repository = "eThang-Org/ethang-agent";
   private const string RuntimeIdentifier = "win-x64";
   private const string LauncherFileName = "ethang-agent.exe";
   private const string ApiFileName = "eThangAgent.Api.exe";

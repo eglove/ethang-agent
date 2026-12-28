@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - master
+  merge_group:
 
 concurrency:
   group: ${{ github.ref }}-${{ github.workflow }}
@@ -219,6 +220,7 @@ jobs:
   # build does not. The full command is deliberate - whitespace leaves IMPORTS unfixed.
   format:
     name: Format
+    if: github.event_name != 'merge_group'
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -243,6 +245,7 @@ jobs:
   # master runs both reached.
   property-coverage:
     name: Property coverage gate
+    if: github.event_name != 'merge_group'
     runs-on: windows-latest
     timeout-minutes: 30
 
@@ -335,6 +338,7 @@ jobs:
   # fixed number.
   mutation:
     name: Mutation (Stryker, ${{ matrix.project }})
+    if: github.event_name != 'merge_group'
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -815,10 +819,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
   # A pull request whose checks are all green is approved by the workflow unless the
-  # workflow opened it; the maintainer approves a pull request the workflow opened and
-  # merges it. The approval runs on the workflow token, so github-actions[bot] is recorded
-  # as the reviewer. The merge stays with a person because a push made with the workflow
-  # token starts no workflow run, and the trunk's push-triggered jobs would not run on it.
+  # workflow opened it; the maintainer approves a pull request the workflow opened. The
+  # approval runs on the workflow token, so github-actions[bot] is recorded as the
+  # reviewer. The approval arms auto-merge, which adds the pull request to the merge
+  # queue; the queue merges it and its push starts the trunk's push-triggered jobs.
   approve:
     name: Approve
     needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site, version-bump]
@@ -882,3 +886,4 @@ jobs:
           if [ "$approved" -eq 0 ]; then
             gh pr review "$PR" --approve --body "Every check on this commit passed."
           fi
+          gh pr merge "$PR" --auto

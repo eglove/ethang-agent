@@ -1,19 +1,19 @@
 # eThang Agent
 
-[![CI](https://github.com/eglove/ethang-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/ci.yml)
-[![CodeQL](https://github.com/eglove/ethang-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/codeql.yml)
-[![MegaLinter](https://github.com/eglove/ethang-agent/actions/workflows/mega-linter.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/mega-linter.yml)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/eglove/ethang-agent/badge)](https://scorecard.dev/viewer/?uri=github.com/eglove/ethang-agent)
+[![CI](https://github.com/eThang-Org/ethang-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/eThang-Org/ethang-agent/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/eThang-Org/ethang-agent/actions/workflows/codeql.yml/badge.svg)](https://github.com/eThang-Org/ethang-agent/actions/workflows/codeql.yml)
+[![MegaLinter](https://github.com/eThang-Org/ethang-agent/actions/workflows/mega-linter.yml/badge.svg)](https://github.com/eThang-Org/ethang-agent/actions/workflows/mega-linter.yml)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/eThang-Org/ethang-agent/badge)](https://scorecard.dev/viewer/?uri=github.com/eThang-Org/ethang-agent)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18580/badge)](https://www.bestpractices.dev/projects/18580)
-[![Release](https://github.com/eglove/ethang-agent/actions/workflows/release.yml/badge.svg)](https://github.com/eglove/ethang-agent/actions/workflows/release.yml)
+[![Release](https://github.com/eThang-Org/ethang-agent/actions/workflows/release.yml/badge.svg)](https://github.com/eThang-Org/ethang-agent/actions/workflows/release.yml)
 
-[![Latest release](https://img.shields.io/github/v/release/eglove/ethang-agent)](https://github.com/eglove/ethang-agent/releases/latest)
-[![License: MIT](https://img.shields.io/github/license/eglove/ethang-agent)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/eThang-Org/ethang-agent)](https://github.com/eThang-Org/ethang-agent/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/eThang-Org/ethang-agent)](LICENSE)
 [![.NET 11.0](https://img.shields.io/badge/.NET-11.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D4?logo=windows)
 [![Docs](https://img.shields.io/badge/docs-agent.ethang.dev-blue)](https://agent.ethang.dev)
-[![Stars](https://img.shields.io/github/stars/eglove/ethang-agent)](https://github.com/eglove/ethang-agent/stargazers)
-[![Last commit](https://img.shields.io/github/last-commit/eglove/ethang-agent)](https://github.com/eglove/ethang-agent/commits/master)
+[![Stars](https://img.shields.io/github/stars/eThang-Org/ethang-agent)](https://github.com/eThang-Org/ethang-agent/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/eThang-Org/ethang-agent)](https://github.com/eThang-Org/ethang-agent/commits/master)
 
 eThang Agent is an AI agent harness built with .NET and delivered through an Avalonia desktop application.
 
