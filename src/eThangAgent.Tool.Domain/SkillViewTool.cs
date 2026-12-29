@@ -21,7 +21,9 @@ public sealed class SkillViewTool(ISkillCatalog catalog) : ITool
             new ToolParameter("name", ToolParameterType.Text,
                 "Exact skill name from skill_list."),
       ],
-      ["timeoutSeconds", "name"]);
+      ["timeoutSeconds", "name"],
+      Keywords: ["load skill", "read skill", "skill instructions", "procedure", "playbook"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

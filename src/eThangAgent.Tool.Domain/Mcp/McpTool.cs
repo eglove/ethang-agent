@@ -53,7 +53,9 @@ public sealed class McpTool(IMcpServerAccess access, IMcpGrantScope? grants = nu
           new ToolParameter("gate", ToolParameterType.Text,
               "Optional for add/update: none (default) or mutating."),
       ],
-      [ToolTimeout.ParameterName, "action"]);
+      [ToolTimeout.ParameterName, "action"],
+      Keywords: ["mcp", "model context protocol", "mcp server", "mcp tools", "external tools"]
+      );
 
   /// <summary>The description IS the contract: every action, key, output annotation,
   ///     error code, and the lazy-connect promise appears verbatim so the model never

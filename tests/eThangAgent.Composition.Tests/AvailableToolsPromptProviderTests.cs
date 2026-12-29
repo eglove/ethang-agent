@@ -1,5 +1,4 @@
 using eThangAgent.AgentDomain;
-using eThangAgent.CapabilityDomain;
 using eThangAgent.ModelDomain;
 using eThangAgent.SkillDomain;
 using eThangAgent.TestSupport;
@@ -182,8 +181,7 @@ public sealed class AvailableToolsPromptProviderTests
             "You are eThang Agent, an AI coding agent for Windows. Work in the current " +
             "workspace, prefer the provided tools over guessing, and keep responses tight."),
         new StakeholderVoicePromptProvider(),
-        new ExecGuidePromptProvider(
-            new Lazy<ICapabilityRegistry>(services.GetRequiredService<ICapabilityRegistry>)),
+        new ExecGuidePromptProvider(),
         new ContextHygienePromptProvider(),
         new ReferencesPromptProvider(),
         new FileLinksPromptProvider(),

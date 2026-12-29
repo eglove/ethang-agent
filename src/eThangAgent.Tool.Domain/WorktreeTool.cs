@@ -30,7 +30,9 @@ public sealed class WorktreeTool(IPathResolver resolver, IGitWorktreeAccess work
           new ToolParameter("name", ToolParameterType.Text, "Worktree name for create/remove: 1..64 characters of lowercase letters, digits, and hyphens (^[a-z0-9-]+$)."),
           new ToolParameter("force", ToolParameterType.Flag, "Optional, remove only: discard uncommitted changes in the worktree being removed."),
       ],
-      ["timeoutSeconds", "action"]);
+      ["timeoutSeconds", "action"],
+      Keywords: ["worktree", "git worktree", "branch checkout", "isolated workspace"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

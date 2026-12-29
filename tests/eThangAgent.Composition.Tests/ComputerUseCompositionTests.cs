@@ -90,15 +90,17 @@ public class ComputerUseCompositionTests
     using ServiceProvider services = Build(computerUse: false);
     string guide = services.GetRequiredService<ISystemPromptProvider>().Build();
     Assert.DoesNotContain("computer", guide, StringComparison.Ordinal);
+    ICapabilityRegistry registry = services.GetRequiredService<Func<ICapabilityRegistry>>()();
+    Assert.DoesNotContain("computer", CapabilitySearch.Render(registry, "screenshot desktop"), StringComparison.Ordinal);
   }
 
   [Fact]
   public void Disabled_Computer_NotOn_The_Capability_Surface()
   {
     using ServiceProvider services = Build(computerUse: false);
-    string reference = CapabilityReferenceRenderer.Render(
-        services.GetRequiredService<Func<ICapabilityRegistry>>()());
-    Assert.DoesNotContain("computer", reference, StringComparison.Ordinal);
+    ICapabilityRegistry registry = services.GetRequiredService<Func<ICapabilityRegistry>>()();
+    Assert.DoesNotContain("computer", CapabilitySearch.Render(registry, "screenshot desktop"), StringComparison.Ordinal);
+    Assert.False(registry.Resolve("computer").IsSuccess);
   }
 
   [Fact]
@@ -118,14 +120,14 @@ public class ComputerUseCompositionTests
   }
 
   [Fact]
-  public void Enabled_Computer_InExecGuide()
+  public void Enabled_Computer_DiscoverableBySearch_NotNamedInThePrompt()
   {
     using ServiceProvider services = Build(computerUse: true);
     string guide = services.GetRequiredService<ISystemPromptProvider>().Build();
-    Assert.Contains("computer", guide, StringComparison.Ordinal);
-    string reference = CapabilityReferenceRenderer.Render(
-        services.GetRequiredService<Func<ICapabilityRegistry>>()());
-    Assert.Contains("computer", reference, StringComparison.Ordinal);
+    Assert.DoesNotContain("computer", guide, StringComparison.Ordinal);
+    ICapabilityRegistry registry = services.GetRequiredService<Func<ICapabilityRegistry>>()();
+    Assert.True(registry.Resolve("computer").IsSuccess);
+    Assert.Contains("computer — ", CapabilitySearch.Render(registry, "screenshot desktop"), StringComparison.Ordinal);
   }
 
   [Fact]

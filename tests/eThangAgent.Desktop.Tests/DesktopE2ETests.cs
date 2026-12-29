@@ -66,9 +66,8 @@ public class DesktopE2ETests
     Assert.Contains("ALREADY ACTIVE", system, StringComparison.Ordinal);
     Assert.Contains("skill_view", system, StringComparison.Ordinal);
     // The frontmatter header is the once-only structural marker for the
-    // bootstrap contract: the listing provider never renders frontmatter, and
-    // the already-active notice sentence also occurs inside the
-    // ethang-tools-mapping body, so it cannot count as once-only.
+    // bootstrap contract: the listing provider never renders frontmatter, so the
+    // using-skills header cannot count as once-only by accident.
     Assert.Equal(1, System.Text.RegularExpressions.Regex.Count(system,
         System.Text.RegularExpressions.Regex.Escape("---\nname: using-skills")));
   }
@@ -103,17 +102,19 @@ public class DesktopE2ETests
     Assert.NotNull(host.Mock.LastChatRequestBody);
     Assert.Contains("\"instructions\"", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
     Assert.Contains("writing C# programs", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    // THE NAME INDEX, NOT THE ACTION DETAIL: the prompt names what exists and sends the model to
-    // Tools.List() / Tools.Describe() for parameters and summaries, so no per-action detail rides
-    // every request.
-    Assert.Contains("## Available actions", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    Assert.Contains("agent: read, read_image, docx", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    Assert.Contains("state: get, set, delete", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
-    Assert.Contains(
+    // THE SEARCH ROUTE, NOT THE ACTION INDEX: the prompt carries the compact exec contract and
+    // sends the model to Tools.Search and Tools.Describe, so no action list or per-action detail
+    // rides every request.
+    Assert.Contains("Tools.Search(", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.Contains("Tools.Describe(", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.DoesNotContain("## Available actions", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.DoesNotContain("agent: read, read_image, docx", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.DoesNotContain(
         "Call Tools.List() for every action with its parameters",
         host.Mock.LastChatRequestBody, StringComparison.Ordinal);
     Assert.DoesNotContain("startLine: WholeNumber", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
     Assert.DoesNotContain("Read a durable state value", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
+    Assert.DoesNotContain("### How an agent comes into existence", host.Mock.LastChatRequestBody, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -161,9 +162,9 @@ public class DesktopE2ETests
     host.ClaimHostsForCurrentTest();
     _ = await host.StartAsync();
 
-    string broken = JsonSerializer.Serialize(new { program = "if (x {" });
+    string broken = JsonSerializer.Serialize(new { timeoutSeconds = 120, title = "broken", program = "if (x {" });
     string corrected = JsonSerializer.Serialize(
-        new { program = "Write-Output 'corrected output'" });
+        new { timeoutSeconds = 120, title = "corrected", program = "Write-Output 'corrected output'" });
     _ = host.Mock.Returns(E2E.ExecToolCall("call_1", broken));
     _ = host.Mock.Returns(E2E.ExecToolCall("call_2", corrected));
     _ = host.Mock.Returns(RawCompletion("done"));

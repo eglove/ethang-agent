@@ -11,7 +11,7 @@ public partial class EmbeddedSkillCatalogTests
   private static readonly string[] ExpectedNames =
   [
       "commit-style-conventional", "commit-style-gitmoji",
-        "commit-style-none", "dispatching-parallel-agents", "ethang-tools-mapping",
+        "commit-style-none", "dispatching-parallel-agents", "exec-guide",
         "experiment-driven-development",
         "finishing-a-development-branch", "plan", "property-based-testing",
         "receiving-code-review", "requesting-code-review", "reviewing-workflows", "scientific-method",
@@ -409,13 +409,14 @@ public partial class EmbeddedSkillCatalogTests
   }
 
   [Fact]
-  public async Task MappingReference_IsListed_AndViewable()
+  public async Task ExecGuide_IsListed_AndViewable()
   {
     Result<IReadOnlyList<SkillDefinition>> list = await _catalog.ListAsync(TestContext.Current.CancellationToken);
-    Assert.Contains(list.Value!, s => s.Name == "ethang-tools-mapping");
-    Result<SkillDefinition> get = await _catalog.GetAsync("ethang-tools-mapping", ct: TestContext.Current.CancellationToken);
+    Assert.Contains(list.Value!, s => s.Name == "exec-guide");
+    Result<SkillDefinition> get = await _catalog.GetAsync("exec-guide", ct: TestContext.Current.CancellationToken);
     Assert.True(get.IsSuccess);
     Assert.Contains("skill_view", get.Value.Body, StringComparison.Ordinal);
+    Assert.Contains("Tools.Search(", get.Value.Body, StringComparison.Ordinal);
     // Spec-required binding (SP3): skills that say "commit work" must bind to
     // the git_commit tool — never to raw shell commits.
     Assert.Contains("git_commit", get.Value.Body, StringComparison.Ordinal);

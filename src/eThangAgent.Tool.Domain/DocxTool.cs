@@ -82,7 +82,9 @@ public sealed class DocxTool(
             new ToolParameter("names", ToolParameterType.TextArray,
                 "Optional, extract only: media names to extract (default all)."),
       ],
-      [ToolTimeout.ParameterName, "action", "path"]);
+      [ToolTimeout.ParameterName, "action", "path"],
+      Keywords: ["word", "word document", "docx", "document", "report"]
+      );
 
   private static string BuildDescription()
   {

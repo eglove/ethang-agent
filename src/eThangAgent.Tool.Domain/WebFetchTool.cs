@@ -31,7 +31,9 @@ public sealed class WebFetchTool(IWebAccess web, IHtmlToMarkdown converter) : IT
           new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber,
               ToolTimeout.ParameterDescription, Minimum: 1),
       ],
-      [UrlName, ToolTimeout.ParameterName]);
+      [UrlName, ToolTimeout.ParameterName],
+      Keywords: ["fetch url", "web page", "download page", "website", "http get"]
+      );
 
   public async Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

@@ -97,8 +97,9 @@ public sealed record SkillToolReferenceFinding(string Skill, int Line, string Re
 ///     <para>TWO REFERENCE FORMS, because the skills use both. A dotted name
 ///     (<c>workflow.start</c>) is an action reference and must resolve. A
 ///     <c>Tools.&lt;name&gt;</c> form is a dispatch and must be a real action - except the two
-///     documented meta-methods <c>Tools.List</c> and <c>Tools.Describe</c>, which are script
-///     locals the exec engine exposes to enumerate the surface, not actions on it.</para>
+///     documented meta-methods <c>Tools.List</c>, <c>Tools.Search</c> and <c>Tools.Describe</c>,
+///     which are script locals the exec engine exposes to enumerate and search the surface, not
+///     actions on it, plus <c>Tools.Require</c>, the local throw-on-error helper.</para>
 ///     <para>A DOTTED NAME WHOSE PROVIDER IS UNKNOWN IS NOT A VIOLATION. The corpus is full of
 ///     ordinary prose that looks like a reference - <c>package.json</c>, <c>agentskills.io</c>,
 ///     <c>input.messages</c>, a <c>*.md</c> file name - and a guard that flagged those would be
@@ -109,12 +110,14 @@ public sealed record SkillToolReferenceFinding(string Skill, int Line, string Re
 ///     embedded resources against the real registry.</para></summary>
 public static partial class SkillToolReferenceScanner
 {
-  /// <summary>The exec script locals that are NOT capability actions: two enumerate the
-  ///     surface, and <c>Invoke</c> is the generic dispatch whose own argument names the action
-  ///     (the first form <see cref="Dispatch"/> matches, so a quoted name is checked instead).
-  ///     Named explicitly because they are the only documented exceptions; anything else in
-  ///     <c>Tools.*</c> form must be a real action.</summary>
-  public static readonly IReadOnlyList<string> ScriptLocals = ["List", "Describe", "Invoke"];
+  /// <summary>The exec script locals that are NOT capability actions: <c>List</c>,
+  ///     <c>Search</c> and <c>Describe</c> enumerate and search the surface, <c>Require</c>
+  ///     wraps a call and throws on an error result, and <c>Invoke</c> is the generic dispatch
+  ///     whose own argument names the action (the first form <see cref="Dispatch"/> matches, so
+  ///     a quoted name is checked instead). Named explicitly because they are the only
+  ///     documented exceptions; anything else in <c>Tools.*</c> form must be a real
+  ///     action.</summary>
+  public static readonly IReadOnlyList<string> ScriptLocals = ["List", "Describe", "Invoke", "Search", "Require"];
 
   /// <summary>Provider prefixes the harness has RETIRED. A reference into one is always a
   ///     violation, because the provider cannot come back: the whole surface is gone.

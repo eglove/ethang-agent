@@ -32,7 +32,9 @@ public sealed class CommandOutputTool(ICommandRunStore store) : ITool
           new ToolParameter("id", ToolParameterType.WholeNumber, "The run id to read; omit for the most recent run.", Minimum: 1),
           new ToolParameter("tailLines", ToolParameterType.WholeNumber, "Cap output to the last N lines; omit for the default cap (400).", Minimum: 1),
       ],
-      ["timeoutSeconds"]);
+      ["timeoutSeconds"],
+      Keywords: ["command output", "user command", "bang command", "shell output", "run log"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

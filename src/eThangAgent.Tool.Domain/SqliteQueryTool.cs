@@ -33,7 +33,9 @@ public sealed class SqliteQueryTool(IPathResolver resolver, ISqliteFileAccess fi
           new ToolParameter("maxRows", ToolParameterType.WholeNumber,
               "Optional row cap, 1..1000 (default 100). More rows set the truncated marker in the annotation line.", Minimum: 1),
       ],
-      ["timeoutSeconds", "path", "sql"]);
+      ["timeoutSeconds", "path", "sql"],
+      Keywords: ["sql", "query sqlite", "workspace database", "sqlite file", "database"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

@@ -1,9 +1,11 @@
 name: Evals
 
-# The eval job runs the skill-activation prompt set against a small local model served by
-# llama.cpp on the runner itself: no provider key, no hosted model. The nightly run scores the
-# whole prompt set; a pull request runs two abstention prompts as a smoke check of the whole
-# pipeline (session, model call, scoring, report) that finishes in minutes on four cores.
+# The eval job runs the skill-activation and tool-search prompt sets against a small local
+# model served by llama.cpp on the runner itself: no provider key, no hosted model. The nightly
+# run scores the whole prompt sets; a pull request runs two abstention prompts and one
+# tool-search prompt as a smoke check of the whole pipeline (session, model call, scoring,
+# report) that finishes in minutes on four cores. The suites run one after the other: each
+# prompt is its own session and the local server serves them sequentially.
 #
 # THE RUN FAILS ONLY WHEN A PROMPT PRODUCED NO SCORE (the server never came up, a turn
 # errored, the budget ran out). The score itself is reported, never gated: a small model's
@@ -80,6 +82,7 @@ jobs:
           ETHANG_EVAL_MODEL: ggml-org/gemma-4-12B-it-GGUF:Q4_0
           ETHANG_EVAL_PROMPT_BUDGET_SECONDS: '2400'
           ETHANG_EVAL_PROMPT_IDS: ${{ github.event_name == 'pull_request' && 'G6,G1' || '' }}
+          ETHANG_EVAL_TOOL_SEARCH_IDS: ${{ github.event_name == 'pull_request' && 'TS3' || '' }}
           ETHANG_EVAL_WORKSPACE: ${{ runner.temp }}\eval-workspace
           ETHANG_EVAL_RESULTS: ${{ runner.temp }}\eval-results
         run: |
@@ -113,6 +116,10 @@ jobs:
             dotnet run --project tools/eThangAgent.Evals -c Release --no-build -- `
               skill-activation $env:ETHANG_EVAL_WORKSPACE 'http://127.0.0.1:9931' $env:ETHANG_EVAL_RESULTS
             $code = $LASTEXITCODE
+            New-Item -ItemType Directory -Force -Path "$env:ETHANG_EVAL_WORKSPACE\ts" | Out-Null
+            dotnet run --project tools/eThangAgent.Evals -c Release --no-build -- `
+              tool-search "$env:ETHANG_EVAL_WORKSPACE\ts" 'http://127.0.0.1:9931' "$env:ETHANG_EVAL_RESULTS\ts"
+            if ($LASTEXITCODE -ne 0) { $code = $LASTEXITCODE }
           } finally {
             if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
           }

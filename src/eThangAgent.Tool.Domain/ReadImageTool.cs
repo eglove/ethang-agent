@@ -38,7 +38,9 @@ public sealed class ReadImageTool(IPathResolver resolver, IFileSystemAccess file
           new ToolParameter("path", ToolParameterType.Text,
               "Image file path, workspace-relative or absolute-inside-workspace."),
       ],
-      [ToolTimeout.ParameterName, "path"]);
+      [ToolTimeout.ParameterName, "path"],
+      Keywords: ["view image", "open image", "image", "png", "jpeg", "photo", "picture"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

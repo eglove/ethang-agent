@@ -64,7 +64,9 @@ public sealed class ImageTransformTool(
               "Optional. Allow overwriting an existing output file (default false)."),
       ],
       [ToolTimeout.ParameterName, "path", "action"],
-      MutatesWorkspace: true);
+      MutatesWorkspace: true,
+      Keywords: ["resize image", "crop image", "rotate image", "convert image", "image info"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

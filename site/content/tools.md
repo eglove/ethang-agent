@@ -5,7 +5,7 @@ group: Reference
 order: "02"
 ---
 
-Tools validate their inputs and return expected failures as tool results. The exact set can vary with host settings and configured services; `Tools.List()` reports what a session can actually use.
+Tools validate their inputs and return expected failures as tool results. The exact set can vary with host settings and configured services. The model finds a tool by what it wants to do: `Tools.Search("what you want to do")` runs a full-text search over every tool's name, keywords, summary, description and parameters and returns ranked matches; `Tools.Describe("<name>")` gives one tool's full contract; `Tools.List()` prints every action name with its parameters.
 
 ## Execution and files
 

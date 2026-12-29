@@ -103,7 +103,9 @@ public sealed class ComputerTool(IComputerAccess access, IImageInputCapability v
             "A region that runs off the raster is delivered as the part that exists, and the header names that part. " +
             "The zoomed image's own pixels are what a coordinate target takes: the header's `zoom:` line states the region the image was cropped from, and a coordinate read off the zoomed image is resolved against that region as-is, never converted."),
       ],
-      [ToolTimeout.ParameterName, "action"]);
+      [ToolTimeout.ParameterName, "action"],
+      Keywords: ["desktop", "screen", "screenshot", "capture screen", "take screenshot", "display", "grab", "mouse", "keyboard", "click", "window", "gui", "ui automation"]
+      );
 
   /// <summary>The description IS the contract: every action, key, range, output
   ///     annotation line, error code, and retry hint appears verbatim so the model

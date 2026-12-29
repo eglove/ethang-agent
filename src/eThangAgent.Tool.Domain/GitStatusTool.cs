@@ -25,7 +25,9 @@ public sealed class GitStatusTool(IPathResolver resolver, IGitQueryAccess git) :
       [
           new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
       ],
-      ["timeoutSeconds"]);
+      ["timeoutSeconds"],
+      Keywords: ["git", "branch", "working tree", "repo status", "changes"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

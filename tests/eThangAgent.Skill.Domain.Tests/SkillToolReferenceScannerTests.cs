@@ -141,12 +141,16 @@ public class SkillToolReferenceScannerTests
   }
 
   [Fact]
-  public void Scan_TheTwoScriptLocals_AreNeverFindings()
+  public void Scan_TheScriptLocals_AreNeverFindings()
   {
-    // Tools.List and Tools.Describe enumerate the surface; they are script locals the exec
-    // engine exposes, not capability actions, so neither is on the surface above.
+    // Tools.List, Tools.Search and Tools.Describe enumerate and search the surface and
+    // Tools.Require wraps a call; they are script locals the exec engine exposes, not
+    // capability actions, so none is on the surface above.
     Assert.Empty(Scan("Call Tools.List() to see the surface, then Tools.Describe(\"read\")."));
+    Assert.Empty(Scan("Call Tools.Search(\"delete a file\") before dispatching."));
+    Assert.Empty(Scan("var r = Tools.Require(Tools.Invoke(\"state.get\", new { key = \"k\" }));"));
     Assert.Empty(Scan("Call Tools.Invoke(\"List\", null) or Tools.Invoke(\"Describe\", null)."));
+    Assert.Empty(Scan("Call Tools.Invoke(\"Search\", null) or Tools.Invoke(\"Require\", null)."));
   }
 
   [Fact]

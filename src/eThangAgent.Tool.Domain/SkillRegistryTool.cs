@@ -49,7 +49,9 @@ public sealed class SkillRegistryTool(SkillRegistryService registry) : ITool
         new ToolParameter("force", ToolParameterType.Flag, "Install only: replace an existing file-skill folder."),
         new ToolParameter("confirm_findings", ToolParameterType.Flag, "Install only: proceed past advisory scan findings (never past BLOCK)."),
       ],
-      ["timeoutSeconds", "action"]);
+      ["timeoutSeconds", "action"],
+      Keywords: ["install skill", "uninstall skill", "update skill", "repository skills", "install mcp server"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

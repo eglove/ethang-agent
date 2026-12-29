@@ -35,7 +35,9 @@ public sealed class FindFilesTool(IPathResolver resolver, IFileSearchAccess sear
               "Optional workspace-relative subdirectory to scope the search to."),
           new ToolParameter("maxResults", ToolParameterType.WholeNumber,
               "Optional cap on listed matches (default 100, maximum 500).", Minimum: 1),
-      ]);
+      ],
+      Keywords: ["find file", "search filenames", "locate file", "glob", "file name"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

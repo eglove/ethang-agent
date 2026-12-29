@@ -69,7 +69,9 @@ public sealed class PdfTool(
             new ToolParameter("markdown", ToolParameterType.Text,
                 "Optional, create only: the pinned-subset markdown source."),
       ],
-      [ToolTimeout.ParameterName, "action", "path"]);
+      [ToolTimeout.ParameterName, "action", "path"],
+      Keywords: ["pdf", "render pdf", "fill form", "merge pdf", "extract pdf", "document"]
+      );
 
   private static string BuildDescription()
   {

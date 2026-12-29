@@ -32,7 +32,8 @@ public sealed class AgentToolsProvider : ICapabilityProvider
         ValidatesArgumentsBeforeDispatch: true,
          // The tool's own declaration of whether it can change workspace files, forwarded
          // unchanged: the exec bridge reports a refused call on a mutating action (issue #375).
-         MutatesWorkspace: b.Tool.Definition.MutatesWorkspace))];
+         MutatesWorkspace: b.Tool.Definition.MutatesWorkspace,
+         Keywords: b.Tool.Definition.Keywords))];
   }
 
 
