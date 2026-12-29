@@ -17,7 +17,9 @@ namespace eThangAgent.Desktop.Views;
 ///     workspace for its whole life, so every tab belongs to that folder; 'New Agent' opens
 ///     another agent in it, each backed by its own isolated session container. The title
 ///     names the workspace.</summary>
+#pragma warning disable CA1001 // Named decision: _globalHook is disposed in OnWindowClosing, the window's lifecycle boundary.
 internal partial class MainWindow : Window
+#pragma warning restore CA1001
 {
   private readonly MainViewModel? _vm;
 
@@ -27,7 +29,20 @@ internal partial class MainWindow : Window
   private bool _shutdownRunning;
   private bool _shutdownComplete;
 
-  public MainWindow() => InitializeComponent();
+  // Esc x2 force-cancel: detected both by the window's KeyDown handler (when focused)
+  // and by a global low-level keyboard hook (when unfocused). Either path routes to
+  // TryCancelRunningSession which stops the selected tab's running turn.
+  private const long EscWindowTicks = 1000;
+  private long _lastEscTicks;
+  private GlobalKeyboardHook? _globalHook;
+
+  public MainWindow()
+  {
+    InitializeComponent();
+    // Install the global keyboard hook so Esc x2 cancels the running turn
+    // even when this window does not have focus.
+    _globalHook = new GlobalKeyboardHook(TryCancelRunningSession, windowMs: (int)EscWindowTicks);
+  }
 
   public MainWindow(MainViewModel vm) : this()
   {
@@ -63,16 +78,50 @@ internal partial class MainWindow : Window
         Dispatcher.UIThread.Post(() => CancelCloseWorkspaceButton.Focus());
       }
     };
+
   }
 
   /// <summary>Escape dismisses the close-workspace confirmation: the same cancel as the
-  ///     confirmation's own button, so the keyboard cannot confirm a teardown.</summary>
+  ///     confirmation's own button, so the keyboard cannot confirm a teardown. With no
+  ///     confirmation open, a second Escape inside <see cref="EscWindowTicks"/> stops the
+  ///     selected tab's running turn: the stop interrupts the turn in its host, cancels
+  ///     every in-flight tool call (exec included), and ends the chat turn.</summary>
   private void OnWindowKeyDown(object? sender, KeyEventArgs e)
   {
-    if (e.Key == Key.Escape && _vm is { IsCloseWorkspaceConfirmOpen: true } vm)
+    if (e.Key != Key.Escape)
+    {
+      return;
+    }
+
+    if (_vm is { IsCloseWorkspaceConfirmOpen: true } vm)
     {
       vm.CancelCloseWorkspaceCommand.Execute(null);
       e.Handled = true;
+      return;
+    }
+
+    long now = Environment.TickCount64;
+    if (now - _lastEscTicks > EscWindowTicks)
+    {
+      _lastEscTicks = now;
+      return;
+    }
+
+    _lastEscTicks = 0;
+    TryCancelRunningSession();
+    e.Handled = true;
+  }
+
+  /// <summary>
+  /// Stops the selected tab's running turn, if any. Called by the window's
+  /// KeyDown handler and by the global keyboard hook when Esc x2 is detected
+  /// outside the window's focus.
+  /// </summary>
+  private void TryCancelRunningSession()
+  {
+    if (_vm?.SelectedTab?.LiveViewModel is { IsBusy: true } session)
+    {
+      session.RequestStop();
     }
   }
 
@@ -445,6 +494,10 @@ internal partial class MainWindow : Window
       await Console.Error.WriteLineAsync(ex.ToString());
     }
 #pragma warning restore CA1031
+
+    // Dispose the global keyboard hook so it stops receiving events.
+    _globalHook?.Dispose();
+    _globalHook = null;
 
     _shutdownComplete = true;
     Close();
