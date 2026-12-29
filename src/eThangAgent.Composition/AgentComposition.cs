@@ -857,6 +857,10 @@ public static class AgentComposition
                   AgentSurface(sp, sp.GetRequiredService<AgentToolsProvider>())));
           AgentToolsProvider tools = sp.GetRequiredService<AgentToolsProvider>();
           ConcurrentDictionary<string, ICapabilityRegistry> anchored = new(StringComparer.Ordinal);
+          // The plan-mode gate wraps each resolved surface once, so a memoized anchored surface
+          // stays the same registry instance call over call.
+          ConcurrentDictionary<ICapabilityRegistry, PlanModeCapabilityRegistry> planGated =
+              new(ReferenceEqualityComparer.Instance);
 
           // Dispatch-time resolution (R1 + capability-surface re-rooting): the ambient
           // running child's contract decides the surface. An anchored contract serves the
@@ -871,10 +875,17 @@ public static class AgentComposition
             // built: an ambient value captured at construction would narrow the surface for
             // the rest of the session, and the turn that asked for it would be the only one
             // that ever got it back.
-            return HandoffLedger.Current is { IsHandoffTurn: true }
+            ICapabilityRegistry exposed = HandoffLedger.Current is { IsHandoffTurn: true }
                 ? new SingleActionCapabilityRegistry(resolved,
                     AgentCapabilityProvider.ProviderId, AgentCapabilityProvider.LaunchActionName)
                 : resolved;
+            // PLAN MODE THEN WRAPS THE OUTERMOST SURFACE, read per dispatch: while the session is
+            // in plan mode every action that is not read-only is refused in-band, and loading
+            // the plan skill switches the mode on.
+            PlanModeState planMode = sp.GetRequiredService<PlanModeState>();
+            return planGated.GetOrAdd(exposed, inner => new PlanModeCapabilityRegistry(inner,
+                () => planMode.Enabled,
+                () => EnterPlanMode(sp, planMode)));
           }
 
           ICapabilityRegistry ResolveGrantedSurface()
@@ -934,7 +945,11 @@ public static class AgentComposition
             // The context-handoff spawn refusal (plan #249): Shell is a script global, so the
             // narrowed capability registry does not reach it. Resolved per execution, so
             // concurrent sessions in one process each see their own turn.
-            () => HandoffLedger.Current is { IsHandoffTurn: true }))
+            // The plan-mode gate rides the same resolution: Shell and mutating file or process
+            // APIs are refused while the session is in plan mode.
+            new ExecGates(
+                HandoffTurn: () => HandoffLedger.Current is { IsHandoffTurn: true },
+                PlanMode: () => sp.GetRequiredService<PlanModeState>().Enabled)))
         .AddSingleton<ITool>(sp => new ExecTool(
             sp.GetRequiredService<IExecEngine>(),
             sp.GetRequiredService<ExecOptions>(),
@@ -1033,6 +1048,7 @@ public static class AgentComposition
             sp.GetService<WorkspaceModelCarrier>()?.Narration ?? settings.NarrationModel,
             sp.GetService<IModelProviderResolver>()))
         .AddSingleton<SessionModelPreferences>()
+        .AddSingleton<PlanModeState>()
         // The vision fact an image-bearing surface answers from when no turn runs in this
         // container: the app hands every turn to a conversation host, so the root agent here is
         // never built and the session's own selection is what states the capability.
@@ -1850,6 +1866,19 @@ public static class AgentComposition
                 sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot)!,
             new SessionImageInputCapability(sp)),
         "Control the desktop (computer use): observe, click, type, and paste in apps.");
+  }
+
+  /// <summary>Switches the session into plan mode and writes the flag to the root-agent row,
+  ///     so a resumed session comes back read-only. The root id is read lazily: the factory
+  ///     fills RootSessionIdentity after the container builds.</summary>
+  private static void EnterPlanMode(IServiceProvider sp, PlanModeState planMode)
+  {
+    planMode.Enter();
+    if (sp.GetRequiredService<RootSessionIdentity>().Id is { } id)
+    {
+      _ = sp.GetRequiredService<IAgentStore>()
+          .SetPlanModeAsync(id, true, CancellationToken.None).GetAwaiter().GetResult();
+    }
   }
 
 

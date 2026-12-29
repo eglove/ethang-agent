@@ -363,6 +363,34 @@ public sealed class SqliteAgentStore(
     }
   }
 
+  /// <inheritdoc cref="IAgentStore.SetPlanModeAsync"/>
+  public async Task<Result<string>> SetPlanModeAsync(AgentId id, bool enabled, CancellationToken ct = default)
+  {
+    await _writeGate.WaitAsync(ct).ConfigureAwait(false);
+    try
+    {
+      // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
+#pragma warning disable CA2007
+      await using AppDbContext context = _database.CreateDbContext();
+#pragma warning restore CA2007
+      string key = id.ToString();
+      AgentRow? row = await context.Agents
+          .SingleOrDefaultAsync(candidate => candidate.Id == key, ct).ConfigureAwait(false);
+      if (row is null)
+      {
+        return Result.Failure<string>(NotFound(id));
+      }
+
+      row.PlanMode = enabled;
+      _ = await context.SaveChangesAsync(ct).ConfigureAwait(false);
+      return Result.Success(key);
+    }
+    finally
+    {
+      _ = _writeGate.Release();
+    }
+  }
+
   /// <inheritdoc cref="IAgentStore.ReplaceTranscriptAsync"/>
   public async Task<Result<string>> ReplaceTranscriptAsync(AgentId id, IReadOnlyList<Message> messages, CancellationToken ct = default)
   {
@@ -731,6 +759,7 @@ public sealed class SqliteAgentStore(
     Phase = record.Phase is { } phase ? (int)phase : null,
     Contract = record.Contract,
     Title = record.Title,
+    PlanMode = record.PlanMode,
   };
 
   private static AgentRecord Map(AgentRow row) => new(
@@ -748,7 +777,8 @@ public sealed class SqliteAgentStore(
       row.Attempts,
       row.Phase is { } phase ? (AgentPhase)phase : null,
       row.Contract,
-      row.Title);
+      row.Title,
+      row.PlanMode);
 
   private static DomainError NotFound(AgentId id)
       => new("NotFound", $"agent {id} was not found.");

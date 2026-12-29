@@ -60,6 +60,7 @@ public sealed class ToolRepeatGuard
   private string? _lastKey;
   private int _streak;
   private string? _breakerTool;
+  private string? _breakerKey;
   private int _breakerStreak;
   private bool _breakerCriticalFired;
   private string? _successKey;
@@ -78,8 +79,8 @@ public sealed class ToolRepeatGuard
     // The breakers observe EVERY call; the identical-args failure nudge (disjoint
     // thresholds: 2 and 5 vs the breakers' 3 and 13) takes precedence when both
     // would speak.
-    GuardOutcome breaker = Breaker(name, isError, errorContent);
     string key = name + '\u001f' + arguments;
+    GuardOutcome breaker = Breaker(name, isError, errorContent, key);
     GuardOutcome success = Success(name, key, isError);
     GuardOutcome outcome = Combine(breaker, success);
     if (_lastKey != key)
@@ -149,6 +150,7 @@ public sealed class ToolRepeatGuard
     _lastKey = null;
     _streak = 0;
     _breakerTool = null;
+    _breakerKey = null;
     _breakerStreak = 0;
     _breakerCriticalFired = false;
     _successKey = null;
@@ -160,16 +162,32 @@ public sealed class ToolRepeatGuard
   ///     tool across any arguments; a success or a different tool's call resets it.
   ///     Nudges at BreakerNudgeAt, escalates to CRITICAL at BreakerCriticalAt, and sets
   ///     EndTurn on the next breaker-counted call after the critical fired.</summary>
-  private GuardOutcome Breaker(string name, bool isError, string errorContent)
+  private GuardOutcome Breaker(string name, bool isError, string errorContent, string key)
   {
     if (!isError)
     {
+      _breakerTool = null;
+      _breakerKey = null;
+      _breakerStreak = 0;
+      _breakerCriticalFired = false;
+      return GuardOutcome.Quiet;
+    }
+
+    // Input-shape failures with FRESH arguments prove the model is iterating, not looping:
+    // they do not feed the cross-argument breaker. Repeating the identical broken call still
+    // counts, so a model that stops iterating is still stopped.
+    if (IsInputShapeError(errorContent)
+        && _breakerKey is not null
+        && !string.Equals(key, _breakerKey, StringComparison.Ordinal))
+    {
+      _breakerKey = key;
       _breakerTool = null;
       _breakerStreak = 0;
       _breakerCriticalFired = false;
       return GuardOutcome.Quiet;
     }
 
+    _breakerKey = key;
     if (_breakerTool != name)
     {
       _breakerTool = name;
@@ -195,6 +213,17 @@ public sealed class ToolRepeatGuard
         : GuardOutcome.Quiet;
     return breakerNudge;
   }
+
+  /// <summary>True when the error says the arguments or the program text were wrong, so the
+  ///     remedy is the same tool with corrected input.</summary>
+  private static bool IsInputShapeError(string errorContent) =>
+      errorContent.StartsWith("Error [UnknownParameter]:", StringComparison.Ordinal)
+      || errorContent.StartsWith("Error [MissingParameter]:", StringComparison.Ordinal)
+      || errorContent.StartsWith("Error [InvalidParameterValue]:", StringComparison.Ordinal)
+      || errorContent.StartsWith("Error [InvalidParameterType]:", StringComparison.Ordinal)
+      || errorContent.StartsWith("Error [InvalidJsonArguments]:", StringComparison.Ordinal)
+      || errorContent.StartsWith("exec error [ExecParseError]:", StringComparison.Ordinal)
+      || errorContent.StartsWith("exec error [PlanModeBlocked]:", StringComparison.Ordinal);
 
   /// <summary>The breaker's nudge text. A compile error is a self-correcting iteration of the
   ///     one tool the model has: it says fix the program and retry, never 'stop using this

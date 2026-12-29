@@ -23,6 +23,7 @@ public class ApiOpenApiTests
       "POST /v1/sessions",
       "POST /v1/sessions/{id}/interrupt",
       "POST /v1/sessions/{id}/messages",
+      "POST /v1/sessions/{id}/plan-mode",
       "POST /v1/sessions/{id}/model",
       "DELETE /v1/sessions/{id}",
   ];

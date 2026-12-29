@@ -118,6 +118,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options) : DbCon
       _ = entity.Property(e => e.Status).HasColumnName("status");
       _ = entity.Property(e => e.TaskPrompt).HasColumnName("task_prompt");
       _ = entity.Property(e => e.Title).HasColumnName("title");
+      _ = entity.Property(e => e.PlanMode).HasColumnName("plan_mode");
       _ = entity.Property(e => e.WorkspaceId).HasColumnName("workspace_id");
     });
     _ = modelBuilder.Entity<BackgroundAgentRow>(entity =>

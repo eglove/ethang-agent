@@ -120,6 +120,7 @@ public partial class Agent
   {
     ArgumentNullException.ThrowIfNull(result);
     Conversation.AddToolResult(callId, result.Content, ToParts(result.Images));
+    _ = Conversation.TrimEarlierDuplicateToolResult(result.Content);
     ObserveShrinkSentinel(result);
     _heartbeat?.Beat(Id);
     PublishProgress(AgentPhase.Draining, "tool-result");

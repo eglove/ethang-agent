@@ -47,3 +47,16 @@ direction is a revision to the plan: present it and wait again, because the user
 approved the route that was presented and not a different one.
 
 Trivial work needs no loop and no plan: present what you will do and do it.
+
+## Plan mode
+
+Loading this skill switches the session INTO PLAN MODE: the capability surface becomes
+read-only until the user exits plan mode. Read-only actions keep working — reads,
+searches, git reads, web fetches, the experiment ledger, context trimming — while every
+mutating action, Shell, and a script that names a file-writing or process API is refused
+with `Error [PlanMode]`.
+
+Explore freely before proposing: the mode exists so a plan can be observed, not guessed.
+Then present the plan and stop. Approval is the user's own exit-plan action in the session
+status bar; a correction leaves plan mode ON, so revise the plan and present it again. No
+tool can exit plan mode for you.

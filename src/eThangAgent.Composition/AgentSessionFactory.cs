@@ -302,6 +302,7 @@ public sealed class AgentSessionFactory(AgentSettings settings, AppDatabase? dat
     {
 
       services.GetRequiredService<RootSessionIdentity>().Id = sessionId;
+      services.GetRequiredService<PlanModeState>().Load(record.PlanMode);
       services.GetRequiredService<LiveSessionCarrier>().Fill(sessionId);
       // Resume contract notice: the hydrated transcript may carry tool listings and
       // contract text from an OLDER build (the session survived an app update), and

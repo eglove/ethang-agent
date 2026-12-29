@@ -17,7 +17,9 @@ public sealed class DirectFileSystemAccess(ITextConventionPolicy conventions) : 
   {
     if (!File.Exists(path))
     {
-      return Task.FromResult(Result.Failure<FileRead>(new DomainError("FileNotFound", $"File not found: {path}")));
+      return Task.FromResult(Result.Failure<FileRead>(Directory.Exists(path)
+          ? new DomainError("PathIsDirectory", $"{path} is a directory; read reads one file - use find_files or grep with the directory instead.")
+          : new DomainError("FileNotFound", $"File not found: {path}")));
     }
 
     // Stat FIRST, then read: the version pair must describe the file as it stood
@@ -54,7 +56,9 @@ public sealed class DirectFileSystemAccess(ITextConventionPolicy conventions) : 
   {
     if (!File.Exists(path))
     {
-      return Task.FromResult(Result.Failure<byte[]>(new DomainError("FileNotFound", $"File not found: {path}")));
+      return Task.FromResult(Result.Failure<byte[]>(Directory.Exists(path)
+          ? new DomainError("PathIsDirectory", $"{path} is a directory; read_image reads one file - use find_files or grep with the directory instead.")
+          : new DomainError("FileNotFound", $"File not found: {path}")));
     }
 
     try

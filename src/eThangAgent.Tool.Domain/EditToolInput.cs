@@ -227,7 +227,7 @@ public abstract record EditToolInput(string Path)
     return unknown.Count == 0
       ? null
       : new DomainError(ToolErrorCodes.UnknownParameter,
-          $"{where} carries unknown parameter(s): {string.Join(", ", unknown)}. " +
+          $"{where} carries unknown parameter(s): {ToolArguments.DescribeUnknown(unknown, AllowedHunkNames)}. " +
           $"Allowed: {string.Join(", ", AllowedHunkNames)}.");
   }
 

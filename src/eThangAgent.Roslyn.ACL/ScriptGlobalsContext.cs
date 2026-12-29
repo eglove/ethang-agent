@@ -25,6 +25,8 @@ namespace eThangAgent.Roslyn.ACL;
 /// <param name="ShellToken">The token synchronous script surfaces honor.</param>
 /// <param name="HandoffTurn">Whether this execution belongs to a context-handoff turn, or null
 ///     when the host refuses nothing.</param>
+/// <param name="PlanMode">Whether this execution belongs to a session in plan mode, or null
+///     when the host gates nothing.</param>
 public sealed record ScriptGlobalsContext(
     ICapabilityRegistry Registry,
     string Workspace,
@@ -34,10 +36,11 @@ public sealed record ScriptGlobalsContext(
     ScriptCeilings Ceilings,
     ExecOutputProgress? Progress,
     Func<bool>? HandoffTurn,
-    CancellationToken ShellToken)
+    CancellationToken ShellToken,
+    Func<bool>? PlanMode = null)
 {
   /// <summary>The globals an execution gets when its host supplies no factory.</summary>
   public ScriptGlobals Default() => new(Registry, Workspace, Temp,
       verificationSink: VerificationSink, execBudget: ExecBudget, ceilings: Ceilings,
-      progress: Progress, handoffTurn: HandoffTurn, shellToken: ShellToken);
+      progress: Progress, handoffTurn: HandoffTurn, shellToken: ShellToken, planMode: PlanMode);
 }

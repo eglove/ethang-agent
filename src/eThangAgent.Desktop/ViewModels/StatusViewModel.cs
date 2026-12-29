@@ -79,6 +79,23 @@ internal sealed class StatusViewModel(string modelId, string effort) : INotifyPr
     }
   } = "";
 
+  /// <summary>The plan-mode readout ("plan · read-only"), or empty when the session is not in
+  ///     plan mode. The exit control beside it is the user's only way out.</summary>
+  public string PlanMode
+  {
+    get;
+    set
+    {
+      if (field == value)
+      {
+        return;
+      }
+
+      field = value;
+      Raise(nameof(PlanMode));
+    }
+  } = "";
+
   /// <summary>The retention tier in force, named for all three: what the provider may keep of
   ///     this session's prompts.
   ///     <para>EVERY TIER IS NAMED, never left silent. The strict tier is the default, so a bar
