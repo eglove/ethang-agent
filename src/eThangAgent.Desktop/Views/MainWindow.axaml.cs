@@ -1,4 +1,7 @@
+using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -17,11 +20,14 @@ namespace eThangAgent.Desktop.Views;
 ///     workspace for its whole life, so every tab belongs to that folder; 'New Agent' opens
 ///     another agent in it, each backed by its own isolated session container. The title
 ///     names the workspace.</summary>
-#pragma warning disable CA1001 // Named decision: _globalHook is disposed in OnWindowClosing, the window's lifecycle boundary.
+#pragma warning disable CA1001 // Named decision (CA1001): _globalHook is disposed in OnWindowClosing, the window's lifecycle boundary.
 internal partial class MainWindow : Window
 #pragma warning restore CA1001
 {
+  private const int EscapeWindowMs = 1000;
+
   private readonly MainViewModel? _vm;
+  private readonly DoubleEscapeGesture _escapeGesture;
 
   // Window-close teardown state (issue #274): the first close request cancels itself, runs
   // the app-wide shutdown, then closes for real. These two flags are what keep a re-entrant
@@ -29,25 +35,28 @@ internal partial class MainWindow : Window
   private bool _shutdownRunning;
   private bool _shutdownComplete;
 
-  // Esc x2 force-cancel: detected both by the window's KeyDown handler (when focused)
-  // and by a global low-level keyboard hook (when unfocused). Either path routes to
-  // TryCancelRunningSession which stops the selected tab's running turn.
-  private const long EscWindowTicks = 1000;
-  private long _lastEscTicks;
   private GlobalKeyboardHook? _globalHook;
 
-  public MainWindow()
+  internal bool GlobalEscapeHookInstalled => _globalHook is not null;
+
+  public MainWindow() : this(vm: null, escapeClockMs: null)
   {
-    InitializeComponent();
-    // Install the global keyboard hook so Esc x2 cancels the running turn
-    // even when this window does not have focus.
-    _globalHook = new GlobalKeyboardHook(TryCancelRunningSession, windowMs: (int)EscWindowTicks);
   }
 
-  public MainWindow(MainViewModel vm) : this()
+  public MainWindow(MainViewModel vm) : this(RequiredVm(vm), escapeClockMs: null)
   {
-    ArgumentNullException.ThrowIfNull(vm);
+  }
+
+  internal MainWindow(MainViewModel? vm, Func<long>? escapeClockMs)
+  {
+    InitializeComponent();
     _vm = vm;
+    _escapeGesture = new DoubleEscapeGesture(EscapeWindowMs, escapeClockMs, IsEscapeGestureSuppressed);
+    if (vm is null)
+    {
+      return;
+    }
+
     DataContext = vm;
     Title = vm.WindowTitle;
     // The shell's view-models have no top level to reach a clipboard through, so the window
@@ -81,11 +90,71 @@ internal partial class MainWindow : Window
 
   }
 
+  protected override void OnOpened(EventArgs e)
+  {
+    base.OnOpened(e);
+    TryInstallGlobalEscapeHook();
+  }
+
+  /// <summary>Installs the system-wide Escape hook when this window runs inside the desktop
+  ///     application. Headless hosts and design-time windows keep the focused-only path.</summary>
+  private void TryInstallGlobalEscapeHook()
+  {
+    if (_vm is null || _globalHook is not null
+        || Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime)
+    {
+      return;
+    }
+
+    try
+    {
+      _globalHook = new GlobalKeyboardHook(_escapeGesture, OnGlobalEscapeDouble);
+    }
+    catch (Win32Exception ex)
+    {
+      Console.Error.WriteLine(
+          $"global Escape keyboard hook unavailable; Escape x2 works only while the window has focus: {ex.Message}");
+    }
+  }
+
+  private static MainViewModel RequiredVm(MainViewModel vm)
+  {
+    ArgumentNullException.ThrowIfNull(vm);
+    return vm;
+  }
+
+  private bool IsEscapeGestureSuppressed() => _vm is { IsCloseWorkspaceConfirmOpen: true };
+
+  /// <summary>Posts the stop to the UI thread: the hook procedure must return without
+  ///     blocking, and the posted work runs after the hook call has returned.</summary>
+  internal void OnGlobalEscapeDouble() => Dispatcher.UIThread.Post(StopTurnForGlobalEscapeGesture);
+
+  /// <summary>Stops the selected tab's running turn for a double-Escape completed anywhere on
+  ///     the desktop. A close-workspace confirmation outranks the gesture: it is left for the
+  ///     window's own Escape handling, and a window mid-teardown ignores the gesture.</summary>
+  internal void StopTurnForGlobalEscapeGesture()
+  {
+    if (_shutdownRunning || IsEscapeGestureSuppressed())
+    {
+      return;
+    }
+
+    TryCancelRunningSession();
+  }
+
+  private void OnWindowDeactivated(object? sender, EventArgs e)
+  {
+    if (_globalHook is null)
+    {
+      _escapeGesture.Reset();
+    }
+  }
+
   /// <summary>Escape dismisses the close-workspace confirmation: the same cancel as the
   ///     confirmation's own button, so the keyboard cannot confirm a teardown. With no
-  ///     confirmation open, a second Escape inside <see cref="EscWindowTicks"/> stops the
-  ///     selected tab's running turn: the stop interrupts the turn in its host, cancels
-  ///     every in-flight tool call (exec included), and ends the chat turn.</summary>
+  ///     confirmation open, a second Escape inside <see cref="EscapeWindowMs"/> stops the
+  ///     selected tab's running turn. The global hook owns the gesture when installed; the
+  ///     window handler owns it otherwise, so the same key press is never counted twice.</summary>
   private void OnWindowKeyDown(object? sender, KeyEventArgs e)
   {
     if (e.Key != Key.Escape)
@@ -95,28 +164,37 @@ internal partial class MainWindow : Window
 
     if (_vm is { IsCloseWorkspaceConfirmOpen: true } vm)
     {
+      if (_globalHook is null)
+      {
+        _ = _escapeGesture.KeyDown(injected: false, systemKey: e.KeyModifiers.HasFlag(KeyModifiers.Alt));
+      }
+
       vm.CancelCloseWorkspaceCommand.Execute(null);
       e.Handled = true;
       return;
     }
 
-    long now = Environment.TickCount64;
-    if (now - _lastEscTicks > EscWindowTicks)
+    if (_globalHook is not null)
     {
-      _lastEscTicks = now;
       return;
     }
 
-    _lastEscTicks = 0;
-    TryCancelRunningSession();
-    e.Handled = true;
+    if (_escapeGesture.KeyDown(injected: false, systemKey: e.KeyModifiers.HasFlag(KeyModifiers.Alt)))
+    {
+      e.Handled = true;
+      TryCancelRunningSession();
+    }
   }
 
-  /// <summary>
-  /// Stops the selected tab's running turn, if any. Called by the window's
-  /// KeyDown handler and by the global keyboard hook when Esc x2 is detected
-  /// outside the window's focus.
-  /// </summary>
+  private void OnWindowKeyUp(object? sender, KeyEventArgs e)
+  {
+    if (e.Key == Key.Escape && _globalHook is null)
+    {
+      _escapeGesture.KeyUp();
+    }
+  }
+
+  /// <summary>Stops the selected tab's running turn, if any.</summary>
   private void TryCancelRunningSession()
   {
     if (_vm?.SelectedTab?.LiveViewModel is { IsBusy: true } session)
@@ -437,7 +515,7 @@ internal partial class MainWindow : Window
       CanResize = false,
       Content = new StackPanel
       {
-        Margin = new Avalonia.Thickness(24),
+        Margin = new Thickness(24),
         Spacing = 16,
         Children =
                 {
@@ -478,6 +556,8 @@ internal partial class MainWindow : Window
     }
 
     _shutdownRunning = true;
+    _globalHook?.Dispose();
+    _globalHook = null;
     try
     {
       if (_vm is { } vm)
@@ -494,10 +574,6 @@ internal partial class MainWindow : Window
       await Console.Error.WriteLineAsync(ex.ToString());
     }
 #pragma warning restore CA1031
-
-    // Dispose the global keyboard hook so it stops receiving events.
-    _globalHook?.Dispose();
-    _globalHook = null;
 
     _shutdownComplete = true;
     Close();

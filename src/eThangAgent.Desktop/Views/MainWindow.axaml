@@ -6,7 +6,8 @@
         x:Class="eThangAgent.Desktop.Views.MainWindow"
         x:DataType="vm:MainViewModel"
         Title="eThang Agent" Icon="/Assets/eThangAgent.png" Width="1000" Height="700"
-        WindowState="Maximized" Closing="OnWindowClosing" KeyDown="OnWindowKeyDown">
+        WindowState="Maximized" Closing="OnWindowClosing" KeyDown="OnWindowKeyDown"
+         KeyUp="OnWindowKeyUp" Deactivated="OnWindowDeactivated">
   <Window.Styles>
     <!-- Icons must sit centered in their buttons regardless of template
          defaults: target the presenter directly. -->

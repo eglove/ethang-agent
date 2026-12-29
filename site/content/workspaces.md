@@ -44,3 +44,5 @@ The **Models** page of the settings window carries every model choice for the wo
 One window belongs to one workspace for its whole life. Launching the app for a directory that is already open focuses the existing window instead of opening a second writer for the same history. Different directories run in independent processes.
 
 Closing a workspace stops its agents and background loops, then returns to the launcher. The close-workspace button asks for confirmation first: nothing stops until you choose **Close workspace**, and **Cancel** or Escape leaves the workspace as it was.
+
+While a turn runs, pressing Escape twice within a second stops the selected tab's turn from anywhere on the desktop, including while another window has focus. The stop interrupts the turn, cancels its in-flight tool calls, kills any process the turn spawned, and ends the chat turn as interrupted.

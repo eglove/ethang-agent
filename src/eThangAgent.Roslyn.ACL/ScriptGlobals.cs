@@ -39,7 +39,8 @@ public class ScriptGlobals
   ///     elapsed exec budget both fire it. Synchronous members such as <see cref="Shell"/>
   ///     cannot be interrupted by Roslyn's cooperative cancellation checks, so they must
   ///     honor this token directly.</summary>
-  private readonly CancellationToken _ct;
+  /// <summary>The execution's cancellation token: the turn stop and the elapsed exec budget.</summary>
+  internal CancellationToken ExecutionToken { get; }
 
   /// <summary>Whether the turn this execution belongs to is a context-handoff turn, resolved
   ///     per execution like the workspace and the verification sink. Null (legacy wiring,
@@ -59,7 +60,7 @@ public class ScriptGlobals
     PathResolver = new WorkspacePathResolver(workspace);
     Temp = temp;
     _captureStdout = captureStdout;
-    _ct = shellToken;
+    ExecutionToken = shellToken;
     _handoffTurn = handoffTurn;
     VerificationSink = verificationSink;
     ExecBudget = execBudget;
@@ -284,10 +285,10 @@ public class ScriptGlobals
       // Kill the whole tree when the exec budget elapses or the turn is stopped:
       // a synchronous Shell cannot observe the token any other way. Killing closes
       // the pipes, which completes the drain tasks.
-      using CancellationTokenRegistration reg = _ct.Register(() => KillTree(p));
+      using CancellationTokenRegistration reg = ExecutionToken.Register(() => KillTree(p));
       try
       {
-        Task.WaitAll([stdoutTask, stderrTask], _ct);
+        Task.WaitAll([stdoutTask, stderrTask], ExecutionToken);
       }
       catch (OperationCanceledException)
       {
@@ -370,14 +371,14 @@ public class ScriptGlobals
   ///     turn.</para></summary>
   private void UnwindIfCancelled(Process process, Task stdoutTask, Task stderrTask)
   {
-    if (!_ct.IsCancellationRequested)
+    if (!ExecutionToken.IsCancellationRequested)
     {
       return;
     }
 
     _ = Task.WaitAll([stdoutTask, stderrTask], ShellDrainGrace);
     _ = process.WaitForExit(ShellDrainGrace);
-    throw new OperationCanceledException(_ct);
+    throw new OperationCanceledException(ExecutionToken);
   }
 
   /// <summary>Pumps one pipe into the shared <see cref="OutputCeiling"/> until the pipe
@@ -837,18 +838,21 @@ public sealed class ScriptTools
     // pool, never on a blocked pump — while ExecutionContext (AsyncLocal ambient state
     // such as AgentRunLoop.RunningChild) still FLOWS: suppressing it broke
     // agent.spawn parent resolution from inside exec scripts (2026-10-04 incident).
+    CancellationToken executionToken = _globals.ExecutionToken;
     Task<CapabilityInvocationResult> scheduled = Task.Run(async () =>
     {
       SynchronizationContext? callerContext = SynchronizationContext.Current;
       SynchronizationContext.SetSynchronizationContext(null);
       try
       {
-        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
+        using CancellationTokenSource cts = CancellationTokenSource.CreateLinkedTokenSource(executionToken);
         // The stated budget bounds EVERY nested action, SelfManaged or not: a hung
-        // nested call must not hang the script. Cooperative cancellation (cts) stops
-        // tools that honor the token; the hard deadline below guarantees the bound
-        // even for a provider that ignores it — in-process work cannot be killed, so
-        // that invocation is abandoned and its result discarded.
+        // nested call must not hang the script. Linking the execution token carries a
+        // turn stop into the tool itself (a running computer-tool broker request honors
+        // it). Cooperative cancellation (cts) stops tools that honor the token; the hard
+        // deadline below guarantees the bound even for a provider that ignores it —
+        // in-process work cannot be killed, so that invocation is abandoned and its
+        // result discarded.
         cts.CancelAfter(budget);
         Task<CapabilityInvocationResult> call = _registry.InvokeAsync(resolved, stripped, cts.Token);
         TaskCompletionSource deadline = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -861,14 +865,16 @@ public sealed class ScriptTools
           // Observe and drop the abandoned call's eventual fault so it cannot surface
           // as an unobserved task exception later in the process lifetime.
           _ = call.ContinueWith(static t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
-          return TimedOut(name, budget);
+          return executionToken.IsCancellationRequested
+              ? throw new OperationCanceledException(executionToken)
+              : TimedOut(name, budget);
         }
 
         try
         {
           return await call.ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cts.IsCancellationRequested)
+        catch (OperationCanceledException) when (cts.IsCancellationRequested && !executionToken.IsCancellationRequested)
         {
           return TimedOut(name, budget);
         }
@@ -877,7 +883,7 @@ public sealed class ScriptTools
       {
         SynchronizationContext.SetSynchronizationContext(callerContext);
       }
-    });
+    }, executionToken);
 
     return scheduled.GetAwaiter().GetResult();
   }
