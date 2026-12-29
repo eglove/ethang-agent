@@ -48,7 +48,7 @@ dotnet run --project tools/eThangAgent.CoverageGate -- --baseline coverage-basel
 dotnet stryker --project eThangAgent.State.Domain.csproj -t mtp   # from tests/eThangAgent.State.Domain.Tests
 ```
 
-The property coverage baseline (`property-coverage-baseline.json`) is regenerated with `--file-baseline property-coverage-baseline.json --update` over the Property-trait run's report; its `required` list names the invariant surfaces that must be covered by that run.
+The property coverage baseline (`property-coverage-baseline.json`) is regenerated with `dotnet run --project tools/eThangAgent.CoverageGate -c Release -- --property-baseline property-coverage-baseline.json --report artifacts/coverage/property.xml --update` over the Property-trait run's report. Its `assemblies` list names the production assemblies the total is measured over; adding an assembly there and running `--update` widens the scope.
 
 ## Requirements for an acceptable change
 

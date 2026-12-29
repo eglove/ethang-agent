@@ -2,8 +2,8 @@ using eThangAgent.TestSupport;
 
 namespace eThangAgent.CoverageGate.Tests;
 
-/// <summary>The whole-repo property coverage gate: one percentage over every production source
-///     file the property run measured, ratcheted from two consecutive runs.</summary>
+/// <summary>The property coverage gate: one percentage over the production assemblies the
+///     baseline names, ratcheted from two consecutive runs.</summary>
 public sealed class PropertyCoverageGateTests : IDisposable
 {
   private readonly string _root = TestTempRoot.CreateDirectory("ethang-propertycov").FullName;
@@ -37,7 +37,7 @@ public sealed class PropertyCoverageGateTests : IDisposable
     return coverage;
   }
 
-  private static PropertyBaseline Baseline(double total) => new(total);
+  private static PropertyBaseline Baseline(double total) => new(total, ["eThangAgent.Agent.Domain"]);
 
   [Fact]
   public void Regressions_TotalBelowBaseline_IsReported()
@@ -112,22 +112,37 @@ public sealed class PropertyCoverageGateTests : IDisposable
   [Fact]
   public void Update_WritesMeasuredTotal()
   {
-    PropertyBaseline updated = PropertyCoverageGate.Update(Coverage(40, 100));
+    PropertyBaseline updated = PropertyCoverageGate.Update(Coverage(40, 100), ["eThangAgent.A"]);
     Assert.Equal(40.0, updated.Total);
+    Assert.Equal("eThangAgent.A", Assert.Single(updated.Assemblies));
   }
 
   [Fact]
-  public void Measure_EveryFileCountsTowardTheOneTotal()
+  public void TryMeasure_EveryInScopeAssemblyCountsTowardTheOneTotal()
   {
     Dictionary<string, FileCoverage> coverage = new(StringComparer.Ordinal)
     {
-      ["src/A.cs"] = Coverage(40, 100),
-      ["src/B.cs"] = Coverage(0, 100),
+      ["eThangAgent.A"] = Coverage(40, 100),
+      ["eThangAgent.B"] = Coverage(0, 100),
+      ["eThangAgent.OutOfScope"] = Coverage(90, 100),
     };
-    FileCoverage measured = PropertyCoverageGate.Measure(coverage);
+    Assert.True(PropertyCoverageGate.TryMeasure(
+        coverage, ["eThangAgent.A", "eThangAgent.B"], out FileCoverage measured, out string error), error);
     Assert.Equal(40, measured.Covered);
     Assert.Equal(200, measured.Valid);
-    Assert.Equal(20.0, PropertyCoverageGate.Update(measured).Total);
+    Assert.Equal(20.0, PropertyCoverageGate.Update(measured, ["eThangAgent.A", "eThangAgent.B"]).Total);
+  }
+
+  [Fact]
+  public void TryMeasure_ScopeAssemblyMissingFromReport_ReportsError()
+  {
+    Dictionary<string, FileCoverage> coverage = new(StringComparer.Ordinal)
+    {
+      ["eThangAgent.A"] = Coverage(40, 100),
+    };
+    Assert.False(PropertyCoverageGate.TryMeasure(
+        coverage, ["eThangAgent.A", "eThangAgent.B"], out _, out string error));
+    Assert.Contains("eThangAgent.B", error, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -238,22 +253,37 @@ public sealed class PropertyCoverageGateTests : IDisposable
         </coverage>
         """);
     Assert.True(PropertyCoverageGate.TryReadCoverage([report], out Dictionary<string, FileCoverage> coverage, out string error), error);
-    Assert.True(coverage.TryGetValue("src/eThangAgent.Tool.Domain/WorkspacePathResolver.cs", out FileCoverage? measured));
-    Assert.Equal(1, measured.Covered);
-    Assert.Equal(2, measured.Valid);
-    Assert.False(coverage.ContainsKey("src/eThangAgent.Tool.Domain/Ignored.cs"));
+    KeyValuePair<string, FileCoverage> only = Assert.Single(coverage);
+    Assert.Equal("eThangAgent.Tool.Domain", only.Key);
+    Assert.Equal(1, only.Value.Covered);
+    Assert.Equal(2, only.Value.Valid);
   }
 
   [Fact]
-  public void TryReadBaseline_Total_IsRead()
+  public void TryReadBaseline_TotalAndAssemblies_AreRead()
   {
     string path = Path.Combine(_root, "baseline.json");
     // JSON002 fires only in the format/IDE host, which cannot see that this literal is a baseline fixture.
 #pragma warning disable JSON002 // Probable JSON string detected
-    File.WriteAllText(path, "{ \"total\": 2.10 }");
+    File.WriteAllText(path, "{ \"total\": 2.10, \"assemblies\": [\"eThangAgent.A\", \"eThangAgent.B\"] }");
 #pragma warning restore JSON002 // Probable JSON string detected
     Assert.True(PropertyCoverageGate.TryReadBaseline(path, out PropertyBaseline baseline, out string error), error);
     Assert.Equal(2.10, baseline.Total);
+    Assert.Equal(2, baseline.Assemblies.Count);
+    Assert.Equal("eThangAgent.A", baseline.Assemblies[0]);
+    Assert.Equal("eThangAgent.B", baseline.Assemblies[1]);
+  }
+
+  [Fact]
+  public void WriteBaseline_RoundTripsTotalAndAssemblies()
+  {
+    string path = Path.Combine(_root, "written-baseline.json");
+    PropertyCoverageGate.WriteBaseline(path, new PropertyBaseline(2.10, ["eThangAgent.B", "eThangAgent.A"]));
+    Assert.True(PropertyCoverageGate.TryReadBaseline(path, out PropertyBaseline baseline, out string error), error);
+    Assert.Equal(2.10, baseline.Total);
+    Assert.Equal(2, baseline.Assemblies.Count);
+    Assert.Equal("eThangAgent.A", baseline.Assemblies[0]);
+    Assert.Equal("eThangAgent.B", baseline.Assemblies[1]);
   }
 
   [Fact]
@@ -261,5 +291,37 @@ public sealed class PropertyCoverageGateTests : IDisposable
   {
     Assert.False(PropertyCoverageGate.TryReadBaseline(Path.Combine(_root, "absent.json"), out _, out string error));
     Assert.Contains("not found", error, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void TryReadBaseline_NoAssemblies_ReportsError()
+  {
+    string path = Path.Combine(_root, "empty-scope.json");
+    // JSON002 fires only in the format/IDE host, which cannot see that this literal is a baseline fixture.
+#pragma warning disable JSON002 // Probable JSON string detected
+    File.WriteAllText(path, "{ \"total\": 2.10, \"assemblies\": [] }");
+#pragma warning restore JSON002 // Probable JSON string detected
+    Assert.False(PropertyCoverageGate.TryReadBaseline(path, out _, out string error));
+    Assert.Contains("names no assembly", error, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void TryReadCoverage_TwoReports_CountsALineOnceWithTheHighestHits()
+  {
+    string first = Path.Combine(_root, "first.xml");
+    string second = Path.Combine(_root, "second.xml");
+    File.WriteAllText(first, "<coverage><packages><package name=\"eThangAgent.Tool.Domain\"><classes>"
+        + "<class name=\"A\" filename=\"C:\\repo\\src\\eThangAgent.Tool.Domain\\A.cs\"><lines>"
+        + "<line number=\"1\" hits=\"0\" /><line number=\"2\" hits=\"0\" />"
+        + "</lines></class></classes></package></packages></coverage>");
+    File.WriteAllText(second, "<coverage><packages><package name=\"eThangAgent.Tool.Domain\"><classes>"
+        + "<class name=\"A\" filename=\"C:\\repo\\src\\eThangAgent.Tool.Domain\\A.cs\"><lines>"
+        + "<line number=\"1\" hits=\"3\" /><line number=\"2\" hits=\"0\" /><line number=\"2\" hits=\"1\" />"
+        + "</lines></class></classes></package></packages></coverage>");
+    Assert.True(PropertyCoverageGate.TryReadCoverage([first, second], out Dictionary<string, FileCoverage> coverage, out string error), error);
+    KeyValuePair<string, FileCoverage> only = Assert.Single(coverage);
+    Assert.Equal("eThangAgent.Tool.Domain", only.Key);
+    Assert.Equal(2, only.Value.Covered);
+    Assert.Equal(2, only.Value.Valid);
   }
 }

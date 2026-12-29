@@ -102,10 +102,15 @@ internal static class Program
       return 1;
     }
 
-    FileCoverage measured = PropertyCoverageGate.Measure(coverage);
+    if (!PropertyCoverageGate.TryMeasure(coverage, baseline.Assemblies, out FileCoverage measured, out string measureError))
+    {
+      Console.Error.WriteLine(measureError);
+      return 1;
+    }
+
     if (options.Update)
     {
-      PropertyBaseline updated = PropertyCoverageGate.Update(measured);
+      PropertyBaseline updated = PropertyCoverageGate.Update(measured, baseline.Assemblies);
       PropertyCoverageGate.WriteBaseline(options.PropertyBaseline, updated);
       Console.WriteLine($"{Written}: {options.PropertyBaseline} ({Format(updated.Total)}%)");
       return 0;
@@ -118,6 +123,7 @@ internal static class Program
 
     PropertyCoverageGate.WriteHeader();
     PropertyCoverageGate.PrintRow(measured, baseline);
+    PrintOutOfScope(coverage, baseline.Assemblies);
     List<string> regressions = PropertyCoverageGate.Regressions(measured, baseline);
     if (regressions.Count > 0)
     {
@@ -131,6 +137,17 @@ internal static class Program
 
     Write(Clean);
     return 0;
+  }
+
+  /// <summary>Names the production assemblies the report measured that the baseline does not
+  ///     count, so a change in what the property run measures is visible in the gate output.</summary>
+  private static void PrintOutOfScope(Dictionary<string, FileCoverage> coverage, IReadOnlyList<string> assemblies)
+  {
+    string[] ignored = [.. coverage.Keys.Where(name => !assemblies.Contains(name, StringComparer.Ordinal)).Order(StringComparer.Ordinal)];
+    if (ignored.Length > 0)
+    {
+      Console.WriteLine($"out of scope: {string.Join(", ", ignored)}");
+    }
   }
 
   /// <summary>Raises the property baseline to the lower of this run's measurement and the
