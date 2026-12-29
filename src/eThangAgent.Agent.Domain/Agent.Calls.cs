@@ -38,6 +38,22 @@ public partial class Agent
     }
 
     state.LastResponse = response;
+    // The complete reasoning is checked too: a provider that delivered its reasoning as one
+    // body (no streamed fragments) still shows the repetition, and a reply carrying tool calls
+    // continues the turn, so the nudge reaches the model on its next call.
+    if (response.ToolCalls.Count > 0 && response.Reasoning is { Length: > 0 } reasoning
+        && ReasoningRepeats(reasoning))
+    {
+      HandleReasoningLoop(state, callbacks);
+    }
+  }
+
+  /// <summary>True when a complete reasoning text carries the loop signature the stream guard
+  ///     watches for.</summary>
+  private static bool ReasoningRepeats(string reasoning)
+  {
+    ReasoningLoopGuard guard = new();
+    return guard.Observe(reasoning);
   }
 
   /// <summary>True when the turn has nothing left to do here: a launch the handoff asked for started

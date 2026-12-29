@@ -13,6 +13,12 @@ A turn starts with your message and continues through model responses and tool c
 
 A session runs one turn at a time. When the turn settles, you can send another message in the same conversation.
 
+## When the model repeats itself
+
+The harness watches the model's reasoning as it streams. When a substantial passage repeats several times in a row, the harness cancels that request, withdraws the repeated reasoning from the transcript, and tells the model to stop re-checking and take the next concrete step. If the model keeps looping after two nudges, the turn ends with an error and the conversation stays open.
+
+A provider that delivers its reasoning as one body rather than streaming it is checked when the response arrives, and the same nudge applies before the turn continues.
+
 ## Steer or interrupt
 
 You can type while a turn is running. Your message enters the conversation at the agent's next safe point, such as an iteration boundary, rather than interrupting a tool call halfway through its protocol exchange.

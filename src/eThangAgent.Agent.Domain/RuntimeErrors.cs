@@ -16,6 +16,12 @@ public static class RuntimeErrors
   public const string RepeatGuardStop =
       "Error [RepeatGuardStop]: The same tool call repeated past the critical error; the turn was ended.";
 
+  /// <summary>Canonical reasoning-loop stop. Agent.SendMessage returns this (never an
+  ///     exception) when the model's reasoning kept repeating past the loop guard's nudge
+  ///     budget; the conversation ends on the guard's final system line before returning.</summary>
+  public const string ReasoningLoopStop =
+      "Error [ReasoningLoopStop]: The model's reasoning kept repeating itself past the loop guard's limit; the turn was ended.";
+
 
   public static string NotFound(Guid id) => $"Error [NotFound]: No agent exists with id '{id}'.";
 
