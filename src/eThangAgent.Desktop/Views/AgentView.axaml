@@ -70,6 +70,12 @@
         <!-- The workbench reopen control moved to the TAB's status bar (issue #307 D6): the
              rail is workspace-scoped, so the control that brings it back cannot live inside
              one agent's cell. -->
+        <Button x:Name="ExitPlanModeButton" DockPanel.Dock="Right" Padding="6,0"
+                Click="OnExitPlanMode" VerticalAlignment="Center"
+                IsVisible="{Binding Status.PlanMode, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                ToolTip.Tip="Exit plan mode and let the agent implement the plan">
+          <TextBlock Text="exit plan mode" VerticalAlignment="Center"/>
+        </Button>
         <Button x:Name="SessionIdButton" DockPanel.Dock="Right" Padding="6,0"
                 Click="OnCopySessionId" VerticalAlignment="Center"
                 ToolTip.Tip="{Binding SessionIdFull}">
@@ -90,6 +96,8 @@
         <DockPanel x:Name="StatusInfo" LastChildFill="True">
           <TextBlock x:Name="SpinnerText" Text="{Binding Status.Spinner}" DockPanel.Dock="Left" Margin="0,0,12,0"/>
           <TextBlock x:Name="PhaseText" Text="{Binding Status.PhaseLabel}" DockPanel.Dock="Left" Margin="0,0,12,0"/>
+          <TextBlock x:Name="PlanModeText" Text="{Binding Status.PlanMode}" DockPanel.Dock="Left" Margin="0,0,12,0"
+                     IsVisible="{Binding Status.PlanMode, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
           <TextBlock x:Name="ContextText" Text="{Binding Status.ContextDisplay}" ToolTip.Tip="{Binding Status.ContextBreakdownText}" DockPanel.Dock="Left" Margin="0,0,12,0"/>
           <!-- Session spend (issue #24): cumulative cost of every recorded provider call in
                this session and its subagents. Hidden until the session has spend, so a

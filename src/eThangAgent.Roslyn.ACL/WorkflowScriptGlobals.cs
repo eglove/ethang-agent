@@ -33,7 +33,7 @@ public sealed class WorkflowScriptGlobals(ICapabilityRegistry registry, string w
     ScriptCeilings? ceilings = null, ExecOutputProgress? progress = null,
     Func<bool>? handoffTurn = null, CancellationToken shellToken = default)
     : ScriptGlobals(registry, workspace, temp, captureStdout, verificationSink, execBudget, ceilings,
-        progress, handoffTurn, shellToken)
+        progress: progress, handoffTurn: handoffTurn, shellToken: shellToken)
 {
   /// <summary>The workflow surface: <c>Workflow.Step</c>, <c>Workflow.Agent</c>,
   ///     <c>Workflow.Parallel</c>, <c>Workflow.ParallelSettled</c>, <c>Workflow.Value</c>,

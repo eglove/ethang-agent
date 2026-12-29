@@ -2244,7 +2244,7 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     choice. A choice the session cannot apply (no preference carrier) says so in its own
   ///     transcript rather than reporting a model it never set.</summary>
   /// <param name="session">The session just started.</param>
-  /// <param name="sessionVm">Its view-model, whose live preferences carry the choice.</param>
+  /// <param name="sessionVm">The view-model of the session just started.</param>
   /// <param name="launch">The launch, or null when this was not one.</param>
   private static void ApplyLaunchChoice(AgentSession session, AgentSessionViewModel sessionVm,
       AgentLaunchPresentation? launch)
@@ -2255,6 +2255,16 @@ internal sealed partial class MainViewModel : ObservableObject
     }
 
     sessionVm.ApplyModelChoice(choice);
+  }
+
+  /// <summary>Persists a plan-mode change on the session's root row; a container that holds
+  ///     no agent store (headless stubs) persists nothing.</summary>
+  private static async Task PersistPlanModeForAsync(AgentSession session, bool enabled)
+  {
+    if (session.Services.GetService(typeof(IAgentStore)) is IAgentStore store)
+    {
+      _ = await store.SetPlanModeAsync(session.RootId, enabled).ConfigureAwait(false);
+    }
   }
 
   /// <summary>The model choice a session request carried, or null when it carried none. A
@@ -3617,6 +3627,10 @@ internal sealed partial class MainViewModel : ObservableObject
           ChildRuntime = session.ChildRuntime,
           StatusModelUpdater = updateStatusModel,
           ModelPreferences = session.Preferences,
+          // The live plan-mode flag and its root-row persistence: the exit control in the cell
+          // clears the flag through these seams and nothing else can turn plan mode off.
+          PlanMode = session.Services.GetService(typeof(PlanModeState)) as PlanModeState,
+          PersistPlanMode = enabled => PersistPlanModeForAsync(session, enabled),
           // The session's model vision fact: an image surface answers from it before any turn
           // has built an agent in this container.
           VisionCache = session.Services.GetService<SessionVisionCache>(),

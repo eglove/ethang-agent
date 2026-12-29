@@ -1,6 +1,7 @@
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
 using eThangAgent.ModelDomain;
 using eThangAgent.Storage.ACL;
@@ -227,6 +228,42 @@ public class ApiSessionTests
         Assert.Equal(JsonValueKind.Array,
             body.RootElement.GetProperty("messages").ValueKind);
       });
+
+  [Fact]
+  public Task PlanMode_EntersAndExitsThroughTheEndpoint()
+      => WithServerAsync(async (server, client) =>
+      {
+        string workspace = TestTempRoot.CreateDirectory("ws").FullName;
+        Guid id = await CreateSessionAsync(client, workspace, "model-a").ConfigureAwait(false);
+
+        using HttpResponseMessage entered = await PostPlanModeAsync(client, id, /*lang=json,strict*/ "{\"enabled\":true}")
+            .ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, entered.StatusCode);
+        using JsonDocument enteredBody = await ReadAsync(entered).ConfigureAwait(false);
+        Assert.True(enteredBody.RootElement.GetProperty("planMode").GetBoolean());
+        PlanModeState state = (PlanModeState)server.Composition.Sessions.Open.Single()
+            .Session.Services.GetService(typeof(PlanModeState))!;
+        Assert.True(state.Enabled);
+
+        using HttpResponseMessage exited = await PostPlanModeAsync(client, id, /*lang=json,strict*/ "{\"enabled\":false}")
+            .ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.OK, exited.StatusCode);
+        using JsonDocument exitedBody = await ReadAsync(exited).ConfigureAwait(false);
+        Assert.False(exitedBody.RootElement.GetProperty("planMode").GetBoolean());
+        Assert.False(state.Enabled);
+
+        using HttpResponseMessage missing = await PostPlanModeAsync(client, id, "{}")
+            .ConfigureAwait(false);
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+      });
+
+  private static async Task<HttpResponseMessage> PostPlanModeAsync(HttpClient client, Guid id,
+      string body)
+  {
+    using StringContent content = new(body, Encoding.UTF8, "application/json");
+    return await client.PostAsync(new Uri($"/v1/sessions/{id}/plan-mode", UriKind.Relative), content,
+        TestContext.Current.CancellationToken).ConfigureAwait(false);
+  }
 
   private static async Task<HttpResponseMessage> PostSessionAsync(HttpClient client,
       string workspace, string? model)

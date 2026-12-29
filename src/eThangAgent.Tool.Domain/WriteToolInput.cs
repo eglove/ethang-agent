@@ -32,7 +32,7 @@ public sealed record WriteToolInput(string Path, string? Content, IReadOnlyList<
     if (unknown.Count > 0)
     {
       return Fail(new DomainError("UnknownParameter",
-          $"Unknown parameter(s): {string.Join(", ", unknown)}. Allowed: path, content or lines (exactly one), overwrite, force, {ToolTimeout.ParameterName}."));
+          $"Unknown parameter(s): {ToolArguments.DescribeUnknown(unknown, ["path", ContentName, LinesName, OverwriteName, ForceName, ToolTimeout.ParameterName])}. Allowed: path, content or lines (exactly one), overwrite, force, {ToolTimeout.ParameterName}."));
     }
 
     if (!json.TryGetProperty("path", out JsonElement pathEl))

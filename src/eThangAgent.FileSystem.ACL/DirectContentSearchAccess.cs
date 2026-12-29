@@ -90,8 +90,9 @@ public sealed class DirectContentSearchAccess : IContentSearchAccess
   {
     if (!Directory.Exists(spec.Root))
     {
-      return Task.FromResult(Result.Failure<ContentSearchResult>(
-          new DomainError("DirectoryNotFound", $"Directory not found: {spec.Root}")));
+      return Task.FromResult(Result.Failure<ContentSearchResult>(File.Exists(spec.Root)
+          ? new DomainError("PathIsNotDirectory", $"'{spec.Root}' is a file; grep searches a directory - pass the directory that contains it ('{Path.GetDirectoryName(spec.Root)}') instead.")
+          : new DomainError("DirectoryNotFound", $"Directory not found: {spec.Root}")));
     }
 
     try
