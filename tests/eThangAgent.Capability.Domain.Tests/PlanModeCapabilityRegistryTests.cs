@@ -161,4 +161,52 @@ public class PlanModeCapabilityRegistryTests
 
     Assert.False(registry.Resolve("nope").IsSuccess);
   }
+
+  [Fact]
+  public void Resolve_NullName_ThrowsFromTheGate()
+  {
+    PlanModeCapabilityRegistry registry = Wrapping(new PermissiveRegistry(), enabled: true);
+
+    ArgumentNullException ex = Assert.Throws<ArgumentNullException>(() => registry.Resolve(null!));
+
+    Assert.Equal("nameOrRef", ex.ParamName);
+  }
+
+  [Fact]
+  public async Task InvokeAsync_NullCapability_ThrowsFromTheGate()
+  {
+    PlanModeCapabilityRegistry registry = Wrapping(new PermissiveRegistry(), enabled: false);
+
+    ArgumentNullException ex = await Assert.ThrowsAsync<ArgumentNullException>(
+        () => registry.InvokeAsync(null!, "{}", TestContext.Current.CancellationToken)).ConfigureAwait(true);
+
+    Assert.Equal("capability", ex.ParamName);
+  }
+
+  [Fact]
+  public async Task InvokeAsync_NullArguments_ThrowsFromTheGate()
+  {
+    PlanModeCapabilityRegistry registry = Wrapping(new PermissiveRegistry(), enabled: false);
+    ResolvedCapability capability = new("stub", new ActionDescriptor("write", "sum", "desc", []));
+
+    ArgumentNullException ex = await Assert.ThrowsAsync<ArgumentNullException>(
+        () => registry.InvokeAsync(capability, null!, TestContext.Current.CancellationToken)).ConfigureAwait(true);
+
+    Assert.Equal("jsonArguments", ex.ParamName);
+  }
+
+  private static PlanModeCapabilityRegistry Wrapping(ICapabilityRegistry inner, bool enabled) =>
+      new(inner, () => enabled, static () => { });
+
+  private sealed class PermissiveRegistry : ICapabilityRegistry
+  {
+    public IReadOnlyList<ProviderCapabilities> Providers { get; } = [];
+
+    public Result<ResolvedCapability> Resolve(string nameOrRef)
+        => Result.Success(new ResolvedCapability("stub", new ActionDescriptor("read", "sum", "desc", [])));
+
+    public Task<CapabilityInvocationResult> InvokeAsync(
+        ResolvedCapability capability, string jsonArguments, CancellationToken ct = default)
+        => Task.FromResult(CapabilityInvocationResult.Ok("ok"));
+  }
 }
