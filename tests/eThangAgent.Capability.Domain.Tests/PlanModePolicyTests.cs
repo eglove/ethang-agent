@@ -2,68 +2,57 @@ namespace eThangAgent.CapabilityDomain.Tests;
 
 /// <summary>Plan mode's action classification: read-only actions pass, mutating actions and
 ///     unclassified names are refused, and multi-verb tools allow only their read-only verbs.
-///     </summary>
+///     The expected names are written out literally in <see cref="PlanModeInventory"/> so a
+///     mutation of the policy's own names cannot move the input and the expectation
+///     together.</summary>
 public class PlanModePolicyTests
 {
-  [Theory]
-  [InlineData("read")]
-  [InlineData("grep")]
-  [InlineData("find_files")]
-  [InlineData("git_status")]
-  [InlineData("skill_view")]
-  [InlineData("experiment")]
-  [InlineData("context_edit")]
-  [InlineData("get")]
-  [InlineData("list")]
-  [InlineData("status")]
-  [InlineData("launch")]
-  [InlineData("show")]
-  public void ReadOnlyAction_IsAllowed(string action)
-      => Assert.True(PlanModePolicy.IsAllowed(action, "{}"));
-
-  [Theory]
-  [InlineData("write")]
-  [InlineData("edit")]
-  [InlineData("git_commit")]
-  [InlineData("workflow_start")]
-  [InlineData("create")]
-  [InlineData("set")]
-  [InlineData("settings")]
-  [InlineData("mcp_call")]
-  public void MutatingAction_IsRefused(string action)
+  [Fact]
+  public void ReadOnlyActions_AreAllowed_WithNoRefusal_AndClassifiedReadOnly()
   {
-    Assert.False(PlanModePolicy.IsAllowed(action, "{}"));
-    Assert.NotNull(PlanModePolicy.Refusal(action, "{}"));
+    foreach (string action in PlanModeInventory.ReadOnly)
+    {
+      Assert.True(PlanModePolicy.IsAllowed(action, "{}"), action);
+      Assert.Null(PlanModePolicy.Refusal(action, "{}"));
+      Assert.Equal(PlanModeAccess.ReadOnly, PlanModePolicy.Classify(action));
+    }
   }
 
   [Fact]
-  public void UnclassifiedAction_IsRefusedByDefault()
-      => Assert.False(PlanModePolicy.IsAllowed("some_new_action", "{}"));
-
-  [Fact]
-  public void Refusal_NamesPlanModeAndTheAction()
+  public void MutatingActions_AreRefused_WithRefusal_AndClassifiedMutating()
   {
-    string? refusal = PlanModePolicy.Refusal("write", "{}");
-
-    Assert.NotNull(refusal);
-    Assert.StartsWith("Error [PlanMode]:", refusal, StringComparison.Ordinal);
-    Assert.Contains("'write'", refusal, StringComparison.Ordinal);
+    foreach (string action in PlanModeInventory.Mutating)
+    {
+      Assert.False(PlanModePolicy.IsAllowed(action, "{}"), action);
+      Assert.NotNull(PlanModePolicy.Refusal(action, "{}"));
+      Assert.Equal(PlanModeAccess.Mutating, PlanModePolicy.Classify(action));
+    }
   }
 
   [Fact]
-  public void AllowedAction_HasNoRefusal()
-      => Assert.Null(PlanModePolicy.Refusal("read", "{}"));
+  public void MultiVerbActions_AreClassifiedReadOnly()
+  {
+    foreach ((string tool, _) in PlanModeInventory.MultiVerb)
+    {
+      Assert.Equal(PlanModeAccess.ReadOnly, PlanModePolicy.Classify(tool));
+    }
+  }
 
-  [Theory]
-  [InlineData("lsp", "definition")]
-  [InlineData("lsp", "hover")]
-  [InlineData("mcp", "list")]
-  [InlineData("computer", "observe")]
-  [InlineData("docx", "read")]
-  [InlineData("pdf", "render")]
-  [InlineData("pptx", "extract")]
-  public void MultiVerbAction_ReadOnlyVerb_IsAllowed(string action, string verb)
-      => Assert.True(PlanModePolicy.IsAllowed(action, $"{{\"action\":\"{verb}\"}}"));
+  [Fact]
+  public void MultiVerbActions_AllowEveryListedReadOnlyVerb_AndRefuseEveryOtherVerb()
+  {
+    foreach ((string tool, IReadOnlyList<string> verbs) in PlanModeInventory.MultiVerb)
+    {
+      foreach (string verb in verbs)
+      {
+        string arguments = $"{{\"action\":\"{verb}\"}}";
+        Assert.True(PlanModePolicy.IsAllowed(tool, arguments), tool + " " + verb);
+        Assert.Null(PlanModePolicy.Refusal(tool, arguments));
+      }
+
+      Assert.False(PlanModePolicy.IsAllowed(tool, /*lang=json,strict*/ "{\"action\":\"__unlisted_verb__\"}"), tool);
+    }
+  }
 
   [Theory]
   [InlineData("lsp", "rename")]
@@ -86,18 +75,86 @@ public class PlanModePolicyTests
       => Assert.False(PlanModePolicy.IsAllowed("lsp", "not json"));
 
   [Fact]
-  public void Classify_CoversTheExplicitTables()
+  public void MultiVerbAction_NonObjectArguments_IsRefused()
   {
-    foreach (string name in PlanModePolicy.ReadOnlyActions)
-    {
-      Assert.Equal(PlanModeAccess.ReadOnly, PlanModePolicy.Classify(name));
-    }
+    Assert.False(PlanModePolicy.IsAllowed("lsp", "[]"));
+    Assert.False(PlanModePolicy.IsAllowed("lsp", "\"hover\""));
+    Assert.False(PlanModePolicy.IsAllowed("lsp", "null"));
+  }
 
-    foreach (string name in PlanModePolicy.MutatingActions)
-    {
-      Assert.Equal(PlanModeAccess.Mutating, PlanModePolicy.Classify(name));
-    }
+  [Fact]
+  public void MultiVerbAction_NonStringActionArgument_IsRefused()
+      => Assert.False(PlanModePolicy.IsAllowed("lsp", /*lang=json,strict*/ "{\"action\":5}"));
 
-    Assert.Null(PlanModePolicy.Classify("some_unclassified_name"));
+  [Fact]
+  public void MultiVerbAction_VerbComparisonIsOrdinal()
+  {
+    Assert.False(PlanModePolicy.IsAllowed("lsp", /*lang=json,strict*/ "{\"action\":\"Hover\"}"));
+    Assert.False(PlanModePolicy.IsAllowed("lsp", /*lang=json,strict*/ "{\"action\":\" hover\"}"));
+  }
+
+  [Fact]
+  public void UnclassifiedAction_IsRefusedByDefault()
+  {
+    Assert.False(PlanModePolicy.IsAllowed("some_new_action", "{}"));
+    Assert.False(PlanModePolicy.IsAllowed("", "{}"));
+    Assert.False(PlanModePolicy.IsAllowed("Read", "{}"));
+    Assert.Null(PlanModePolicy.Classify("some_new_action"));
+    Assert.Null(PlanModePolicy.Classify(""));
+    Assert.Null(PlanModePolicy.Classify("Read"));
+  }
+
+  [Fact]
+  public void Refusal_NamesPlanModeAndTheAction()
+  {
+    string? refusal = PlanModePolicy.Refusal("write", "{}");
+
+    Assert.NotNull(refusal);
+    Assert.StartsWith("Error [PlanMode]:", refusal, StringComparison.Ordinal);
+    Assert.Contains("'write'", refusal, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void AllowedAction_HasNoRefusal()
+      => Assert.Null(PlanModePolicy.Refusal("read", "{}"));
+
+  [Fact]
+  public void IsAllowed_NullActionName_Throws()
+  {
+    ArgumentNullException ex = Assert.Throws<ArgumentNullException>(
+        () => PlanModePolicy.IsAllowed(null!, "{}"));
+    Assert.Equal("actionName", ex.ParamName);
+  }
+
+  [Fact]
+  public void IsAllowed_NullArguments_Throws()
+  {
+    ArgumentNullException ex = Assert.Throws<ArgumentNullException>(
+        () => PlanModePolicy.IsAllowed("write", null!));
+    Assert.Equal("jsonArguments", ex.ParamName);
+  }
+
+  [Fact]
+  public void Refusal_NullActionName_Throws()
+  {
+    ArgumentNullException ex = Assert.Throws<ArgumentNullException>(
+        () => PlanModePolicy.Refusal(null!, "{}"));
+    Assert.Equal("actionName", ex.ParamName);
+  }
+
+  [Fact]
+  public void Refusal_NullArguments_Throws()
+  {
+    ArgumentNullException ex = Assert.Throws<ArgumentNullException>(
+        () => PlanModePolicy.Refusal("write", null!));
+    Assert.Equal("jsonArguments", ex.ParamName);
+  }
+
+  [Fact]
+  public void Classify_NullActionName_Throws()
+  {
+    ArgumentNullException ex = Assert.Throws<ArgumentNullException>(
+        () => PlanModePolicy.Classify(null!));
+    Assert.Equal("actionName", ex.ParamName);
   }
 }
