@@ -23,7 +23,9 @@ public sealed class SkillSearchTool(SkillRegistryService registry) : ITool
         new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
         new ToolParameter("query", ToolParameterType.Text, "Search terms (1-200 characters)."),
       ],
-      ["timeoutSeconds", "query"]);
+      ["timeoutSeconds", "query"],
+      Keywords: ["find skill", "search skills", "community skills", "skills.sh", "install skill"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

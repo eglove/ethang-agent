@@ -990,8 +990,7 @@ public static class AgentComposition
                 // The voice guidance sits next to the identity it qualifies: it governs how
                 // every answer is addressed, so it precedes the operating guidance below.
                 new StakeholderVoicePromptProvider(),
-                new ExecGuidePromptProvider(
-                    new Lazy<ICapabilityRegistry>(() => sp.GetRequiredService<ICapabilityRegistry>())),
+                new ExecGuidePromptProvider(),
                 new ContextHygienePromptProvider(),
                 // What an @ reference is: a pointer the user wrote, never content the harness
                 // fetched. The model decides whether to read it.

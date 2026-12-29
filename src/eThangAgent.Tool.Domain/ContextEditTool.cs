@@ -64,7 +64,9 @@ public sealed class ContextEditTool(IConversationContextService service) : ITool
           new ToolParameter(TextName, ToolParameterType.Text,
               "Shorten only: the replacement content for the selected message. Non-empty."),
       ],
-      ["timeoutSeconds", "action"]);
+      ["timeoutSeconds", "action"],
+      Keywords: ["trim context", "context window", "conversation context", "remove message", "shorten context"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

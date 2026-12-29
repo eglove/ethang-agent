@@ -35,4 +35,10 @@ public sealed record ActionDescriptor(
     IReadOnlyList<string>? RequiredParameters = null,
     TimeoutPolicy Timeout = TimeoutPolicy.HarnessEnforced,
     bool ValidatesArgumentsBeforeDispatch = false,
-    bool MutatesWorkspace = false);
+    bool MutatesWorkspace = false,
+    IReadOnlyList<string>? Keywords = null)
+{
+  /// <summary>Synonyms and task words the tool search matches alongside the name, summary,
+  ///     description and parameters. Defaults to none.</summary>
+  public IReadOnlyList<string> Keywords { get; init; } = Keywords ?? [];
+}

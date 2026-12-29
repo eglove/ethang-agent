@@ -10,7 +10,8 @@ public sealed record ToolDefinition(
     string Description,
     IReadOnlyList<ToolParameter> Parameters,
     IReadOnlyList<string>? RequiredParameters = null,
-    bool MutatesWorkspace = false)
+    bool MutatesWorkspace = false,
+    IReadOnlyList<string>? Keywords = null)
 {
   /// <summary>Parameter names the caller must supply; defaults to every parameter.</summary>
   public IReadOnlyList<string> RequiredParameters { get; init; } =
@@ -21,4 +22,8 @@ public sealed record ToolDefinition(
   ///     letting the run read as a completed no-op (issue #375). Default false: a read, a
   ///     query, or a process spawn changes no file, so its refusal is not a lost write.</summary>
   public bool MutatesWorkspace { get; init; } = MutatesWorkspace;
+
+  /// <summary>Synonyms and task words the tool search matches alongside the name, summary,
+  ///     description and parameters. Defaults to none.</summary>
+  public IReadOnlyList<string> Keywords { get; init; } = Keywords ?? [];
 }

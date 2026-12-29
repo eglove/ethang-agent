@@ -47,7 +47,9 @@ public sealed class ReadTool(IPathResolver resolver, IFileSystemAccess files, Re
             new ToolParameter("force", ToolParameterType.Flag,
                 "Bypass freshness elision and return the content even when this range is unchanged since your last read."),
       ],
-      ["timeoutSeconds", "path", "startLine", "endLine"]);
+      ["timeoutSeconds", "path", "startLine", "endLine"],
+      Keywords: ["read file", "view file", "open file", "lines", "cat", "read text"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

@@ -27,6 +27,7 @@
   <ItemGroup>
     <!-- The prompt set rides the build output so the runner reads the SAME file. -->
     <Content Include="prompts.json" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="tool-search-prompts.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <!-- A task's workspace is data the bench seeds, never source this runner compiles: a task

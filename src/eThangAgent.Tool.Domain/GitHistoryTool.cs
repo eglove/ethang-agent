@@ -38,7 +38,9 @@ public sealed class GitHistoryTool(IPathResolver resolver, IGitRepositoryAccess 
           new ToolParameter("from", ToolParameterType.Text,
               "Optional. Log page anchor: the last commit sha already seen."),
       ],
-      [ToolTimeout.ParameterName, "action"]);
+      [ToolTimeout.ParameterName, "action"],
+      Keywords: ["git log", "commits", "blame", "history", "show commit", "git history"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

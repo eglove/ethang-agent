@@ -13,7 +13,7 @@ public static class ExecParseHints
   private const string ScriptSurfaceHint =
       "hint: a program has only these top-level members - Output(value), Tail(text, chars), "
       + "Shell(exe, args...), Workspace, ResolvePath(path), and Tools (Tools.Invoke(\"name\", args), "
-      + "Tools.read(...), Tools.List(), Tools.Describe(name)). Every other capability is reached "
+      + "Tools.read(...), Tools.Search(query), Tools.List(), Tools.Describe(name)). Every other capability is reached "
       + "through Tools.";
 
   /// <summary>The C# reserved keywords a model reaches for as variable names - the ones
@@ -39,6 +39,10 @@ public static class ExecParseHints
   private const string ShellResultHint =
       "hint: Shell(...) returns a ShellResult, not a string - read r.Stdout (string), "
       + "r.Stderr (string), r.ExitCode (int)";
+
+  /// <summary>The rule kinds whose hints fire at most once per parse failure.</summary>
+  private const string ShellResultKind = "ShellResult";
+  private const string ScriptMemberKind = "ScriptMember";
 
   public static IReadOnlyList<string> Analyze(string programText)
   {
@@ -76,30 +80,56 @@ public static class ExecParseHints
     ArgumentNullException.ThrowIfNull(errors);
     List<string> hints = [.. Analyze(programText), .. ErrorHints(errors)];
     HashSet<string> namedKeywords = [with(StringComparer.Ordinal)];
-    bool shellResultNamed = false;
+    HashSet<string> addedKinds = [with(StringComparer.Ordinal)];
     foreach (ExecParseError error in errors)
     {
-      if (KeywordFrom(error.Message) is { } keyword
-          && ReservedKeywords.Contains(keyword)
-          && namedKeywords.Add(keyword))
-      {
-        hints.Add($"hint (line {error.Line}): '{keyword}' is a C# keyword and cannot be a variable name - rename the variable");
-      }
-
-      if (!shellResultNamed && error.Message.Contains("ShellResult", StringComparison.Ordinal))
-      {
-        shellResultNamed = true;
-        hints.Add(ShellResultHint);
-      }
+      AddErrorHints(error, namedKeywords, addedKinds, hints);
     }
 
-    if (namedKeywords.Count == 0 && !shellResultNamed && IsMissingNameDiagnostic(errors))
+    if (namedKeywords.Count == 0
+        && !addedKinds.Contains(ShellResultKind)
+        && IsMissingNameDiagnostic(errors))
     {
       hints.Add(ScriptSurfaceHint);
     }
 
     return hints;
   }
+
+  /// <summary>The keyword, ShellResult and script-member hints for one diagnostic, each rule
+  ///     firing at most once per run.</summary>
+  private static void AddErrorHints(ExecParseError error, HashSet<string> namedKeywords,
+      HashSet<string> addedKinds, List<string> hints)
+  {
+    if (KeywordFrom(error.Message) is { } keyword
+        && ReservedKeywords.Contains(keyword)
+        && namedKeywords.Add(keyword))
+    {
+      hints.Add($"hint (line {error.Line}): '{keyword}' is a C# keyword and cannot be a variable name - rename the variable");
+    }
+
+    if (HintKind(error) is not { } kind || !addedKinds.Add(kind))
+    {
+      return;
+    }
+
+    hints.Add(kind == ShellResultKind
+        ? ShellResultHint
+        : $"hint (line {error.Line}): the script runs as top-level statements - remove any class or Main wrapper and call Tools, Output, Shell and Workspace directly");
+  }
+
+  /// <summary>The named rule a diagnostic triggers, or null when it triggers none.</summary>
+  private static string? HintKind(ExecParseError error) =>
+      error.Message.Contains("ShellResult", StringComparison.Ordinal)
+          ? ShellResultKind
+          : ScriptMemberKindOf(error);
+
+  private static string? ScriptMemberKindOf(ExecParseError error) =>
+      error.Message.Contains(
+          "An object reference is required for the non-static field, method, or property 'ScriptGlobals.",
+          StringComparison.Ordinal)
+          ? ScriptMemberKind
+          : null;
 
   /// <summary>The hints for string-literal mistakes across all errors, one per kind per line.
   ///     </summary>

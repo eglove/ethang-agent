@@ -40,7 +40,9 @@ public sealed class CycleCheckTool : ITool
                 "Entry points that start resolution; omit to check the whole graph."),
             new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
       ],
-      ["edges", "timeoutSeconds"]);
+      ["edges", "timeoutSeconds"],
+      Keywords: ["cycle", "circular dependency", "dependency graph", "deadlock"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

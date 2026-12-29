@@ -5,12 +5,11 @@ using eThangAgent.ToolDomain;
 namespace eThangAgent.Composition.Tests;
 
 /// <summary>Ten contract cases for SkillsBootstrapPromptProvider: the output
-/// renders the verbatim using-skills skill (frontmatter header + body) plus the
-/// verbatim ethang-tools-mapping skill body — BOTH read from the skill catalog —
-/// the selected commit-style guidance, and the already-active notice as a PLAIN
-/// session contract: no emphasis tags anywhere. The always-on skill listing is a
-/// separate provider; this one injects the contract skill, tools mapping, and
-/// commit style. A
+/// renders the verbatim using-skills skill (frontmatter header + body), read from the
+/// skill catalog, the selected commit-style guidance, and the already-active notice as a
+/// PLAIN session contract: no emphasis tags anywhere. The always-on skill listing is a
+/// separate provider; this one injects the contract skill and commit style, and the tool
+/// binding lives in the exec-guide skill loaded only when needed. A
 /// catalog missing a built-in skill is a packaging defect that throws.</summary>
 public class SkillsBootstrapTests
 {
@@ -40,21 +39,15 @@ public class SkillsBootstrapTests
   }
 
   [Fact]
-  public void Build_ContainsEveryMappingKey()
+  public void Build_CarriesTheSkillContract_NotTheToolMappingBody()
   {
     string output = Build();
 
-    // Every mapping key names an action the harness HAS (issue #308). "spawn" used to be
-    // in this list, and its removal is the point of the rewrite — a key that no longer
-    // resolves would pin the staleness the mechanical guard exists to catch.
-    foreach (string? key in new[]
-             {
-                     "read", "write", "edit", "exec",
-                     "agent.launch", "workflow.start", "skill_view", "skill_list", "lsp",
-                 })
-    {
-      Assert.Contains(key, output, StringComparison.Ordinal);
-    }
+    // The tool mapping lives in the exec-guide skill the listing advertises; the
+    // always-on bootstrap holds the using-skills contract and nothing per-tool.
+    Assert.Contains("Tools.Invoke(\"skill_view\"", output, StringComparison.Ordinal);
+    Assert.DoesNotContain("ethang-tools-mapping", output, StringComparison.Ordinal);
+    Assert.DoesNotContain("Tools.List()", output, StringComparison.Ordinal);
   }
 
   [Fact]

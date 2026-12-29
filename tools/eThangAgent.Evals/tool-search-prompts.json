@@ -1,0 +1,50 @@
+[
+  {
+    "id": "TS1",
+    "prompt": "Search the web for the latest SQLite release notes and tell me the version.",
+    "expectedActions": ["web_search"],
+    "requireSearch": false
+  },
+  {
+    "id": "TS2",
+    "prompt": "What tables and columns does the agent's own app database have?",
+    "expectedActions": ["db_schema"],
+    "requireSearch": false
+  },
+  {
+    "id": "TS3",
+    "prompt": "Take a screenshot of the desktop so I can see what is on screen.",
+    "expectedActions": ["computer"],
+    "requireSearch": true
+  },
+  {
+    "id": "TS4",
+    "prompt": "Resize the image photo.png so it is 800 pixels wide.",
+    "expectedActions": ["image_transform"],
+    "requireSearch": true
+  },
+  {
+    "id": "TS5",
+    "prompt": "Commit the staged changes with a conventional commit message.",
+    "expectedActions": ["git_commit"],
+    "requireSearch": false
+  },
+  {
+    "id": "TS6",
+    "prompt": "Find every file in the workspace whose name ends with .test.ts.",
+    "expectedActions": ["find_files"],
+    "requireSearch": true
+  },
+  {
+    "id": "TS7",
+    "prompt": "Read lines 10 to 40 of README.md.",
+    "expectedActions": ["read"],
+    "requireSearch": false
+  },
+  {
+    "id": "TS8",
+    "prompt": "Delete every line that contains TODO from src/app.txt without rewriting the whole file.",
+    "expectedActions": ["edit"],
+    "requireSearch": false
+  }
+]

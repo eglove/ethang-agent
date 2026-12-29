@@ -56,7 +56,9 @@ public sealed class WriteTool(IPathResolver resolver, IFileWriteAccess files, IA
                 "Optional. Defaults to refusing a replacement that keeps less than half of an existing file of 200+ characters (ContentShrunk); true allows the shrink."),
       ],
       ["timeoutSeconds", "path"],  // exactly one of content/lines is a cross-parameter rule the parser enforces
-      MutatesWorkspace: true);
+      MutatesWorkspace: true,
+      Keywords: ["create file", "save file", "overwrite file", "new file", "write to disk"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

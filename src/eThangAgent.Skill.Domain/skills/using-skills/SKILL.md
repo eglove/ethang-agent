@@ -26,6 +26,6 @@ not separate processes. Trivial work skips the loop.
    loaded even when they are not auto-listed.
 6. If no skill matches, proceed without one. Do not force a match.
 
-This harness is eThang Agent. Tool binding lives in the ethang-tools-mapping skill.
+This harness is eThang Agent. Tool discovery and the exec-writing contract live in the exec-guide skill: load it with skill_view("exec-guide") when the compact exec contract is not enough.
 
 Skills marked [manual] exist but are not auto-listed; the user loads them by name.

@@ -77,7 +77,9 @@ public sealed class PptxTool(
             new ToolParameter("names", ToolParameterType.TextArray,
                 "Optional, extract only: media names to extract (default all)."),
       ],
-      [ToolTimeout.ParameterName, "action", "path"]);
+      [ToolTimeout.ParameterName, "action", "path"],
+      Keywords: ["powerpoint", "presentation", "slides", "deck", "pptx"]
+      );
 
   private static string BuildDescription()
   {

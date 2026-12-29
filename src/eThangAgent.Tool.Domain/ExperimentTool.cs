@@ -91,7 +91,9 @@ public sealed class ExperimentTool(IExperimentLedgerStore store, IRefutationStor
           new ToolParameter("verdict", ToolParameterType.Text,
               "record-verdict only: exactly confirmed, refuted, or inconclusive (case-sensitive)."),
       ],
-      [ToolTimeout.ParameterName, "action"]);
+      [ToolTimeout.ParameterName, "action"],
+      Keywords: ["ledger", "scientific method", "hypothesis", "prediction", "verdict", "observation", "conclusion", "evidence"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

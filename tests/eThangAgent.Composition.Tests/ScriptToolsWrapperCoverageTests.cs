@@ -29,7 +29,7 @@ public class ScriptToolsWrapperCoverageTests
   // ScriptTools members that are not tool wrappers: the generic dispatch form, the
   // catalog readers, and the static Require helper.
   private static readonly HashSet<string> NonWrapperMethods =
-      [with(StringComparer.Ordinal), "Invoke", "List", "Describe"];
+      [with(StringComparer.Ordinal), "Invoke", "List", "Describe", "Search"];
 
   // 'exec' is the one wrapper with no capability action behind it, by design: exec
   // CANNOT call itself (the bootstrap states it outright), so ExecTool is registered on

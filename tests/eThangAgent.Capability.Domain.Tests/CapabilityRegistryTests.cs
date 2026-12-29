@@ -83,7 +83,7 @@ public class CapabilityRegistryTests
   }
 
   [Fact]
-  public void Resolve_Unknown_ListsAvailable()
+  public void Resolve_Unknown_PointsAtSearch_AndDoesNotListTheSurface()
   {
     CapabilityRegistry registry = CapabilityRegistry.Create([new FakeProvider("agent", Act("read"), Act("grep"))]);
 
@@ -91,7 +91,9 @@ public class CapabilityRegistryTests
 
     Assert.False(result.IsSuccess);
     Assert.Equal("UnknownAction", result.Error.Code);
-    Assert.Contains("grep, read", result.Error.Message, StringComparison.Ordinal);
+    Assert.Contains("Tools.Search", result.Error.Message, StringComparison.Ordinal);
+    Assert.Contains("Tools.Describe", result.Error.Message, StringComparison.Ordinal);
+    Assert.DoesNotContain("grep, read", result.Error.Message, StringComparison.Ordinal);
   }
 
   [Fact]

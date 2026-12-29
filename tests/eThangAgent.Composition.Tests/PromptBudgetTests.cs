@@ -1,5 +1,4 @@
 using eThangAgent.AgentDomain;
-using eThangAgent.CapabilityDomain;
 using eThangAgent.ModelDomain;
 using eThangAgent.ToolDomain;
 using Microsoft.Extensions.DependencyInjection;
@@ -9,14 +8,17 @@ namespace eThangAgent.Composition.Tests;
 /// <summary>The always-on system prompt is a budget, not a habit: every session pays for it
 ///     before the user's first word. This is the ratchet - it measures the prompt a real
 ///     composition builds and fails when it grows past the ceiling, so a new paragraph has to
-///     displace an old one instead of quietly adding to every session.</summary>
+///     displace an old one instead of quietly adding to every session. The tool instructions
+///     and action index moved behind Tools.Search, Tools.Describe and the exec-guide skill, so
+///     the ceiling ratchets down with them and the prompt carries no per-action detail.</summary>
 [Trait("Category", "Process")]
 public class PromptBudgetTests
 {
-  /// <summary>The ceiling in characters. Measured at 31,993 for the harness-authored prompt
-  ///     (bootstrap, exec guide, action index, tools mapping, commit line, and the operating
-  ///     guidance). Raise it only against a cut of the same size.</summary>
-  private const int Ceiling = 32000;
+  /// <summary>The ceiling in characters. Measured at 9,449 for the harness-authored prompt
+  ///     (bootstrap, compact exec contract, commit line, and the operating guidance) after
+  ///     the exec guide and the action index moved behind Tools.Search/Describe and the
+  ///     exec-guide skill; raise it only against a cut of the same size.</summary>
+  private const int Ceiling = 9500;
 
   private static string SessionPrompt()
   {
@@ -43,15 +45,20 @@ public class PromptBudgetTests
         + "ceiling. Cut what you added, or move it behind a skill or Tools.Describe.");
   }
 
-  /// <summary>The index names what exists and leaves every parameter list and summary behind
-  ///     Tools.List() and Tools.Describe(), so the detail cannot creep back into the prompt.</summary>
+  /// <summary>The prompt carries the compact exec contract and the discovery route; the action
+  ///     index and the long-form guide live behind Tools.Search, Tools.Describe and the
+  ///     exec-guide skill, so neither can creep back into the prompt.</summary>
   [Fact]
-  public void SessionPrompt_CarriesTheNameIndexNotTheActionDetail()
+  public void SessionPrompt_CarriesTheSearchRoute_NotTheActionIndexOrLongGuide()
   {
     string prompt = SessionPrompt();
 
-    Assert.Contains("## Available actions", prompt, StringComparison.Ordinal);
-    Assert.Contains(CapabilityReferenceRenderer.DetailLine, prompt, StringComparison.Ordinal);
+    Assert.Contains("Tools.Search(", prompt, StringComparison.Ordinal);
+    Assert.Contains("Tools.Describe(", prompt, StringComparison.Ordinal);
+    Assert.Contains("exec-guide", prompt, StringComparison.Ordinal);
+    Assert.DoesNotContain("## Available actions", prompt, StringComparison.Ordinal);
     Assert.DoesNotContain("startLine: Integer", prompt, StringComparison.Ordinal);
+    Assert.DoesNotContain("### How an agent comes into existence", prompt, StringComparison.Ordinal);
+    Assert.DoesNotContain("ethang-tools-mapping", prompt, StringComparison.Ordinal);
   }
 }

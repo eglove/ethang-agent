@@ -18,7 +18,9 @@ public sealed class DbSchemaTool(ISelfDatabaseAccess database) : ITool
           new ToolParameter("includeCounts", ToolParameterType.Flag,
               "Optional. true to append ` (N rows)` to each table/view line (default false)."),
       ],
-      ["timeoutSeconds"]);
+      ["timeoutSeconds"],
+      Keywords: ["database schema", "tables", "columns", "indexes", "app database"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

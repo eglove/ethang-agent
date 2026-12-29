@@ -77,7 +77,9 @@ public sealed class EditTool(IPathResolver resolver, IFileEditAccess files, IAdv
        ],
        // Exactly one of anchor/range/hunks is a cross-parameter rule the parser enforces.
        ["timeoutSeconds", "path"],
-        MutatesWorkspace: true);
+        MutatesWorkspace: true,
+      Keywords: ["replace text", "modify file", "change file", "patch", "delete lines", "insert lines", "remove text", "rename"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

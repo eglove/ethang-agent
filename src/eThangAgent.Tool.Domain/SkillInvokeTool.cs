@@ -23,7 +23,9 @@ public sealed class SkillInvokeTool(ISkillInvocationPort invocation, IConversati
         new ToolParameter("name", ToolParameterType.Text, "The skill's catalog name."),
         new ToolParameter("args", ToolParameterType.Text, "Optional free-text arguments for the invocation."),
       ],
-      ["timeoutSeconds", "name"]);
+      ["timeoutSeconds", "name"],
+      Keywords: ["run skill", "invoke skill", "manual skill", "call skill"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

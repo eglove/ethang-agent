@@ -96,7 +96,8 @@ public class SingleToolSurfaceTests
     using ServiceProvider services = Build(computerUse: true);
 
     Assert.Contains("exec is the only tool", ExecGuide.Text, StringComparison.Ordinal);
-    Assert.Contains("Tools.List()", ExecGuide.Text, StringComparison.Ordinal);
+    Assert.Contains("Tools.Search(", ExecGuide.Text, StringComparison.Ordinal);
+    Assert.Contains("Tools.Describe(", ExecGuide.Text, StringComparison.Ordinal);
     string prompt = services.GetRequiredService<ISystemPromptProvider>().Build();
     Assert.Contains("exec is the only tool", prompt, StringComparison.Ordinal);
   }
