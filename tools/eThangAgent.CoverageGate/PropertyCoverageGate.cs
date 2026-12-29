@@ -5,11 +5,12 @@ using System.Xml.Linq;
 
 namespace eThangAgent.CoverageGate;
 
-/// <summary>Compares the property run's cobertura report against a line-coverage baseline:
-///     one percentage over the production assemblies the baseline names. A run below the
-///     baseline fails; the baseline rises only to a total two consecutive runs both reached.
-///     Production assemblies the report measures that the baseline does not name are not
-///     counted toward the total.</summary>
+/// <summary>Compares the property run's cobertura report against a whole-repo line-coverage
+///     baseline: one percentage over every production source file the report names. The
+///     property run loads every production assembly the solution builds, so the report spans
+///     the whole repository; a report missing one of those assemblies is refused rather than
+///     measured. A run below the baseline fails; the baseline rises only to a total two
+///     consecutive runs both reached.</summary>
 internal static class PropertyCoverageGate
 {
   /// <summary>Covered lines a run may lose and still match the baseline: the run-to-run spread
@@ -32,7 +33,7 @@ internal static class PropertyCoverageGate
 
   public static bool TryReadBaseline(string path, out PropertyBaseline baseline, out string error)
   {
-    baseline = new PropertyBaseline(0, []);
+    baseline = new PropertyBaseline(0);
     error = string.Empty;
     if (!File.Exists(path))
     {
@@ -43,28 +44,7 @@ internal static class PropertyCoverageGate
     try
     {
       using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
-      JsonElement root = document.RootElement;
-      double total = root.GetProperty("total").GetDouble();
-      List<string> assemblies = [];
-      foreach (JsonElement entry in root.GetProperty("assemblies").EnumerateArray())
-      {
-        string name = entry.GetString() ?? string.Empty;
-        if (name.Length == 0 || assemblies.Contains(name, StringComparer.Ordinal))
-        {
-          error = $"property coverage baseline names an empty or repeated assembly: {path}";
-          return false;
-        }
-
-        assemblies.Add(name);
-      }
-
-      if (assemblies.Count == 0)
-      {
-        error = $"property coverage baseline names no assembly: {path}";
-        return false;
-      }
-
-      baseline = new PropertyBaseline(total, assemblies);
+      baseline = new PropertyBaseline(document.RootElement.GetProperty("total").GetDouble());
     }
     catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException)
     {
@@ -77,6 +57,7 @@ internal static class PropertyCoverageGate
 
   public static bool TryReadCoverage(
       IReadOnlyList<string> reports,
+      IReadOnlySet<string> productionAssemblies,
       out Dictionary<string, FileCoverage> coverage,
       out string error)
   {
@@ -84,7 +65,7 @@ internal static class PropertyCoverageGate
     Dictionary<(string Assembly, string File, string Line), int> hits = [];
     foreach (string report in reports)
     {
-      if (!TryReadReport(report, hits, out error))
+      if (!TryReadReport(report, productionAssemblies, hits, out error))
       {
         return false;
       }
@@ -109,6 +90,7 @@ internal static class PropertyCoverageGate
 
   private static bool TryReadReport(
       string report,
+      IReadOnlySet<string> productionAssemblies,
       Dictionary<(string Assembly, string File, string Line), int> hits,
       out string error)
   {
@@ -133,7 +115,7 @@ internal static class PropertyCoverageGate
     foreach (XElement package in document.Descendants("package"))
     {
       string name = (string?)package.Attribute("name") ?? string.Empty;
-      if (name.Length > 0 && IsProductionPackage(name))
+      if (name.Length > 0 && productionAssemblies.Contains(name))
       {
         ReadPackage(package, name, hits);
       }
@@ -194,30 +176,24 @@ internal static class PropertyCoverageGate
         : relative;
   }
 
-  private static bool IsProductionPackage(string name) =>
-      name.StartsWith("eThangAgent.", StringComparison.Ordinal)
-      && !name.EndsWith(".Tests", StringComparison.Ordinal)
-      && !string.Equals(name, "eThangAgent.TestSupport", StringComparison.Ordinal)
-      && !string.Equals(name, "eThangAgent.Tests.Shared", StringComparison.Ordinal);
-
   public static bool TryMeasure(
       Dictionary<string, FileCoverage> coverage,
-      IReadOnlyList<string> assemblies,
+      IReadOnlyList<string> productionAssemblies,
       out FileCoverage measured,
       out string error)
   {
     measured = new FileCoverage();
     error = string.Empty;
-    string[] missing = [.. assemblies.Where(name => !coverage.ContainsKey(name)).Order(StringComparer.Ordinal)];
+    string[] missing = [.. productionAssemblies.Where(name => !coverage.ContainsKey(name)).Order(StringComparer.Ordinal)];
     if (missing.Length > 0)
     {
-      error = $"property coverage report does not measure the baseline's assemblies: {string.Join(", ", missing)}";
+      error = $"property coverage report does not measure every production assembly: {string.Join(", ", missing)}";
       return false;
     }
 
     measured = new FileCoverage(
-        assemblies.Sum(name => coverage[name].Covered),
-        assemblies.Sum(name => coverage[name].Valid));
+        coverage.Values.Sum(assembly => assembly.Covered),
+        coverage.Values.Sum(assembly => assembly.Valid));
     return true;
   }
 
@@ -233,8 +209,7 @@ internal static class PropertyCoverageGate
           ? [$"property coverage: {Format(baseline.Total)}% -> {Format(now.Percent)}%"]
           : [];
 
-  public static PropertyBaseline Update(FileCoverage now, IReadOnlyList<string> assemblies) =>
-      new(Math.Round(now.Percent, 2), assemblies);
+  public static PropertyBaseline Update(FileCoverage now) => new(Math.Round(now.Percent, 2));
 
   /// <summary>Raises the baseline to the lower of this run's total and the previous run's,
   ///     and only when that total clears the improvement bound: a total one run reached alone
@@ -247,13 +222,12 @@ internal static class PropertyCoverageGate
   {
     double reached = Math.Round(Math.Min(measured.Percent, previous.Percent), 2);
     changed = IsImprovement(baseline.Total, reached, measured.Valid);
-    return changed ? new PropertyBaseline(reached, baseline.Assemblies) : baseline;
+    return changed ? new PropertyBaseline(reached) : baseline;
   }
 
   public static void WriteBaseline(string path, PropertyBaseline baseline)
   {
-    string[] assemblies = [.. baseline.Assemblies.Order(StringComparer.Ordinal)];
-    string json = JsonSerializer.Serialize(new PropertyBaselineFile(baseline.Total, assemblies), BaselineJson);
+    string json = JsonSerializer.Serialize(new PropertyBaselineFile(baseline.Total), BaselineJson);
     File.WriteAllText(path, json + "\n");
   }
 
@@ -341,14 +315,14 @@ internal static class PropertyCoverageGate
   private static bool IsImprovement(double was, double now, int valid) =>
       now - was > 0 && (now - was) / 100.0 * valid > LineTolerance;
 
-  private sealed record PropertyBaselineFile(double Total, IReadOnlyList<string> Assemblies);
+  private sealed record PropertyBaselineFile(double Total);
 
   private sealed record MeasurementFile(int Covered, int Valid);
 }
 
-/// <summary>The property coverage baseline: one percentage over the production assemblies
-///     it names.</summary>
-internal sealed record PropertyBaseline(double Total, IReadOnlyList<string> Assemblies);
+/// <summary>The whole-repo property coverage baseline: one percentage over every production
+///     source file the property run measured.</summary>
+internal sealed record PropertyBaseline(double Total);
 
 /// <summary>Line coverage of one production source file, or of the whole report.</summary>
 internal sealed class FileCoverage

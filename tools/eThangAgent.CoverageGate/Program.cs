@@ -12,7 +12,7 @@ internal static class Program
 {
   private const string Usage =
       "usage: eThangAgent.CoverageGate (--baseline <file> | --property-baseline <file>) --report <cobertura.xml> [--report <file>] [--update] [--ratchet]\n"
-      + "       eThangAgent.CoverageGate --property-baseline <file> --report <cobertura.xml> [--measurement <file>]\n"
+      + "       eThangAgent.CoverageGate --property-baseline <file> --report <cobertura.xml> [--measurement <file>] [--source-root <dir>]\n"
       + "       eThangAgent.CoverageGate --property-baseline <file> --measured <file> [--previous <dir>] --ratchet";
 
   private const double MinimumForNewAssembly = 80.0;
@@ -96,13 +96,7 @@ internal static class Program
       return RunPropertyRatchet(options, baseline);
     }
 
-    if (!PropertyCoverageGate.TryReadCoverage(options.Reports, out Dictionary<string, FileCoverage> coverage, out string coverageError))
-    {
-      Console.Error.WriteLine(coverageError);
-      return 1;
-    }
-
-    if (!PropertyCoverageGate.TryMeasure(coverage, baseline.Assemblies, out FileCoverage measured, out string measureError))
+    if (!TryMeasurePropertyReport(options, out FileCoverage measured, out string measureError))
     {
       Console.Error.WriteLine(measureError);
       return 1;
@@ -110,7 +104,7 @@ internal static class Program
 
     if (options.Update)
     {
-      PropertyBaseline updated = PropertyCoverageGate.Update(measured, baseline.Assemblies);
+      PropertyBaseline updated = PropertyCoverageGate.Update(measured);
       PropertyCoverageGate.WriteBaseline(options.PropertyBaseline, updated);
       Console.WriteLine($"{Written}: {options.PropertyBaseline} ({Format(updated.Total)}%)");
       return 0;
@@ -123,7 +117,6 @@ internal static class Program
 
     PropertyCoverageGate.WriteHeader();
     PropertyCoverageGate.PrintRow(measured, baseline);
-    PrintOutOfScope(coverage, baseline.Assemblies);
     List<string> regressions = PropertyCoverageGate.Regressions(measured, baseline);
     if (regressions.Count > 0)
     {
@@ -139,15 +132,20 @@ internal static class Program
     return 0;
   }
 
-  /// <summary>Names the production assemblies the report measured that the baseline does not
-  ///     count, so a change in what the property run measures is visible in the gate output.</summary>
-  private static void PrintOutOfScope(Dictionary<string, FileCoverage> coverage, IReadOnlyList<string> assemblies)
+  /// <summary>Measures the property report over the production assemblies the source tree builds:
+  ///     the report must name every one of them, so no assembly leaves the denominator.</summary>
+  private static bool TryMeasurePropertyReport(Options options, out FileCoverage measured, out string error)
   {
-    string[] ignored = [.. coverage.Keys.Where(name => !assemblies.Contains(name, StringComparer.Ordinal)).Order(StringComparer.Ordinal)];
-    if (ignored.Length > 0)
+    measured = new FileCoverage();
+    string sourceRoot = options.SourceRoot.Length > 0 ? options.SourceRoot : Directory.GetCurrentDirectory();
+    if (!ProductionAssemblies.TryList(sourceRoot, out IReadOnlyList<ProductionAssembly> production, out error))
     {
-      Console.WriteLine($"out of scope: {string.Join(", ", ignored)}");
+      return false;
     }
+
+    HashSet<string> expected = [.. production.Select(assembly => assembly.Name)];
+    return PropertyCoverageGate.TryReadCoverage(options.Reports, expected, out Dictionary<string, FileCoverage> coverage, out error)
+        && PropertyCoverageGate.TryMeasure(coverage, [.. expected], out measured, out error);
   }
 
   /// <summary>Raises the property baseline to the lower of this run's measurement and the
@@ -296,7 +294,7 @@ internal static class Program
 
   private static bool TryParse(string[] args, out Options options)
   {
-    options = new Options(string.Empty, string.Empty, [], false, false, string.Empty, string.Empty, string.Empty);
+    options = new Options(string.Empty, string.Empty, [], false, false, string.Empty, string.Empty, string.Empty, string.Empty);
     Parsed parsed = new();
     int index = 0;
     while (index < args.Length)
@@ -320,7 +318,8 @@ internal static class Program
         parsed.Ratchet,
         parsed.Measurement,
         parsed.Measured,
-        parsed.Previous);
+        parsed.Previous,
+        parsed.SourceRoot);
     return true;
   }
 
@@ -345,6 +344,7 @@ internal static class Program
     return gate != ratchet
         && (!parsed.Update || gate)
         && (parsed.Measurement.Length == 0 || gate)
+        && (parsed.SourceRoot.Length == 0 || gate)
         && parsed.Ratchet == ratchet
         && (parsed.Previous.Length == 0 || ratchet);
   }
@@ -387,6 +387,10 @@ internal static class Program
         parsed.Previous = args[index + 1];
         index += 2;
         return true;
+      case "--source-root" when hasValue:
+        parsed.SourceRoot = args[index + 1];
+        index += 2;
+        return true;
       default:
         return false;
     }
@@ -409,6 +413,8 @@ internal static class Program
     public string Measured { get; set; } = string.Empty;
 
     public string Previous { get; set; } = string.Empty;
+
+    public string SourceRoot { get; set; } = string.Empty;
   }
 
   private static bool TryReadCoverage(
@@ -584,7 +590,8 @@ internal static class Program
       bool Ratchet,
       string Measurement,
       string Measured,
-      string Previous);
+      string Previous,
+      string SourceRoot);
 
   private sealed record BaselineFile(Dictionary<string, double> Assemblies);
 
