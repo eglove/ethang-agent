@@ -13,10 +13,15 @@ using Microsoft.CodeAnalysis.Scripting;
 
 namespace eThangAgent.Roslyn.ACL;
 
+/// <summary>The per-execution refusal predicates: whether this execution belongs to a
+///     context-handoff turn (which spawns nothing) and whether its session is in plan mode
+///     (which refuses Shell and mutating file or process APIs). Both null refuses nothing.</summary>
+public sealed record ExecGates(Func<bool>? HandoffTurn = null, Func<bool>? PlanMode = null);
+
 public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     Func<string>? workspaceRoot = null, Func<IVerificationLedger>? verificationSink = null,
     IWorkspaceSnapshotAccess? snapshots = null,
-    Func<bool>? handoffTurn = null,
+    ExecGates? gates = null,
     Func<ScriptGlobalsContext, ScriptGlobals>? globals = null,
     Type? globalsType = null) : IExecEngine
 {
@@ -43,7 +48,9 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   // The context-handoff refusal (a handoff turn spawns nothing). Resolved per EXECUTION like
   // the workspace and the verification sink, so concurrent sessions in one process each see
   // their own turn. Optional: a host that wires none refuses nothing.
-  private readonly Func<bool>? _handoffTurn = handoffTurn;
+  private readonly ExecGates? _gates = gates;
+  private readonly Func<bool>? _handoffTurn = gates?.HandoffTurn;
+  private readonly Func<bool>? _planMode = gates?.PlanMode;
 
   // System.Threading.Tasks is imported because a workflow script's fan-out body is a
   // Func<T, int, Task<TResult>>: the API's own signature names Task, so a script that cannot
@@ -74,7 +81,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     ArgumentNullException.ThrowIfNull(globals);
     ArgumentNullException.ThrowIfNull(globalsType);
     return new CSharpScriptExecEngine(_registry, _workspaceRoot, _verificationSink, _snapshots,
-        _handoffTurn, globals, globalsType);
+        _gates, globals, globalsType);
   }
 
   /// <summary>Executes against the ambient workspace identity when the host supplies
@@ -128,6 +135,13 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     // because that is the part it must not retry.
     errors.AddRange(NativeInteropPolicy.Analyze(compilation, ct));
 
+    // The plan-mode gate runs on the same compilation: a session in plan mode refuses a
+    // program that names a mutating file or process API, with the same line-located shape.
+    if (_planMode?.Invoke() == true)
+    {
+      errors.AddRange(PlanModeScriptPolicy.Analyze(compilation, ct));
+    }
+
     return Task.FromResult(Result.Success<IReadOnlyList<ExecParseError>>(errors));
   }
 
@@ -165,6 +179,16 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       {
         return new ExecRunResult(ExecRunStatus.Completed, string.Empty,
             [.. interopViolations.Select(v => v.Message)],
+            NestedDispatchCount: host.NestedDispatchCount,
+            WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
+            Images: host.Images(), DroppedImageCount: host.DroppedImageCount);
+      }
+
+      if (_planMode?.Invoke() == true
+          && PlanModeScriptPolicy.Analyze(compilation, ct) is { Count: > 0 } planViolations)
+      {
+        return new ExecRunResult(ExecRunStatus.Completed, string.Empty,
+            [.. planViolations.Select(v => v.Message)],
             NestedDispatchCount: host.NestedDispatchCount,
             WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
             Images: host.Images(), DroppedImageCount: host.DroppedImageCount);
@@ -234,7 +258,8 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
           ScriptCeilings.Default,
           program.Progress,
           _handoffTurn,
-          cts.Token));
+          cts.Token,
+          _planMode));
 
   /// <summary>Compile-diagnostic failure result, or null when the compilation is
   ///     clean. Validation reads GetDiagnostics only — pure analysis, never

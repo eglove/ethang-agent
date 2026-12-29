@@ -36,7 +36,7 @@ public sealed record ReadToolInput(string Path, int StartLine, int EndLine, bool
     return unknown.Count == 0
       ? null
       : new DomainError("UnknownParameter",
-          $"Unknown parameter(s): {string.Join(", ", unknown)}. Allowed: path, startLine, endLine, force, {ToolTimeout.ParameterName}.");
+          $"Unknown parameter(s): {ToolArguments.DescribeUnknown(unknown, ["path", StartLineName, EndLineName, "force", ToolTimeout.ParameterName])}. Allowed: path, startLine, endLine, force, {ToolTimeout.ParameterName}.");
   }
 
   private static DomainError? TryGetPath(JsonElement json, out string path)

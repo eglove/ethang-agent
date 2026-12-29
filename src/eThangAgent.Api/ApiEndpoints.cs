@@ -70,6 +70,13 @@ internal static class ApiEndpoints
         .WithSummary("Changes the model choice the session's next turn runs on.")
         .WithDescription("The body carries 'choice', a model choice document naming at least one model: {\"models\": [...], \"variant\": \"...\", \"retention\": \"...\", \"effort\": \"...\"}. Stated members override the session's choice; unstated members keep it.");
 
+    _ = app.MapPost("/v1/sessions/{id:guid}/plan-mode", SetPlanModeAsync)
+        .Produces<SessionResponse>(StatusCodes.Status200OK)
+        .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
+        .Produces<ErrorResponse>(StatusCodes.Status404NotFound)
+        .WithSummary("Writes the session's plan-mode flag.")
+        .WithDescription("The body carries 'enabled': true enters plan mode (the session is read-only until the user exits) and false exits it. Loading the plan skill enters plan mode on its own; only the user's exit action turns it off.");
+
     _ = app.MapPost("/v1/sessions/{id:guid}/messages", SendMessageAsync)
         .Produces<SseFrame>(StatusCodes.Status200OK, "text/event-stream")
         .Produces<ErrorResponse>(StatusCodes.Status400BadRequest)
@@ -251,6 +258,43 @@ internal static class ApiEndpoints
     return Results.Ok(Describe(session));
   }
 
+  /// <summary>Writes the session's plan-mode flag and persists it on the root-agent row, so a
+  ///     resumed session comes back read-only. The desktop's exit-plan control calls this
+  ///     with 'enabled: false'; entering is done by the plan skill's own load, and the
+  ///     endpoint accepts true so a client can restore the state explicitly.</summary>
+  private static async Task<IResult> SetPlanModeAsync(Guid id, SetPlanModeRequest request,
+      ApiComposition composition, CancellationToken ct)
+  {
+    ArgumentNullException.ThrowIfNull(request);
+    ArgumentNullException.ThrowIfNull(composition);
+    if (request.Enabled is not { } enabled)
+    {
+      return Results.Json(new ErrorResponse("MissingEnabled",
+          "'enabled' is required: true to enter plan mode, false to exit it."),
+          statusCode: StatusCodes.Status400BadRequest);
+    }
+
+    ApiSession? session = composition.Sessions.Find(id);
+    if (session is null)
+    {
+      return NotFound(id);
+    }
+
+    PlanModeState state = session.Session.Services.GetRequiredService<PlanModeState>();
+    if (enabled)
+    {
+      state.Enter();
+    }
+    else
+    {
+      state.Exit();
+    }
+
+    Result<string> saved = await session.Session.Services.GetRequiredService<IAgentStore>()
+        .SetPlanModeAsync(session.Session.RootId, enabled, ct).ConfigureAwait(false);
+    return saved.IsSuccess ? Results.Ok(Describe(session)) : Fail(saved.Error);
+  }
+
   /// <summary>Closes one session: its row is completed and its host process is stopped.
   ///     </summary>
   private static async Task<IResult> DeleteSessionAsync(Guid id, ApiComposition composition)
@@ -273,8 +317,9 @@ internal static class ApiEndpoints
         ? entries[0].ModelId
         : session.Session.ModelId;
 
+    bool planMode = session.Session.Services.GetService<PlanModeState>()?.Enabled == true;
     return new SessionResponse(session.Id.ToString(), session.WorkspaceRoot,
-        session.Session.ProviderName, model, ChoiceDocument(current));
+        session.Session.ProviderName, model, ChoiceDocument(current), planMode);
   }
 
   /// <summary>The model choice a request carried, or null when it carried none. The document
@@ -546,8 +591,13 @@ internal sealed record SelectModelRequest(JsonElement? Choice);
 /// <param name="Model">The model its next turn will run on.</param>
 /// <param name="Choice">The whole model choice the session runs under, as the same document a
 ///     request carries.</param>
+/// <param name="PlanMode">Whether the session is in plan mode (read-only until the user exits).</param>
 internal sealed record SessionResponse(string Id, string Workspace, string Provider, string Model,
-    JsonElement Choice);
+    JsonElement Choice, bool PlanMode);
+
+/// <summary>A request to write a session's plan-mode flag.</summary>
+/// <param name="Enabled">True to enter plan mode, false to exit it; required.</param>
+internal sealed record SetPlanModeRequest(bool? Enabled);
 
 /// <summary>One model a client may choose, as the API reports it.</summary>
 /// <param name="Id">The base catalog model id to send back as a session's model.</param>

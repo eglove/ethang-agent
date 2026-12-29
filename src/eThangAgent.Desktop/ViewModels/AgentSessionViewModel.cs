@@ -43,6 +43,14 @@ internal sealed record AgentSessionViewModelOptions
   ///     pickers.</summary>
   public SessionModelPreferences? ModelPreferences { get; init; }
 
+  /// <summary>The session's plan-mode flag. Null = no plan-mode surface in this cell.
+  ///     </summary>
+  public PlanModeState? PlanMode { get; init; }
+
+  /// <summary>Persists a plan-mode change on the session's root row. Null = in-memory only.
+  ///     </summary>
+  public Func<bool, Task>? PersistPlanMode { get; init; }
+
   /// <summary>The session's model vision fact, refreshed whenever the selection changes so a
   ///     capability answered outside a running turn follows the model the next turn will use.
   ///     Null = nothing to refresh (headless stubs, or a container with no catalog).</summary>
@@ -252,6 +260,8 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   private readonly Func<UiStreamEvent, Task> _streamSink;
   private readonly Action<string>? _statusModelUpdater;
   private readonly SessionModelPreferences? _modelPreferences;
+  private readonly PlanModeState? _planMode;
+  private readonly Func<bool, Task>? _persistPlanMode;
 
   /// <summary>The model vision fact this session refreshes on every selection change. Null when
   ///     the container wired none.</summary>
@@ -611,6 +621,8 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       return Task.CompletedTask;
     });
     _modelPreferences = options.ModelPreferences;
+    _planMode = options.PlanMode;
+    _persistPlanMode = options.PersistPlanMode;
     _vision = options.VisionCache;
     _usageQueries = options.UsageQueries;
     SessionDefaultModelId = modelId;
@@ -631,6 +643,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       // At construction nothing has been dropped, so this is the stored list.
       SurvivingModelIds = [.. SurvivingModels()],
     };
+    RefreshPlanMode();
     // The per-workspace prompt: the languages this repository holds and this machine
     // cannot serve, named once and installable from here. A workspace that needs nothing
     // renders nothing, and the session starts either way.
@@ -839,6 +852,32 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   ///     than failing the session open — a status readout is never load-bearing. The
   ///     failure is still visible: the cost line simply stays empty, which is the same
   ///     state a session with no spend renders.</para></summary>
+  /// <summary>The approval message the exit-plan control submits to start the work.</summary>
+  public const string PlanModeApprovalMessage = "Approved - implement the plan.";
+
+  /// <summary>The user's exit-plan action: clears plan mode, persists the flag, refreshes the
+  ///     status bar, and submits the approval message that starts the implementation.</summary>
+  public async Task ExitPlanModeAsync()
+  {
+    if (_planMode is not { Enabled: true })
+    {
+      return;
+    }
+
+    _planMode.Exit();
+    if (_persistPlanMode is { } persist)
+    {
+      await persist(false).ConfigureAwait(true);
+    }
+
+    RefreshPlanMode();
+    await SubmitAsync(PlanModeApprovalMessage).ConfigureAwait(true);
+  }
+
+  /// <summary>Copies the live plan-mode flag onto the status bar.</summary>
+  private void RefreshPlanMode() =>
+      Status.PlanMode = _planMode?.Enabled == true ? "plan · read-only" : string.Empty;
+
   public async Task SeedUsageAsync(CancellationToken ct = default)
   {
     if (_usageQueries is null)
@@ -1714,6 +1753,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     {
       _turnCts = null;
       Status.Phase = TurnPhase.Ready;
+      RefreshPlanMode();
       IsBusy = false;
       _ = _launchedTurn.TrySetResult(_lastTurnOutcome
           ?? TurnOutcome.Failed("the turn ended without producing an outcome."));
@@ -2146,6 +2186,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       // which is the forward-compatibility rule the transports already follow.
       default:
         Status.Phase = TurnPhase.Ready;
+        RefreshPlanMode();
         break;
     }
   }

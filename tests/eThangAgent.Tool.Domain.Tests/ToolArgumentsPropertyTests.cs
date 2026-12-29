@@ -108,7 +108,10 @@ public class ToolArgumentsPropertyTests
 
       Assert.NotNull(error);
       Assert.Equal(ToolErrorCodes.UnknownParameter, error.Code);
-      Assert.Contains(string.Join(", ", unknown), error.Message, StringComparison.Ordinal);
+      foreach (string name in unknown)
+      {
+        Assert.Contains(name, error.Message, StringComparison.Ordinal);
+      }
       Assert.Contains("Allowed: " + string.Join(", ", sample.Allowed) + ".", error.Message, StringComparison.Ordinal);
     });
   }

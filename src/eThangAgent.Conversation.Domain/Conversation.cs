@@ -152,6 +152,40 @@ public class Conversation(IEnumerable<Message>? seed = null)
     NotifyAdded(message);
   }
 
+  /// <summary>Replaces the EARLIER tool result whose content equals <paramref name="content"/> —
+  ///     a re-read of an unchanged file, for example — with the relocation marker naming its
+  ///     call and how to re-fetch it, so the conversation stops carrying the same bytes twice.
+  ///     The freshest copy stays. Returns the trimmed position, or -1 when none matched.
+  ///     </summary>
+  public int TrimEarlierDuplicateToolResult(string content)
+  {
+    ArgumentNullException.ThrowIfNull(content);
+    if (content.Length < DuplicateTrimMinChars
+        || content.StartsWith(ToolResultMarker.Prefix, StringComparison.Ordinal)
+        || content.StartsWith("Error [", StringComparison.Ordinal)
+        || content.StartsWith("exec error [", StringComparison.Ordinal))
+    {
+      return -1;
+    }
+
+    for (int i = _messages.Count - 2; i >= 0; i--)
+    {
+      if (_messages[i].Role is Role.Tool
+          && string.Equals(_messages[i].Content, content, StringComparison.Ordinal))
+      {
+        List<Message> updated = [.. _messages];
+        updated[i] = _messages[i] with { Content = ToolResultMarker.For(_messages, i) };
+        return Compact(updated).IsSuccess ? i : -1;
+      }
+    }
+
+    return -1;
+  }
+
+  /// <summary>The shortest tool result an automatic duplicate trim touches, so a repeated short
+  ///     summary line is never replaced.</summary>
+  public const int DuplicateTrimMinChars = 200;
+
   /// <summary>Appends a system-level message (e.g. a turn-boundary nudge). Null/whitespace is rejected.
   ///     Parts are rejected: only user and tool messages may carry them.</summary>
   public void AddSystemMessage(string text, IReadOnlyList<MessagePart>? parts = null)

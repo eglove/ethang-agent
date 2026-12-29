@@ -187,9 +187,9 @@ public class AgentPressurePruneTests
     ScriptedProvider provider = new(
         Result.Success(new ModelResponse(null,
             [
-                new ToolCallRequest("c1", "read", "{}"),
-                new ToolCallRequest("c2", "read", "{}"),
-                new ToolCallRequest("c3", "read", "{}"),
+                new ToolCallRequest("c1", "readA", "{}"),
+                new ToolCallRequest("c2", "readB", "{}"),
+                new ToolCallRequest("c3", "readC", "{}"),
             ],
             Usage: new TokenUsage(170_000, 10))),
         Result.Success(new ModelResponse("done", [])),
@@ -199,7 +199,11 @@ public class AgentPressurePruneTests
     IReadOnlyList<Message> before = [.. conversation.Messages];
     List<string> systemMessages = [];
     Agent agent = new(provider, conversation, Config,
-        new ToolRegistry([new FakeTool("read", new string('c', 150_000))]),
+        // Three DISTINCT huge results: identical ones are now trimmed as duplicates on arrival,
+        // and this test needs three results still in the tail for the prune to be impossible.
+        new ToolRegistry([new FakeTool("readA", new string('a', 150_000)),
+            new FakeTool("readB", new string('b', 150_000)),
+            new FakeTool("readC", new string('c', 150_000))]),
         new AgentOptions { ContextMonitor = monitor });
 
     Result<string> result = await agent.SendMessage("go",

@@ -66,7 +66,99 @@ public static class ToolArguments
     return unknown.Count == 0
       ? null
       : new DomainError(ToolErrorCodes.UnknownParameter,
-          $"Unknown parameter(s): {string.Join(", ", unknown)}. Allowed: {string.Join(", ", allowed)}.");
+          $"Unknown parameter(s): {DescribeUnknown(unknown, allowed)}. Allowed: {string.Join(", ", allowed)}.");
+  }
+
+  /// <summary>Renders each unknown parameter name with a closest-match hint when one of the
+  ///     allowed names is a plausible target: "timeout (did you mean 'timeoutSeconds'?)". Names
+  ///     with no close match render bare, so an unrelated typo teaches nothing false.</summary>
+  public static string DescribeUnknown(IEnumerable<string> unknown, IEnumerable<string> allowed)
+  {
+    ArgumentNullException.ThrowIfNull(unknown);
+    ArgumentNullException.ThrowIfNull(allowed);
+    string[] allowedList = [.. allowed];
+    return string.Join(", ", unknown.Select(name => WithSuggestion(name, allowedList)));
+  }
+
+  /// <summary>One unknown parameter name with its did-you-mean suffix, or bare when none is close.
+  ///     </summary>
+  public static string WithSuggestion(string name, IEnumerable<string> allowed)
+  {
+    ArgumentNullException.ThrowIfNull(name);
+    ArgumentNullException.ThrowIfNull(allowed);
+    return Suggest(name, allowed) is { } suggestion
+        ? $"{name} (did you mean '{suggestion}'?)"
+        : name;
+  }
+
+  /// <summary>The allowed name closest to <paramref name="name"/>: contained names first, then
+  ///     names within two edits; null when nothing is close.</summary>
+  public static string? Suggest(string name, IEnumerable<string> allowed)
+  {
+    ArgumentNullException.ThrowIfNull(name);
+    ArgumentNullException.ThrowIfNull(allowed);
+    string? best = null;
+    (int, int)? bestScore = null;
+    foreach (string candidate in allowed)
+    {
+      if (string.Equals(name, candidate, StringComparison.Ordinal) || Score(name, candidate) is not { } score)
+      {
+        continue;
+      }
+
+      if (bestScore is null || score.CompareTo(bestScore.Value) < 0)
+      {
+        bestScore = score;
+        best = candidate;
+      }
+    }
+
+    return best;
+  }
+
+  private static (int, int)? Score(string name, string candidate)
+  {
+    bool contained = name.Length >= 3
+        && (candidate.Contains(name, StringComparison.OrdinalIgnoreCase)
+            || name.Contains(candidate, StringComparison.OrdinalIgnoreCase));
+    int distance = EditDistance(name.ToUpperInvariant(), candidate.ToUpperInvariant());
+    (int, int)? score = null;
+    if (contained)
+    {
+      score = (0, distance);
+    }
+    else if (distance <= 2)
+    {
+      score = (1, distance);
+    }
+
+    return score;
+  }
+
+  private static int EditDistance(string left, string right)
+  {
+    int[][] grid = new int[left.Length + 1][];
+    for (int i = 0; i <= left.Length; i++)
+    {
+      grid[i] = new int[right.Length + 1];
+      grid[i][0] = i;
+    }
+
+    for (int j = 0; j <= right.Length; j++)
+    {
+      grid[0][j] = j;
+    }
+
+    for (int i = 1; i <= left.Length; i++)
+    {
+      for (int j = 1; j <= right.Length; j++)
+      {
+        int cost = left[i - 1] == right[j - 1] ? 0 : 1;
+        grid[i][j] = Math.Min(Math.Min(grid[i - 1][j] + 1, grid[i][j - 1] + 1), grid[i - 1][j - 1] + cost);
+      }
+    }
+
+    return grid[left.Length][right.Length];
   }
 
   /// <summary>Typed failure for an absent required parameter. The requirement tail is
