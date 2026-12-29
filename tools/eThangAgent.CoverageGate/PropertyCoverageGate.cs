@@ -6,9 +6,11 @@ using System.Xml.Linq;
 namespace eThangAgent.CoverageGate;
 
 /// <summary>Compares the property run's cobertura report against a whole-repo line-coverage
-///     baseline: one percentage over every production source file the report names. A run
-///     below the baseline fails; the baseline rises only to a total two consecutive runs
-///     both reached.</summary>
+///     baseline: one percentage over every production source file the report names. The
+///     property run loads every production assembly the solution builds, so the report spans
+///     the whole repository; a report missing one of those assemblies is refused rather than
+///     measured. A run below the baseline fails; the baseline rises only to a total two
+///     consecutive runs both reached.</summary>
 internal static class PropertyCoverageGate
 {
   /// <summary>Covered lines a run may lose and still match the baseline: the run-to-run spread
@@ -55,25 +57,26 @@ internal static class PropertyCoverageGate
 
   public static bool TryReadCoverage(
       IReadOnlyList<string> reports,
+      IReadOnlySet<string> productionAssemblies,
       out Dictionary<string, FileCoverage> coverage,
       out string error)
   {
     coverage = [with(StringComparer.Ordinal)];
-    Dictionary<(string File, string Line), int> hits = [];
+    Dictionary<(string Assembly, string File, string Line), int> hits = [];
     foreach (string report in reports)
     {
-      if (!TryReadReport(report, hits, out error))
+      if (!TryReadReport(report, productionAssemblies, hits, out error))
       {
         return false;
       }
     }
 
     error = string.Empty;
-    foreach (KeyValuePair<(string File, string Line), int> entry in hits)
+    foreach (KeyValuePair<(string Assembly, string File, string Line), int> entry in hits)
     {
-      FileCoverage current = coverage.TryGetValue(entry.Key.File, out FileCoverage? seen) ? seen : new FileCoverage();
+      FileCoverage current = coverage.TryGetValue(entry.Key.Assembly, out FileCoverage? seen) ? seen : new FileCoverage();
       current.Add(entry.Value > 0);
-      coverage[entry.Key.File] = current;
+      coverage[entry.Key.Assembly] = current;
     }
 
     if (coverage.Count > 0)
@@ -85,7 +88,11 @@ internal static class PropertyCoverageGate
     return false;
   }
 
-  private static bool TryReadReport(string report, Dictionary<(string File, string Line), int> hits, out string error)
+  private static bool TryReadReport(
+      string report,
+      IReadOnlySet<string> productionAssemblies,
+      Dictionary<(string Assembly, string File, string Line), int> hits,
+      out string error)
   {
     error = string.Empty;
     if (!File.Exists(report))
@@ -108,16 +115,19 @@ internal static class PropertyCoverageGate
     foreach (XElement package in document.Descendants("package"))
     {
       string name = (string?)package.Attribute("name") ?? string.Empty;
-      if (name.Length > 0 && IsProductionPackage(name))
+      if (name.Length > 0 && productionAssemblies.Contains(name))
       {
-        ReadPackage(package, hits);
+        ReadPackage(package, name, hits);
       }
     }
 
     return true;
   }
 
-  private static void ReadPackage(XElement package, Dictionary<(string File, string Line), int> hits)
+  private static void ReadPackage(
+      XElement package,
+      string assembly,
+      Dictionary<(string Assembly, string File, string Line), int> hits)
   {
     foreach (XElement type in package.Descendants("class"))
     {
@@ -141,7 +151,7 @@ internal static class PropertyCoverageGate
             NumberStyles.Integer,
             CultureInfo.InvariantCulture,
             out int count);
-        (string File, string Line) key = (file, number);
+        (string Assembly, string File, string Line) key = (assembly, file, number);
         if (!hits.TryGetValue(key, out int seen) || count > seen)
         {
           hits[key] = count;
@@ -166,14 +176,26 @@ internal static class PropertyCoverageGate
         : relative;
   }
 
-  private static bool IsProductionPackage(string name) =>
-      name.StartsWith("eThangAgent.", StringComparison.Ordinal)
-      && !name.EndsWith(".Tests", StringComparison.Ordinal)
-      && !string.Equals(name, "eThangAgent.TestSupport", StringComparison.Ordinal)
-      && !string.Equals(name, "eThangAgent.Tests.Shared", StringComparison.Ordinal);
+  public static bool TryMeasure(
+      Dictionary<string, FileCoverage> coverage,
+      IReadOnlyList<string> productionAssemblies,
+      out FileCoverage measured,
+      out string error)
+  {
+    measured = new FileCoverage();
+    error = string.Empty;
+    string[] missing = [.. productionAssemblies.Where(name => !coverage.ContainsKey(name)).Order(StringComparer.Ordinal)];
+    if (missing.Length > 0)
+    {
+      error = $"property coverage report does not measure every production assembly: {string.Join(", ", missing)}";
+      return false;
+    }
 
-  public static FileCoverage Measure(Dictionary<string, FileCoverage> coverage) =>
-      new(coverage.Values.Sum(file => file.Covered), coverage.Values.Sum(file => file.Valid));
+    measured = new FileCoverage(
+        coverage.Values.Sum(assembly => assembly.Covered),
+        coverage.Values.Sum(assembly => assembly.Valid));
+    return true;
+  }
 
   public static void PrintRow(FileCoverage now, PropertyBaseline baseline)
   {

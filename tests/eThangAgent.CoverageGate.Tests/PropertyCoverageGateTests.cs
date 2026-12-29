@@ -117,17 +117,31 @@ public sealed class PropertyCoverageGateTests : IDisposable
   }
 
   [Fact]
-  public void Measure_EveryFileCountsTowardTheOneTotal()
+  public void TryMeasure_EveryProductionAssemblyCountsTowardTheOneTotal()
   {
     Dictionary<string, FileCoverage> coverage = new(StringComparer.Ordinal)
     {
-      ["src/A.cs"] = Coverage(40, 100),
-      ["src/B.cs"] = Coverage(0, 100),
+      ["eThangAgent.A"] = Coverage(40, 100),
+      ["eThangAgent.B"] = Coverage(0, 100),
     };
-    FileCoverage measured = PropertyCoverageGate.Measure(coverage);
+    Assert.True(PropertyCoverageGate.TryMeasure(
+        coverage, ["eThangAgent.A", "eThangAgent.B"], out FileCoverage measured, out string error), error);
     Assert.Equal(40, measured.Covered);
     Assert.Equal(200, measured.Valid);
     Assert.Equal(20.0, PropertyCoverageGate.Update(measured).Total);
+  }
+
+  [Fact]
+  public void TryMeasure_ProductionAssemblyMissingFromReport_ReportsError()
+  {
+    Dictionary<string, FileCoverage> coverage = new(StringComparer.Ordinal)
+    {
+      ["eThangAgent.A"] = Coverage(40, 100),
+    };
+    Assert.False(PropertyCoverageGate.TryMeasure(
+        coverage, ["eThangAgent.A", "eThangAgent.B"], out _, out string error));
+    Assert.Contains("does not measure every production assembly", error, StringComparison.Ordinal);
+    Assert.Contains("eThangAgent.B", error, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -237,11 +251,12 @@ public sealed class PropertyCoverageGateTests : IDisposable
           </packages>
         </coverage>
         """);
-    Assert.True(PropertyCoverageGate.TryReadCoverage([report], out Dictionary<string, FileCoverage> coverage, out string error), error);
-    Assert.True(coverage.TryGetValue("src/eThangAgent.Tool.Domain/WorkspacePathResolver.cs", out FileCoverage? measured));
-    Assert.Equal(1, measured.Covered);
-    Assert.Equal(2, measured.Valid);
-    Assert.False(coverage.ContainsKey("src/eThangAgent.Tool.Domain/Ignored.cs"));
+    HashSet<string> production = ["eThangAgent.Tool.Domain"];
+    Assert.True(PropertyCoverageGate.TryReadCoverage([report], production, out Dictionary<string, FileCoverage> coverage, out string error), error);
+    KeyValuePair<string, FileCoverage> only = Assert.Single(coverage);
+    Assert.Equal("eThangAgent.Tool.Domain", only.Key);
+    Assert.Equal(1, only.Value.Covered);
+    Assert.Equal(2, only.Value.Valid);
   }
 
   [Fact]
@@ -257,9 +272,39 @@ public sealed class PropertyCoverageGateTests : IDisposable
   }
 
   [Fact]
+  public void WriteBaseline_RoundTripsTotal()
+  {
+    string path = Path.Combine(_root, "written-baseline.json");
+    PropertyCoverageGate.WriteBaseline(path, new PropertyBaseline(2.10));
+    Assert.True(PropertyCoverageGate.TryReadBaseline(path, out PropertyBaseline baseline, out string error), error);
+    Assert.Equal(2.10, baseline.Total);
+  }
+
+  [Fact]
   public void TryReadBaseline_MissingFile_ReportsError()
   {
     Assert.False(PropertyCoverageGate.TryReadBaseline(Path.Combine(_root, "absent.json"), out _, out string error));
     Assert.Contains("not found", error, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void TryReadCoverage_TwoReports_CountsALineOnceWithTheHighestHits()
+  {
+    string first = Path.Combine(_root, "first.xml");
+    string second = Path.Combine(_root, "second.xml");
+    File.WriteAllText(first, "<coverage><packages><package name=\"eThangAgent.Tool.Domain\"><classes>"
+        + "<class name=\"A\" filename=\"C:\\repo\\src\\eThangAgent.Tool.Domain\\A.cs\"><lines>"
+        + "<line number=\"1\" hits=\"0\" /><line number=\"2\" hits=\"0\" />"
+        + "</lines></class></classes></package></packages></coverage>");
+    File.WriteAllText(second, "<coverage><packages><package name=\"eThangAgent.Tool.Domain\"><classes>"
+        + "<class name=\"A\" filename=\"C:\\repo\\src\\eThangAgent.Tool.Domain\\A.cs\"><lines>"
+        + "<line number=\"1\" hits=\"3\" /><line number=\"2\" hits=\"0\" /><line number=\"2\" hits=\"1\" />"
+        + "</lines></class></classes></package></packages></coverage>");
+    HashSet<string> production = ["eThangAgent.Tool.Domain"];
+    Assert.True(PropertyCoverageGate.TryReadCoverage([first, second], production, out Dictionary<string, FileCoverage> coverage, out string error), error);
+    KeyValuePair<string, FileCoverage> only = Assert.Single(coverage);
+    Assert.Equal("eThangAgent.Tool.Domain", only.Key);
+    Assert.Equal(2, only.Value.Covered);
+    Assert.Equal(2, only.Value.Valid);
   }
 }
