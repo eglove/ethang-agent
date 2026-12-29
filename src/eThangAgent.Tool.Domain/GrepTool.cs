@@ -45,7 +45,9 @@ public sealed class GrepTool(IPathResolver resolver, IContentSearchAccess search
               "Optional; true (the default) skips paths the .gitignore at the search root ignores, false searches them too."),
           new ToolParameter("maxResults", ToolParameterType.WholeNumber,
               "Optional cap on listed matching lines (default 100, maximum 500).", Minimum: 1),
-      ]);
+      ],
+      Keywords: ["search text", "search content", "find in files", "regex", "grep", "search code"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

@@ -28,6 +28,7 @@ internal static class Program
     return args[0] switch
     {
       "skill-activation" => await SkillActivationSuite.RunAsync(rest).ConfigureAwait(false),
+      "tool-search" => await ToolSearchSuite.RunAsync(rest).ConfigureAwait(false),
       "bench" => await BenchSuite.RunAsync(rest).ConfigureAwait(false),
       "bench-arm" => await BenchArmRunner.RunAsync(rest).ConfigureAwait(false),
       _ => await Refuse(args[0]).ConfigureAwait(false),
@@ -47,6 +48,7 @@ internal static class Program
     await Console.Out.WriteLineAsync().ConfigureAwait(false);
     await Console.Out.WriteLineAsync("usage: dotnet run --project tools/eThangAgent.Evals -- <suite> <arguments>").ConfigureAwait(false);
     await Console.Out.WriteLineAsync("  skill-activation <workspaceRoot> <baseUrl> <resultsRoot>").ConfigureAwait(false);
+    await Console.Out.WriteLineAsync("  tool-search      <workspaceRoot> <baseUrl> <resultsRoot>").ConfigureAwait(false);
     await Console.Out.WriteLineAsync("  bench            <tasksRoot> <baseUrl> <resultsRoot>").ConfigureAwait(false);
     await Console.Out.WriteLineAsync("  bench-arm        run one arm inside the isolation (started by bench, never by hand)").ConfigureAwait(false);
     await Console.Out.WriteLineAsync("  baseUrl        the local model server's address, e.g. http://127.0.0.1:9931").ConfigureAwait(false);

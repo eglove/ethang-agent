@@ -36,7 +36,9 @@ public sealed class SkillListTool(ISkillCatalog catalog) : ITool
       [
           new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber, ToolTimeout.ParameterDescription, Minimum: 1),
       ],
-      ["timeoutSeconds"]);
+      ["timeoutSeconds"],
+      Keywords: ["skills", "list skills", "available skills", "skill catalog"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

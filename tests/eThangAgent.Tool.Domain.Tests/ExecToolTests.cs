@@ -24,11 +24,11 @@ public class ExecToolTests
   {
     ExecTool tool = CreateTool();
 
-    Assert.Contains("exec error [ExecParseError]:", tool.Definition.Description, StringComparison.Ordinal);
-    Assert.Contains("Tools.Invoke(", tool.Definition.Description, StringComparison.Ordinal);
-    Assert.Contains("Tools.List()", tool.Definition.Description, StringComparison.Ordinal);
-    Assert.Contains("timeoutSeconds is the only execution budget", tool.Definition.Description, StringComparison.Ordinal);
-    Assert.Contains("Error [ToolTimeout]:", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("THIS IS THE ONLY TOOL", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("Tools.Search(", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("Tools.Describe(", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("timeoutSeconds (1..3600) is the only execution budget", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("skill_view(\"exec-guide\")", tool.Definition.Description, StringComparison.Ordinal);
   }
 
   [Fact]

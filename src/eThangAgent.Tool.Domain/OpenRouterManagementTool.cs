@@ -50,7 +50,9 @@ public sealed class OpenRouterManagementTool(IOpenRouterManagementAccess access)
           new ToolParameter("limit", ToolParameterType.WholeNumber,
               "Optional for analytics_query: max rows returned (default 100)."),
       ],
-      [ToolTimeout.ParameterName, "action"]);
+      [ToolTimeout.ParameterName, "action"],
+      Keywords: ["openrouter", "api key", "provisioning key", "management api"]
+      );
 
   /// <summary>The description IS the contract: every action, key, output annotation,
   ///     and error code appears verbatim so the model never guesses what it is

@@ -42,7 +42,9 @@ public sealed class ComposeImageTool(IImageCompositionAccess renderer, IImageSto
           new ToolParameter("shapes", ToolParameterType.ObjectArray,
               "The shapes in draw order (later shapes paint over earlier ones). Each is an object with a kind: rectangle, rounded_rectangle, ellipse, line, polyline, or text."),
       ],
-      [ToolTimeout.ParameterName, "width", "height"]);
+      [ToolTimeout.ParameterName, "width", "height"],
+      Keywords: ["draw", "diagram", "chart", "create image", "sketch", "illustration", "png"]
+      );
 
   /// <summary>The description IS the contract: the primitive vocabulary, every key each shape
   ///     accepts, the output shape, and every error code appear verbatim so the model composes a

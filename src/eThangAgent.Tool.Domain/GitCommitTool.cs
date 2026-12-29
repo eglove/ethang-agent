@@ -56,7 +56,9 @@ public sealed class GitCommitTool(IPathResolver resolver, IGitCommitAccess commi
             new ToolParameter("files", ToolParameterType.TextArray,
                 "Optional JSON array of workspace-relative paths: the tool stages exactly these paths immediately before committing, and nothing else. Rules: entries must be non-empty relative paths (no drive, no leading slash, no '..' segment, no whole-tree '.'). Omit to commit the index as-is."),
       ],
-      ["timeoutSeconds", "description"]);
+      ["timeoutSeconds", "description"],
+      Keywords: ["commit", "git commit", "conventional commit", "gitmoji", "save changes"]
+      );
 
   public async Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

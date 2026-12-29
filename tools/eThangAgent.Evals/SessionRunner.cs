@@ -17,8 +17,9 @@ namespace eThangAgent.Evals;
 /// <param name="Error">The session's failure, or null when it completed.</param>
 /// <param name="WallSeconds">How long the turn took.</param>
 /// <param name="ToolCalls">How many tool calls the model made.</param>
+/// <param name="Programs">The exec program texts the session's tool calls ran.</param>
 internal sealed record SessionOutcome(IReadOnlyList<string> Activated, string? ModelUsed, string? Error,
-    double WallSeconds, int ToolCalls);
+    double WallSeconds, int ToolCalls, IReadOnlyList<string> Programs);
 
 /// <summary>One session request: the model under test, the turn's deadline, and the sampling
 ///     the session is pinned to.</summary>
@@ -55,7 +56,7 @@ internal static class SessionRunner
       Result<AgentSession> created = await factory.CreateAsync(workspacePath, Providers.Local).ConfigureAwait(false);
       if (!created.IsSuccess)
       {
-        return new SessionOutcome([], null, $"[{created.Error.Code}] {created.Error.Message}", clock.Elapsed.TotalSeconds, 0);
+        return new SessionOutcome([], null, $"[{created.Error.Code}] {created.Error.Message}", clock.Elapsed.TotalSeconds, 0, []);
       }
 
       session = created.Value;
@@ -72,13 +73,13 @@ internal static class SessionRunner
       {
         return new SessionOutcome([], null,
             string.Create(CultureInfo.InvariantCulture, $"prompt budget exhausted after {budgetSeconds}s - the turn was cancelled before completing"),
-            clock.Elapsed.TotalSeconds, ToolCalls(session));
+            clock.Elapsed.TotalSeconds, ToolCalls(session), ToolSearch.Programs(session.Conversation.Messages));
       }
 
       if (!result.IsSuccess)
       {
         string catalog = await CatalogStateAsync(session).ConfigureAwait(false);
-        return new SessionOutcome([], null, $"[{result.Error.Code}] {result.Error.Message} ({catalog})", clock.Elapsed.TotalSeconds, ToolCalls(session));
+        return new SessionOutcome([], null, $"[{result.Error.Code}] {result.Error.Message} ({catalog})", clock.Elapsed.TotalSeconds, ToolCalls(session), ToolSearch.Programs(session.Conversation.Messages));
       }
 
       await session.Lifecycle.AppendExchangeAsync(
@@ -88,14 +89,14 @@ internal static class SessionRunner
           session.RootId, reportError => Console.Error.WriteLine(reportError)).ConfigureAwait(false);
       string modelUsed = await ReadModelUsedAsync(database, session.RootId).ConfigureAwait(false);
       return new SessionOutcome(SkillActivation.Extract(session.Conversation.Messages), modelUsed, null,
-          clock.Elapsed.TotalSeconds, ToolCalls(session));
+          clock.Elapsed.TotalSeconds, ToolCalls(session), ToolSearch.Programs(session.Conversation.Messages));
     }
     // Named decision (CA1031): one prompt's fault is a per-row report, never a run abort.
 #pragma warning disable CA1031 // Do not catch general exception types
     catch (Exception ex)
     {
       await Console.Error.WriteLineAsync(ex.ToString()).ConfigureAwait(false);
-      return new SessionOutcome([], null, ex.Message, clock.Elapsed.TotalSeconds, session is null ? 0 : ToolCalls(session));
+      return new SessionOutcome([], null, ex.Message, clock.Elapsed.TotalSeconds, session is null ? 0 : ToolCalls(session), []);
     }
 #pragma warning restore CA1031 // Do not catch general exception types
     finally

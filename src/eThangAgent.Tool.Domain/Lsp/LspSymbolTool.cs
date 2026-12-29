@@ -59,7 +59,9 @@ public sealed class LspSymbolTool(IPathResolver resolver, ILspSymbolAccess acces
       ],
       [ToolTimeout.ParameterName, "action"],
       // rename with apply = true writes every edit; the other actions are queries.
-      MutatesWorkspace: true);
+      MutatesWorkspace: true,
+      Keywords: ["language server", "symbols", "go to definition", "references", "hover", "rename symbol", "implementations", "call hierarchy"]
+      );
 
   private static string BuildDescription()
   {

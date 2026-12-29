@@ -84,7 +84,8 @@ public sealed class CapabilityRegistry : ICapabilityRegistry
     }
 
     return Result.Failure<ResolvedCapability>(new DomainError("UnknownAction",
-        $"Unknown action '{nameOrRef}'. Available: {string.Join(", ", _byName.Keys.OrderBy(k => k))}."));
+        $"Unknown action '{nameOrRef}'. Find the right tool with Tools.Search(\"what you want\") " +
+        "and read its contract with Tools.Describe(\"name\")."));
   }
 
   public async Task<CapabilityInvocationResult> InvokeAsync(

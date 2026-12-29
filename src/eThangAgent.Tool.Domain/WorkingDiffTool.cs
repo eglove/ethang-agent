@@ -30,7 +30,9 @@ public sealed class WorkingDiffTool(IPathResolver resolver, IGitQueryAccess git)
             new ToolParameter("path", ToolParameterType.Text,
                 "Optional single-path filter, workspace-relative or absolute-inside-workspace."),
       ],
-      ["timeoutSeconds", "scope"]);
+      ["timeoutSeconds", "scope"],
+      Keywords: ["git diff", "staged", "unstaged", "diff", "patch", "changes"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

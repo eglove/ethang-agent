@@ -39,6 +39,22 @@ public class ExecParseHintsTests
   }
 
   [Fact]
+  public void AClassWrapperThatHidesTheScriptGlobals_GetsTheTopLevelHintOnce()
+  {
+    ExecParseError[] errors =
+    [
+      new(8, 9, "An object reference is required for the non-static field, method, or property 'ScriptGlobals.Tools'"),
+      new(9, 9, "An object reference is required for the non-static field, method, or property 'ScriptGlobals.Output'"),
+    ];
+
+    IReadOnlyList<string> hints = ExecParseHints.Analyze(
+        "public class Program { static void Main() { Tools.List(); } }", errors);
+
+    Assert.Equal(1, hints.Count(h => h.Contains("top-level statements", StringComparison.Ordinal)));
+    Assert.Contains(hints, h => h.Contains("hint (line 8)", StringComparison.Ordinal));
+  }
+
+  [Fact]
   public void AnUnrelatedDiagnostic_AddsNoSurfaceHint()
   {
     IReadOnlyList<string> hints = ExecParseHints.Analyze(

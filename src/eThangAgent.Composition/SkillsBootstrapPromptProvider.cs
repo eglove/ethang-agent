@@ -5,15 +5,15 @@ using eThangAgent.ToolDomain;
 
 namespace eThangAgent.Composition;
 
-/// <summary>Session-start bootstrap injection: the verbatim using-skills skill plus the
-/// verbatim ethang-tools-mapping skill body — BOTH read from the skill catalog so the
-/// embedded markdown is the single source of harness tool binding (no mirrored constant
-/// to drift) — plus the selected commit style's guidance skill (the user's host
-/// setting; Conventional when no provider is wired) — closed by the
+/// <summary>Session-start bootstrap injection: the verbatim using-skills skill — read from
+/// the skill catalog so the embedded markdown is the single source of the contract (no
+/// mirrored constant to drift) — plus the selected commit style's guidance line (the
+/// user's host setting; Conventional when no provider is wired) — closed by the
 /// already-active notice. No emphasis wrapper: the contract speaks for itself.
 /// The always-on skill listing is a separate provider
-/// (SkillsListingPromptProvider); this one injects the contract skill, tools
-/// mapping, and commit style. The whole render is one
+/// (SkillsListingPromptProvider); this one injects the contract skill and commit style.
+/// The tool binding lives in the exec-guide skill, listed with every other skill and
+/// loaded with skill_view only when needed. The whole render is one
 /// <see cref="SystemPromptSections.HarnessBootstrap"/> section labelled as built in,
 /// never a file of the workspace. Built once per session; no caching
 /// needed.</summary>
@@ -21,7 +21,6 @@ public sealed class SkillsBootstrapPromptProvider(ISkillCatalog catalog,
     ICommitStyleProvider? styleProvider = null) : ISkillCatalogDependentSystemPromptProvider
 {
   public const string SkillName = "using-skills";
-  public const string MappingSkillName = "ethang-tools-mapping";
 
   /// <summary>Name prefix of the built-in commit-style guidance skills; the selected
   ///     style's name completes it.</summary>
@@ -56,12 +55,11 @@ public sealed class SkillsBootstrapPromptProvider(ISkillCatalog catalog,
     // resources. A missing built-in here is a packaging defect — programmer
     // error, not a domain failure — so it fails fast with an exception.
     SkillDefinition skills = Require(SkillName);
-    SkillDefinition mapping = Require(MappingSkillName);
     SkillDefinition commitStyle = Require(CommitStyleSkillName());
 
     string skillsMarkdown =
         $"---\nname: {skills.Name}\ndescription: {skills.Description}\n---\n\n{skills.Body}";
-    string body = $"{skillsMarkdown}\n\n{mapping.Body}\n\n{StyleLine(commitStyle.Name)}\n\n{OriginNotice}\n\n{AlreadyActiveNotice}";
+    string body = $"{skillsMarkdown}\n\n{StyleLine(commitStyle.Name)}\n\n{OriginNotice}\n\n{AlreadyActiveNotice}";
 
     // Delimited and labelled as the harness's own text, so it cannot be read as a
     // workspace file.

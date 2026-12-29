@@ -38,7 +38,9 @@ public sealed class DataQueryTool(IPathResolver resolver, IStructuredDataAccess 
           new ToolParameter("format", ToolParameterType.Text,
               "Optional. json or yaml; inferred from the file extension when omitted."),
       ],
-      [ToolTimeout.ParameterName, "path", "action"]);
+      [ToolTimeout.ParameterName, "path", "action"],
+      Keywords: ["json", "yaml", "query json", "validate json", "format json", "data file"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

@@ -33,7 +33,9 @@ public sealed class HttpRequestTool(IHttpRequestAccess http) : ITool
           new ToolParameter("body", ToolParameterType.Text,
               "Optional. Request body text (UTF-8)."),
       ],
-      [ToolTimeout.ParameterName, "method", "url"]);
+      [ToolTimeout.ParameterName, "method", "url"],
+      Keywords: ["http", "api call", "post", "put", "rest", "request url"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

@@ -1035,6 +1035,8 @@ public sealed class ScriptTools
   public string List() => string.Join("\n", _registry.Providers.SelectMany(p => p.Actions)
       .Select(a => $"{a.Name}({string.Join(", ", a.Parameters.Select(p => $"{p.Name}: {p.Type}"))})"));
 
+  public string Search(string query) => CapabilitySearch.Render(_registry, query);
+
   public string Describe(string name)
   {
     Result<ResolvedCapability> resolved = _registry.Resolve(name);

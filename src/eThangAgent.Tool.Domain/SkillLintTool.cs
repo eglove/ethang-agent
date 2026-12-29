@@ -26,7 +26,9 @@ public sealed class SkillLintTool(ISkillCatalog catalog) : ITool
           new ToolParameter("name", ToolParameterType.Text,
               "Exact skill name from skill_list."),
       ],
-      ["timeoutSeconds", "name"]);
+      ["timeoutSeconds", "name"],
+      Keywords: ["lint skill", "check skill", "skill description", "trigger rules"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

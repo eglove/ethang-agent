@@ -39,7 +39,9 @@ public sealed class WriteMarkdownTool(IPathResolver resolver, IFileWriteAccess f
                 "Optional. Defaults to refusing replacement of an existing file; true replaces it."),
       ],
       ["timeoutSeconds", "markdown"],
-      MutatesWorkspace: true);
+      MutatesWorkspace: true,
+      Keywords: ["markdown", "md", "format markdown", "write markdown", "normalize markdown"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

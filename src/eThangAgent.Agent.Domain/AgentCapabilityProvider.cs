@@ -72,14 +72,16 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
             """,
             [
                 new ActionParameter("id", ActionParameterTypes.StringType, "GUID string of the agent."),
-            ]),
+            ],
+          Keywords: ["agent status", "progress", "running", "state of agent", "check agent"]),
       new("result", "Fetch the final report of an agent.",
             """
             Returns the agent's final report verbatim once it has finished. While it is still running you receive 'Error [NotComplete]' — read it again once the record is terminal. Unknown ids yield 'Error [NotFound]'. A failed agent yields its partial report, or an Error [MaxIterations|Timeout|ProviderError] annotation when no report landed.
             """,
             [
                 new ActionParameter("id", ActionParameterTypes.StringType, "GUID string of the agent."),
-            ]),
+            ],
+          Keywords: ["agent result", "report", "outcome", "final answer", "read agent output"]),
       new("resume", "Resume a settled agent with a new message (same id, same context).",
             """
             Continues a SETTLED agent (completed or failed) on the SAME id: its persisted transcript,
@@ -92,7 +94,8 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
             [
                 new ActionParameter("id", ActionParameterTypes.StringType, "GUID string of the settled agent."),
                 new ActionParameter("text", ActionParameterTypes.StringType, "The continuation instruction for the agent. Non-empty."),
-            ]),
+            ],
+          Keywords: ["continue agent", "follow up", "fix round", "steer agent", "reply to agent"]),
       new("cancel", "Interrupt a running agent by id (the model-facing stop).",
             """
             Cancels one RUNNING agent mid-run: the run's cancellation token fires, the loop repairs any half-finished tool batch, and the agent settles as interrupted - its partial transcript stays retrievable with agent.result, and agent.resume can restart it. A QUEUED agent (parked at the concurrency limit, no run yet) is removed from the queue and settles as failed reason=interrupted. Routed through the runtime's explicit-interrupt path (one of the three sanctioned cancellation sources).
@@ -103,7 +106,8 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
             """,
             [
                 new ActionParameter("id", ActionParameterTypes.StringType, "GUID string of the agent."),
-            ]),
+            ],
+          Keywords: ["stop agent", "interrupt", "kill agent", "abort"]),
        new("launch", "Start a new agent in your own workspace: beside you when the user asked for it, in the background when you start it yourself.",
              """
              Starts one agent: a session of its own, in YOUR workspace, seeded with 'prompt' as its first turn. Returns its id at once and returns - this is not a delegation and not a join.
@@ -125,7 +129,8 @@ public sealed class AgentCapabilityProvider : ICapabilityProvider
                  new ActionParameter("label", ActionParameterTypes.StringType, "Optional. The caption its cell shows. Defaults to the workspace name."),
                  new ActionParameter("choice", ActionParameterTypes.ObjectType, "Optional. The model choice object that serves the new agent; omit to inherit this workspace's choice. Stated members override the workspace's choice; unstated members keep it."),
              ],
-             ["prompt", "requestedBy"]),
+             ["prompt", "requestedBy"],
+           Keywords: ["start agent", "new agent", "subagent", "background agent", "spawn agent", "delegate"]),
   ];
 
   private delegate Task<CapabilityInvocationResult> ActionHandler(string json, CancellationToken ct);

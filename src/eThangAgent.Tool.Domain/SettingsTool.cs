@@ -37,7 +37,9 @@ public sealed class SettingsTool(ISettingsAccess access) : ITool
         new ToolParameter("scope", ToolParameterType.Text, "Optional: global or workspace (default workspace)."),
         new ToolParameter("path", ToolParameterType.Text, "add/remove: the path to configure or drop."),
       ],
-      [ToolTimeout.ParameterName, "action"]);
+      [ToolTimeout.ParameterName, "action"],
+      Keywords: ["preferences", "config", "configuration", "session files", "skill directories", "workflow directories"]
+      );
 
   public Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {

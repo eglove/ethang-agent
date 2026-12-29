@@ -32,7 +32,9 @@ public sealed class WebSearchTool(IWebSearchAccess search) : ITool
               "Optional cap on returned results (default 10, maximum 20).", Minimum: 1),
           new ToolParameter(ToolTimeout.ParameterName, ToolParameterType.WholeNumber,
               ToolTimeout.ParameterDescription, Minimum: 1),
-      ]);
+      ],
+      Keywords: ["web search", "internet search", "google", "lookup", "search web", "online"]
+      );
 
   public async Task<ToolResult> ExecuteAsync(RawToolInput input, CancellationToken ct = default)
   {
