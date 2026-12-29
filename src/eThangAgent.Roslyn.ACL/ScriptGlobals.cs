@@ -46,11 +46,15 @@ public class ScriptGlobals
   ///     tests) refuses nothing: byte-identical behavior.</summary>
   private readonly Func<bool>? _handoffTurn;
 
+  /// <summary>Whether the session this execution belongs to is in plan mode, resolved per
+  ///     execution like the handoff predicate. Null (legacy wiring, tests) refuses nothing.</summary>
+  private readonly Func<bool>? _planMode;
+
   public ScriptGlobals(ICapabilityRegistry registry, string workspace, string temp,
       bool captureStdout = true, IVerificationLedger? verificationSink = null,
       TimeSpan? execBudget = null, ScriptCeilings? ceilings = null,
       ExecOutputProgress? progress = null,
-      Func<bool>? handoffTurn = null, CancellationToken shellToken = default)
+      Func<bool>? handoffTurn = null, Func<bool>? planMode = null, CancellationToken shellToken = default)
   {
     Progress = progress;
     Workspace = workspace;
@@ -61,6 +65,7 @@ public class ScriptGlobals
     _captureStdout = captureStdout;
     _ct = shellToken;
     _handoffTurn = handoffTurn;
+    _planMode = planMode;
     VerificationSink = verificationSink;
     ExecBudget = execBudget;
     Ceilings = ceilings ?? ScriptCeilings.Default;
@@ -192,13 +197,20 @@ public class ScriptGlobals
   ///     here would kill it mid-way and lose what it had already done.</summary>
   private ShellResult? ShellRefusal(string exe) =>
       string.IsNullOrWhiteSpace(exe) ? new ShellResult(-1, "", "Shell() requires an executable.")
-      : HandoffRefusal();
+      : HandoffRefusal() ?? PlanModeRefusal();
 
   /// <summary>The handoff turn's refusal, or null when this turn may spawn. The predicate is
   ///     resolved per execution by the engine, so a turn that was told to hand the work off
   ///     refuses to spawn and every other turn is untouched.</summary>
   private ShellResult? HandoffRefusal()
       => _handoffTurn?.Invoke() == true ? new ShellResult(-1, "", HandoffTurn.Refusal) : null;
+
+  /// <summary>The plan-mode refusal, or null when this session is not in plan mode. A Shell
+  ///     call spawns a process, which plan mode does not allow.</summary>
+  private ShellResult? PlanModeRefusal()
+      => _planMode?.Invoke() == true
+          ? new ShellResult(-1, "", PlanModePolicy.ShellRefusal)
+          : null;
 
   /// <summary>Run an external command line and return stdout, stderr, and exit code.
   ///     Every argument after <paramref name="exe"/> is ONE native argument, passed

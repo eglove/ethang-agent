@@ -74,7 +74,7 @@ public static class ExecParseHints
   public static IReadOnlyList<string> Analyze(string programText, IReadOnlyList<ExecParseError> errors)
   {
     ArgumentNullException.ThrowIfNull(errors);
-    List<string> hints = [.. Analyze(programText)];
+    List<string> hints = [.. Analyze(programText), .. ErrorHints(errors)];
     HashSet<string> namedKeywords = [with(StringComparer.Ordinal)];
     bool shellResultNamed = false;
     foreach (ExecParseError error in errors)
@@ -99,6 +99,42 @@ public static class ExecParseHints
     }
 
     return hints;
+  }
+
+  /// <summary>The hints for string-literal mistakes across all errors, one per kind per line.
+  ///     </summary>
+  private static IEnumerable<string> ErrorHints(IReadOnlyList<ExecParseError> errors)
+  {
+    HashSet<string> emitted = [with(StringComparer.Ordinal)];
+    foreach (ExecParseError error in errors)
+    {
+      if (AddErrorHint(error, emitted) is { } hint)
+      {
+        yield return hint;
+      }
+    }
+  }
+
+  /// <summary>The hint for a recurring string-literal mistake: an unrecognised escape, a string
+  ///     left open at a line break, or a stray character outside a string. At most one hint per
+  ///     error kind per line.</summary>
+  private static string? AddErrorHint(ExecParseError error, HashSet<string> emitted)
+  {
+    (string Key, string Text)? hint = null;
+    if (error.Message.Contains("Unrecognized escape sequence", StringComparison.Ordinal))
+    {
+      hint = ("escape:" + error.Line, $"hint (line {error.Line}): a backslash starts an escape sequence inside a C# string - double it for a literal backslash, or put the text in a verbatim or raw string");
+    }
+    else if (error.Message.Contains("Newline in constant", StringComparison.Ordinal))
+    {
+      hint = ("newline:" + error.Line, $"hint (line {error.Line}): a string literal was left open at the line break - close the quote on the same line, or use a raw string with its text on its own lines");
+    }
+    else if (error.Message.Contains("Unexpected character", StringComparison.Ordinal))
+    {
+      hint = ("character:" + error.Line, $"hint (line {error.Line}): stray quote or character outside a string - check that the quotes on this line balance, or pass file content with the write tool lines parameter");
+    }
+
+    return hint is { } value && emitted.Add(value.Key) ? value.Text : null;
   }
 
   /// <summary>True when a diagnostic names a missing member and the errors are not a

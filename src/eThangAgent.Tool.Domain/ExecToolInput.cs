@@ -22,7 +22,7 @@ public sealed record ExecToolInput(string Title, string Program)
     if (unknown.Count > 0)
     {
       return Failure(new DomainError("UnknownParameter",
-          $"Unknown parameter(s): {string.Join(", ", unknown)}. Allowed: title, program, {ToolTimeout.ParameterName}."));
+          $"Unknown parameter(s): {ToolArguments.DescribeUnknown(unknown, ["title", "program", ToolTimeout.ParameterName])}. Allowed: title, program, {ToolTimeout.ParameterName}."));
     }
 
     if (!json.TryGetProperty("title", out JsonElement titleEl))

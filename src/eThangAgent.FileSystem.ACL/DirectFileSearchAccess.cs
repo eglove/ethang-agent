@@ -19,8 +19,9 @@ public sealed class DirectFileSearchAccess(int resultCap = 5000) : IFileSearchAc
   {
     if (!Directory.Exists(root))
     {
-      return Task.FromResult(Result.Failure<IReadOnlyList<string>>(
-          new DomainError("DirectoryNotFound", $"Directory not found: {root}")));
+      return Task.FromResult(Result.Failure<IReadOnlyList<string>>(File.Exists(root)
+          ? new DomainError("PathIsNotDirectory", $"'{root}' is a file; find_files searches a directory - pass the directory that contains it ('{Path.GetDirectoryName(root)}') instead.")
+          : new DomainError("DirectoryNotFound", $"Directory not found: {root}")));
     }
 
     List<string> matches = [];

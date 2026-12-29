@@ -35,4 +35,6 @@ public sealed class AgentRow
   public string? Contract { get; set; }
 
   public string? Title { get; set; }
+
+  public bool PlanMode { get; set; }
 }

@@ -25,6 +25,12 @@ You can type while a turn is running. Your message enters the conversation at th
 
 The interrupt action stops the current turn. The session remains open, and its transcript remains available.
 
+## Plan mode
+
+Loading the plan skill switches the session into plan mode. The session becomes read-only: read-only tools keep working, and every action that changes files or state, runs a shell, or starts a process is refused with an error naming plan mode. The status bar shows `plan · read-only` beside an **exit plan mode** control.
+
+Exiting plan mode is your action alone — the model has no way to turn it off — and it submits the approval message that starts the implementation. A correction you type leaves plan mode on, so the agent revises the plan instead of acting on it.
+
 ## Add another agent
 
 The **+** control adds another session in the workspace. A model can also launch an agent with `agent.launch`, and the launch states where the new agent goes.
