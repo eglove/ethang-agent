@@ -30,6 +30,10 @@ public sealed class CeilingTestFramework : XunitTestFramework
   ///     keeps whatever bound it declares rather than the ceiling.</summary>
   public const string LatencyContractTrait = "LatencyContract";
 
+  /// <summary>The category that marks a test which spawns a process, opens a listener, or
+  ///     builds a composed container: the tier the fast loop and the mutation job leave out.</summary>
+  public const string ProcessTrait = "Process";
+
   public CeilingTestFramework() : base("xunit.runner.json")
   {
   }

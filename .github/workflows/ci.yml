@@ -424,11 +424,16 @@ jobs:
           "STRYKER_BREAK=$minimum" | Out-File -FilePath $env:GITHUB_ENV -Append
           "STRYKER_HIGH=$([math]::Max(80, [int]$minimum))" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      # The process tier spawns real child hosts and language-server daemons: the mutation job
+      # builds neither, and a mutant that breaks a spawn would wait out the test ceiling once per
+      # test. The suite's discoverer leaves the category out, so it is excluded for every project
+      # including ones added later.
       - name: Run Stryker
         working-directory: ${{ matrix.testDirectory }}
         shell: pwsh
         env:
           MUTATION_PROJECT: ${{ matrix.project }}
+          ETHANG_EXCLUDED_TEST_CATEGORIES: Process
         run: |
           $arguments = @(
             'stryker'

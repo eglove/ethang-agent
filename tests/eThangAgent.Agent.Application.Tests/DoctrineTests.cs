@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using eThangAgent.TestSupport;
 using YamlDotNet.RepresentationModel;
 
 namespace eThangAgent.Agent.Application.Tests;
@@ -965,6 +966,26 @@ public sealed partial class DoctrineTests
     Assert.True(violations.Count == 0,
         "the mutation job's thresholds contradict mutation-baseline.json, so Stryker refuses to run: "
         + string.Join("; ", violations));
+  }
+
+  /// <summary>The mutation job leaves the process tier out: the tier spawns the real child host
+  ///     and language-server daemon, which the mutation job does not build, and a mutant that
+  ///     breaks a spawn would wait out the test ceiling once per test. The exclusion is the
+  ///     suite's own category switch, so it reaches every project the matrix discovers.</summary>
+  [Fact]
+  public void MutationWorkflow_ExcludesTheProcessTier()
+  {
+    YamlMappingNode root = LoadWorkflow(Path.Combine(RepoRoot(), ".github", "workflows", "ci.yml"));
+    YamlMappingNode job = MappingEntries(root, "jobs").Single(entry => entry.Name == "mutation").Node;
+    YamlMappingNode step = SequenceMappings(job, "steps")
+        .Single(candidate => Scalar(candidate, "name") == "Run Stryker");
+    string? excluded = Child(step, "env") is YamlMappingNode env
+        ? Scalar(env, ExcludedTestCategories.Variable)
+        : null;
+    Assert.True(excluded == CeilingTestFramework.ProcessTrait,
+        "the Run Stryker step does not set " + ExcludedTestCategories.Variable + " to "
+        + CeilingTestFramework.ProcessTrait + ", so the process tier runs under mutation: "
+        + (excluded ?? "(unset)"));
   }
 
   private static IEnumerable<string> BaselineViolations(Dictionary<string, int> baselines)
