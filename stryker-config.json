@@ -1,0 +1,12 @@
+{
+  "stryker-config": {
+    "since": {
+      "ignore-changes-in": [
+        "**/*.csproj",
+        "**/*.props",
+        "**/*.targets",
+        "**/*.json"
+      ]
+    }
+  }
+}

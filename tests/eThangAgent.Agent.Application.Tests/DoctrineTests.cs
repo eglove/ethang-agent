@@ -988,6 +988,47 @@ public sealed partial class DoctrineTests
         + (excluded ?? "(unset)"));
   }
 
+  /// <summary>The mutation job mutates only the code a change touched: Stryker's --since filter
+  ///     scopes the run to the files changed since the base commit, and the gate compares that
+  ///     score with the project's baseline. The base commit is the plan job's output, so the
+  ///     matrix and the mutation scope cannot disagree about what changed, and the plan narrows
+  ///     on every event rather than only on pull requests.</summary>
+  [Fact]
+  public void MutationWorkflow_MutatesOnlyChangedCode()
+  {
+    YamlMappingNode root = LoadWorkflow(Path.Combine(RepoRoot(), ".github", "workflows", "ci.yml"));
+    YamlMappingNode job = MappingEntries(root, "jobs").Single(entry => entry.Name == "mutation").Node;
+    YamlMappingNode plan = MappingEntries(root, "jobs").Single(entry => entry.Name == "mutation-plan").Node;
+    YamlMappingNode step = SequenceMappings(job, "steps")
+        .Single(candidate => Scalar(candidate, "name") == "Run Stryker");
+    List<string> violations = [];
+    if (!StepRun(job, "Run Stryker").Contains("--since:", StringComparison.Ordinal))
+    {
+      violations.Add("the Run Stryker step passes no --since filter");
+    }
+
+    string? since = Child(step, "env") is YamlMappingNode env ? Scalar(env, "STRYKER_SINCE") : null;
+    if (since != "${{ needs.mutation-plan.outputs.since }}")
+    {
+      violations.Add("the Run Stryker step does not take its base commit from the plan job's since output");
+    }
+
+    if (Child(plan, "outputs") is not YamlMappingNode outputs
+        || Scalar(outputs, "since") != "${{ steps.base.outputs.since }}")
+    {
+      violations.Add("the mutation-plan job exposes no since output from its base step");
+    }
+
+    if (!StepRun(plan, "Plan the mutation matrix").Contains("--changed-files", StringComparison.Ordinal))
+    {
+      violations.Add("the Plan the mutation matrix step does not pass --changed-files");
+    }
+
+    Assert.True(violations.Count == 0,
+        "the mutation job does not scope its run to the code the change touched: "
+        + string.Join("; ", violations));
+  }
+
   private static IEnumerable<string> BaselineViolations(Dictionary<string, int> baselines)
   {
     foreach ((string project, int minimum) in baselines.OrderBy(entry => entry.Key, StringComparer.Ordinal))
