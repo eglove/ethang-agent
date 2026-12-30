@@ -415,23 +415,28 @@ jobs:
 
       - name: Resolve mutation scope
         shell: pwsh
+        env:
+          MUTATION_PROJECT: ${{ matrix.project }}
         run: |
-          $minimum = (Get-Content mutation-baseline.json -Raw | ConvertFrom-Json).projects.'${{ matrix.project }}'
-          if ($null -eq $minimum) { throw "mutation-baseline.json has no baseline for ${{ matrix.project }}" }
+          $projects = (Get-Content mutation-baseline.json -Raw | ConvertFrom-Json).projects
+          $minimum = $projects.PSObject.Properties[$env:MUTATION_PROJECT].Value
+          if ($null -eq $minimum) { throw "mutation-baseline.json has no baseline for $env:MUTATION_PROJECT" }
           "STRYKER_BREAK=$minimum" | Out-File -FilePath $env:GITHUB_ENV -Append
           "STRYKER_HIGH=$([math]::Max(80, [int]$minimum))" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Run Stryker
         working-directory: ${{ matrix.testDirectory }}
         shell: pwsh
+        env:
+          MUTATION_PROJECT: ${{ matrix.project }}
         run: |
           $arguments = @(
             'stryker'
-            '--project', '${{ matrix.project }}.csproj'
+            '--project', "${env:MUTATION_PROJECT}.csproj"
             '-t', 'mtp'
             '-r', 'Json'
             '-r', 'ClearText'
-            '-O', '${{ github.workspace }}/artifacts/stryker-${{ matrix.project }}'
+            '-O', "${{ github.workspace }}/artifacts/stryker-${env:MUTATION_PROJECT}"
             '--skip-version-check'
             '--break-on-initial-test-failure'
             '--break-at', $env:STRYKER_BREAK
@@ -446,8 +451,10 @@ jobs:
       - name: Record the mutation score
         if: success() || failure()
         shell: pwsh
+        env:
+          MUTATION_PROJECT: ${{ matrix.project }}
         run: |
-          $path = 'artifacts/stryker-${{ matrix.project }}/reports/mutation-report.json'
+          $path = "artifacts/stryker-${env:MUTATION_PROJECT}/reports/mutation-report.json"
           if (-not (Test-Path $path)) { Write-Host 'mutation score: no report'; exit 0 }
           $report = Get-Content $path -Raw | ConvertFrom-Json
           $detected = 0
@@ -466,7 +473,7 @@ jobs:
           $score = [int][math]::Floor(100 * $detected / ($detected + $undetected))
           Write-Host "mutation score: $score %"
           New-Item -ItemType Directory -Force -Path artifacts/mutation-scores | Out-Null
-          @{ project = '${{ matrix.project }}'; score = $score } | ConvertTo-Json | Set-Content "artifacts/mutation-scores/${{ matrix.project }}.json"
+          @{ project = $env:MUTATION_PROJECT; score = $score } | ConvertTo-Json | Set-Content "artifacts/mutation-scores/${env:MUTATION_PROJECT}.json"
 
       - name: Upload mutation score
         if: success() || failure()
