@@ -159,7 +159,7 @@ public class SkillSlashSubmitTests
     vm.UpdateReferenceCompletions("/", 1);
     Assert.True(popup.IsOpen);
     Assert.All(popup.Options, o => Assert.Equal(ReferenceKind.Command, o.Kind));
-    Assert.Equal("new", Assert.Single(popup.Options).Name);
+    Assert.Equal(["approve", "new"], popup.Options.Select(o => o.Name).Order(StringComparer.Ordinal));
   }
 
   [Fact]

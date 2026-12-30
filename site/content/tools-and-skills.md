@@ -23,7 +23,7 @@ Skills can ship with the harness, apply to every workspace, or belong to one wor
 
 Skills can route to one another. The plan skill presents proposed work for your approval and names the skills that carry the rest of the loop, so nothing starts until you approve the route.
 
-Loading the plan skill also switches the session into plan mode. While plan mode is on the session is read-only: read-only actions keep working, and every action that changes files or state, runs a shell, or starts a process is refused with an error naming plan mode. The model cannot exit plan mode; you do, from the status bar.
+Loading the plan skill also switches the session into plan mode. While plan mode is on the session is read-only: read-only actions keep working, and every action that changes files or state, runs a shell, or starts a process is refused with an error naming plan mode. The model cannot exit plan mode; you do, from the status bar's **exit plan mode** control or with `/approve`.
 
 ## Installing from a repository
 

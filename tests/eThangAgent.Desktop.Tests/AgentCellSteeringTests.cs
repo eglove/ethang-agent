@@ -512,6 +512,9 @@ public class AgentCellSteeringTests
         CancellationToken ct = default)
         => throw new NotSupportedException("a cell never sends a root turn.");
 
+    public Task<bool> SetPlanModeAsync(bool enabled, CancellationToken ct = default)
+        => throw new NotSupportedException("a cell never changes plan mode.");
+
     public void InterruptRootTurn(string turnId)
         => throw new NotSupportedException("a cell never interrupts a root turn.");
 

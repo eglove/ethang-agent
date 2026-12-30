@@ -280,6 +280,13 @@ internal static class ApiEndpoints
       return NotFound(id);
     }
 
+    if (session.Session.Services.GetService(typeof(IRootTurnChannel)) is IRootTurnChannel channel
+        && !await channel.SetPlanModeAsync(enabled, ct).ConfigureAwait(false))
+    {
+      return Fail(new DomainError("HostUnavailable",
+          "the plan-mode change could not be sent to the conversation host."));
+    }
+
     PlanModeState state = session.Session.Services.GetRequiredService<PlanModeState>();
     if (enabled)
     {
