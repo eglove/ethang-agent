@@ -69,4 +69,20 @@ public class GlobalKeyboardHookTests
     Assert.False(GlobalKeyboardHook.HandleKeyMessage(gesture, GlobalKeyboardHook.WmKeyUp, 0x41, 0));
     Assert.False(GlobalKeyboardHook.HandleKeyMessage(gesture, 0x0200, GlobalKeyboardHook.VkEscape, 0));
   }
+
+  [Fact]
+  public void Constructor_ResolvesTheHookEntryPointsAndUnhooks()
+  {
+    DoubleEscapeGesture gesture = new(1000, () => 0);
+    Exception? error = Record.Exception(() =>
+    {
+      using GlobalKeyboardHook hook = new(gesture, () => { });
+    });
+
+    // A window station that rejects the hook fails with Win32Exception, which leaves the
+    // window on focused Escape handling; a missing entry point is a defect.
+    Assert.True(
+        error is null or System.ComponentModel.Win32Exception,
+        error?.ToString());
+  }
 }

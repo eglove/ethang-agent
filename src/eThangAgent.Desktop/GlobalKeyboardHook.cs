@@ -28,7 +28,7 @@ internal sealed partial class GlobalKeyboardHook : IDisposable
 
   private delegate nint HookProc(int nCode, nuint wParam, nint lParam);
 
-  [LibraryImport("user32.dll", SetLastError = true), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+  [LibraryImport("user32.dll", SetLastError = true, EntryPoint = "SetWindowsHookExW"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
   private static partial nint SetWindowsHookEx(int idHook, HookProc lpfn, nint hMod, uint dwThreadId);
 
   [LibraryImport("user32.dll", SetLastError = true), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
@@ -38,7 +38,7 @@ internal sealed partial class GlobalKeyboardHook : IDisposable
   [LibraryImport("user32.dll", SetLastError = true), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
   private static partial nint CallNextHookEx(nint hhk, int nCode, nuint wParam, nint lParam);
 
-  [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+  [LibraryImport("kernel32.dll", SetLastError = true, StringMarshalling = StringMarshalling.Utf16, EntryPoint = "GetModuleHandleW"), DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
   private static partial nint GetModuleHandle(string? lpModuleName);
 
   /// <summary>Installs the keyboard hook over <paramref name="gesture"/>; invokes
