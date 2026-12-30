@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Threading.Channels;
+using eThangAgent.AgentDomain;
 using eThangAgent.Composition;
 using eThangAgent.ModelDomain;
 using eThangAgent.SharedKernel;
@@ -70,6 +71,9 @@ internal static class ApiMessageStream
           : null,
       UserMessageId = Guid.NewGuid().ToString("N"),
       IdleTimeout = IdleTimeout,
+      PlanMode = session.Session.Services.GetService(typeof(PlanModeState)) is PlanModeState planMode
+          ? planMode.Enabled
+          : null,
     };
 
     session.LiveTurnId = turnId;
@@ -112,6 +116,13 @@ internal static class ApiMessageStream
     if (string.Equals(evt.Kind, "session-request", StringComparison.Ordinal))
     {
       _ = AnswerSessionRequestAsync(evt.Payload, session, registry);
+    }
+
+    if (string.Equals(evt.Kind, "plan-mode", StringComparison.Ordinal)
+        && RootTurnPlanModePayload.Parse(evt.Payload) is { } planMode
+        && session.Session.Services.GetService(typeof(PlanModeState)) is PlanModeState state)
+    {
+      state.Load(planMode.Enabled);
     }
 
     _ = frames.Writer.TryWrite(new SseFrame(evt.Kind, evt.Payload));

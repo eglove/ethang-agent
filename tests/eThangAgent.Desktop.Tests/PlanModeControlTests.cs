@@ -4,6 +4,7 @@ using eThangAgent.Composition;
 using eThangAgent.ConversationDomain;
 using eThangAgent.Desktop.ViewModels;
 using eThangAgent.SharedKernel;
+using eThangAgent.Transport.ACL;
 
 namespace eThangAgent.Desktop.Tests;
 
@@ -67,8 +68,98 @@ public class PlanModeControlTests
     Assert.Equal("plan · read-only", vm.Status.PlanMode);
   }
 
+  [Fact]
+  public async Task Approve_ExitsPersistsAndSubmitsApproval()
+  {
+    PlanModeState state = new();
+    state.Enter();
+    List<bool> persisted = [];
+    List<string> sent = [];
+    AgentSessionViewModel vm = Build(state, persisted, sent);
+
+    await vm.SubmitAsync("/approve").ConfigureAwait(true);
+    await vm.WaitForTurnAsync().ConfigureAwait(true);
+
+    Assert.False(state.Enabled);
+    Assert.Equal([false], persisted);
+    Assert.Equal(string.Empty, vm.Status.PlanMode);
+    Assert.Contains(AgentSessionViewModel.PlanModeApprovalMessage, sent);
+  }
+
+  [Fact]
+  public async Task Approve_WhenNotInPlanMode_Refused()
+  {
+    PlanModeState state = new();
+    List<bool> persisted = [];
+    List<string> sent = [];
+    AgentSessionViewModel vm = Build(state, persisted, sent);
+
+    await vm.SubmitAsync("/approve").ConfigureAwait(true);
+    await vm.WaitForTurnAsync().ConfigureAwait(true);
+
+    Assert.Contains(vm.Transcript.Notices(),
+        n => n.Contains("not in plan mode", StringComparison.Ordinal));
+    Assert.Empty(persisted);
+    Assert.Empty(sent);
+  }
+
+  [Fact]
+  public async Task Approve_WithArguments_Refused()
+  {
+    PlanModeState state = new();
+    state.Enter();
+    List<bool> persisted = [];
+    List<string> sent = [];
+    AgentSessionViewModel vm = Build(state, persisted, sent);
+
+    await vm.SubmitAsync("/approve now").ConfigureAwait(true);
+    await vm.WaitForTurnAsync().ConfigureAwait(true);
+
+    Assert.Contains(vm.Transcript.Notices(),
+        n => n.Contains("takes no arguments", StringComparison.Ordinal));
+    Assert.True(state.Enabled);
+    Assert.Empty(persisted);
+    Assert.Empty(sent);
+  }
+
+  [Fact]
+  public async Task Approve_WithHostChannel_SendsExitBeforeTheApprovalTurn()
+  {
+    PlanModeState state = new();
+    state.Enter();
+    List<bool> persisted = [];
+    FakeRootTurnChannel channel = new([], holdOpen: false);
+    AgentSessionViewModel vm = Build(state, persisted, channel: channel);
+
+    await vm.SubmitAsync("/approve").ConfigureAwait(true);
+    await vm.WaitForTurnAsync().ConfigureAwait(true);
+
+    Assert.Equal([false], channel.PlanModeRequests);
+    RootTurnRequest request = Assert.IsType<RootTurnRequest>(channel.LastRequest);
+    Assert.Equal(AgentSessionViewModel.PlanModeApprovalMessage, request.Input);
+    Assert.False(request.PlanMode);
+    Assert.False(state.Enabled);
+    Assert.Equal(string.Empty, vm.Status.PlanMode);
+  }
+
+  [Fact]
+  public async Task HostPlanModeEvent_ShowsReadOnlyInTheStatusBar()
+  {
+    PlanModeState state = new();
+    FakeRootTurnChannel channel = new([], holdOpen: false);
+    channel.Script.Add(new RootTurnEvent("turn", "plan-mode",
+        RootTurnPlanModePayload.Serialize(true), 0));
+    AgentSessionViewModel vm = Build(state, [], channel: channel);
+
+    await vm.SubmitAsync("plan it").ConfigureAwait(true);
+    await vm.WaitForTurnAsync().ConfigureAwait(true);
+
+    Assert.True(state.Enabled);
+    Assert.Equal("plan · read-only", vm.Status.PlanMode);
+  }
+
   private static AgentSessionViewModel Build(PlanModeState state, List<bool> persisted,
-      List<string>? sent = null)
+      List<string>? sent = null, IRootTurnChannel? channel = null)
   {
     Task<Result<string>> Runner(SendMessageCommand command, CancellationToken ct,
         TurnCallbacks? callbacks, Action<string>? onTurnQueued)
@@ -89,6 +180,7 @@ public class PlanModeControlTests
         new AgentSessionViewModelOptions
         {
           WorkspaceRoot = @"C:\work\demo",
+          RootTurnChannel = channel,
           PlanMode = state,
           PersistPlanMode = enabled =>
           {

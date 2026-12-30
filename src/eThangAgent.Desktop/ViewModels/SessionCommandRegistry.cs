@@ -12,6 +12,7 @@ internal static class SessionCommandRegistry
   private static readonly SessionCommand[] Commands =
   [
     new("new", "Start a new session in this workspace with the rest of the input as its first prompt."),
+    new("approve", "Exit plan mode and approve the plan so the agent starts implementing."),
   ];
 
   /// <summary>Every registered command, in declaration order.</summary>

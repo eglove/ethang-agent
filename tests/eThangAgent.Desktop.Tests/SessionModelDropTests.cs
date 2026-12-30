@@ -499,6 +499,9 @@ internal sealed class ScriptedTurnChannel : IRootTurnChannel
 
   public List<string> InterruptedTurnIds { get; } = [];
 
+  public Task<bool> SetPlanModeAsync(bool enabled, CancellationToken ct = default)
+      => Task.FromResult(true);
+
   public void InterruptRootTurn(string turnId) => InterruptedTurnIds.Add(turnId);
 
   public void SteerRootTurn(string turnId, string text, Guid messageId)

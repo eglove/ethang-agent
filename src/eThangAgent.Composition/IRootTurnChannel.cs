@@ -31,6 +31,11 @@ public interface IRootTurnChannel
   Task<Result<string>> SendRootTurnAsync(RootTurnRequest request, Action<RootTurnEvent> onEvent,
       CancellationToken ct = default);
 
+  /// <summary>Sends one plan-mode change to the conversation host, which applies it to its
+  ///     own session flag and persists it. Awaiting the result orders a following turn behind
+  ///     the change; false means the host could not be reached.</summary>
+  Task<bool> SetPlanModeAsync(bool enabled, CancellationToken ct = default);
+
   /// <summary>Interrupts one live root turn IN THE HOST. Cancelling the send token alone only
   ///     abandons the caller's local wait: the host keeps executing the turn, keeps growing
   ///     its conversation, and persists a turn the user stopped. A stop button must do both.</summary>
@@ -137,6 +142,10 @@ public sealed class RemoteRootTurnChannel(RemoteAgentRuntime runtime,
     }
 #pragma warning restore CA1031 // Do not catch general exception types
   }
+
+  /// <inheritdoc />
+  public Task<bool> SetPlanModeAsync(bool enabled, CancellationToken ct = default)
+      => _runtime.SetPlanModeAsync(enabled, ct);
 
   /// <inheritdoc />
   public void InterruptRootTurn(string turnId) => _runtime.InterruptRootTurn(turnId);

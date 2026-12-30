@@ -185,6 +185,11 @@ public sealed class ChildHostServer(string settingsPath, string databasePath)
         // request's TaskCompletionSource — no I/O, no reason to leave the serve loop.
         HandleSessionResponse(envelope);
         break;
+      case "plan-mode":
+        // Awaited so a plan-mode change lands before the next envelope (the approval turn
+        // that follows an exit) is dispatched.
+        await HandlePlanModeAsync(envelope).ConfigureAwait(false);
+        break;
       case "root-turn":
         // OFF the serve loop (fix round 1, finding 4): a turn can run for minutes, and
         // awaiting it here stopped the host processing ANY other envelope - start,
@@ -653,6 +658,50 @@ public sealed class ChildHostServer(string settingsPath, string databasePath)
         rootHost.CompleteSessionRequest(command.RequestId, outcome);
       }
     }, CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+  }
+
+  /// <summary>Applies one app-sent plan-mode change to the ROOT container's own session
+  ///     flag and persists it on the root-agent row. A payload that names no state is dropped
+  ///     as a peer fault; a host with no bound root session has nothing to change.</summary>
+  private async Task HandlePlanModeAsync(TransportEnvelope envelope)
+  {
+    PlanModeCommand? command;
+    try
+    {
+      command = JsonSerializer.Deserialize<PlanModeCommand>(envelope.Json);
+    }
+#pragma warning disable CA1031 // Do not catch general exception types
+    catch (Exception)
+    {
+      // Named decision (CA1031): an undecodable envelope is a peer fault, not a host crash.
+      return;
+    }
+#pragma warning restore CA1031 // Do not catch general exception types
+
+    if (command?.Enabled is not { } enabled)
+    {
+      return;
+    }
+
+    RootRunHost? rootHost = await ResolveRootHostAsync().ConfigureAwait(false);
+    if (rootHost?.Services.GetService(typeof(PlanModeState)) is not PlanModeState state)
+    {
+      return;
+    }
+
+    if (enabled)
+    {
+      state.Enter();
+    }
+    else
+    {
+      state.Exit();
+    }
+
+    if (rootHost.Services.GetService(typeof(IAgentStore)) is IAgentStore store)
+    {
+      _ = await store.SetPlanModeAsync(rootHost.RootId, enabled, CancellationToken.None).ConfigureAwait(false);
+    }
   }
 
   /// <summary>Delivers one steering message into the ROOT container's inbox (issue #253).

@@ -622,6 +622,11 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     });
     _modelPreferences = options.ModelPreferences;
     _planMode = options.PlanMode;
+    if (_planMode is { } planModeState)
+    {
+      planModeState.Changed += (_, _) => RefreshPlanMode();
+    }
+
     _persistPlanMode = options.PersistPlanMode;
     _vision = options.VisionCache;
     _usageQueries = options.UsageQueries;
@@ -865,6 +870,12 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     }
 
     _planMode.Exit();
+    if (RootTurnChannel is { } channel)
+    {
+      // Awaited so the host applies the exit before the approval turn reaches it.
+      _ = await channel.SetPlanModeAsync(false, CancellationToken.None).ConfigureAwait(true);
+    }
+
     if (_persistPlanMode is { } persist)
     {
       await persist(false).ConfigureAwait(true);
@@ -1151,9 +1162,12 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   private Task RunSessionCommandAsync(SessionCommand command, string? args)
   {
     ArgumentNullException.ThrowIfNull(command);
-    return string.Equals(command.Name, "new", StringComparison.OrdinalIgnoreCase)
-        ? RunNewSessionCommandAsync(args)
-        : RefuseUnhandledCommand(command.Name);
+    return command.Name switch
+    {
+      _ when string.Equals(command.Name, "new", StringComparison.OrdinalIgnoreCase) => RunNewSessionCommandAsync(args),
+      _ when string.Equals(command.Name, "approve", StringComparison.OrdinalIgnoreCase) => RunApproveCommandAsync(args),
+      _ => RefuseUnhandledCommand(command.Name),
+    };
   }
 
   private Task RefuseUnhandledCommand(string name)
@@ -1208,6 +1222,27 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       Transcript.AddNotice($"Error [NewSessionCommandFault]: {ex.Message}");
     }
 #pragma warning restore CA1031
+  }
+
+  /// <summary>Runs the /approve command: exits plan mode and submits the approval message
+  ///     that starts the implementation, the same action the status bar's exit control
+  ///     performs. Arguments are refused, and so is an approval when the session is not in
+  ///     plan mode.</summary>
+  private async Task RunApproveCommandAsync(string? args)
+  {
+    if (!string.IsNullOrWhiteSpace(args))
+    {
+      Transcript.AddNotice("The /approve command takes no arguments: /approve.");
+      return;
+    }
+
+    if (_planMode is not { Enabled: true })
+    {
+      Transcript.AddNotice("This session is not in plan mode; there is no plan to approve.");
+      return;
+    }
+
+    await ExitPlanModeAsync().ConfigureAwait(true);
   }
 
   /// <summary>Runs one ! command: echoes a command entry, opens the output card, executes
@@ -2119,6 +2154,9 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
       // of the request while the preference the user picked keeps it. The carrier is built on
       // a COPY, so the session's own preferences are never rewritten by a drop.
       ModelPreferences = TurnModelPreferences(),
+      // The app's live plan-mode flag travels with the turn so a resumed session stays
+      // read-only in the host and an approval turn leaves plan mode before it runs.
+      PlanMode = _planMode?.Enabled,
       // The identity of the user message this turn delivers, so a resend after a host loss
       // leaves exactly one copy in the host's conversation and in its store.
       UserMessageId = facts.UserMessageId,
@@ -2148,71 +2186,103 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   private void ApplyRootTurnEvent(RootTurnEvent evt, StreamBridge bridge, Action onStreamed)
   {
     ArgumentNullException.ThrowIfNull(evt);
-    switch (evt.Kind)
+    if (ApplyStreamingEvent(evt, bridge, onStreamed))
     {
-      case "delta":
-        onStreamed();
-        bridge.OnContentDelta(evt.Payload);
-        break;
-      case "reasoning":
-        // The model's streaming thoughts (issue #245): the same ReasoningEntry the
-        // in-process path renders. The host forwards them as their own wire kind.
-        bridge.OnReasoningDelta(evt.Payload);
-        break;
-      case "rewind":
-        // The failed attempt's text is withdrawn before the retry notice renders, so the
-        // retry line lands above nothing stale. An older host never sends this kind, so its
-        // absence keeps today's behaviour.
-        bridge.OnStreamRewind();
-        break;
-      case "notice":
-        bridge.OnNotice(evt.Payload);
-        break;
-      case "tool":
-        ApplyRootTurnToolEvent(evt.Payload, bridge);
-        break;
-      case "session-request":
-        ApplySessionRequest(evt.Payload);
-        break;
-      case "context" or "usage" or "progress" or "model-dropped":
-        // The facts a host turn reports beside its text: the context snapshot, the recorded
-        // spend, the liveness heartbeat, and the walk's own drops.
-        ApplyHostFactEvent(evt.Kind, evt.Payload, bridge);
-        break;
+      return;
+    }
+
+    if (!ApplyHostFactEvent(evt.Kind, evt.Payload, bridge))
+    {
       // The settle's payload is the turn's answer (or its typed failure line); the outcome is
       // read from the channel's Result, so nothing is applied here beyond the phase change.
       // TurnPhase has no Idle member - Ready IS the idle phase, and the turn's finally block
       // sets it too, so this is idempotent. Any other kind is one this build does not know,
       // which is the forward-compatibility rule the transports already follow.
+      Status.Phase = TurnPhase.Ready;
+      RefreshPlanMode();
+    }
+  }
+
+  /// <summary>Applies one event that renders in the transcript, returning true when the event
+  ///     was one of the streaming kinds.</summary>
+  private bool ApplyStreamingEvent(RootTurnEvent evt, StreamBridge bridge, Action onStreamed)
+  {
+    switch (evt.Kind)
+    {
+      case "delta":
+        onStreamed();
+        bridge.OnContentDelta(evt.Payload);
+        return true;
+      case "reasoning":
+        // The model's streaming thoughts (issue #245): the same ReasoningEntry the
+        // in-process path renders. The host forwards them as their own wire kind.
+        bridge.OnReasoningDelta(evt.Payload);
+        return true;
+      case "rewind":
+        // The failed attempt's text is withdrawn before the retry notice renders, so the
+        // retry line lands above nothing stale. An older host never sends this kind, so its
+        // absence keeps today's behaviour.
+        bridge.OnStreamRewind();
+        return true;
+      case "notice":
+        bridge.OnNotice(evt.Payload);
+        return true;
+      case "tool":
+        ApplyRootTurnToolEvent(evt.Payload, bridge);
+        return true;
+      case "session-request":
+        ApplySessionRequest(evt.Payload);
+        return true;
       default:
-        Status.Phase = TurnPhase.Ready;
-        RefreshPlanMode();
-        break;
+        return false;
     }
   }
 
   /// <summary>Applies one fact a host turn reports beside its text: the context snapshot, the
-  ///     recorded spend, one model the walk dropped, or the liveness heartbeat.
+  ///     recorded spend, one model the walk dropped, the liveness heartbeat, or the host
+  ///     session's plan-mode flag. Returns true when the kind is one of those facts.
   ///     <para>THEY SHARE ONE ENTRY POINT because they are all facts the status bar and the
   ///     surviving list consume, and none of them renders a transcript line of its own. The
   ///     heartbeat renders nothing at all: it exists so the app can tell a busy host from a
   ///     silent one.</para></summary>
-  private void ApplyHostFactEvent(string kind, string payload, StreamBridge bridge)
+  private bool ApplyHostFactEvent(string kind, string payload, StreamBridge bridge)
   {
     switch (kind)
     {
       case "context":
         ApplyContextEvent(payload);
-        break;
+        return true;
       case "usage":
         ApplyUsageEvent(payload);
-        break;
+        return true;
       case "model-dropped":
         ApplyModelDropEvent(payload, bridge);
-        break;
+        return true;
+      case "plan-mode":
+        ApplyPlanModeEvent(payload);
+        return true;
+      case "progress":
+        return true;
       default:
-        break;
+        return false;
     }
+  }
+
+  /// <summary>Applies one `plan-mode` event: the host's session flag is authoritative for a
+  ///     host-run turn, so the app copies it and refreshes the status bar and exit control.</summary>
+  private void ApplyPlanModeEvent(string payload)
+  {
+    if (RootTurnPlanModePayload.Parse(payload) is not { } state)
+    {
+      return;
+    }
+
+    if (_planMode is { } planMode)
+    {
+      planMode.Load(state.Enabled);
+    }
+
+    RefreshPlanMode();
   }
 
   /// <summary>Applies one `context` event (issue #255): the accountant lives in the HOST,
