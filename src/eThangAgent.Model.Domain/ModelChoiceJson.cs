@@ -22,6 +22,7 @@ public static class ModelChoiceJson
   private const string ModelsMember = "models";
   private const string VariantMember = "variant";
   private const string RetentionMember = "retention";
+  private const string ListModeMember = "mode";
   private const string EffortMember = "effort";
   private const string TemperatureMember = "temperature";
   private const string MaxTokensMember = "maxTokens";
@@ -40,7 +41,7 @@ public static class ModelChoiceJson
   private static readonly HashSet<string> KnownMembers =
   [
     with(StringComparer.OrdinalIgnoreCase),
-    ModelsMember, VariantMember, RetentionMember, EffortMember, TemperatureMember,
+    ModelsMember, VariantMember, RetentionMember, ListModeMember, EffortMember, TemperatureMember,
     MaxTokensMember, TopPMember, TopKMember, FrequencyPenaltyMember, PresencePenaltyMember,
     RepetitionPenaltyMember, MinPMember, TopAMember, SeedMember, VerbosityMember,
     ParallelToolCallsMember, ProviderSettingsMember,
@@ -58,6 +59,7 @@ public static class ModelChoiceJson
       WriteModels(writer, choice.Entries);
       WriteName(writer, "Variant", choice.Variant?.ToString());
       WriteName(writer, "Retention", choice.Retention?.ToString());
+      WriteName(writer, "Mode", choice.Mode?.ToString());
       WriteName(writer, "Effort", choice.Effort?.ToString());
       WriteNumber(writer, "Temperature", choice.Temperature);
       WriteNumber(writer, "MaxTokens", choice.MaxTokens);
@@ -184,7 +186,7 @@ public static class ModelChoiceJson
     Dictionary<string, JsonElement> members = MembersOf(root);
     return ModelChoice.Create(
         entries: ReadModels(members),
-        variant: ReadEnum<ModelVariant>(members, VariantMember),
+        variant: ReadVariant(members),
         retention: ReadEnum<RetentionPolicy>(members, RetentionMember),
         effort: ReadEnum<ReasoningEffort>(members, EffortMember),
         temperature: ReadFloat(members, TemperatureMember),
@@ -199,7 +201,8 @@ public static class ModelChoiceJson
         seed: ReadInt(members, SeedMember),
         verbosity: ReadEnum<VerbosityLevel>(members, VerbosityMember),
         parallelToolCalls: ReadFlag(members, ParallelToolCallsMember),
-        providerSettings: ReadString(members, ProviderSettingsMember));
+        providerSettings: ReadString(members, ProviderSettingsMember),
+        mode: ReadMode(members));
   }
 
   /// <summary>The document's members keyed case-insensitively, refusing an unknown name or a
@@ -331,6 +334,39 @@ public static class ModelChoiceJson
       => value.ValueKind == JsonValueKind.String
           ? value.GetString() ?? string.Empty
           : throw new ModelChoiceFormatException($"'{name}' must be a string.");
+
+  /// <summary>The list-mode member, requiring a mode this build defines. Null when absent.</summary>
+  private static ModelListMode? ReadMode(Dictionary<string, JsonElement> members)
+  {
+    if (!members.TryGetValue(ListModeMember, out JsonElement value))
+    {
+      return null;
+    }
+
+    string text = StringOf(value, ListModeMember);
+    return ModelListModes.TryParseName(text, out ModelListMode mode)
+        ? mode
+        : throw new ModelChoiceFormatException(
+            $"'{ListModeMember}' names the unknown value '{text}'; known values are "
+            + $"{string.Join(", ", Enum.GetNames<ModelListMode>())}.");
+  }
+
+  /// <summary>The variant member, requiring a variant this build defines. The retired Cache
+  ///     Floor name reads as Cheapest. Null when absent.</summary>
+  private static ModelVariant? ReadVariant(Dictionary<string, JsonElement> members)
+  {
+    if (!members.TryGetValue(VariantMember, out JsonElement value))
+    {
+      return null;
+    }
+
+    string text = StringOf(value, VariantMember);
+    return ModelVariants.TryParseName(text, out ModelVariant variant)
+        ? variant
+        : throw new ModelChoiceFormatException(
+            $"'{VariantMember}' names the unknown value '{text}'; known values are "
+            + $"{string.Join(", ", Enum.GetNames<ModelVariant>())}.");
+  }
 
   /// <summary>One optional enum member, requiring a DEFINED member: Enum.TryParse alone
   ///     accepts "5" and would hand back a value the domain never defined.</summary>

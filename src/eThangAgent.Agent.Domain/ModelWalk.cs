@@ -31,9 +31,12 @@ public sealed record ModelWalkStep(ModelWalkAttempt? Attempt, DomainError? Refus
   public static ModelWalkStep Entered(ModelWalkAttempt attempt) => new(attempt, null, false);
 }
 
-/// <summary>The ordered models ONE TURN walks: each entry is attempted at most once, in list
-///     order, and the turn advances to the next entry only when the current one returns a
-///     verdict that makes it unusable for the rest of the turn.
+/// <summary>The ordered models ONE TURN walks: each entry is attempted at most once, and the
+///     turn advances to the next entry only when the current one returns a verdict that makes
+///     it unusable for the rest of the turn.
+///     <para>THE ORDER DEPENDS ON THE SESSION'S MODE. Priority walks the list from the first
+///     entry down. Round Robin starts at the rotation's current position, walks to the end of
+///     the list, wraps back to the top, and stops only after every entry has been attempted.</para>
 ///     <para>THE HARNESS OWNS THE FALL-THROUGH. One attempt names exactly one model, so a
 ///     provider never receives a list; the walk is what turns a refusal into the next attempt.
 ///     </para>
@@ -53,14 +56,21 @@ public sealed class ModelWalk
   public const string NoVendorCode = "NoModelVendor";
 
   private readonly ModelSelectionEntry[] _entries;
+  private readonly int[] _visitOrder;
+  private readonly ModelListMode _mode;
+  private readonly Action<int>? _onRoundRobinNext;
   private readonly string? _sessionVendor;
   private readonly List<ModelWalkFailure> _failures = [];
   private int _index = -1;
 
-  private ModelWalk(ModelSelectionEntry[] entries, string? sessionVendor)
+  private ModelWalk(ModelSelectionEntry[] entries, string? sessionVendor, ModelListMode mode,
+      int startIndex, Action<int>? onRoundRobinNext)
   {
     _entries = entries;
     _sessionVendor = string.IsNullOrWhiteSpace(sessionVendor) ? null : sessionVendor;
+    _mode = mode;
+    _visitOrder = VisitOrder(entries.Length, mode, startIndex);
+    _onRoundRobinNext = onRoundRobinNext;
   }
 
   /// <summary>Builds the turn's walk over <paramref name="entries"/>, in list order.
@@ -73,31 +83,63 @@ public sealed class ModelWalk
   /// <param name="entries">The ordered model+vendor pairs to walk.</param>
   /// <param name="sessionVendor">The provider id the session recorded, used by an entry that
   ///     names none.</param>
+  /// <param name="mode">How the walk orders the entries: Priority starts at the first entry
+  ///     every time; Round Robin starts at <paramref name="startIndex"/> and wraps past the
+  ///     last entry back to the top.</param>
+  /// <param name="startIndex">The entry index a Round Robin walk starts on, taken modulo the
+  ///     list length. Ignored for Priority.</param>
+  /// <param name="onRoundRobinNext">Told the index the next Round Robin turn starts on after
+  ///     each entry the walk advances to, or null when the caller keeps no rotation.</param>
   public static Result<ModelWalk> Create(IReadOnlyList<ModelSelectionEntry>? entries,
-      string? sessionVendor)
+      string? sessionVendor, ModelListMode mode = ModelListMode.Priority, int startIndex = 0,
+      Action<int>? onRoundRobinNext = null)
   {
     ModelSelectionEntry[] usable = [.. (entries ?? []).Where(entry => entry is not null)];
     return usable.Length == 0
         ? Result.Failure<ModelWalk>(new DomainError(NoModelsCode,
             "the session's model list is empty, so this turn has no model to attempt."))
-        : Result.Success(new ModelWalk(usable, sessionVendor));
+        : Result.Success(new ModelWalk(usable, sessionVendor, mode, startIndex, onRoundRobinNext));
   }
+
+  /// <summary>The entry positions in the order this walk visits them: list order for Priority,
+  ///     and a rotation from <paramref name="startIndex"/> (wrapped into the list) for Round
+  ///     Robin.</summary>
+  private static int[] VisitOrder(int count, ModelListMode mode, int startIndex)
+  {
+    int start = mode == ModelListMode.RoundRobin ? WrappedIndex(startIndex, count) : 0;
+    return [.. Enumerable.Range(0, count).Select(offset => (start + offset) % count)];
+  }
+
+  /// <summary>An entry index wrapped into a list of <paramref name="count"/> entries, so a
+  ///     stored position past the end or a negative one still names a real entry.</summary>
+  private static int WrappedIndex(int index, int count)
+  {
+    int remainder = index % count;
+    return remainder < 0 ? remainder + count : remainder;
+  }
+
+  /// <summary>The entry the walk is on, valid only after <see cref="Next"/> advanced onto one.</summary>
+  private ModelSelectionEntry CurrentEntry => _entries[_visitOrder[_index]];
+
+  /// <summary>The entry's position in the ordered list, valid only after <see cref="Next"/>.
+  ///     </summary>
+  private int CurrentEntryIndex => _visitOrder[_index];
 
   /// <summary>The model the turn is attempting now, or null before the first advance.</summary>
   public string? CurrentModelId =>
-      _index >= 0 && _index < _entries.Length ? _entries[_index].ModelId : null;
+      _index >= 0 && _index < _visitOrder.Length ? CurrentEntry.ModelId : null;
 
   /// <summary>The vendor serving the model the turn is attempting now, or null when none was
   ///     named by the entry or the session.</summary>
   public string? CurrentVendor =>
-      _index >= 0 && _index < _entries.Length ? _entries[_index].Vendor ?? _sessionVendor : null;
+      _index >= 0 && _index < _visitOrder.Length ? CurrentEntry.Vendor ?? _sessionVendor : null;
 
   /// <summary>The models this turn has attempted and dropped, in the order it attempted them.
   ///     </summary>
   public IReadOnlyList<string> Attempted() => [.. _failures.Select(failure => failure.ModelId)];
 
   /// <summary>How many entries this turn has not attempted yet.</summary>
-  public int Remaining => Math.Max(0, _entries.Length - _index - 1);
+  public int Remaining => Math.Max(0, _visitOrder.Length - _index - 1);
 
   /// <summary>Advances to the next entry that can be served, recording and stating every entry
   ///     that cannot.
@@ -147,12 +189,19 @@ public sealed class ModelWalk
     ArgumentNullException.ThrowIfNull(config);
     ArgumentNullException.ThrowIfNull(resolver);
     _index++;
-    if (_index >= _entries.Length)
+    if (_index >= _visitOrder.Length)
     {
       return ModelWalkStep.Exhausted(SpentError());
     }
 
-    ModelSelectionEntry entry = _entries[_index];
+    ModelSelectionEntry entry = CurrentEntry;
+    if (_mode == ModelListMode.RoundRobin)
+    {
+      // THE NEXT TURN CONTINUES THE ROTATION after the entry this step is on, whether it serves
+      // or fails: a step past the last entry wraps to the first.
+      _onRoundRobinNext?.Invoke((CurrentEntryIndex + 1) % _entries.Length);
+    }
+
     string? vendor = entry.Vendor ?? _sessionVendor;
     if (vendor is null)
     {
@@ -173,9 +222,9 @@ public sealed class ModelWalk
   public void Drop(DomainError error)
   {
     ArgumentNullException.ThrowIfNull(error);
-    if (_index >= 0 && _index < _entries.Length)
+    if (_index >= 0 && _index < _visitOrder.Length)
     {
-      _failures.Add(new ModelWalkFailure(_entries[_index].ModelId, CurrentVendor, error.Code,
+      _failures.Add(new ModelWalkFailure(CurrentEntry.ModelId, CurrentVendor, error.Code,
           error.Message));
     }
   }
@@ -238,6 +287,16 @@ public sealed record ModelWalkSource(SessionModelPreferences? Preferences, strin
     IModelProviderResolver Resolver)
 {
   /// <summary>The turn's walk over the session's current list, or a named failure when the list
-  ///     is empty.</summary>
-  public Result<ModelWalk> Begin() => ModelWalk.Create(Preferences?.Entries, SessionVendor);
+  ///     is empty. In Round Robin mode the walk starts at the session's rotation position and
+  ///     advances it as it moves.
+  ///     </summary>
+  public Result<ModelWalk> Begin()
+  {
+    ModelListMode mode = Preferences?.ModelListMode ?? ModelListMode.Priority;
+    Action<int>? advance = mode == ModelListMode.RoundRobin && Preferences is { } preferences
+        ? next => preferences.RoundRobinNextIndex = next
+        : null;
+    return ModelWalk.Create(Preferences?.Entries, SessionVendor, mode,
+        Preferences?.RoundRobinNextIndex ?? 0, advance);
+  }
 }

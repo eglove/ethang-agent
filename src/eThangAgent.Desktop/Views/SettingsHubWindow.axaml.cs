@@ -46,7 +46,25 @@ internal partial class SettingsHubWindow : Window
         lifetime.Cancel();
         lifetime.Dispose();
       };
+      if (model.ModelSection is { } section)
+      {
+        section.AddModelRequested += async (_, _) => await AddModelAsync();
+      }
     }
+  }
+
+  /// <summary>Opens the model search for the main list and feeds the picked model into it. A host
+  ///     that wired no catalog, or a cancelled pick, leaves the list as it was.</summary>
+  private async Task AddModelAsync()
+  {
+    if (_vm?.ModelSearch?.Invoke() is not { } search)
+    {
+      return;
+    }
+
+    ModelSearchWindow dialog = new("Add a model to the list", search);
+    ModelSelectionEntry? picked = await dialog.ShowDialog<ModelSelectionEntry?>(this);
+    _vm.Model?.ModelSection?.AddPicked(picked);
   }
 
   private async Task PickFileAsync()

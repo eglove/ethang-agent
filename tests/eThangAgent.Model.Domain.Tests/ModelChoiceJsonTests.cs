@@ -31,7 +31,8 @@ public class ModelChoiceJsonTests
         seed: 7,
         verbosity: VerbosityLevel.High,
         parallelToolCalls: false,
-        providerSettings: /*lang=json,strict*/ "{\"a\":1}"));
+        providerSettings: /*lang=json,strict*/ "{\"a\":1}",
+        mode: ModelListMode.RoundRobin));
 
     Result<ModelChoice> restored = ModelChoiceJson.Parse(ModelChoiceJson.Serialize(original));
 
@@ -103,6 +104,7 @@ public class ModelChoiceJsonTests
   [InlineData("retention", "Forever")]
   [InlineData("effort", "Extreme")]
   [InlineData("verbosity", "loud")]
+  [InlineData("mode", "Sideways")]
   public void Parse_RefusesAnUnknownEnumName(string member, string value)
   {
     Result<ModelChoice> parsed = ModelChoiceJson.Parse(
@@ -163,6 +165,26 @@ public class ModelChoiceJsonTests
 
     Assert.True(parsed.IsSuccess, parsed.Error?.Message);
     Assert.Equal([new ModelSelectionEntry("c/d", ModelVendors.Cloudflare)], parsed.Value.Entries);
+  }
+
+  [Fact]
+  public void Parse_ReadsTheListMode()
+  {
+    Result<ModelChoice> parsed = ModelChoiceJson.Parse(
+        /*lang=json,strict*/ "{\"models\":[\"a\",\"b\"],\"mode\":\"RoundRobin\"}");
+
+    Assert.True(parsed.IsSuccess, parsed.Error?.Message);
+    Assert.Equal(ModelListMode.RoundRobin, parsed.Value.Mode);
+  }
+
+  [Fact]
+  public void Parse_RestoresTheRetiredCacheFloorVariantAsCheapest()
+  {
+    Result<ModelChoice> parsed = ModelChoiceJson.Parse(
+        /*lang=json,strict*/ "{\"models\":[\"a\"],\"variant\":\"CacheFloor\"}");
+
+    Assert.True(parsed.IsSuccess, parsed.Error?.Message);
+    Assert.Equal(ModelVariant.Cheapest, parsed.Value.Variant);
   }
 
   private static ModelChoice Ok(Result<ModelChoice> result)

@@ -27,7 +27,7 @@ public class ModelSelectionTests
 
     Assert.Equal(
         /*lang=json,strict*/
-        """{"Models":["alpha/model"],"Variant":"Standard","Retention":"ZeroDataRetention"}""",
+        """{"Models":["alpha/model"],"Variant":"Standard","Retention":"ZeroDataRetention","Mode":"Priority"}""",
         serialized);
     Assert.Equal(original, ModelSelection.Parse(serialized).ValueOrNull);
   }
@@ -99,13 +99,13 @@ public class ModelSelectionTests
   }
 
   [Fact]
-  public void ACacheFloorSelection_CarriesTheVariantAndLeavesTheIdsBare()
+  public void ACheapestSelection_CarriesTheVariantAndLeavesTheIdsBare()
   {
-    ModelSelection cacheFloor = ModelSelection.Create(["alpha/model", "beta/other"],
-        ModelVariant.CacheFloor).ValueOrNull!;
+    ModelSelection cheapest = ModelSelection.Create(["alpha/model", "beta/other"],
+        ModelVariant.Cheapest).ValueOrNull!;
 
-    Assert.Equal(["alpha/model", "beta/other"], cacheFloor.ModelIds());
-    Assert.Equal(ModelVariant.CacheFloor, cacheFloor.Variant);
+    Assert.Equal(["alpha/model", "beta/other"], cheapest.ModelIds());
+    Assert.Equal(ModelVariant.Cheapest, cheapest.Variant);
   }
 
   [Fact]
@@ -432,5 +432,48 @@ public class ModelSelectionTests
 
     Assert.False(parsed.IsSuccess);
     Assert.Equal("InvalidModelChoice", parsed.Error.Code);
+  }
+
+  [Fact]
+  public void AModeSelection_RoundTripsThroughSerializeAndParse()
+  {
+    ModelSelection original = ModelSelection.Create(["alpha/model", "beta/other"],
+        ModelVariant.Standard, RetentionPolicy.ZeroDataRetention, ModelListMode.RoundRobin)
+        .ValueOrNull!;
+
+    ModelSelection parsed = ModelSelection.Parse(original.Serialize()).ValueOrNull!;
+
+    Assert.Equal(ModelListMode.RoundRobin, parsed.Mode);
+    Assert.Equal(original, parsed);
+  }
+
+  [Fact]
+  public void AStoredDocumentWithNoMode_RestoresAsPriority()
+  {
+    ModelSelection parsed = ModelSelection.Parse(
+        /*lang=json,strict*/
+        """{"Models":["alpha/model"],"Variant":"Nitro","Retention":"ZeroDataRetention"}""")
+        .ValueOrNull!;
+
+    Assert.Equal(ModelListMode.Priority, parsed.Mode);
+  }
+
+  [Fact]
+  public void AnUnknownMode_IsANamedFailure_NotASilentPriority()
+  {
+    Result<ModelSelection> parsed = ModelSelection.Parse(
+        /*lang=json,strict*/ """{"Models":["alpha/model"],"Mode":"Random"}""");
+
+    Assert.False(parsed.IsSuccess);
+    Assert.Equal("InvalidModelChoice", parsed.Error.Code);
+  }
+
+  [Fact]
+  public void ARetiredCacheFloorVariant_RestoresAsCheapest()
+  {
+    ModelSelection parsed = ModelSelection.Parse(
+        /*lang=json,strict*/ """{"Models":["alpha/model"],"Variant":"CacheFloor"}""").ValueOrNull!;
+
+    Assert.Equal(ModelVariant.Cheapest, parsed.Variant);
   }
 }

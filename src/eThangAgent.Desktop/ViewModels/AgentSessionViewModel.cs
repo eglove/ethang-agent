@@ -1360,8 +1360,10 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   /// <param name="variant">The routing variant, or null for the provider's own routing.</param>
   /// <param name="retention">The retention tier to enforce, or null to keep the session's
   ///     current tier.</param>
+  /// <param name="mode">How each turn walks the list, or null to keep the session's current
+  ///     mode.</param>
   public void ApplyModelChoice(IReadOnlyList<ModelSelectionEntry> entries, ModelVariant? variant = null,
-      RetentionPolicy? retention = null)
+      RetentionPolicy? retention = null, ModelListMode? mode = null)
   {
     ArgumentNullException.ThrowIfNull(entries);
     if (_modelPreferences is null)
@@ -1390,6 +1392,7 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
     // session keeps whatever it had - which, for a session that never stated one, is the
     // strict default the overlay applies.
     _modelPreferences.Retention = retention ?? _modelPreferences.Retention;
+    _modelPreferences.ModelListMode = mode ?? _modelPreferences.ModelListMode;
     Status.ModelId = chosen;
     Status.BackupCountText = BackupCountText(modelIds.Count);
     Status.SurvivingModelIds = [.. modelIds];
@@ -1415,10 +1418,12 @@ internal sealed partial class AgentSessionViewModel : ObservableObject
   /// <param name="variant">The routing variant, or null for the provider's own routing.</param>
   /// <param name="retention">The retention tier to enforce, or null to keep the session's
   ///     current tier.</param>
+  /// <param name="mode">How each turn walks the list, or null to keep the session's current
+  ///     mode.</param>
   public void ApplyModelChoice(IReadOnlyList<string> modelIds, ModelVariant? variant = null,
-      RetentionPolicy? retention = null)
+      RetentionPolicy? retention = null, ModelListMode? mode = null)
       => ApplyModelChoice([.. modelIds.Select(id => new ModelSelectionEntry(id))], variant,
-          retention);
+          retention, mode);
 
   /// <summary>Applies a model choice stated as one value: every member the choice states
   ///     lands on the session's live preferences and every member it leaves unstated keeps

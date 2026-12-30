@@ -48,7 +48,7 @@ public class ModelListOverlayTests
   [InlineData(ModelVariant.Standard, "")]
   [InlineData(ModelVariant.Nitro, ":nitro")]
   [InlineData(ModelVariant.Floor, ":floor")]
-  [InlineData(ModelVariant.CacheFloor, "")]
+  [InlineData(ModelVariant.Cheapest, "")]
   public void Apply_TheVariantReachesTheModel_WhateverTheListHolds(ModelVariant variant, string suffix)
   {
     SessionModelPreferences prefs = Prefs([Head, Second, Third]);

@@ -35,7 +35,7 @@ public class SingleModelRequestTests
   [InlineData(ModelVariant.Standard, "")]
   [InlineData(ModelVariant.Nitro, ":nitro")]
   [InlineData(ModelVariant.Floor, ":floor")]
-  [InlineData(ModelVariant.CacheFloor, "")]
+  [InlineData(ModelVariant.Cheapest, "")]
   public async Task Body_TheVariantReachesTheModelId_AndNothingElseNamesAModel(
       ModelVariant variant, string suffix)
   {

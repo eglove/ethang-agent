@@ -96,8 +96,7 @@ public class ModelSettingsModelSectionTests
     await vm.LoadModelCatalogAsync(TestContext.Current.CancellationToken);
     // The save is over the ORDERED LIST, so the edit is an addition to it - selecting a catalog row
     // is how a model is offered, not how the decision is stated.
-    vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(r => r.ModelId == "beta/model");
-    vm.ModelSection.AddModelCommand.Execute(null);
+    vm.ModelSection!.AddPicked(new ModelSelectionEntry("beta/model", ModelVendors.OpenRouter));
 
     bool saved = vm.TrySave(out string? error);
 
@@ -220,10 +219,7 @@ public class ModelSettingsModelSectionTests
             [new ModelSelectionEntry("alpha/model", ModelVendors.OpenRouter)],
             Vendors: [ModelVendors.OpenRouter, ModelVendors.Cloudflare]));
     await vm.LoadModelCatalogAsync(TestContext.Current.CancellationToken);
-    vm.ModelSection!.SearchText = "llama";
-    vm.ModelSection.SelectedRow = vm.ModelSection.FilteredRows.First(
-        row => row.Vendor == ModelVendors.Cloudflare);
-    vm.ModelSection.AddModelCommand.Execute(null);
+    vm.ModelSection!.AddPicked(new ModelSelectionEntry("meta/llama-3.1-8b-instruct", ModelVendors.Cloudflare));
 
     Assert.True(vm.TrySave(out string? error), error);
 
@@ -298,8 +294,7 @@ public class ModelSettingsModelSectionTests
     await ready.Task.WaitAsync(TestCeiling.Value, TestContext.Current.CancellationToken).ConfigureAwait(true);
     if (changeSelection)
     {
-      vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(row => row.ModelId == "beta/model");
-      vm.ModelSection.AddModelCommand.Execute(null);
+      vm.ModelSection!.AddPicked(new ModelSelectionEntry("beta/model", ModelVendors.OpenRouter));
     }
 
     refresh.SetResult(Result.Success<IReadOnlyList<ModelProviderEntry>>([Entry("alpha/model"), Entry("beta/model"), Entry("gamma/model")]));
@@ -308,5 +303,40 @@ public class ModelSettingsModelSectionTests
         vm.ModelSection!.SelectedModels.Select(row => row.ModelId));
     Assert.True(vm.TrySave(out string? error), error);
     Assert.Equal(changeSelection ? ModelChoiceKind.Pinned : ModelChoiceKind.Unchanged, saved!.Model!.Kind);
+  }
+
+  [Fact]
+  public async Task Save_WithAChangedMode_PinsRoundRobin_AndLandsItOnTheLivePreferences()
+  {
+    SessionModelPreferences live = new();
+    ModelSettingsSnapshot? received = null;
+    ModelSettingsViewModel vm = new(
+        live, ProvidersOpenRouter, persist: s => received = s,
+        modelSection: new ModelSectionSeams(Loader(Entry("alpha/model")), Entries("alpha/model")));
+    await vm.LoadModelCatalogAsync(TestContext.Current.CancellationToken);
+    vm.ModelSection!.SelectedModeOption = vm.ModelSection.ModeOptions
+        .First(option => option.Mode == ModelListMode.RoundRobin);
+
+    Assert.True(vm.TrySave(out string? error), error);
+
+    Assert.Equal(ModelChoiceKind.Pinned, received!.Model!.Kind);
+    Assert.Equal(ModelListMode.RoundRobin, received.Model.Mode);
+    Assert.Equal(ModelListMode.RoundRobin, live.ModelListMode);
+  }
+
+  [Fact]
+  public async Task Opening_OnRoundRobin_PreSelectsIt_AndAnUntouchedModeSavesUnchanged()
+  {
+    SessionModelPreferences live = new() { ModelListMode = ModelListMode.RoundRobin };
+    ModelSettingsSnapshot? received = null;
+    ModelSettingsViewModel vm = new(
+        live, ProvidersOpenRouter, persist: s => received = s,
+        modelSection: new ModelSectionSeams(Loader(Entry("alpha/model")), Entries("alpha/model"),
+            CurrentMode: ModelListMode.RoundRobin));
+    await vm.LoadModelCatalogAsync(TestContext.Current.CancellationToken);
+
+    Assert.Equal(ModelListMode.RoundRobin, vm.ModelSection!.Mode);
+    Assert.True(vm.TrySave(out string? error), error);
+    Assert.Equal(ModelChoiceKind.Unchanged, received!.Model!.Kind);
   }
 }

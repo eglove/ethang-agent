@@ -92,7 +92,7 @@ public sealed class PreferenceWorkspaceModelChoiceStore(IAppPreferenceStore pref
   }
 
   /// <summary>The choice the stored keys compose: the selection document's entries, variant,
-  ///     and tier, the effort, the typed knobs, and the opaque provider settings.</summary>
+  ///     tier, and mode, the effort, the typed knobs, and the opaque provider settings.</summary>
   private static ModelChoice Compose(ModelSelection? selection, ReasoningEffort? effort,
       Dictionary<string, string>? knobs, string? providerSettings) => new()
       {
@@ -101,6 +101,7 @@ public sealed class PreferenceWorkspaceModelChoiceStore(IAppPreferenceStore pref
             ? variant
             : null,
         Retention = selection?.Retention,
+        Mode = selection is { Mode: var mode } && mode != ModelListMode.Priority ? mode : null,
         Effort = effort,
         Temperature = ParseFloat(knobs, TemperatureKnob),
         MaxTokens = ParseInt(knobs, MaxTokensKnob),
@@ -137,7 +138,8 @@ public sealed class PreferenceWorkspaceModelChoiceStore(IAppPreferenceStore pref
           seed: choice.Seed,
           verbosity: choice.Verbosity,
           parallelToolCalls: choice.ParallelToolCalls,
-          providerSettings: choice.ProviderSettings);
+          providerSettings: choice.ProviderSettings,
+          mode: choice.Mode);
 
   /// <summary>Writes (or clears) the model choice document and drops the retired key.</summary>
   private async Task<bool> WriteSelectionAsync(string providerName, string workspaceRoot,
@@ -154,7 +156,8 @@ public sealed class PreferenceWorkspaceModelChoiceStore(IAppPreferenceStore pref
   {
     Result<ModelSelection> selection = ModelSelection.Create(entries,
         choice.Variant ?? ModelVariant.Standard,
-        choice.Retention ?? RetentionPolicy.ZeroDataRetention);
+        choice.Retention ?? RetentionPolicy.ZeroDataRetention,
+        choice.Mode ?? ModelListMode.Priority);
     bool landed = await WriteKeyAsync(ModelChoiceKey(providerName, workspaceRoot),
         selection.Value!.Serialize(), ct).ConfigureAwait(false);
     _ = await _preferences.DeleteAsync(LegacyModelChoiceKey(providerName, workspaceRoot), ct)

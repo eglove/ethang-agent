@@ -23,6 +23,10 @@ public sealed record ModelChoice
   /// <summary>The retention tier the session routes under, or null when unstated.</summary>
   public RetentionPolicy? Retention { get; init; }
 
+  /// <summary>How each turn walks the ordered list (Priority or Round Robin), or null when
+  ///     unstated.</summary>
+  public ModelListMode? Mode { get; init; }
+
   /// <summary>Reasoning effort, or null when unstated.</summary>
   public ReasoningEffort? Effort { get; init; }
 
@@ -96,7 +100,8 @@ public sealed record ModelChoice
       int? seed = null,
       VerbosityLevel? verbosity = null,
       bool? parallelToolCalls = null,
-      string? providerSettings = null)
+      string? providerSettings = null,
+      ModelListMode? mode = null)
   {
     Result<IReadOnlyList<ModelSelectionEntry>?> normalized = NormalizeEntries(entries, variant,
         retention);
@@ -110,6 +115,7 @@ public sealed record ModelChoice
       Entries = normalized.Value,
       Variant = variant,
       Retention = retention,
+      Mode = mode,
       Effort = effort,
       Temperature = temperature,
       MaxTokens = maxTokens,
@@ -142,7 +148,7 @@ public sealed record ModelChoice
               choice.PresencePenalty, choice.RepetitionPenalty, choice.MinP, choice.TopA);
 
   /// <summary>The entries a choice may commit: unchanged when none were named, otherwise the
-  ///     normalized list <see cref="ModelSelection.Create(IEnumerable{ModelSelectionEntry}, ModelVariant, RetentionPolicy)"/>
+  ///     normalized list <see cref="ModelSelection.Create(IEnumerable{ModelSelectionEntry}, ModelVariant, RetentionPolicy, ModelListMode)"/>
   ///     accepts, or its refusal.</summary>
   private static Result<IReadOnlyList<ModelSelectionEntry>?> NormalizeEntries(
       IEnumerable<ModelSelectionEntry>? entries, ModelVariant? variant, RetentionPolicy? retention)
@@ -169,6 +175,7 @@ public sealed record ModelChoice
       Entries = source.Entries,
       Variant = source.ModelVariant,
       Retention = source.Retention,
+      Mode = source.ModelListMode,
       Effort = source.ReasoningEffort,
       Temperature = source.Temperature,
       MaxTokens = source.MaxTokens,
@@ -214,6 +221,11 @@ public sealed record ModelChoice
     if (Retention is { } retention)
     {
       target.Retention = retention;
+    }
+
+    if (Mode is { } mode)
+    {
+      target.ModelListMode = mode;
     }
   }
 

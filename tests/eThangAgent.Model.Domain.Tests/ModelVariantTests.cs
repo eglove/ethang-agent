@@ -1,9 +1,9 @@
 namespace eThangAgent.ModelDomain.Tests;
 
-/// <summary>The five routing variants the model domain offers (Standard, Nitro, Floor,
-///     Cache Floor, Cheapest): the one model-selection decision the picker still asks. Three
-///     travel as MODEL-ID SUFFIXES the provider itself routes on; Cache Floor and Cheapest have
-///     no suffix and ride the request body instead.
+/// <summary>The four routing variants the model domain offers (Standard, Nitro, Floor,
+///     Cheapest): the one model-selection decision the picker still asks. Two travel as
+///     MODEL-ID SUFFIXES the provider itself routes on; Cheapest has no suffix and rides the
+///     request body instead.
 ///     <para>WHY THE ID AND NOT A ROUTING OBJECT: OpenRouter documents <c>:nitro</c> and
 ///     <c>:floor</c> as suffixes on the model id - "Append :nitro to any model ID" - and the
 ///     suffix is what sorts the endpoint pool by throughput (admitting priority-tier
@@ -79,33 +79,32 @@ public class ModelVariantTests
   }
 
   [Fact]
-  public void CacheFloor_HasNoWireSuffix_BecauseTheProviderDocumentsNone()
-      => Assert.Equal(string.Empty, ModelVariants.Suffix(ModelVariant.CacheFloor));
-
-  [Fact]
-  public void CacheFloor_ApplyTo_LeavesTheModelIdBare()
-      => Assert.Equal("alpha/model", ModelVariants.ApplyTo(ModelVariant.CacheFloor, "alpha/model"));
-
-  [Fact]
-  public void CacheFloor_ApplyTo_StripsAPreviousVariantRatherThanStacking()
-      => Assert.Equal("alpha/model", ModelVariants.ApplyTo(ModelVariant.CacheFloor, "alpha/model:nitro"));
-
-  [Fact]
-  public void CacheFloor_IsDescribedAsCacheFloor()
-      => Assert.Equal("Cache Floor", ModelVariants.Describe(ModelVariant.CacheFloor));
-
-  [Fact]
-  public void All_OffersCacheFloorAfterFloor()
-      => Assert.Equal(
-          [ModelVariant.Standard, ModelVariant.Nitro, ModelVariant.Floor, ModelVariant.CacheFloor],
-          ModelVariants.All.Take(4));
-
-  [Fact]
   public void All_OffersCheapestLast()
       => Assert.Equal(
-          [ModelVariant.Standard, ModelVariant.Nitro, ModelVariant.Floor, ModelVariant.CacheFloor,
-              ModelVariant.Cheapest],
+          [ModelVariant.Standard, ModelVariant.Nitro, ModelVariant.Floor, ModelVariant.Cheapest],
           ModelVariants.All);
+
+  [Fact]
+  public void TryParseName_ReadsADefinedMember_CaseInsensitively()
+  {
+    Assert.True(ModelVariants.TryParseName("nitro", out ModelVariant nitro));
+    Assert.Equal(ModelVariant.Nitro, nitro);
+    Assert.True(ModelVariants.TryParseName("Cheapest", out ModelVariant cheapest));
+    Assert.Equal(ModelVariant.Cheapest, cheapest);
+  }
+
+  [Fact]
+  public void TryParseName_RestoresTheRetiredCacheFloorNameAsCheapest()
+  {
+    Assert.True(ModelVariants.TryParseName("CacheFloor", out ModelVariant variant));
+    Assert.Equal(ModelVariant.Cheapest, variant);
+  }
+
+  [Theory]
+  [InlineData("Bogus")]
+  [InlineData("")]
+  public void TryParseName_RefusesANameThisBuildDoesNotDefine(string stated)
+      => Assert.False(ModelVariants.TryParseName(stated, out _));
 
   [Fact]
   public void Cheapest_HasNoWireSuffix_BecauseTheProviderDocumentsNone()
@@ -140,10 +139,6 @@ public class ModelVariantTests
     Assert.Equal(ModelVariants.Describe(ModelVariant.Cheapest), described);
     Assert.Contains(described, ModelVariants.All.Select(ModelVariants.Describe));
   }
-
-  [Fact]
-  public void FromModelId_NeverReadsCacheFloor_ItHasNoSuffix()
-      => Assert.Equal(ModelVariant.Standard, ModelVariants.FromModelId("alpha/model"));
 
   [Fact]
   public void TheVariantList_CoversEveryEnumMember_SoNoVariantIsUnreachableFromThePicker()
