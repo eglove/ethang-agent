@@ -20,6 +20,7 @@ namespace eThangAgent.Composition.Tests;
 ///     exercises the race: an awaited retire would have disposed the supervisor before teardown
 ///     ran, and that is the case that already worked.</para></summary>
 [Collection("EnvironmentSensitive")]
+[Trait("Category", "Process")]
 public class HostLaunchingRuntimeRetireTests
 {
   private static AgentSettings Settings(string workspace) => new AgentSettings(

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using eThangAgent.TestSupport;
 using YamlDotNet.RepresentationModel;
 
 namespace eThangAgent.Agent.Application.Tests;
@@ -504,7 +505,9 @@ public sealed partial class DoctrineTests
         "new Process(",
         "ProcessStartInfo",
         "Process.GetProcessById",
+        "Process.GetProcesses",
         "System.Diagnostics.Process",
+        "HostLaunchingRuntime",
         "DirectShellAccess",
         "Shell(\"",
         "TcpListener",
@@ -964,6 +967,67 @@ public sealed partial class DoctrineTests
     ];
     Assert.True(violations.Count == 0,
         "the mutation job's thresholds contradict mutation-baseline.json, so Stryker refuses to run: "
+        + string.Join("; ", violations));
+  }
+
+  /// <summary>The mutation job leaves the process tier out: the tier spawns the real child host
+  ///     and language-server daemon, which the mutation job does not build, and a mutant that
+  ///     breaks a spawn would wait out the test ceiling once per test. The exclusion is the
+  ///     suite's own category switch, so it reaches every project the matrix discovers.</summary>
+  [Fact]
+  public void MutationWorkflow_ExcludesTheProcessTier()
+  {
+    YamlMappingNode root = LoadWorkflow(Path.Combine(RepoRoot(), ".github", "workflows", "ci.yml"));
+    YamlMappingNode job = MappingEntries(root, "jobs").Single(entry => entry.Name == "mutation").Node;
+    YamlMappingNode step = SequenceMappings(job, "steps")
+        .Single(candidate => Scalar(candidate, "name") == "Run Stryker");
+    string? excluded = Child(step, "env") is YamlMappingNode env
+        ? Scalar(env, ExcludedTestCategories.Variable)
+        : null;
+    Assert.True(excluded == CeilingTestFramework.ProcessTrait,
+        "the Run Stryker step does not set " + ExcludedTestCategories.Variable + " to "
+        + CeilingTestFramework.ProcessTrait + ", so the process tier runs under mutation: "
+        + (excluded ?? "(unset)"));
+  }
+
+  /// <summary>The mutation job mutates only the code a change touched: Stryker's --since filter
+  ///     scopes the run to the files changed since the base commit, and the gate compares that
+  ///     score with the project's baseline. The base commit is the plan job's output, so the
+  ///     matrix and the mutation scope cannot disagree about what changed, and the plan narrows
+  ///     on every event rather than only on pull requests.</summary>
+  [Fact]
+  public void MutationWorkflow_MutatesOnlyChangedCode()
+  {
+    YamlMappingNode root = LoadWorkflow(Path.Combine(RepoRoot(), ".github", "workflows", "ci.yml"));
+    YamlMappingNode job = MappingEntries(root, "jobs").Single(entry => entry.Name == "mutation").Node;
+    YamlMappingNode plan = MappingEntries(root, "jobs").Single(entry => entry.Name == "mutation-plan").Node;
+    YamlMappingNode step = SequenceMappings(job, "steps")
+        .Single(candidate => Scalar(candidate, "name") == "Run Stryker");
+    List<string> violations = [];
+    if (!StepRun(job, "Run Stryker").Contains("--since:", StringComparison.Ordinal))
+    {
+      violations.Add("the Run Stryker step passes no --since filter");
+    }
+
+    string? since = Child(step, "env") is YamlMappingNode env ? Scalar(env, "STRYKER_SINCE") : null;
+    if (since != "${{ needs.mutation-plan.outputs.since }}")
+    {
+      violations.Add("the Run Stryker step does not take its base commit from the plan job's since output");
+    }
+
+    if (Child(plan, "outputs") is not YamlMappingNode outputs
+        || Scalar(outputs, "since") != "${{ steps.base.outputs.since }}")
+    {
+      violations.Add("the mutation-plan job exposes no since output from its base step");
+    }
+
+    if (!StepRun(plan, "Plan the mutation matrix").Contains("--changed-files", StringComparison.Ordinal))
+    {
+      violations.Add("the Plan the mutation matrix step does not pass --changed-files");
+    }
+
+    Assert.True(violations.Count == 0,
+        "the mutation job does not scope its run to the code the change touched: "
         + string.Join("; ", violations));
   }
 

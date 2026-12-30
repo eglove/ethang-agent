@@ -331,11 +331,12 @@ jobs:
   # The mutation score is the check on the check: coverage says a line ran, a mutant says a
   # test would have noticed it. The matrix is discovered from the repository: every project
   # under src/ that a test project under tests/ references is mutated from its test project's
-  # directory, paired with its same-named test project when one exists. A pull request narrows
-  # the matrix to the projects the change touches; a trunk push mutates every project. Each
-  # project runs in full and fails below its minimum in mutation-baseline.json. Stryker refuses
-  # to run when its high threshold is below its low one, so the high threshold follows the
-  # baseline instead of a fixed number.
+  # directory, paired with its same-named test project when one exists. The matrix is narrowed
+  # to the projects the change touches, and each project's run is scoped to the files changed
+  # since the base commit (Stryker's --since filter), so the gate measures the changed code
+  # against the project's minimum in mutation-baseline.json rather than re-mutating the whole
+  # project. Stryker refuses to run when its high threshold is below its low one, so the high
+  # threshold follows the baseline instead of a fixed number.
   mutation-plan:
     name: Plan mutation matrix
     if: github.event_name != 'merge_group'
@@ -347,6 +348,7 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       count: ${{ steps.plan.outputs.count }}
       uncovered: ${{ steps.plan.outputs.uncovered }}
+      since: ${{ steps.base.outputs.since }}
 
     steps:
       - name: Checkout Code
@@ -363,19 +365,37 @@ jobs:
       - name: Build the mutation gate
         run: dotnet build tools/eThangAgent.MutationGate/eThangAgent.MutationGate.csproj -c Release --nologo
 
-      - name: Collect changed files
-        if: github.event_name == 'pull_request'
+      # The commit the mutation run diffs against: the merge base of a pull request's base
+      # branch, or the previous head of the branch a push advanced. The same base selects the
+      # matrix and scopes Stryker's --since filter, so the two cannot disagree about what changed.
+      - name: Resolve the mutation base
+        id: base
         shell: pwsh
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
+          if ('${{ github.event_name }}' -eq 'pull_request') {
+            $base = git merge-base "origin/$env:GITHUB_BASE_REF" HEAD
+          }
+          else {
+            $base = $env:BEFORE
+            if (-not $base -or $base -match '^0+$') { $base = '' }
+            else {
+              git cat-file -e "$base^{commit}" 2>$null
+              if ($LASTEXITCODE -ne 0) { $base = '' }
+            }
+            if (-not $base) { $base = git rev-parse 'HEAD^' }
+          }
+          if (-not $base -or $LASTEXITCODE -ne 0) { throw 'could not resolve the commit the mutation run diffs against' }
+          "since=$base" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
-          git diff --name-only "origin/$env:GITHUB_BASE_REF...HEAD" | Set-Content artifacts/changed-files.txt
+          git diff --name-only "$base...HEAD" | Set-Content artifacts/changed-files.txt
 
       - name: Plan the mutation matrix
         id: plan
         shell: pwsh
         run: |
-          $arguments = @('--plan', '.')
-          if ('${{ github.event_name }}' -eq 'pull_request') { $arguments += @('--changed-files', 'artifacts/changed-files.txt') }
+          $arguments = @('--plan', '.', '--changed-files', 'artifacts/changed-files.txt')
           dotnet tools/eThangAgent.MutationGate/bin/Release/net11.0/eThangAgent.MutationGate.dll @arguments | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
       - name: Report uncovered projects
@@ -385,12 +405,15 @@ jobs:
         run: |
           Write-Host "uncovered production projects: $env:UNCOVERED"
 
+  # A run mutates only the files the change touched, so its duration follows the size of the
+  # diff rather than the size of the project; 180 minutes leaves room for a change to a large
+  # file on a four-core runner.
   mutation:
     name: Mutation (Stryker, ${{ matrix.project }})
     needs: mutation-plan
     if: github.event_name != 'merge_group' && needs.mutation-plan.outputs.count != '0'
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 180
     permissions:
       contents: read
     strategy:
@@ -424,12 +447,23 @@ jobs:
           "STRYKER_BREAK=$minimum" | Out-File -FilePath $env:GITHUB_ENV -Append
           "STRYKER_HIGH=$([math]::Max(80, [int]$minimum))" | Out-File -FilePath $env:GITHUB_ENV -Append
 
+      # The run is scoped to the files changed since the base commit (--since), so the gate is the
+      # changed code's score against the project's minimum and a project is not re-mutated in full
+      # on every push. stryker-config.json keeps a changed test project file out of that diff: a
+      # non-C# test file would otherwise mark every mutant pending and mutate the whole project.
+      # The process tier spawns real child hosts and language-server daemons: the mutation job
+      # builds neither, and a mutant that breaks a spawn would wait out the test ceiling once per
+      # test. The suite's discoverer leaves the category out, so it is excluded for every project
+      # including ones added later.
       - name: Run Stryker
         working-directory: ${{ matrix.testDirectory }}
         shell: pwsh
         env:
           MUTATION_PROJECT: ${{ matrix.project }}
+          ETHANG_EXCLUDED_TEST_CATEGORIES: Process
+          STRYKER_SINCE: ${{ needs.mutation-plan.outputs.since }}
         run: |
+          if (-not $env:STRYKER_SINCE) { throw 'the mutation-plan job resolved no base commit for --since' }
           $arguments = @(
             'stryker'
             '--project', "${env:MUTATION_PROJECT}.csproj"
@@ -439,49 +473,14 @@ jobs:
             '-O', "${{ github.workspace }}/artifacts/stryker-${env:MUTATION_PROJECT}"
             '--skip-version-check'
             '--break-on-initial-test-failure'
+            '-f', '../../stryker-config.json'
+            "--since:$env:STRYKER_SINCE"
             '--break-at', $env:STRYKER_BREAK
             '--threshold-low', $env:STRYKER_BREAK
             '--threshold-high', $env:STRYKER_HIGH
           )
           dotnet @arguments
           exit $LASTEXITCODE
-
-      # The whole number this run measured, rounded down, written for the ratchet job: the
-      # ratchet raises a checked-in baseline to it when the previous run measured the same.
-      - name: Record the mutation score
-        if: success() || failure()
-        shell: pwsh
-        env:
-          MUTATION_PROJECT: ${{ matrix.project }}
-        run: |
-          $path = "artifacts/stryker-${env:MUTATION_PROJECT}/reports/mutation-report.json"
-          if (-not (Test-Path $path)) { Write-Host 'mutation score: no report'; exit 0 }
-          $report = Get-Content $path -Raw | ConvertFrom-Json
-          $detected = 0
-          $undetected = 0
-          foreach ($file in $report.files.PSObject.Properties) {
-            foreach ($mutant in $file.Value.mutants) {
-              switch ($mutant.status) {
-                'Killed' { $detected++ }
-                'Timeout' { $detected++ }
-                'Survived' { $undetected++ }
-                'NoCoverage' { $undetected++ }
-              }
-            }
-          }
-          if ($detected + $undetected -eq 0) { Write-Host 'mutation score: no mutants in scope'; exit 0 }
-          $score = [int][math]::Floor(100 * $detected / ($detected + $undetected))
-          Write-Host "mutation score: $score %"
-          New-Item -ItemType Directory -Force -Path artifacts/mutation-scores | Out-Null
-          @{ project = $env:MUTATION_PROJECT; score = $score } | ConvertTo-Json | Set-Content "artifacts/mutation-scores/${env:MUTATION_PROJECT}.json"
-
-      - name: Upload mutation score
-        if: success() || failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: mutation-score-${{ matrix.project }}
-          path: artifacts/mutation-scores/${{ matrix.project }}.json
-          if-no-files-found: ignore
 
       - name: Upload mutation report
         if: success() || failure()
@@ -603,10 +602,12 @@ jobs:
   # The ratchet: a checked-in baseline rises to a whole number two consecutive master runs
   # both reached, and the raise is committed back so the next run is held to it. A score one
   # run reached alone never raises the gate. [skip ci] keeps the commit from starting a run
-  # of its own.
+  # of its own. The mutation baselines are not ratcheted: a mutation run scores only the code
+  # a change touched, so its number is not the project's score and cannot raise the project's
+  # bar - mutation-baseline.json is a fixed bar the changed code must meet.
   ratchet:
     name: Ratchet baselines
-    needs: [coverage, mutation, property-coverage]
+    needs: [coverage, property-coverage]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -632,20 +633,13 @@ jobs:
           name: coverage-baseline
           path: artifacts/ratchet
 
-      - name: Download mutation scores
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: mutation-score-*
-          path: artifacts/ratchet/scores
-          merge-multiple: true
-
       - name: Download property coverage measurement
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: property-coverage-measurement
           path: artifacts/ratchet/property
 
-      - name: Download the previous run's measurements
+      - name: Download the previous run's property coverage measurement
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -653,16 +647,9 @@ jobs:
         run: |
           $previous = gh run list --workflow ci.yml --branch master --status success --limit 1 --json databaseId --jq '.[0].databaseId'
           if (-not $previous) { Write-Host 'no previous successful run on master'; exit 0 }
-          gh run download $previous --pattern 'mutation-score-*' --dir artifacts/ratchet/previous
-          if ($LASTEXITCODE -ne 0) { Write-Host "no mutation scores in run $previous" }
           gh run download $previous --pattern 'property-coverage-measurement' --dir artifacts/ratchet/previous-property
           if ($LASTEXITCODE -ne 0) { Write-Host "no property coverage measurement in run $previous" }
           exit 0
-
-      - name: Apply the mutation ratchet
-        run: >-
-          dotnet run --project tools/eThangAgent.MutationGate -c Release -- --baseline mutation-baseline.json
-          --scores artifacts/ratchet/scores --previous artifacts/ratchet/previous
 
       - name: Apply the coverage ratchet
         shell: pwsh
@@ -688,12 +675,12 @@ jobs:
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add mutation-baseline.json coverage-baseline.json property-coverage-baseline.json
+          git add coverage-baseline.json property-coverage-baseline.json
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) { Write-Host 'baselines unchanged'; exit 0 }
-          git commit -m 'chore(ci): ratchet coverage and mutation baselines'
+          git commit -m 'chore(ci): ratchet coverage baselines'
           git push "https://x-access-token:$env:GH_TOKEN@github.com/$env:GH_REPO.git" "HEAD:$env:BRANCH"
-          gh pr create --head $env:BRANCH --base master --title 'chore(ci): ratchet coverage and mutation baselines' --body 'The measured coverage and mutation scores rose above the checked-in baselines.'
+          gh pr create --head $env:BRANCH --base master --title 'chore(ci): ratchet coverage baselines' --body 'The measured coverage scores rose above the checked-in baselines.'
 
   # A change that alters the app names the release it ships in, and the tag job on master turns
   # that name into the next version. A pull request that touches src/ without a release label
