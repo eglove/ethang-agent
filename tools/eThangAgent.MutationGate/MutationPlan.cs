@@ -21,6 +21,8 @@ internal static class MutationPlan
     "global.json",
     "NuGet.config",
     "nuget.config",
+    "tests/Directory.Build.props",
+    "tests/TestFrameworkRegistration.cs",
   ];
 
   private static readonly string[] SharedTestDirectories =
@@ -214,9 +216,7 @@ internal static class MutationPlan
       }
 
       bool matched = AddMatching(candidates, path, selected);
-      if (!matched
-          && (path.StartsWith("src/", StringComparison.OrdinalIgnoreCase)
-              || path.StartsWith("tests/", StringComparison.OrdinalIgnoreCase)))
+      if (!matched && path.StartsWith("src/", StringComparison.OrdinalIgnoreCase))
       {
         return [.. candidates];
       }

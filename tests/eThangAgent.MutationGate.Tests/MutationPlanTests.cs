@@ -60,9 +60,10 @@ public sealed class MutationPlanTests
   [InlineData("global.json")]
   [InlineData("tests/eThangAgent.TestSupport/Helper.cs")]
   [InlineData("tests/eThangAgent.Tests.Shared/Fixture.cs")]
+  [InlineData("tests/Directory.Build.props")]
+  [InlineData("tests/TestFrameworkRegistration.cs")]
   [InlineData("src/Gamma/Thing.cs")]
-  [InlineData("tests/Unpaired.Tests/ThingTests.cs")]
-  public void Build_SharedOrUnpairedChange_SelectsEveryTarget(string changedFile)
+  public void Build_SharedOrUnpairedSourceChange_SelectsEveryTarget(string changedFile)
   {
     string root = ThreeProjectRepo();
     WriteProject(root, "tests/Unpaired.Tests/Unpaired.Tests.csproj");
@@ -78,6 +79,7 @@ public sealed class MutationPlanTests
   [InlineData("site/content/page.md")]
   [InlineData("tools/eThangAgent.CoverageGate/Program.cs")]
   [InlineData(".github/workflows/ci.yml")]
+  [InlineData("tests/Unpaired.Tests/ThingTests.cs")]
   public void Build_ChangeOutsideTheProjects_SelectsNothing(string changedFile)
   {
     string root = ThreeProjectRepo();
