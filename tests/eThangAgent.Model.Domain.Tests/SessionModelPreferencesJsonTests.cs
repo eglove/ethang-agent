@@ -123,4 +123,22 @@ public class SessionModelPreferencesJsonTests
     Assert.True(restored.IsSuccess, restored.Error?.Message);
     Assert.Empty(restored.Value.ModelIds ?? []);
   }
+
+  [Fact]
+  public void RoundTrip_CarriesTheListMode_AndNeverTheRotationPosition()
+  {
+    SessionModelPreferences original = new()
+    {
+      ModelIds = ["alpha/model", "beta/other"],
+      ModelListMode = ModelListMode.RoundRobin,
+      RoundRobinNextIndex = 1,
+    };
+
+    Result<SessionModelPreferences> restored =
+        SessionModelPreferencesJson.Deserialize(SessionModelPreferencesJson.Serialize(original));
+
+    Assert.True(restored.IsSuccess, restored.Error?.Message);
+    Assert.Equal(ModelListMode.RoundRobin, restored.Value.ModelListMode);
+    Assert.Equal(0, restored.Value.RoundRobinNextIndex); // in memory per session, never carried
+  }
 }

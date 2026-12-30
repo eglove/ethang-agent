@@ -68,7 +68,8 @@ public class PreferenceWorkspaceModelChoiceStoreTests
         seed: 7,
         verbosity: VerbosityLevel.XHigh,
         parallelToolCalls: false,
-        providerSettings: /*lang=json,strict*/ "{\"a\":1}").Value!;
+        providerSettings: /*lang=json,strict*/ "{\"a\":1}",
+        mode: ModelListMode.RoundRobin).Value!;
 
     Result<bool> written = await store.WriteAsync(Provider, Root, choice,
         TestContext.Current.CancellationToken);
@@ -93,8 +94,28 @@ public class PreferenceWorkspaceModelChoiceStoreTests
     _ = await store.WriteAsync(Provider, Root, choice, TestContext.Current.CancellationToken);
 
     Assert.Equal(
-        /*lang=json,strict*/ "{\"Models\":[\"a\",\"b\"],\"Variant\":\"Nitro\",\"Retention\":\"ZeroDataRetention\"}",
+        /*lang=json,strict*/ "{\"Models\":[\"a\",\"b\"],\"Variant\":\"Nitro\",\"Retention\":\"ZeroDataRetention\",\"Mode\":\"Priority\"}",
         preferences.Stored[ModelChoiceKey]);
+  }
+
+  [Fact]
+  public async Task WriteAsync_WritesARoundRobinModeInTheStoredDocument()
+  {
+    FakePreferenceStore preferences = new();
+    PreferenceWorkspaceModelChoiceStore store = new(preferences);
+    ModelChoice choice = ModelChoice.Create(
+        entries: [new ModelSelectionEntry("a")],
+        mode: ModelListMode.RoundRobin).Value!;
+
+    _ = await store.WriteAsync(Provider, Root, choice, TestContext.Current.CancellationToken);
+
+    Assert.Equal(
+        /*lang=json,strict*/
+        "{\"Models\":[\"a\"],\"Variant\":\"Standard\",\"Retention\":\"ZeroDataRetention\",\"Mode\":\"RoundRobin\"}",
+        preferences.Stored[ModelChoiceKey]);
+    Result<ModelChoice?> read = await store.ReadAsync(Provider, Root,
+        TestContext.Current.CancellationToken);
+    Assert.Equal(ModelListMode.RoundRobin, read.Value!.Mode);
   }
 
   [Fact]

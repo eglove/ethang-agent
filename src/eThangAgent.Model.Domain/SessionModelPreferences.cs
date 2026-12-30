@@ -58,6 +58,19 @@ public sealed class SessionModelPreferences
   private IReadOnlyList<string>? _modelIds;
   private IReadOnlyList<ModelSelectionEntry>? _entries;
 
+  /// <summary>How each turn walks <see cref="Entries"/>, or null when no mode was committed
+  ///     (which resolves to <see cref="ModelListMode.Priority"/>).
+  ///     <para>ROUND ROBIN CONTINUES THE ROTATION ACROSS TURNS: each turn starts with the entry
+  ///     after the one the previous turn finished on, wrapping from the last entry back to the
+  ///     first, and stops only when every entry has failed.</para></summary>
+  public ModelListMode? ModelListMode { get; set; }
+
+  /// <summary>The index of the entry the next Round Robin turn starts on. Held in memory per
+  ///     session and never carried or stored, so a new session starts the rotation at the first
+  ///     entry.</summary>
+  [JsonIgnore]
+  public int RoundRobinNextIndex { get; set; }
+
   /// <summary>The carrier's <c>ModelIds</c> member: written only when NO entry names a vendor, so
   ///     a carrier produced by a selection that states nothing about vendors is the shape earlier
   ///     builds wrote and can still read.</summary>
@@ -160,13 +173,23 @@ public sealed class SessionModelPreferences
   /// <summary>Replaces every knob with <paramref name="source"/>'s values. Used where a
   ///     live preferences instance must ADOPT a set that travelled from another process
   ///     (the host applying the app's choice): consumers hold this instance, so the values
-  ///     must land on it rather than on a replacement object.</summary>
+  ///     must land on it rather than on a replacement object.
+  ///     <para>THE ROTATION POSITION IS NOT COPIED. It belongs to this live instance and
+  ///     survives an incoming carrier that states the same list and mode; a carrier that changes
+  ///     the list or the mode resets the rotation to the first entry.</para></summary>
   public void CopyFrom(SessionModelPreferences source)
   {
     ArgumentNullException.ThrowIfNull(source);
+    bool sameList = SameEntries(Entries, source.Entries);
+    bool sameMode = ModelListMode == source.ModelListMode;
     ReasoningEffort = source.ReasoningEffort;
     Entries = source.Entries;
     ModelVariant = source.ModelVariant;
+    ModelListMode = source.ModelListMode;
+    if (!sameList || !sameMode)
+    {
+      RoundRobinNextIndex = 0;
+    }
     Temperature = source.Temperature;
     MaxTokens = source.MaxTokens;
     TopP = source.TopP;
@@ -182,4 +205,15 @@ public sealed class SessionModelPreferences
     ProviderSettings = source.ProviderSettings;
     Retention = source.Retention;
   }
+
+  /// <summary>True when two entry lists name the same (model, vendor) pairs in the same order.
+  ///     </summary>
+  private static bool SameEntries(IReadOnlyList<ModelSelectionEntry>? left,
+      IReadOnlyList<ModelSelectionEntry>? right)
+      => left is null || right is null
+          ? left is null && right is null
+          : left.Count == right.Count
+              && left.Zip(right).All(pair =>
+                  string.Equals(pair.First.ModelId, pair.Second.ModelId, StringComparison.Ordinal)
+                  && string.Equals(pair.First.Vendor, pair.Second.Vendor, StringComparison.Ordinal));
 }

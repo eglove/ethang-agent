@@ -76,6 +76,11 @@ internal sealed record VariantOption(string DisplayName, ModelVariant Variant);
 ///     </summary>
 internal sealed record RetentionOption(string DisplayName, RetentionPolicy Policy);
 
+/// <summary>One row of the list-mode dropdown: the mode and its name. How each mode walks the
+///     list is stated ONCE in the caption beneath the dropdown
+///     (<see cref="ModelPickerViewModel.ModeCaption"/>).</summary>
+internal sealed record ModeOption(string DisplayName, ModelListMode Mode);
+
 /// <summary>Everything the embedded model section needs from its host, bundled so the settings
 ///     view-model's constructor stays a readable list of concerns rather than a wall of
 ///     delegates.
@@ -98,6 +103,8 @@ internal sealed record RetentionOption(string DisplayName, RetentionPolicy Polic
 ///     Defaults to every vendor this build knows.</param>
 /// <param name="SessionVendor">The provider id the session recorded, used as the vendor of an
 ///     entry that names none.</param>
+/// <param name="CurrentMode">The session's live list mode, to pre-select in the dropdown.
+///     Defaults to Priority, which is what an unstated mode means.</param>
 internal sealed record ModelSectionSeams(
     Func<string, CancellationToken, Task<Result<IReadOnlyList<ModelProviderEntry>>>> LoadCatalog,
     IReadOnlyList<ModelSelectionEntry>? CurrentEntries = null,
@@ -106,7 +113,8 @@ internal sealed record ModelSectionSeams(
     RetentionPolicy CurrentRetention = RetentionPolicy.ZeroDataRetention,
     Func<CancellationToken, Task<CheapestEvidence>>? LoadCheapestEvidence = null,
     IReadOnlyList<string>? Vendors = null,
-    string? SessionVendor = null);
+    string? SessionVendor = null,
+    ModelListMode CurrentMode = ModelListMode.Priority);
 
 /// <summary>The usage evidence a Cheapest projection prices at: the ledger's per-provider
 ///     report and the workspace's median shape, either of which may be absent.
@@ -146,7 +154,12 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   private CheapestEvidence? _cheapestEvidence;
   private bool _loaded;
 
-  /// <summary>Appends the catalog row under the search box to the ordered list.</summary>
+  /// <summary>Raised when the user asks to add a model to the ordered list. The view opens the
+  ///     model chooser and feeds the picked model back through <see cref="AddPicked"/>.</summary>
+  public event EventHandler? AddModelRequested;
+
+  /// <summary>Raises <see cref="AddModelRequested"/> so the host opens the model chooser.
+  ///     </summary>
   public IRelayCommand AddModelCommand { get; }
 
   /// <summary>Swaps <see cref="SelectedModel"/> with the row above it.</summary>
@@ -168,12 +181,12 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   public bool SingleChoice { get; init; }
 
   /// <summary>The ordered selection the section currently shows, as the value it is saved as:
-  ///     the (model, vendor) entries in display order under the chosen variant and tier. Two
-  ///     sections holding the same entries in different orders state DIFFERENT selections,
-  ///     because entry 1 is the model that runs.</summary>
+  ///     the (model, vendor) entries in display order under the chosen variant, tier, and list
+  ///     mode. Two sections holding the same entries in different orders state DIFFERENT
+  ///     selections, because entry 1 is the model that runs in Priority mode.</summary>
   public ModelSelection CurrentSelection()
       => new([.. _entries.Select(entry => new ModelSelectionEntry(entry.ModelId, entry.Vendor))],
-          SelectedVariantOption.Variant, Retention);
+          SelectedVariantOption.Variant, Retention, Mode);
 
   /// <summary>The ordered row a move or a remove acts on.</summary>
   [ObservableProperty]
@@ -393,6 +406,45 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
     .. RetentionPolicies.All.Select(policy => new RetentionOption(RetentionPolicies.DisplayName(policy), policy)),
   ];
 
+  /// <summary>The list-mode rows in the order the modes are offered (the dropdown's
+  ///     ItemsSource).</summary>
+  public IReadOnlyList<ModeOption> ModeOptions { get; } =
+  [
+    .. ModelListModes.All.Select(mode => new ModeOption(ModelListModes.Describe(mode), mode)),
+  ];
+
+  /// <summary>The selected list mode (two-way bound). Priority starts every turn on the first
+  ///     entry; Round Robin continues the rotation across turns.</summary>
+  [ObservableProperty]
+  [NotifyPropertyChangedFor(nameof(Mode))]
+  [NotifyPropertyChangedFor(nameof(ModeCaption))]
+  public partial ModeOption SelectedModeOption { get; set; }
+
+  /// <summary>The mode the section currently shows. Writing it on construction selects the
+  ///     matching row; an unset mode is Priority.</summary>
+  public ModelListMode Mode
+  {
+    get => SelectedModeOption.Mode;
+    init => SelectedModeOption = ModeOptions.FirstOrDefault(option => option.Mode == value) ?? ModeOptions[0];
+  }
+
+  partial void OnSelectedModeOptionChanged(ModeOption value)
+  {
+    SelectedModelRow? keep = SelectedModel;
+    RenderSelectedModels();
+    SelectedModel = keep is null ? null : SelectedModels.FirstOrDefault(row => row.Position == keep.Position);
+  }
+
+  /// <summary>The caption beneath the mode dropdown: how the selected mode walks the list.
+  ///     </summary>
+  public string ModeCaption => SelectedModeOption.Mode switch
+  {
+    ModelListMode.Priority => "Every turn starts with the first model; the rest are ordered backups, tried in order.",
+    ModelListMode.RoundRobin => "Each turn starts with the next model in the list, wrapping from the "
+        + "last model back to the top. A turn stops only when every model has failed.",
+    _ => throw new InvalidOperationException("Every model list mode must state its own caption."),
+  };
+
   /// <summary>The caption beneath the dropdown: what each tier promises, and which of them the
   ///     harness enforces.</summary>
   public static string RetentionCaption => "ZDR keeps nothing after processing. Safety Retention "
@@ -409,9 +461,7 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
   ///     entry has no routing variant to apply.</para></summary>
   public static string VariantCaption => "OpenRouter entries only. Nitro admits priority-tier "
       + "endpoints (billed at priority rates) and sorts by throughput; Floor admits flex-tier "
-      + "endpoints (billed at their discounted rate) and sorts by price. Cache Floor admits "
-      + "flex-tier endpoints too, but orders them by advertised cache-read price, so a session "
-      + "whose prompts are cached heavily prefers the cheapest cache reads. Cheapest orders them "
+      + "endpoints (billed at their discounted rate) and sorts by price. Cheapest orders them "
       + "by total cost at this workspace's measured usage — input, output and cache-read rates "
       + "together — and says so when the choice depends on a high cache-hit rate. Cheapest also "
       + "leaves out an endpoint the catalog reports serving no traffic, and says how many it left "
@@ -444,30 +494,41 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
     // AN UNSTATED VENDOR LIST MEANS THE SESSION'S OWN VENDOR, which is the single catalog this
     // section offered before a second vendor existed. Offering every vendor by default would load
     // one catalog under two vendor ids and list each model twice.
-    Vendors = [.. (vendors ?? [sessionVendor ?? ModelVendors.OpenRouter])
-        .Where(vendor => !string.IsNullOrWhiteSpace(vendor))];
+    Vendors = ResolveVendors(vendors, sessionVendor);
     _sessionVendor = string.IsNullOrWhiteSpace(sessionVendor) ? null : sessionVendor;
-    _entries =
-    [
-      .. (currentEntries ?? [])
-        .Where(entry => entry is not null && !string.IsNullOrWhiteSpace(entry.ModelId))
-        .Select(entry => new ModelSelectionEntry(entry.ModelId.Trim(), entry.Vendor?.Trim())),
-    ];
+    _entries = NormalizeEntries(currentEntries);
 
     // The commands exist before the observable properties: setting those raises the changed
     // hooks, which requery command availability. The guard in the action is load-bearing:
     // ICommand.Execute does not consult CanExecute, and a disabled button is only one of several
     // ways this command can be invoked.
-    AddModelCommand = new RelayCommand(AddModel, () => SelectedRow is not null);
+    AddModelCommand = new RelayCommand(() => AddModelRequested?.Invoke(this, EventArgs.Empty));
     MoveUpCommand = new RelayCommand(MoveUp, () => SelectedModel is { Position: > 1 });
     MoveDownCommand = new RelayCommand(MoveDown, () => SelectedModel is { } row && row.Position < _entries.Count);
     RemoveModelCommand = new RelayCommand(RemoveModel, () => SelectedModel is not null);
     SelectedVariantOption = VariantOptions.FirstOrDefault(o => o.Variant == currentVariant)
         ?? VariantOptions[0];
     Retention = currentRetention;
+    SelectedModeOption = ModeOptions[0];
     RenderSelectedModels();
     SearchText = string.Empty; // raises OnSearchTextChanged → initial list
   }
+
+  /// <summary>The vendors whose catalogs this section offers: the named list, else the session's
+  ///     own vendor, with blank ids dropped.</summary>
+  private static IReadOnlyList<string> ResolveVendors(IReadOnlyList<string>? vendors, string? sessionVendor)
+      => [.. (vendors ?? [sessionVendor ?? ModelVendors.OpenRouter])
+          .Where(vendor => !string.IsNullOrWhiteSpace(vendor))];
+
+  /// <summary>The seeded entries: trimmed ids, preserving each entry's vendor. Blank ids are dropped.
+  ///     </summary>
+  private static List<ModelSelectionEntry> NormalizeEntries(IReadOnlyList<ModelSelectionEntry>? currentEntries)
+      =>
+      [
+        .. (currentEntries ?? [])
+          .Where(entry => entry is not null && !string.IsNullOrWhiteSpace(entry.ModelId))
+          .Select(entry => new ModelSelectionEntry(entry.ModelId.Trim(), entry.Vendor?.Trim())),
+      ];
 
   /// <summary>Fetches every vendor's catalog off the UI thread and fills the list. A vendor
   ///     whose read fails is stated in <see cref="LoadError"/> and contributes no rows; the
@@ -590,37 +651,38 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
     LoadError = null;
   }
 
-  /// <summary>Appends the catalog row under the search box as the LAST entry of the ordered
-  ///     list.
-  ///     <para>A ROW THE VENDOR CANNOT SERVE IS REFUSED WITH ITS REASON: a model whose catalog
+  /// <summary>Appends the model chosen in the model search as the LAST entry of the ordered
+  ///     list. A cancelled pick (null) changes nothing.
+  ///     <para>A MODEL THE VENDOR CANNOT SERVE IS REFUSED WITH ITS REASON: a model whose catalog
   ///     entry says it cannot call tools cannot run a turn, so the refusal names that instead of
   ///     adding a model that would fail on its first attempt.</para>
   ///     <para>A REPEATED MODEL IS REFUSED AND NAMED rather than appended twice: the second
   ///     occurrence under the SAME vendor can never serve, because the first already covered it.
   ///     The same model under a different vendor is a different entry.</para>
   ///     <para>THE LIST HAS NO UPPER BOUND: a turn walks it one model at a time, so any number
-  ///     of entries can be added and reordered.</para>
-  ///     <para>NOTHING SELECTED IN THE CATALOG IS NOT AN ERROR - it is the state the section
-  ///     opens in, and reporting it as a failure would put a message under a list the user has
-  ///     not tried to change.</para></summary>
-  private void AddModel()
+  ///     of entries can be added and reordered.</para></summary>
+  /// <param name="picked">The model and vendor the chooser returned, or null when cancelled.
+  ///     </param>
+  public void AddPicked(ModelSelectionEntry? picked)
   {
-    if (SelectedRow is not { ModelId: { } modelId } row)
+    if (picked is null || string.IsNullOrWhiteSpace(picked.ModelId))
     {
       return;
     }
 
-    if (row.Refusal is { } refusal)
+    string modelId = picked.ModelId.Trim();
+    string? vendor = VendorOfPick(picked);
+    ModelSelectionEntry candidate = new(modelId, vendor);
+    if (RefusalOfPick(candidate, vendor) is { } refusal)
     {
       SelectionError = refusal;
       return;
     }
 
-    if (_entries.Any(entry => string.Equals(entry.ModelId, modelId, StringComparison.Ordinal)
-        && string.Equals(VendorOf(entry), row.Vendor, StringComparison.Ordinal)))
+    if (AlreadyListed(modelId, vendor))
     {
-      SelectionError = $"{row.DisplayName} is already in the list; a model that appears twice can "
-          + "never be the backup that runs.";
+      SelectionError = $"{Caption(vendor, modelId)} is already in the list; a model that appears "
+          + "twice can never serve as a distinct entry.";
       return;
     }
 
@@ -631,10 +693,33 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
       SelectedModels.Clear();
     }
 
-    _entries.Add(new ModelSelectionEntry(modelId, row.Vendor));
+    _entries.Add(candidate);
     SelectedModels.Add(BuildSelectedRow(_entries.Count - 1));
     SelectedModel = SelectedModels[^1];
   }
+
+  /// <summary>The vendor a picked model is committed under: the vendor the chooser named, else
+  ///     the section's own resolution.</summary>
+  /// <param name="picked">The picked model.</param>
+  private string? VendorOfPick(ModelSelectionEntry picked)
+      => picked.Vendor ?? _sessionVendor ?? (Vendors.Count == 1 ? Vendors[0] : null);
+
+  /// <summary>Why a picked model cannot be added, or null when it can. A model the catalog lists
+  ///     without tool-call support is refused; a model no catalog lists yet is admitted.
+  ///     </summary>
+  /// <param name="candidate">The entry an add would commit.</param>
+  /// <param name="vendor">The vendor serving it.</param>
+  private string? RefusalOfPick(ModelSelectionEntry candidate, string? vendor)
+      => vendor is not null && EndpointsOf(candidate) is { Count: > 0 } endpoints
+          ? RefusalFor(vendor, candidate.ModelId, endpoints)
+          : null;
+
+  /// <summary>True when the same model under the same vendor is already in the list.</summary>
+  /// <param name="modelId">The model id.</param>
+  /// <param name="vendor">The vendor serving it.</param>
+  private bool AlreadyListed(string modelId, string? vendor)
+      => _entries.Any(entry => string.Equals(entry.ModelId, modelId, StringComparison.Ordinal)
+          && string.Equals(VendorOf(entry), vendor, StringComparison.Ordinal));
 
   /// <summary>Swaps the selected row with the one above it. The first row has nowhere to go, so
   ///     the command is unavailable there and the action returns without raising an error.
@@ -737,26 +822,63 @@ internal sealed partial class ModelPickerViewModel : ObservableObject
         entry.ModelId,
         vendor,
         Caption(vendor, entry.ModelId),
-        index == 0 ? $"{detail} · runs first" : detail,
+        index == 0 && Mode == ModelListMode.Priority ? $"{detail} · runs first" : detail,
         WindowWarning(index));
   }
 
-  /// <summary>The smaller-window notice for one row, or null. The comparison is against the
-  ///     FIRST entry, because entry 1's window is what governs the session's budget.</summary>
+  /// <summary>The smaller-window notice for one row, or null. Priority compares against the
+  ///     FIRST entry, because entry 1's window is what governs the session's budget; Round Robin
+  ///     compares against the largest window in the list, because every entry serves turns.
+  ///     </summary>
   private string? WindowWarning(int index)
   {
-    if (index == 0 || _entries.Count == 0)
+    if (_entries.Count == 0)
     {
       return null;
     }
 
-    int head = CheapestWindowOf(_entries[0]);
+    int reference = ReferenceWindowIndex();
+    if (reference == index)
+    {
+      return null;
+    }
+
+    int governing = CheapestWindowOf(_entries[reference]);
     int thisWindow = CheapestWindowOf(_entries[index]);
-    return head > 0 && thisWindow > 0 && thisWindow < head
-        ? $"Context window {FormatContext(thisWindow)} is smaller than {_entries[0].ModelId}'s "
-            + $"{FormatContext(head)}; this backup cannot carry a conversation that fills entry 1's "
-            + "window."
-        : null;
+    if (governing <= 0 || thisWindow <= 0 || thisWindow >= governing)
+    {
+      return null;
+    }
+
+    string head = $"Context window {FormatContext(thisWindow)} is smaller than "
+        + $"{_entries[reference].ModelId}'s {FormatContext(governing)}; this ";
+    return Mode == ModelListMode.Priority
+        ? head + "backup cannot carry a conversation that fills entry 1's window."
+        : head + "entry cannot carry a conversation that fills the largest window in the rotation.";
+  }
+
+  /// <summary>The entry a window is measured against: the first entry for Priority, and the
+  ///     entry with the largest known window for Round Robin.</summary>
+  private int ReferenceWindowIndex()
+  {
+    if (Mode == ModelListMode.Priority)
+    {
+      return 0;
+    }
+
+    int widest = 0;
+    int window = CheapestWindowOf(_entries[0]);
+    for (int i = 1; i < _entries.Count; i++)
+    {
+      int candidate = CheapestWindowOf(_entries[i]);
+      if (candidate > window)
+      {
+        widest = i;
+        window = candidate;
+      }
+    }
+
+    return widest;
   }
 
   /// <summary>The context window the model's cheapest endpoint reports, or 0 when no catalog

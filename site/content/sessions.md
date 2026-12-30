@@ -63,6 +63,6 @@ Agents do not message or supervise one another. They communicate through records
 
 ## Choose a model
 
-A session inherits the workspace's stored model choice. A choice can include an ordered model list and vendors, routing variant, retention tier, reasoning effort, and sampling settings. If you override only some settings, the others remain inherited.
+A session inherits the workspace's stored model choice. A choice can include an ordered model list and vendors, its mode (Priority or Round Robin), routing variant, retention tier, reasoning effort, and sampling settings. If you override only some settings, the others remain inherited.
 
 Each session uses one provider. Provider configuration lives in **Settings**; model changes apply to the next turn.

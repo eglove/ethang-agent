@@ -1190,17 +1190,19 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     workspace + provider (best effort — the same named decision as the other
   ///     preferences). There is no 'no model' value: the picker cannot empty the list and
   ///     <c>ModelSelection.Create</c> refuses an empty one, so every call states a selection.
-  ///     <para>THE CHOICE PERSISTS TOGETHER: a list without its routing variant and retention
-  ///     tier is half a decision, so the stored value carries all three and a later open
-  ///     restores all three.</para>
+  ///     <para>THE CHOICE PERSISTS TOGETHER: a list without its routing variant, retention
+  ///     tier, and list mode is half a decision, so the stored value carries all four and a
+  ///     later open restores all four.</para>
   ///     </summary>
   /// <param name="entries">The ordered model+vendor list to serve: entry 1 runs, the rest are
   ///     the ordered backups. Never empty - a session with no model has nothing to serve.</param>
   /// <param name="variant">The routing variant, or null for the provider's own routing.</param>
   /// <param name="retention">The retention tier to enforce, or null to keep the session's
   ///     current tier.</param>
+  /// <param name="mode">How each turn walks the list, or null to keep the stored mode.</param>
   public async Task ApplyModelChoiceAsync(IReadOnlyList<ModelSelectionEntry> entries,
-      ModelVariant? variant = null, RetentionPolicy? retention = null)
+      ModelVariant? variant = null, RetentionPolicy? retention = null,
+      ModelListMode? mode = null)
   {
     ArgumentNullException.ThrowIfNull(entries);
     if (ModelSettingsScope is not { } scope)
@@ -1208,9 +1210,9 @@ internal sealed partial class MainViewModel : ObservableObject
       return;
     }
 
-    SelectedTab?.LiveViewModel?.ApplyModelChoice(entries, variant, retention);
+    SelectedTab?.LiveViewModel?.ApplyModelChoice(entries, variant, retention, mode);
     await PersistModelChoiceAsync(scope.ProviderName, scope.WorkspaceRoot,
-        entries, variant, retention);
+        entries, variant, retention, mode);
   }
 
   /// <summary>Applies a choice stated as bare model ids, with every entry naming no vendor so
@@ -1219,10 +1221,11 @@ internal sealed partial class MainViewModel : ObservableObject
   /// <param name="variant">The routing variant, or null for the provider's own routing.</param>
   /// <param name="retention">The retention tier to enforce, or null to keep the session's
   ///     current tier.</param>
+  /// <param name="mode">How each turn walks the list, or null to keep the stored mode.</param>
   public Task ApplyModelChoiceAsync(IReadOnlyList<string> modelIds, ModelVariant? variant = null,
-      RetentionPolicy? retention = null)
+      RetentionPolicy? retention = null, ModelListMode? mode = null)
       => ApplyModelChoiceAsync([.. modelIds.Select(id => new ModelSelectionEntry(id))], variant,
-          retention);
+          retention, mode);
 
   /// <summary>Applies an effort-picker choice to the selected tab and persists it per
   ///     workspace + provider (best effort — the same named decision as the other
@@ -1282,18 +1285,20 @@ internal sealed partial class MainViewModel : ObservableObject
       Entries = stored?.Entries,
       Variant = stored?.Variant,
       Retention = stored?.Retention,
+      Mode = stored?.Mode,
     };
     if (snapshot.Model is not { Kind: ModelChoiceKind.Pinned } model)
     {
       return update;
     }
 
-    live?.ApplyModelChoice(model.Entries, model.Variant, model.Retention);
+    live?.ApplyModelChoice(model.Entries, model.Variant, model.Retention, model.Mode);
     return update with
     {
       Entries = model.Entries,
       Variant = model.Variant ?? ModelVariant.Standard,
       Retention = model.Retention,
+      Mode = model.Mode,
     };
   }
 
@@ -4457,7 +4462,7 @@ internal sealed partial class MainViewModel : ObservableObject
   ///     </summary>
   private async Task PersistModelChoiceAsync(string providerName, string workspaceRoot,
       IReadOnlyList<ModelSelectionEntry> entries, ModelVariant? variant,
-      RetentionPolicy? retention = null)
+      RetentionPolicy? retention = null, ModelListMode? mode = null)
   {
     ModelChoice? stored = await ReadStoredChoiceAsync(providerName, workspaceRoot)
         .ConfigureAwait(true);
@@ -4466,6 +4471,7 @@ internal sealed partial class MainViewModel : ObservableObject
       Entries = entries,
       Variant = variant ?? ModelVariant.Standard,
       Retention = retention ?? RetentionPolicy.ZeroDataRetention,
+      Mode = mode ?? stored?.Mode,
     };
     await WriteStoredChoiceAsync(providerName, workspaceRoot, merged).ConfigureAwait(true);
   }
@@ -4568,7 +4574,8 @@ internal sealed partial class MainViewModel : ObservableObject
           ? new ModelSectionSeams(loadCatalog, preferences.Entries ?? [], SelectedTabCatalogRefresher,
               preferences.ModelVariant,
               preferences.Retention ?? RetentionPolicy.ZeroDataRetention,
-              cheapest, OfferedModelVendors, providerName)
+              cheapest, OfferedModelVendors, providerName,
+              preferences.ModelListMode ?? ModelListMode.Priority)
           : null;
 
   /// <summary>The Cheapest sentence's usage evidence for one container: the ledger's

@@ -51,7 +51,7 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   private readonly Func<TimeSpan, CancellationToken, Task> _delay = delay ?? ((span, token) => Task.Delay(span, token));
   private readonly Func<double> _jitter = jitter ?? Random.Shared.NextDouble;
 
-  /// <summary>The catalog the Cache Floor order is computed from, or null when the caller wired
+  /// <summary>The catalog the Cheapest order is computed from, or null when the caller wired
   ///     none. OPTIONAL ON PURPOSE: the variant then degrades to the provider's own routing
   ///     instead of failing a turn over a missing seam.</summary>
   private readonly IModelCatalog? _catalog = catalog;
@@ -284,7 +284,7 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
 
   /// <summary>Builds the responses-API body dictionary: the base fields, the system prompt and
   ///     session id when present, the sampling knobs, the OR-side provider settings, then the
-  ///     Cache Floor order when that variant was chosen. Every named failure (session id too
+  ///     Cheapest order when that variant was chosen. Every named failure (session id too
   ///     long, malformed settings, malformed stop conditions) surfaces through the Result
   ///     contract unchanged from the pre-extraction behavior.</summary>
   private async Task<Result<Dictionary<string, object?>>> BuildRequestBodyAsync(ModelConfig config,
@@ -434,19 +434,14 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
           + "retention tier, and this session enforces that tier. Pick a model that offers one "
           + "in Model Settings, or loosen the retention setting there.";
 
-  /// <summary>The provider block the chosen variant asks for: the Cache Floor order, or the
-  ///     Cheapest order. Null for every other variant, and whenever the catalog does not
-  ///     justify an order.
-  ///     <para>ONE DISPATCH, TWO ORDERS: both variants express the same wire shape - an ordered
-  ///     endpoint list with fallbacks allowed - so the choice of which order to compute is made
-  ///     once here rather than by two callers of the body builder.</para></summary>
+  /// <summary>The provider block the chosen variant asks for: the Cheapest order. Null for
+  ///     every other variant, and whenever the catalog does not justify an order.</summary>
   private Task<Dictionary<string, object?>?> OrderProviderAsync(ModelConfig config, CancellationToken ct)
       => config.Variant switch
       {
         ModelVariant.Standard => NoOrder,
         ModelVariant.Nitro => NoOrder,
         ModelVariant.Floor => NoOrder,
-        ModelVariant.CacheFloor => CacheFloorProviderAsync(config, ct),
         ModelVariant.Cheapest => CheapestProviderAsync(config, ct),
         _ => NoOrder,
       };
@@ -595,62 +590,11 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
     return shape.IsSuccess ? shape.Value : null;
   }
 
-  /// <summary>The Cache Floor order as a provider block: the model's endpoints sorted by
-  ///     advertised cache-read price, cheapest first, with fallbacks allowed so an unavailable
-  ///     endpoint falls through instead of failing the turn. Null when the variant was not
-  ///     chosen or the catalog does not justify an order.
-  ///     <para>WHY <c>order</c> AND NOT <c>only</c>: measured 2026-10-28, a stale slug in
-  ///     <c>only</c> fails the entire request ("No allowed providers are available for the
-  ///     selected model"), while <c>order</c> tolerates it and falls back. A routing variant
-  ///     must never make a model unservable.</para>
-  ///     <para>WHY NO <c>sort</c> KEY: the provider's sort enum is closed to
-  ///     price/throughput/latency/exacto and rejects anything else with HTTP 400, so an
-  ///     explicit order list is the only expressible form.</para>
-  ///     <para>DEGRADES TO NO ORDER when the catalog is unwired, the read fails, or no
-  ///     endpoint advertises a cache-read price: an empty order would be a routing instruction
-  ///     that names nothing.</para></summary>
-  private async Task<Dictionary<string, object?>?> CacheFloorProviderAsync(ModelConfig config,
-      CancellationToken ct)
-  {
-    if (config.Variant != ModelVariant.CacheFloor || _catalog is null)
-    {
-      return null;
-    }
-
-    Result<IReadOnlyList<ModelProviderEntry>> entries = await _catalog.GetAsync(ct).ConfigureAwait(false);
-    if (!entries.IsSuccess)
-    {
-      return null;
-    }
-
-    string baseModel = ModelVariants.BaseOf(config.ModelId);
-    IReadOnlyList<ModelProviderEntry> rows = [.. entries.Value.Where(e => e.ModelId == baseModel)];
-
-    // NO ADVERTISED CACHE-READ PRICE MEANS NO ORDER. Slugs deliberately RETAINS a row whose
-    // cache-read price is unknown and sorts it last (an unknown price is a fact about the
-    // endpoint, not a reason to hide it), so a non-empty list does NOT prove a price was
-    // advertised. An order naming only unpriced endpoints would be a routing instruction the
-    // catalog never justified, so the variant degrades to the provider's own routing instead.
-    if (!rows.Any(e => e.Variant.Slug is { Length: > 0 } && e.PromptCacheReadPricePerToken is >= 0m))
-    {
-      return null;
-    }
-
-    IReadOnlyList<string> slugs = CacheFloorOrder.Slugs(rows);
-    return slugs.Count == 0
-        ? null
-        : new Dictionary<string, object?>
-        {
-          ["order"] = slugs,
-          ["allow_fallbacks"] = true,
-        };
-  }
-
   /// <summary>Parses the provider settings and applies them to the body; a parse fault or a
   ///     malformed stop condition surfaces as the returned DomainError — never silently
   ///     dropped.
   ///     <para>Provider settings do not write a routing block. Standard, Nitro and Floor use
-  ///     the model id; the Cache Floor order and the retention restriction are attached
+  ///     the model id; the Cheapest order and the retention restriction are attached
   ///     separately, after settings validation.</para></summary>
   private static DomainError? ParseAndApplySettings(Dictionary<string, object?> bodyDict,
       ModelConfig config, ModelRequest request)
@@ -719,7 +663,7 @@ public class OpenRouterModelProvider(HttpClient http, OpenRouterConfiguration co
   ///     Returns the fault when the stop conditions are malformed.
   ///     <para>THIS METHOD WRITES NO ROUTING BLOCK. The <c>provider</c> object is assembled
   ///     once, after settings are validated, from the retention restriction the session's tier
-  ///     states and the Cache Floor order when that variant was chosen.</para></summary>
+  ///     states and the Cheapest order when that variant was chosen.</para></summary>
   private static DomainError? ApplyProviderSettings(Dictionary<string, object?> bodyDict,
       OpenRouterRequestSettings? settings, ModelRequest request, ModelConfig config)
   {

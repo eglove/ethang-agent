@@ -491,14 +491,16 @@ internal sealed partial class ModelSettingsViewModel : ObservableObject
   internal sealed record ModelChoice(ModelChoiceKind Kind,
       IReadOnlyList<ModelSelectionEntry> Entries,
       ModelVariant? Variant = null,
-      RetentionPolicy Retention = RetentionPolicy.ZeroDataRetention)
+      RetentionPolicy Retention = RetentionPolicy.ZeroDataRetention,
+      ModelListMode Mode = ModelListMode.Priority)
   {
     public static readonly ModelChoice Unchanged = new(ModelChoiceKind.Unchanged, []);
 
     public static ModelChoice Pinned(IReadOnlyList<ModelSelectionEntry> entries,
         ModelVariant? variant = null,
-        RetentionPolicy retention = RetentionPolicy.ZeroDataRetention)
-        => new(ModelChoiceKind.Pinned, entries, variant, retention);
+        RetentionPolicy retention = RetentionPolicy.ZeroDataRetention,
+        ModelListMode mode = ModelListMode.Priority)
+        => new(ModelChoiceKind.Pinned, entries, variant, retention, mode);
   }
   // Knob name constants — the single vocabulary shared by tests, the AXAML keys,
   // and the snapshot's knob-text map.
@@ -788,7 +790,10 @@ internal sealed partial class ModelSettingsViewModel : ObservableObject
       => seams is null
           ? null
           : new ModelPickerViewModel(seams.LoadCatalog, seams.CurrentEntries ?? [], seams.CurrentVariant,
-              seams.CurrentRetention, seams.LoadCheapestEvidence, seams.Vendors, seams.SessionVendor);
+              seams.CurrentRetention, seams.LoadCheapestEvidence, seams.Vendors, seams.SessionVendor)
+          {
+            Mode = seams.CurrentMode,
+          };
 
   /// <summary>Prefills the summary picker from the persisted level: the matching
   ///     row when the level is known, the provider-default row otherwise. Kept out
@@ -875,6 +880,7 @@ internal sealed partial class ModelSettingsViewModel : ObservableObject
     _preselectedEntries = ModelSection?.CurrentSelection().Entries ?? [];
     _preselectedVariant = ModelSection?.SelectedVariantOption?.Variant;
     _preselectedRetention = RetentionFromSection();
+    _preselectedMode = ModelSection?.Mode ?? ModelListMode.Priority;
   }
 
   /// <summary>The ordered model list the section pre-selected when it loaded: the session's live
@@ -902,6 +908,10 @@ internal sealed partial class ModelSettingsViewModel : ObservableObject
   ///     mean every one of them is unchanged.</summary>
   private RetentionPolicy _preselectedRetention = RetentionPolicy.ZeroDataRetention;
 
+  /// <summary>The list mode the section showed when it loaded, compared the same way as the
+  ///     variant and the retention tier.</summary>
+  private ModelListMode _preselectedMode = ModelListMode.Priority;
+
   /// <summary>The model choice the save carries, derived from the section: no section, or no row
   ///     picked, means Unchanged; any other selected row means Pinned with its pair. Derived at
   ///     save time - the picker view-model keeps no separate dirty flag.</summary>
@@ -915,15 +925,17 @@ internal sealed partial class ModelSettingsViewModel : ObservableObject
     IReadOnlyList<ModelSelectionEntry> entries = section.CurrentSelection().Entries;
     ModelVariant? variant = section.SelectedVariantOption?.Variant;
     RetentionPolicy retention = RetentionFromSection();
+    ModelListMode mode = section.Mode;
     bool sameModels = SameEntries(entries, _preselectedEntries);
     bool sameVariant = variant == _preselectedVariant;
     // THE RETENTION POLICY IS PART OF THE CHOICE, not a side effect of touching the model
     // list: a user who opens the window and only moves the retention control has made a real
     // decision, and reporting it as Unchanged would discard it silently.
     bool sameRetention = retention == _preselectedRetention;
-    return sameModels && sameVariant && sameRetention
+    bool sameMode = mode == _preselectedMode;
+    return sameModels && sameVariant && sameRetention && sameMode
         ? ModelChoice.Unchanged // opened on this choice, still on it
-        : ModelChoice.Pinned(entries, variant, retention);
+        : ModelChoice.Pinned(entries, variant, retention, mode);
   }
 
   /// <summary>True when two ordered lists name the same (model, vendor) pairs in the same
@@ -967,6 +979,7 @@ internal sealed partial class ModelSettingsViewModel : ObservableObject
       // tradeoff they just moved away from.
       _live.Entries = modelChoice.Entries;
       _live.ModelVariant = modelChoice.Variant;
+      _live.ModelListMode = modelChoice.Mode;
     }
 
     // The retention tier is a KNOB, not a tri-state choice: the dialog always shows the

@@ -1,17 +1,17 @@
 namespace eThangAgent.ModelDomain;
 
-/// <summary>The five routing variants the model domain offers. Three are expressed as a SUFFIX
+/// <summary>The four routing variants the model domain offers. Two are expressed as a SUFFIX
 ///     on the model id rather than as a routing object (see
 ///     <see href="https://openrouter.ai/docs/guides/routing/model-variants/overview"/>);
-///     <see cref="CacheFloor"/> and <see cref="Cheapest"/> have no documented suffix and travel
-///     on the request body as a <c>provider.order</c> list instead.
+///     <see cref="Cheapest"/> has no documented suffix and travels on the request body as a
+///     <c>provider.order</c> list instead.
 ///     <para>WHY THIS REPLACES THE PROVIDER PICKER: the provider/endpoint surface asked the
 ///     user to compare dozens of rows on price, latency, uptime, and cache economics before a
 ///     single turn ran — a decision the harness had already measured and could rank. What the
 ///     user actually wants to say is the one thing measurement cannot infer: <em>give me speed
 ///     when it matters</em> or <em>give me the floor price</em>. OpenRouter publishes exactly
-///     those intents as routing variants, so the decision collapses to a short list — three
-///     carried in the model id itself and the orders carried in the request body.</para>
+///     those intents as routing variants, so the decision collapses to a short list — two
+///     carried in the model id itself and the order carried in the request body.</para>
 ///     <para>THE SUFFIX IS PURE ROUTING, NOT A PROVIDER PIN: <c>:nitro</c> sorts the model's
 ///     whole eligible pool by throughput and admits priority-tier endpoints; <c>:floor</c>
 ///     sorts by price and admits flex-tier endpoints. Neither narrows the pool to one
@@ -34,18 +34,10 @@ public enum ModelVariant
   ///     bill at their discounted rate.</summary>
   Floor,
 
-  /// <summary><c>Cache Floor</c> — orders the model's endpoints by the provider's advertised
-  ///     cache-read price, ascending, and admits flex-tier endpoints so a discounted flex
-  ///     endpoint can compete. No suffix exists for it, so it travels on the request body as a
-  ///     <c>provider.order</c> list rather than on the model id (see
-  ///     <see cref="ModelVariants.Suffix"/>).</summary>
-  CacheFloor,
-
   /// <summary><c>Cheapest</c> — orders the model's endpoints by total cost per input token at
   ///     this workspace's measured usage: the advertised input, output and cache-read rates
-  ///     combined with a cache-hit rate and an output/input ratio. Like
-  ///     <see cref="CacheFloor"/> it has no suffix and travels on the request body as a
-  ///     <c>provider.order</c> list.</summary>
+  ///     combined with a cache-hit rate and an output/input ratio. It has no suffix and travels
+  ///     on the request body as a <c>provider.order</c> list.</summary>
   Cheapest,
 }
 
@@ -57,7 +49,7 @@ public enum ModelVariant
 ///     (<c>vendor/model:free</c> is a PRICING suffix, not a routing variant) is part of the
 ///     model id and is never consumed — stripping it would silently retarget the request to a
 ///     different product.</para>
-///     <para>NOT EVERY VARIANT IS A SUFFIX: <see cref="ModelVariant.CacheFloor"/> has no
+///     <para>NOT EVERY VARIANT IS A SUFFIX: <see cref="ModelVariant.Cheapest"/> has no
 ///     documented suffix, so <see cref="Suffix"/> returns empty for it and its wire form is the
 ///     request body. The suffix functions stay total over the enum so no caller needs a special
 ///     case.</para></summary>
@@ -69,20 +61,18 @@ public static class ModelVariants
   /// <summary>The variants in the order the picker offers them: the default first, then the
   ///     variants the user actually chooses between.</summary>
   public static IReadOnlyList<ModelVariant> All { get; } =
-      [ModelVariant.Standard, ModelVariant.Nitro, ModelVariant.Floor, ModelVariant.CacheFloor,
-          ModelVariant.Cheapest];
+      [ModelVariant.Standard, ModelVariant.Nitro, ModelVariant.Floor, ModelVariant.Cheapest];
 
   /// <summary>The suffix OpenRouter documents for this variant: empty for
-  ///     <see cref="ModelVariant.Standard"/>, <see cref="ModelVariant.CacheFloor"/> and
-  ///     <see cref="ModelVariant.Cheapest"/>, whose wire forms are the bare model id. Neither
-  ///     order variant has a documented suffix, so both travel on the request body instead.
+  ///     <see cref="ModelVariant.Standard"/> and <see cref="ModelVariant.Cheapest"/>, whose wire
+  ///     forms carry the bare model id. The order variant has no documented suffix, so it
+  ///     travels on the request body instead.
   ///     </summary>
   public static string Suffix(ModelVariant variant) => variant switch
   {
     ModelVariant.Standard => string.Empty,
     ModelVariant.Nitro => NitroSuffix,
     ModelVariant.Floor => FloorSuffix,
-    ModelVariant.CacheFloor => string.Empty,
     ModelVariant.Cheapest => string.Empty,
     _ => throw Unhandled(variant),
   };
@@ -114,7 +104,6 @@ public static class ModelVariants
       ModelVariant.Standard => modelId,
       ModelVariant.Nitro => modelId[..^NitroSuffix.Length],
       ModelVariant.Floor => modelId[..^FloorSuffix.Length],
-      ModelVariant.CacheFloor => modelId,
       ModelVariant.Cheapest => modelId,
       _ => modelId,
     };
@@ -122,9 +111,8 @@ public static class ModelVariants
 
   /// <summary>The variant an id carries, or <see cref="ModelVariant.Standard"/> when it
   ///     carries none. Only a TRAILING documented suffix counts.
-  ///     <para>NO ARM FOR <see cref="ModelVariant.CacheFloor"/> OR <see cref="ModelVariant.Cheapest"/>:
-  ///     neither has a suffix, so no model id can carry one and such an id reads back as
-  ///     Standard — the final arm covers both.</para>
+  ///     <para>NO ARM FOR <see cref="ModelVariant.Cheapest"/>: it has no suffix, so no model id
+  ///     can carry one and such an id reads back as Standard — the final arm covers it.</para>
   ///     </summary>
   public static ModelVariant FromModelId(string modelId)
   {
@@ -146,10 +134,30 @@ public static class ModelVariants
     ModelVariant.Standard => "Standard",
     ModelVariant.Nitro => "Nitro",
     ModelVariant.Floor => "Floor",
-    ModelVariant.CacheFloor => "Cache Floor",
     ModelVariant.Cheapest => "Cheapest",
     _ => throw Unhandled(variant),
   };
+
+  /// <summary>The retired name the Cache Floor variant was stored under. A stored value carrying
+  ///     it restores as <see cref="ModelVariant.Cheapest"/>.</summary>
+  public const string RetiredCacheFloorName = "CacheFloor";
+
+  /// <summary>Reads a stored variant name, accepting a defined member of this build's enum
+  ///     (case-insensitively) and the retired Cache Floor name, which restores as
+  ///     <see cref="ModelVariant.Cheapest"/>. Any other text is refused with false.</summary>
+  /// <param name="stated">The stored variant name.</param>
+  /// <param name="variant">The variant the name names.</param>
+  public static bool TryParseName(string? stated, out ModelVariant variant)
+  {
+    string trimmed = stated?.Trim() ?? string.Empty;
+    if (string.Equals(trimmed, RetiredCacheFloorName, StringComparison.OrdinalIgnoreCase))
+    {
+      variant = ModelVariant.Cheapest;
+      return true;
+    }
+
+    return Enum.TryParse(trimmed, ignoreCase: true, out variant) && Enum.IsDefined(variant);
+  }
 
   /// <summary>The refusal for a member this build does not know. Written once so both switches
   ///     state the same consequence: an unhandled variant would silently put a request on the

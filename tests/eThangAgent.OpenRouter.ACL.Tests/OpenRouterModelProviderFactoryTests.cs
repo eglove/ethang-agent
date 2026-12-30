@@ -36,7 +36,7 @@ public class OpenRouterModelProviderFactoryTests
   }
 
   [Fact]
-  public async Task Create_CacheFloor_UsesCatalogForChildProvider()
+  public async Task Create_Cheapest_UsesCatalogForChildProvider()
   {
     string? body = null;
     FakeHttpMessageHandler handler = new(async request =>
@@ -52,7 +52,7 @@ public class OpenRouterModelProviderFactoryTests
     OpenRouterModelProviderFactory factory = new(new OpenRouterConfiguration("test-key", BaseUrl),
         http, new Catalog([endpoint]));
     ModelConfig config = ModelConfig.Create("mock/sub-model", 128, 0.7f, 4096,
-        variant: ModelVariant.CacheFloor).Value!;
+        variant: ModelVariant.Cheapest).Value!;
 
     Result<ModelResponse> result = await factory.Create(config).SendAsync(config,
         new ModelRequest([new Message(Role.User, "hi", DateTimeOffset.UtcNow)]),

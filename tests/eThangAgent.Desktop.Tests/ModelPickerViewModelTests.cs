@@ -63,6 +63,15 @@ public class ModelPickerViewModelTests
   private static void SelectRow(ModelPickerViewModel vm, string modelId)
       => vm.SelectedModel = vm.SelectedModels.First(row => row.ModelId == modelId);
 
+  /// <summary>Feeds a catalog row's model and vendor to the section the way the chooser's Use
+  ///     returns them.</summary>
+  private static void AddCatalogRow(ModelPickerViewModel vm, string modelId)
+  {
+    SelectCatalogRow(vm, modelId);
+    ModelPickerRow row = vm.SelectedRow!;
+    vm.AddPicked(new ModelSelectionEntry(row.ModelId!, row.Vendor));
+  }
+
   // ── behaviour 1: the selection opens as a numbered list in order ───────────
 
   [Fact]
@@ -107,8 +116,7 @@ public class ModelPickerViewModelTests
   {
     ModelPickerViewModel vm = await LoadAsync([Entry(), Entry(modelId: Beta)], [Model]).ConfigureAwait(true);
 
-    SelectCatalogRow(vm, Beta);
-    vm.AddModelCommand.Execute(null);
+    AddCatalogRow(vm, Beta);
 
     Assert.Equal([Model, Beta], vm.SelectedModels.Select(row => row.ModelId));
     Assert.Equal([1, 2], vm.SelectedModels.Select(row => row.Position));
@@ -120,8 +128,7 @@ public class ModelPickerViewModelTests
   {
     ModelPickerViewModel vm = await LoadAsync([Entry(), Entry(modelId: Beta)], [Beta]).ConfigureAwait(true);
 
-    SelectCatalogRow(vm, Beta);
-    vm.AddModelCommand.Execute(null);
+    AddCatalogRow(vm, Beta);
 
     _ = Assert.Single(vm.SelectedModels); // unchanged
     Assert.Contains(Beta, vm.SelectionError!, StringComparison.Ordinal);
@@ -136,8 +143,7 @@ public class ModelPickerViewModelTests
         [Entry(), Entry(modelId: Beta), Entry(modelId: "gamma/model"), Entry(modelId: "delta/model")],
         [Model, Beta, "gamma/model"]).ConfigureAwait(true);
 
-    SelectCatalogRow(vm, "delta/model");
-    vm.AddModelCommand.Execute(null);
+    AddCatalogRow(vm, "delta/model");
 
     Assert.Equal([Model, Beta, "gamma/model", "delta/model"],
         vm.SelectedModels.Select(row => row.ModelId));
@@ -155,8 +161,7 @@ public class ModelPickerViewModelTests
     ModelPickerViewModel vm = await LoadAsync(
         [.. catalog.Select(id => Entry(modelId: id))], [.. catalog.Take(8)]).ConfigureAwait(true);
 
-    SelectCatalogRow(vm, "iota/model");
-    vm.AddModelCommand.Execute(null);
+    AddCatalogRow(vm, "iota/model");
 
     Assert.Equal(catalog, vm.SelectedModels.Select(row => row.ModelId));
     Assert.Equal([1, 2, 3, 4, 5, 6, 7, 8, 9], vm.SelectedModels.Select(row => row.Position));
@@ -180,19 +185,28 @@ public class ModelPickerViewModelTests
   // ── behaviour 3: adding with nothing selected does nothing, silently ───────
 
   [Fact]
-  public async Task Adding_WithNothingSelectedInTheCatalog_DoesNothing_AndRaisesNoError()
+  public async Task AddModelCommand_RaisesTheAddRequest_SoTheHostOpensTheChooser()
   {
-    // A saved model the catalog does not list leaves the search box with nothing selected, which
-    // is the state this behaviour is about.
-    ModelPickerViewModel vm = await LoadAsync([Entry(), Entry(modelId: Beta)], ["gone/model"])
-        .ConfigureAwait(true);
-    Assert.Null(vm.SelectedRow);
+    ModelPickerViewModel vm = await LoadAsync([Entry()], [Model]).ConfigureAwait(true);
+    int requests = 0;
+    vm.AddModelRequested += (_, _) => requests++;
 
     vm.AddModelCommand.Execute(null);
 
+    Assert.Equal(1, requests);
+    _ = Assert.Single(vm.SelectedModels); // the command itself changes nothing
+  }
+
+  [Fact]
+  public async Task ACancelledPick_LeavesTheListUnchanged_AndRaisesNoError()
+  {
+    ModelPickerViewModel vm = await LoadAsync([Entry(), Entry(modelId: Beta)], [Model])
+        .ConfigureAwait(true);
+
+    vm.AddPicked(null);
+
     _ = Assert.Single(vm.SelectedModels);
     Assert.Null(vm.SelectionError);
-    Assert.False(vm.AddModelCommand.CanExecute(null));
   }
 
   // ── behaviour 4: move swaps neighbours and renumbers; the ends are no-ops ──
@@ -430,15 +444,14 @@ public class ModelPickerViewModelTests
   // ── the catalog list keeps its own selection and its other behavior ───────
 
   [Fact]
-  public async Task Adding_DoesNotClearTheCatalogListsSelection_SoSeveralCanBeAddedInARow()
+  public async Task Picking_TheSameModelTwice_RefusesTheSecondAdd_AndNamesIt()
   {
     ModelPickerViewModel vm = await LoadAsync(
         [Entry(), Entry(modelId: Beta), Entry(modelId: "gamma/model")], [Model]).ConfigureAwait(true);
 
-    SelectCatalogRow(vm, Beta);
-    vm.AddModelCommand.Execute(null);
+    AddCatalogRow(vm, Beta);
     Assert.Equal(Beta, vm.SelectedRow?.ModelId);
-    vm.AddModelCommand.Execute(null); // the same row is still selected, and now refused as a duplicate
+    AddCatalogRow(vm, Beta);
 
     Assert.Contains(Beta, vm.SelectionError!, StringComparison.Ordinal);
   }
@@ -468,18 +481,17 @@ public class ModelPickerViewModelTests
     ModelPickerViewModel vm = CreateVm([Entry()]);
 
     Assert.Equal(
-        [ModelVariant.Standard, ModelVariant.Nitro, ModelVariant.Floor, ModelVariant.CacheFloor,
-            ModelVariant.Cheapest],
+        [ModelVariant.Standard, ModelVariant.Nitro, ModelVariant.Floor, ModelVariant.Cheapest],
         vm.VariantOptions.Select(o => o.Variant));
   }
 
   [Fact]
-  public void VariantCaption_NamesCacheFloorAndItsMechanism()
+  public void VariantCaption_NoLongerOffersCacheFloor()
   {
     string caption = ModelPickerViewModel.VariantCaption;
 
-    Assert.Contains("Cache Floor", caption, StringComparison.Ordinal);
-    Assert.Contains("cache-read", caption, StringComparison.Ordinal);
+    Assert.DoesNotContain("Cache Floor", caption, StringComparison.Ordinal);
+    Assert.Contains("Cheapest", caption, StringComparison.Ordinal);
   }
 
   [Fact]
@@ -631,8 +643,8 @@ public class ModelPickerViewModelTests
   [Fact]
   public void VariantCaption_NamesCheapestAndWhatItTrades()
   {
-    // The caption is ONE static string stating what every option trades, so Cheapest's sentence
-    // is appended to it rather than replacing what Cache Floor's says.
+    // The caption is ONE static string stating what every option trades, including Cheapest's
+    // cost order.
     string caption = ModelPickerViewModel.VariantCaption;
 
     Assert.Contains("Cheapest orders them by total cost at this workspace's measured usage", caption,
@@ -645,10 +657,9 @@ public class ModelPickerViewModelTests
   [InlineData(ModelVariant.Standard)]
   [InlineData(ModelVariant.Nitro)]
   [InlineData(ModelVariant.Floor)]
-  [InlineData(ModelVariant.CacheFloor)]
-  public void CheapestSentence_IsAbsentOnTheOtherFourVariants(ModelVariant variant)
+  public void CheapestSentence_IsAbsentOnTheOtherVariants(ModelVariant variant)
   {
-    // The other four carry no cost projection to explain, and an empty line under the caption
+    // The other variants carry no cost projection to explain, and an empty line under the caption
     // would read as a missing measurement.
     ModelPickerViewModel vm = CreateVm([Entry()], [Model], variant);
 
@@ -804,5 +815,66 @@ public class ModelPickerViewModelTests
     vm.SelectedVariantOption = vm.VariantOptions.First(option => option.Variant == ModelVariant.Standard);
 
     Assert.Null(vm.CheapestSentence);
+  }
+
+  // ── the list mode: Priority or Round Robin ────────────────────────────────
+
+  [Fact]
+  public void ModeOptions_OfferPriorityThenRoundRobin_AndDefaultToPriority()
+  {
+    ModelPickerViewModel vm = CreateVm([Entry()], [Model]);
+
+    Assert.Equal([ModelListMode.Priority, ModelListMode.RoundRobin],
+        vm.ModeOptions.Select(option => option.Mode));
+    Assert.Equal(["Priority", "Round Robin"], vm.ModeOptions.Select(option => option.DisplayName));
+    Assert.Equal(ModelListMode.Priority, vm.Mode);
+    Assert.Contains("first model", vm.ModeCaption, StringComparison.Ordinal);
+    Assert.Equal(ModelListMode.Priority, vm.CurrentSelection().Mode);
+  }
+
+  [Fact]
+  public void RoundRobinMode_IsPreSelected_AndItsCaptionStatesTheRotation()
+  {
+    ModelPickerViewModel vm = new(
+        (_, _) => Task.FromResult(Result.Success<IReadOnlyList<ModelProviderEntry>>(
+            [Entry(), Entry(modelId: Beta)])),
+        Entries([Model, Beta]), vendors: [ModelVendors.OpenRouter])
+    { Mode = ModelListMode.RoundRobin };
+
+    Assert.Equal(ModelListMode.RoundRobin, vm.Mode);
+    Assert.Contains("next model", vm.ModeCaption, StringComparison.Ordinal);
+    Assert.DoesNotContain("runs first", vm.SelectedModels[0].Detail, StringComparison.Ordinal);
+    Assert.Equal(ModelListMode.RoundRobin, vm.CurrentSelection().Mode);
+  }
+
+  [Fact]
+  public async Task SwitchingToRoundRobin_ReRendersTheRows_AndKeepsTheSelectedRow()
+  {
+    ModelPickerViewModel vm = await LoadAsync([Entry(), Entry(modelId: Beta)], [Model, Beta])
+        .ConfigureAwait(true);
+    SelectRow(vm, Beta);
+    Assert.Contains("runs first", vm.SelectedModels[0].Detail, StringComparison.Ordinal);
+
+    vm.SelectedModeOption = vm.ModeOptions.First(option => option.Mode == ModelListMode.RoundRobin);
+
+    Assert.DoesNotContain("runs first", vm.SelectedModels[0].Detail, StringComparison.Ordinal);
+    Assert.Equal(Beta, vm.SelectedModel?.ModelId);
+  }
+
+  [Fact]
+  public async Task RoundRobinMode_FlagsTheSmallestWindow_AgainstTheLargestInTheList()
+  {
+    ModelPickerViewModel vm = new(
+        (_, _) => Task.FromResult(Result.Success<IReadOnlyList<ModelProviderEntry>>(
+            [Entry(context: 100_000), Entry(modelId: Beta, context: 200_000)])),
+        Entries([Model, Beta]), vendors: [ModelVendors.OpenRouter])
+    { Mode = ModelListMode.RoundRobin };
+    await vm.LoadAsync().ConfigureAwait(true);
+
+    string warning = vm.SelectedModels[0].Warning!;
+    Assert.Contains("100K", warning, StringComparison.Ordinal);
+    Assert.Contains("200K", warning, StringComparison.Ordinal);
+    Assert.Contains(Beta, warning, StringComparison.Ordinal);
+    Assert.Null(vm.SelectedModels[1].Warning);
   }
 };

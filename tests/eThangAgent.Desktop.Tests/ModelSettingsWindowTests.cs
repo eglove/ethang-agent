@@ -109,16 +109,15 @@ public class ModelSettingsWindowTests
     {
       await Dispatcher.UIThread.InvokeAsync(() => { });
     }
+    ComboBox variantBox = window.FindControl<ComboBox>("VariantBox")!;
     window.Close();
 
     Assert.Equal("zeta/model", vm.ModelSection!.SelectedRow?.ModelId);
     // The variant dropdown shows the tradeoff the session committed.
     Assert.Equal(ModelVariant.Nitro, vm.ModelSection.SelectedVariantOption.Variant);
-    // ...and the list the user is looking at actually highlights it. The view-model state
-    // alone is not the claim: the defect was a binding round trip (ItemsSource swap -> the
-    // control clears its selection -> writes null back), so the control is where it has to
-    // be pinned.
-    ListBox list = window.FindControl<ListBox>("ModelList")!;
-    Assert.Same(vm.ModelSection.SelectedRow, list.SelectedItem);
+    // ...and the dropdown the user reads actually highlights it. The view-model state alone is
+    // not the claim: the selection travels through a two-way ComboBox binding, so the control
+    // is where it has to be pinned.
+    Assert.Same(vm.ModelSection.SelectedVariantOption, variantBox.SelectedItem);
   }
 }

@@ -15,7 +15,7 @@ namespace eThangAgent.Desktop.Tests;
 ///     reports a reordered list as Unchanged discards a user's edit, and a reopen that shows
 ///     anything but the stored head runs a model the user did not put first.</para>
 ///     <para>THE 'NO MODEL' BRANCH IS DELETED BEHAVIOUR, not relocated: the picker refuses to
-///     remove the last row and <see cref="ModelSelection.Create(IEnumerable{string}, ModelVariant, RetentionPolicy)"/> refuses an empty
+///     remove the last row and <see cref="ModelSelection.Create(IEnumerable{string}, ModelVariant, RetentionPolicy, ModelListMode)"/> refuses an empty
 ///     collection, so there is no null choice for the save path to substitute a default
 ///     for.</para></summary>
 public class ModelChoicePersistenceTests
@@ -42,8 +42,7 @@ public class ModelChoicePersistenceTests
     ModelSettingsViewModel vm = Settings(live, ["alpha/model", "beta/other"],
         snapshot => captured = snapshot);
     await vm.LoadModelCatalogAsync(TestContext.Current.CancellationToken);
-    vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(r => r.ModelId == "gamma/third");
-    vm.ModelSection.AddModelCommand.Execute(null);
+    vm.ModelSection!.AddPicked(new ModelSelectionEntry("gamma/third", ModelVendors.OpenRouter));
 
     Assert.True(vm.TrySave(out string? error), error);
 
@@ -141,7 +140,7 @@ public class ModelChoicePersistenceTests
 
     (string _, string written) = Assert.Single(store.Writes, w => w.Key == ModelChoiceKey);
     Assert.Equal(
-        /*lang=json,strict*/ """{"Models":["a","b"],"Variant":"Nitro","Retention":"ZeroDataRetention"}""",
+        /*lang=json,strict*/ """{"Models":["a","b"],"Variant":"Nitro","Retention":"ZeroDataRetention","Mode":"Priority"}""",
         written);
     ModelSelection readBack = ModelSelection.Parse(written).Value!;
     Assert.Equal(["a", "b"], readBack.ModelIds());
@@ -303,6 +302,24 @@ public class ModelChoicePersistenceTests
     Assert.Equal("alpha/model", tab.ViewModel.Status.ModelId);
   }
 
+
+  [Fact]
+  public async Task ARoundRobinSave_PersistsTheMode_AndAReopenRestoresIt()
+  {
+    FakePreferenceStore store = new();
+    SessionModelPreferences live = new();
+    MainViewModel shell = CreateShell(store, live);
+    _ = await OpenAsync(shell);
+
+    await shell.ApplyModelChoiceAsync(["a", "b"], ModelVariant.Standard,
+        RetentionPolicy.ZeroDataRetention, ModelListMode.RoundRobin).ConfigureAwait(true);
+
+    ModelSelection stored = ModelSelection.Parse(store.Stored[ModelChoiceKey]).Value!;
+    Assert.Equal(ModelListMode.RoundRobin, stored.Mode);
+    SessionModelPreferences reopened = new();
+    _ = await OpenAsync(CreateShell(new FakePreferenceStore(store.Stored), reopened)).ConfigureAwait(true);
+    Assert.Equal(ModelListMode.RoundRobin, reopened.ModelListMode);
+  }
 
   // ── helpers ───────────────────────────────────────────────────────────────
 

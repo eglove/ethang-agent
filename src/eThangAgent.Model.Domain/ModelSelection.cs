@@ -5,8 +5,8 @@ using eThangAgent.SharedKernel;
 namespace eThangAgent.ModelDomain;
 
 /// <summary>The ordered list of models a session prefers, each paired with the VENDOR that serves
-///     it, plus the one routing variant and the one retention tier that cover the whole list, and
-///     the codec a workspace preference round-trips through.
+///     it, plus the one routing variant, the one retention tier, and the mode that cover the whole
+///     list, and the codec a workspace preference round-trips through.
 ///     <para>THE HEAD IS THE MODEL THAT RUNS AND THE TAIL IS AN ORDERED FALLBACK: the harness
 ///     walks the list one entry at a time and falls through to the next when a model is unavailable.
 ///     Order is therefore part of the value, not a presentation detail — two selections carrying
@@ -26,15 +26,20 @@ namespace eThangAgent.ModelDomain;
 /// <param name="Retention">The retention tier the session routes under. ZDR unless the user
 ///     explicitly loosened it, so a stored value that never mentioned a tier restores as the
 ///     strict one.</param>
+/// <param name="Mode">How each turn walks the list: Priority starts at the first entry every
+///     turn, Round Robin continues the rotation across turns. A stored value that never mentioned
+///     a mode restores as Priority.</param>
 public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
     ModelVariant Variant = ModelVariant.Standard,
-    RetentionPolicy Retention = RetentionPolicy.ZeroDataRetention)
+    RetentionPolicy Retention = RetentionPolicy.ZeroDataRetention,
+    ModelListMode Mode = ModelListMode.Priority)
 {
   private const string ModelsMember = "Models";
   private const string ModelIdMember = "ModelId";
   private const string ProviderMember = "Provider";
   private const string VariantMember = "Variant";
   private const string RetentionMember = "Retention";
+  private const string ModeMember = "Mode";
   private const string ZeroDataRetentionMember = "ZeroDataRetention";
   private const string InvalidChoiceCode = "InvalidModelChoice";
 
@@ -54,6 +59,7 @@ public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
       => other is not null
           && Variant == other.Variant
           && Retention == other.Retention
+          && Mode == other.Mode
           && Entries.Count == other.Entries.Count
           && Entries.Zip(other.Entries).All(pair =>
               string.Equals(pair.First.ModelId, pair.Second.ModelId, StringComparison.Ordinal)
@@ -66,6 +72,7 @@ public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
     HashCode hash = new();
     hash.Add(Variant);
     hash.Add(Retention);
+    hash.Add(Mode);
     foreach (ModelSelectionEntry entry in Entries)
     {
       hash.Add(entry.ModelId, StringComparer.Ordinal);
@@ -93,25 +100,29 @@ public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
           ? JsonSerializer.Serialize(new VendorSelectionDocument(
               [.. Entries.Select(entry => new VendorEntryDocument(entry.ModelId, entry.Vendor))],
               Variant.ToString(),
-              Retention.ToString()))
+              Retention.ToString(),
+              Mode.ToString()))
           : JsonSerializer.Serialize(new SelectionDocument(
               [.. Entries.Select(entry => entry.ModelId)],
               Variant.ToString(),
-              Retention.ToString()));
+              Retention.ToString(),
+              Mode.ToString()));
 
   /// <summary>Builds a selection from ids a caller is about to commit, with every entry's vendor
   ///     unset. The path a caller that names no vendor uses.</summary>
   /// <param name="modelIds">The ordered model ids.</param>
   /// <param name="variant">The routing variant covering the whole list.</param>
   /// <param name="retention">The retention tier covering the whole list.</param>
+  /// <param name="mode">How each turn walks the list.</param>
   public static Result<ModelSelection> Create(IEnumerable<string> modelIds,
       ModelVariant variant = ModelVariant.Standard,
-      RetentionPolicy retention = RetentionPolicy.ZeroDataRetention)
+      RetentionPolicy retention = RetentionPolicy.ZeroDataRetention,
+      ModelListMode mode = ModelListMode.Priority)
       => modelIds is null
           ? Result.Failure<ModelSelection>(AtLeastOneModel())
           : Create(
               modelIds.Select(id => new ModelSelectionEntry(id ?? string.Empty)),
-              variant, retention);
+              variant, retention, mode);
 
   /// <summary>Builds a selection from entries a caller is about to commit, refusing anything that
   ///     would put a request on the wire under a model the user did not name. This is the path
@@ -128,15 +139,17 @@ public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
   /// <param name="entries">The ordered model+vendor pairs.</param>
   /// <param name="variant">The routing variant covering the whole list.</param>
   /// <param name="retention">The retention tier covering the whole list.</param>
+  /// <param name="mode">How each turn walks the list.</param>
   public static Result<ModelSelection> Create(IEnumerable<ModelSelectionEntry> entries,
       ModelVariant variant = ModelVariant.Standard,
-      RetentionPolicy retention = RetentionPolicy.ZeroDataRetention)
+      RetentionPolicy retention = RetentionPolicy.ZeroDataRetention,
+      ModelListMode mode = ModelListMode.Priority)
   {
     List<ModelSelectionEntry> trimmed = entries is null ? [] : Trim(entries);
     DomainError? refusal = trimmed.Count == 0 ? AtLeastOneModel() : EntryRefusal(trimmed);
     return refusal is not null
         ? Result.Failure<ModelSelection>(refusal)
-        : Result.Success(new ModelSelection(trimmed, variant, retention));
+        : Result.Success(new ModelSelection(trimmed, variant, retention, mode));
   }
 
   /// <summary>The entries with surrounding whitespace removed from each id and each vendor id.
@@ -245,10 +258,35 @@ public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
     }
 
     Result<ModelVariant> variant = ResolveVariant(StringMember(root, VariantMember), entries.Value);
-    return variant.IsSuccess
-        ? Result.Success(new ModelSelection(entries.Value, variant.Value, tier.Value))
-        : Result.Failure<ModelSelection>(variant.Error);
+    if (!variant.IsSuccess)
+    {
+      return Result.Failure<ModelSelection>(variant.Error);
+    }
+
+    Result<ModelListMode> mode = ResolveMode(StringMember(root, ModeMember));
+    return mode.IsSuccess
+        ? Result.Success(new ModelSelection(entries.Value, variant.Value, tier.Value, mode.Value))
+        : Result.Failure<ModelSelection>(mode.Error);
   }
+
+  /// <summary>The mode a stored document states, or Priority when it states none.
+  ///     <para>AN UNKNOWN MODE IS A FAILURE rather than a silent Priority: it may name a mode a
+  ///     later build added, and substituting one would walk the list differently than the user
+  ///     chose.</para></summary>
+  /// <param name="stated">The mode the document states, or null.</param>
+  private static Result<ModelListMode> ResolveMode(string? stated)
+      => string.IsNullOrWhiteSpace(stated)
+          ? Result.Success(ModelListMode.Priority)
+          : ParsedMode(stated);
+
+  /// <summary>The mode a non-blank stored name refers to, or the refusal naming it.</summary>
+  /// <param name="stated">The stated mode name.</param>
+  private static Result<ModelListMode> ParsedMode(string stated)
+      => ModelListModes.TryParseName(stated, out ModelListMode mode)
+          ? Result.Success(mode)
+          : Result.Failure<ModelListMode>(new DomainError(InvalidChoiceCode,
+              $"the stored model selection names an unknown model list mode '{stated}'; "
+              + "pick the mode again in Model Settings."));
 
   /// <summary>The ordered entries a stored document names, from its <c>Models</c> array when it
   ///     carries one and from its single-choice <c>ModelId</c> member otherwise.
@@ -383,12 +421,12 @@ public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
           ? Result.Success(FromStoredIds(HeadOf(entries)))
           : StatedVariant(stated);
 
-  /// <summary>The router an explicitly stated variant names, requiring a DEFINED member:
-  ///     Enum.TryParse alone would accept "5" and hand back an out-of-range value the domain
-  ///     never defined.</summary>
+  /// <summary>The variant an explicitly stated name refers to, requiring a DEFINED member:
+  ///     Enum.TryParse alone would accept an out-of-range value the domain never defined. The
+  ///     retired Cache Floor name restores as Cheapest.</summary>
   /// <param name="stated">The stated variant name.</param>
   private static Result<ModelVariant> StatedVariant(string stated)
-      => Enum.TryParse(stated, ignoreCase: true, out ModelVariant variant) && Enum.IsDefined(variant)
+      => ModelVariants.TryParseName(stated, out ModelVariant variant)
           ? Result.Success(variant)
           : Result.Failure<ModelVariant>(new DomainError(InvalidChoiceCode,
               $"the stored model selection names an unknown routing variant '{stated}'; "
@@ -492,16 +530,18 @@ public sealed record ModelSelection(IReadOnlyList<ModelSelectionEntry> Entries,
   /// <param name="Models">The ordered model ids.</param>
   /// <param name="Variant">The routing variant name.</param>
   /// <param name="Retention">The retention tier name.</param>
+  /// <param name="Mode">The model list mode name.</param>
   private sealed record SelectionDocument(IReadOnlyList<string> Models, string Variant,
-      string Retention);
+      string Retention, string Mode);
 
   /// <summary>The wire shape a selection that names a vendor writes: <c>Models</c> is the ordered
   ///     list of model entries.</summary>
   /// <param name="Models">The ordered entries.</param>
   /// <param name="Variant">The routing variant name.</param>
   /// <param name="Retention">The retention tier name.</param>
+  /// <param name="Mode">The model list mode name.</param>
   private sealed record VendorSelectionDocument(IReadOnlyList<VendorEntryDocument> Models,
-      string Variant, string Retention);
+      string Variant, string Retention, string Mode);
 
   /// <summary>One entry in the vendor-carrying wire shape. <c>Provider</c> is omitted when no
   ///     vendor was named, so an entry that names none reads as unset rather than as an empty id.

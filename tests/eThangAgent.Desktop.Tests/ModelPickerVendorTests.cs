@@ -71,6 +71,11 @@ public class ModelPickerVendorTests
     return row;
   }
 
+  /// <summary>Feeds a selected catalog row to the section the way the chooser's Use returns it.
+  ///     </summary>
+  private static void AddSelected(ModelPickerViewModel vm, ModelPickerRow row)
+      => vm.AddPicked(new ModelSelectionEntry(row.ModelId!, row.Vendor));
+
   // behaviour 1: every credentialed vendor contributes rows, and each names its vendor
 
   [Fact]
@@ -109,10 +114,8 @@ public class ModelPickerVendorTests
     ModelPickerViewModel vm = await LoadAsync(
         [Entry(Llama, ModelVendors.OpenRouter)], [Entry(Llama, ModelVendors.Cloudflare)]);
 
-    _ = Select(vm, Llama, ModelVendors.OpenRouter);
-    vm.AddModelCommand.Execute(null);
-    _ = Select(vm, Llama, ModelVendors.Cloudflare);
-    vm.AddModelCommand.Execute(null);
+    AddSelected(vm, Select(vm, Llama, ModelVendors.OpenRouter));
+    AddSelected(vm, Select(vm, Llama, ModelVendors.Cloudflare));
 
     Assert.Null(vm.SelectionError);
     Assert.Equal([ModelVendors.OpenRouter, ModelVendors.Cloudflare],
@@ -147,7 +150,7 @@ public class ModelPickerVendorTests
     Assert.False(row.IsAddable);
     Assert.Contains("tool", row.Refusal!, StringComparison.OrdinalIgnoreCase);
 
-    vm.AddModelCommand.Execute(null);
+    AddSelected(vm, row);
 
     Assert.Empty(vm.SelectedModels);
     Assert.Contains("tool", vm.SelectionError!, StringComparison.OrdinalIgnoreCase);
@@ -167,7 +170,7 @@ public class ModelPickerVendorTests
     Assert.Contains("paid plan", row.PaidPlanMarker!, StringComparison.Ordinal);
     Assert.True(row.IsAddable);
 
-    vm.AddModelCommand.Execute(null);
+    AddSelected(vm, row);
 
     Assert.Null(vm.SelectionError);
     Assert.Equal(ModelVendors.Cloudflare, Assert.Single(vm.SelectedModels).Vendor);
@@ -241,9 +244,9 @@ public class ModelPickerVendorTests
     Assert.Equal(7, vm.SelectedModels.Count);
     Assert.Equal([1, 2, 3, 4, 5, 6, 7], vm.SelectedModels.Select(row => row.Position));
 
-    _ = Select(vm, Llama, ModelVendors.Cloudflare);
+    ModelPickerRow added = Select(vm, Llama, ModelVendors.Cloudflare);
     Assert.True(vm.AddModelCommand.CanExecute(null));
-    vm.AddModelCommand.Execute(null);
+    AddSelected(vm, added);
     Assert.Equal(8, vm.SelectedModels.Count);
     Assert.Null(vm.SelectionError);
 
@@ -312,8 +315,7 @@ public class ModelPickerVendorTests
         [Entry(Llama, ModelVendors.Cloudflare)],
         [new ModelSelectionEntry(Chat, ModelVendors.OpenRouter)]).ConfigureAwait(true);
 
-    _ = Select(vm, Llama, ModelVendors.Cloudflare);
-    vm.AddModelCommand.Execute(null);
+    AddSelected(vm, Select(vm, Llama, ModelVendors.Cloudflare));
 
     ModelSelection selection = vm.CurrentSelection();
     Assert.Equal([ModelVendors.OpenRouter, ModelVendors.Cloudflare],

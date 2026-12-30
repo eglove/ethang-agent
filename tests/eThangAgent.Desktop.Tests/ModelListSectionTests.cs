@@ -9,11 +9,11 @@ using eThangAgent.TestSupport;
 
 namespace eThangAgent.Desktop.Tests;
 
-/// <summary>The rendered Model section: the numbered list, its three buttons, and the catalog list
-///     that feeds it. The view-model's own state is not the claim here - these tests read the
-///     CONTROLS, because the defects this section has had were binding round trips (an ItemsSource
-///     swap clearing a selection, a button whose CanExecute never requeries) rather than mistakes in
-///     the view-model.</summary>
+/// <summary>The rendered Model section: the numbered list, its buttons, and the mode dropdown.
+///     The view-model's own state is not the claim here - these tests read the CONTROLS, because
+///     the defects this section has had were binding round trips (an ItemsSource swap clearing a
+///     selection, a button whose CanExecute never requeries) rather than mistakes in the
+///     view-model.</summary>
 [Trait("Category", "Process")]
 public class ModelListSectionTests
 {
@@ -64,21 +64,40 @@ public class ModelListSectionTests
   }
 
   [AvaloniaFact]
-  public async Task TheAddButton_IsDisabledUntilTheCatalogHasASelection()
+  public async Task TheAddButton_IsAlwaysEnabled_AndRaisesTheAddRequest()
   {
-    // The section opens with a saved model the catalog does not list, so the catalog list has
-    // nothing selected - the state the add button has to be disabled in.
+    // The button opens the model chooser, so it is actionable with any list, and the request is
+    // what the window answers by showing the chooser.
     ModelSettingsViewModel vm = Settings("gone/model");
     Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
     Button add = window.FindControl<Button>("AddModelButton")!;
-    bool beforeSelection = add.IsEffectivelyEnabled;
-    vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(row => row.ModelId == Beta);
+    int requests = 0;
+    vm.ModelSection!.AddModelRequested += (_, _) => requests++;
+    bool enabled = add.IsEffectivelyEnabled;
+    add.Command!.Execute(null);
     await Dispatcher.UIThread.InvokeAsync(() => { });
-    bool afterSelection = add.IsEffectivelyEnabled;
     window.Close();
 
-    Assert.False(beforeSelection, "nothing is selected in the catalog, so there is nothing to add");
-    Assert.True(afterSelection, "the add button must enable once a catalog row is selected");
+    Assert.True(enabled);
+    Assert.Equal(1, requests);
+  }
+
+  [AvaloniaFact]
+  public async Task PickingAModel_AppendsANumberedRowToTheRenderedList()
+  {
+    // The chooser's Use returns a model and vendor; the section appends it last and the rendered
+    // list is where the user reads the order.
+    ModelSettingsViewModel vm = Settings(Alpha);
+    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
+    vm.ModelSection!.AddPicked(new ModelSelectionEntry(Beta, ModelVendors.OpenRouter));
+    await Dispatcher.UIThread.InvokeAsync(() => { });
+    ListBox list = window.FindControl<ListBox>("SelectedModelList")!;
+    int rows = list.ItemCount;
+    string[] rendered = [.. vm.ModelSection.SelectedModels.Select(row => $"{row.Position}:{row.ModelId}")];
+    window.Close();
+
+    Assert.Equal(2, rows);
+    Assert.Equal([$"1:{Alpha}", $"2:{Beta}"], rendered);
   }
 
   [AvaloniaFact]
@@ -88,8 +107,7 @@ public class ModelListSectionTests
     // controls: a command the window cannot find is a button that does nothing, silently.
     ModelSettingsViewModel vm = Settings(Alpha, Beta);
     Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
-    vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(row => row.ModelId == Beta);
-    vm.ModelSection.SelectedModel = vm.ModelSection.SelectedModels[1];
+    vm.ModelSection!.SelectedModel = vm.ModelSection.SelectedModels[1];
     await Dispatcher.UIThread.InvokeAsync(() => { });
     Button add = window.FindControl<Button>("AddModelButton")!;
     Button up = window.FindControl<Button>("MoveUpButton")!;
@@ -101,26 +119,6 @@ public class ModelListSectionTests
     Assert.Same(vm.ModelSection.MoveUpCommand, up.Command);
     Assert.Same(vm.ModelSection.MoveDownCommand, down.Command);
     Assert.Same(vm.ModelSection.RemoveModelCommand, remove.Command);
-  }
-
-  [AvaloniaFact]
-  public async Task AddingACatalogModel_AppendsANumberedRowToTheRenderedList()
-  {
-    // The rendered list is where the user reads the order, so the row count and the numbering are
-    // asserted on the control, not only on the view-model.
-    ModelSettingsViewModel vm = Settings(Alpha);
-    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
-    vm.ModelSection!.SelectedRow = vm.ModelSection.FilteredRows.First(row => row.ModelId == Beta);
-    await Dispatcher.UIThread.InvokeAsync(() => { });
-    window.FindControl<Button>("AddModelButton")!.Command!.Execute(null);
-    await Dispatcher.UIThread.InvokeAsync(() => { });
-    ListBox list = window.FindControl<ListBox>("SelectedModelList")!;
-    int rows = list.ItemCount;
-    string[] rendered = [.. vm.ModelSection.SelectedModels.Select(row => $"{row.Position}:{row.ModelId}")];
-    window.Close();
-
-    Assert.Equal(2, rows);
-    Assert.Equal([$"1:{Alpha}", $"2:{Beta}"], rendered);
   }
 
   [AvaloniaFact]
@@ -143,25 +141,47 @@ public class ModelListSectionTests
   }
 
   [AvaloniaFact]
-  public async Task EveryControlTheSectionOffers_IsReachableInTheWindow()
+  public async Task EveryControlTheSectionOffers_IsReachableInTheWindow_AndTheEmbeddedChooserIsGone()
   {
-    // Nothing the section already offered may be hidden by the numbered list: the catalog search, the
-    // catalog list, the numbered list, both dropdowns with their captions, and the load-error line all
-    // stay, and the whole form is inside the window's scroll viewer so no fixed height can hide them.
+    // The numbered list fills the card, the add button opens the shared chooser, and the mode
+    // dropdown sits beside the list. The old right-hand catalog search and list are removed; the
+    // whole form stays inside the window's scroll viewer so no fixed height can hide anything.
     ModelSettingsViewModel vm = Settings(Alpha);
     Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
     string[] required =
     [
-      "SelectedModelList", "ModelSearchBox", "ModelList", "AddModelButton",
-      "MoveUpButton", "MoveDownButton", "RemoveModelButton",
-      "VariantBox", "VariantCaptionLine", "CheapestSentenceLine", "RetentionBox",
-      "RetentionCaptionLine", "LoadErrorLine",
+      "SelectedModelList", "AddModelButton", "MoveUpButton", "MoveDownButton", "RemoveModelButton",
+      "ModeBox", "ModeCaptionLine", "VariantBox", "VariantCaptionLine", "CheapestSentenceLine",
+      "RetentionBox", "RetentionCaptionLine", "LoadErrorLine",
     ];
     List<string> missing = [.. required.Where(name => window.FindControl<Control>(name) is null)];
+    bool chooserGone = window.FindControl<Control>("ModelSearchBox") is null
+        && window.FindControl<Control>("ModelList") is null;
     bool scrollable = window.GetVisualDescendants().OfType<ScrollViewer>().Any();
     window.Close();
 
     Assert.Empty(missing);
+    Assert.True(chooserGone, "the right-side catalog chooser must no longer be in the window");
     Assert.True(scrollable, "the form must stay inside a scroll viewer so a small window cannot hide it");
+  }
+
+  [AvaloniaFact]
+  public async Task TheModeDropdown_OffersBothModes_AndUpdatesItsCaption()
+  {
+    ModelSettingsViewModel vm = Settings(Alpha);
+    Views.SettingsHubWindow window = await ShowAsync(vm).ConfigureAwait(true);
+    ComboBox box = window.FindControl<ComboBox>("ModeBox")!;
+    TextBlock caption = window.FindControl<TextBlock>("ModeCaptionLine")!;
+    string[] modes = [.. vm.ModelSection!.ModeOptions.Select(option => option.DisplayName)];
+    vm.ModelSection.SelectedModeOption = vm.ModelSection.ModeOptions
+        .First(option => option.Mode == ModelListMode.RoundRobin);
+    await Dispatcher.UIThread.InvokeAsync(() => { });
+    string captionText = caption.Text ?? string.Empty;
+    object? selected = box.SelectedItem;
+    window.Close();
+
+    Assert.Equal(["Priority", "Round Robin"], modes);
+    Assert.Same(vm.ModelSection.SelectedModeOption, selected);
+    Assert.Contains("next model", captionText, StringComparison.Ordinal);
   }
 }

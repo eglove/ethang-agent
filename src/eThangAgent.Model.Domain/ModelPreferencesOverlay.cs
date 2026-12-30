@@ -28,10 +28,10 @@ public static class ModelPreferencesOverlay
 
   /// <summary>Carries the session's routing variant onto the config: the VARIANT FIELD plus
   ///     the wire model id, which is only one of the variant's spellings.
-  ///     <para>THE FIELD IS THE DECISION AND THE SUFFIX IS ONE OF ITS WIRE FORMS. Three variants
-  ///     are expressed as a suffix on the model id; <see cref="ModelVariant.CacheFloor"/> has no
+  ///     <para>THE FIELD IS THE DECISION AND THE SUFFIX IS ONE OF ITS WIRE FORMS. Two variants
+  ///     are expressed as a suffix on the model id; <see cref="ModelVariant.Cheapest"/> has no
   ///     documented suffix and travels on the request body as a provider order the ACL computes.
-  ///     Writing only the suffix would therefore drop a Cache Floor choice silently before the
+  ///     Writing only the suffix would therefore drop a Cheapest choice silently before the
   ///     request was ever built, so the field is what survives that trip and the ACL reads it to
   ///     decide whether a provider block is needed. <see cref="ModelVariants.ApplyTo"/> is
   ///     <c>BaseOf + Suffix</c>, so it strips any existing suffix first and appends nothing for a
@@ -57,7 +57,7 @@ public static class ModelPreferencesOverlay
     }
 
     // THE VARIANT IS CARRIED AS A FIELD; the suffix is only one of its wire spellings.
-    // ApplyTo is BaseOf + Suffix, so a variant with no documented suffix (Cache Floor) strips
+    // ApplyTo is BaseOf + Suffix, so a variant with no documented suffix (Cheapest) strips
     // any existing suffix and appends nothing - the base id. Nitro and Floor keep their
     // documented suffixes so the provider's own sorting still applies to them. The ACL reads
     // Variant to decide whether a provider block is needed.

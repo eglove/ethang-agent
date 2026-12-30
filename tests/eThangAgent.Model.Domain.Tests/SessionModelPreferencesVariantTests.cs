@@ -102,29 +102,29 @@ public class SessionModelPreferencesVariantTests
   }
 
   [Fact]
-  public void ACacheFloorPreference_CarriesTheVariantAndLeavesTheModelIdBare()
+  public void ACheapestPreference_CarriesTheVariantAndLeavesTheModelIdBare()
   {
     SessionModelPreferences prefs = new()
     {
       ModelIds = ["alpha/model"],
-      ModelVariant = ModelVariant.CacheFloor,
+      ModelVariant = ModelVariant.Cheapest,
     };
 
     ModelConfig applied = ModelPreferencesOverlay.Apply(Config("alpha/model"), prefs);
 
     Assert.Equal("alpha/model", applied.ModelId);
-    Assert.Equal(ModelVariant.CacheFloor, applied.Variant);
+    Assert.Equal(ModelVariant.Cheapest, applied.Variant);
   }
 
   [Fact]
-  public void ACacheFloorPreference_StripsAPreviouslyWrittenSuffix()
+  public void ACheapestPreference_StripsAPreviouslyWrittenSuffix()
   {
-    // Switching from nitro to Cache Floor must not leave :nitro on the wire, which would keep
-    // routing on throughput while the dropdown reported a cache-read preference.
+    // Switching from nitro to Cheapest must not leave :nitro on the wire, which would keep
+    // routing on throughput while the dropdown reported a Cheapest preference.
     SessionModelPreferences prefs = new()
     {
       ModelIds = ["alpha/model"],
-      ModelVariant = ModelVariant.CacheFloor,
+      ModelVariant = ModelVariant.Cheapest,
     };
 
     Assert.Equal("alpha/model", ModelPreferencesOverlay.Apply(Config("alpha/model:nitro"), prefs).ModelId);
@@ -158,5 +158,67 @@ public class SessionModelPreferencesVariantTests
 
     Assert.Equal("alpha/model", applied.ModelId);
     Assert.Equal(ModelVariant.Standard, applied.Variant);
+  }
+
+  /// <summary>An incoming carrier that states the same list and mode leaves the live rotation
+  ///     position where it is, so a per-turn copy never resets the rotation.</summary>
+  [Fact]
+  public void CopyFrom_KeepsTheRotationPosition_WhenTheListAndModeAreTheSame()
+  {
+    SessionModelPreferences live = new()
+    {
+      Entries = [new ModelSelectionEntry("alpha/model")],
+      ModelListMode = ModelListMode.RoundRobin,
+      RoundRobinNextIndex = 1,
+    };
+    SessionModelPreferences incoming = new()
+    {
+      Entries = [new ModelSelectionEntry("alpha/model")],
+      ModelListMode = ModelListMode.RoundRobin,
+    };
+
+    live.CopyFrom(incoming);
+
+    Assert.Equal(1, live.RoundRobinNextIndex);
+  }
+
+  [Fact]
+  public void CopyFrom_ResetsTheRotation_WhenTheListChanges()
+  {
+    SessionModelPreferences live = new()
+    {
+      Entries = [new ModelSelectionEntry("alpha/model"), new ModelSelectionEntry("beta/other")],
+      ModelListMode = ModelListMode.RoundRobin,
+      RoundRobinNextIndex = 1,
+    };
+    SessionModelPreferences incoming = new()
+    {
+      Entries = [new ModelSelectionEntry("alpha/model")],
+      ModelListMode = ModelListMode.RoundRobin,
+    };
+
+    live.CopyFrom(incoming);
+
+    Assert.Equal(0, live.RoundRobinNextIndex);
+  }
+
+  [Fact]
+  public void CopyFrom_ResetsTheRotation_WhenTheModeChanges()
+  {
+    SessionModelPreferences live = new()
+    {
+      Entries = [new ModelSelectionEntry("alpha/model")],
+      ModelListMode = ModelListMode.RoundRobin,
+      RoundRobinNextIndex = 1,
+    };
+    SessionModelPreferences incoming = new()
+    {
+      Entries = [new ModelSelectionEntry("alpha/model")],
+      ModelListMode = ModelListMode.Priority,
+    };
+
+    live.CopyFrom(incoming);
+
+    Assert.Equal(0, live.RoundRobinNextIndex);
   }
 }

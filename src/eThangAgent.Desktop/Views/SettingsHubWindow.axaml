@@ -87,67 +87,44 @@
             <Border Classes="card">
               <StackPanel Spacing="10">
                 <TextBlock Classes="section-title" Text="Model selection"/>
-                <TextBlock Classes="muted" Text="Entry 1 runs; the rest are ordered backups, tried in this order. Each row names the vendor that serves it."/>
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
-                  <StackPanel Grid.Column="0" Spacing="6">
-                    <TextBlock Classes="field-label" Text="Your models"/>
-                    <ListBox x:Name="SelectedModelList" ItemsSource="{Binding Model.ModelSection.SelectedModels}"
-                             SelectedItem="{Binding Model.ModelSection.SelectedModel}" MinHeight="150" MaxHeight="240">
-                      <ListBox.ItemTemplate>
-                        <DataTemplate x:DataType="vm:SelectedModelRow">
-                          <StackPanel Margin="2,4">
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                              <TextBlock Text="{Binding Position}" FontWeight="SemiBold" MinWidth="16"/>
-                              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
-                            </StackPanel>
-                            <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="12"/>
-                            <TextBlock Text="{Binding Warning}" Foreground="OrangeRed" FontSize="12" TextWrapping="Wrap"
-                                       IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                <TextBlock Classes="muted" Text="The ordered models this workspace runs, each row naming the vendor that serves it. The mode states how each turn walks the list."/>
+                <StackPanel Spacing="6">
+                  <TextBlock Classes="field-label" Text="Your models"/>
+                  <ListBox x:Name="SelectedModelList" ItemsSource="{Binding Model.ModelSection.SelectedModels}"
+                           SelectedItem="{Binding Model.ModelSection.SelectedModel}" MinHeight="150" MaxHeight="240">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:SelectedModelRow">
+                        <StackPanel Margin="2,4">
+                          <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="{Binding Position}" FontWeight="SemiBold" MinWidth="16"/>
+                            <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
                           </StackPanel>
-                        </DataTemplate>
-                      </ListBox.ItemTemplate>
-                    </ListBox>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <Button x:Name="MoveUpButton" Content="Move up" Command="{Binding Model.ModelSection.MoveUpCommand}"/>
-                      <Button x:Name="MoveDownButton" Content="Move down" Command="{Binding Model.ModelSection.MoveDownCommand}"/>
-                      <Button x:Name="RemoveModelButton" Content="Remove" Command="{Binding Model.ModelSection.RemoveModelCommand}"/>
-                    </StackPanel>
-                    <TextBlock Text="{Binding Model.ModelSection.SelectionError}" Foreground="OrangeRed" TextWrapping="Wrap" FontSize="12"
-                               IsVisible="{Binding Model.ModelSection.SelectionError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                          <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="12"/>
+                          <TextBlock Text="{Binding Warning}" Foreground="OrangeRed" FontSize="12" TextWrapping="Wrap"
+                                     IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="AddModelButton" Content="Add to list" Command="{Binding Model.ModelSection.AddModelCommand}"/>
+                    <Button x:Name="MoveUpButton" Content="Move up" Command="{Binding Model.ModelSection.MoveUpCommand}"/>
+                    <Button x:Name="MoveDownButton" Content="Move down" Command="{Binding Model.ModelSection.MoveDownCommand}"/>
+                    <Button x:Name="RemoveModelButton" Content="Remove" Command="{Binding Model.ModelSection.RemoveModelCommand}"/>
                   </StackPanel>
-                  <StackPanel Grid.Column="1" Spacing="6">
-                    <TextBlock Classes="field-label" Text="Add a model"/>
-                    <TextBox x:Name="ModelSearchBox" PlaceholderText="Search models…" Text="{Binding Model.ModelSection.SearchText}"/>
-                    <Panel MinHeight="120">
-                      <ListBox x:Name="ModelList" ItemsSource="{Binding Model.ModelSection.FilteredRows}"
-                               SelectedItem="{Binding Model.ModelSection.SelectedRow}" MinHeight="120" MaxHeight="190">
-                        <ListBox.ItemTemplate>
-                          <DataTemplate x:DataType="vm:ModelPickerRow">
-                            <StackPanel Margin="2,4">
-                              <StackPanel Orientation="Horizontal" Spacing="6">
-                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="PaidPlanMarker" Text="{Binding PaidPlanMarker}" FontSize="11"
-                                           Opacity="0.8" VerticalAlignment="Center"
-                                           IsVisible="{Binding ShowsPaidPlanMarker}"/>
-                              </StackPanel>
-                              <TextBlock Text="{Binding Detail}" Opacity="0.6" FontSize="12"/>
-                              <TextBlock x:Name="RowRefusal" Text="{Binding Refusal}" Foreground="OrangeRed"
-                                         FontSize="11" TextWrapping="Wrap"
-                                         IsVisible="{Binding Refusal, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-                            </StackPanel>
-                          </DataTemplate>
-                        </ListBox.ItemTemplate>
-                      </ListBox>
-                      <TextBlock Text="Loading model catalog…" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                 Opacity="0.7" IsVisible="{Binding Model.ModelSection.IsLoading}"/>
-                    </Panel>
-                    <Button x:Name="AddModelButton" Content="Add to list" HorizontalAlignment="Left"
-                            Command="{Binding Model.ModelSection.AddModelCommand}"/>
-                    <TextBlock x:Name="LoadErrorLine" Text="{Binding Model.ModelSection.LoadError}" Foreground="OrangeRed"
-                               TextWrapping="Wrap" FontSize="12"
-                               IsVisible="{Binding Model.ModelSection.LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  <TextBlock Text="{Binding Model.ModelSection.SelectionError}" Foreground="OrangeRed" TextWrapping="Wrap" FontSize="12"
+                             IsVisible="{Binding Model.ModelSection.SelectionError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  <TextBlock x:Name="LoadErrorLine" Text="{Binding Model.ModelSection.LoadError}" Foreground="OrangeRed"
+                             TextWrapping="Wrap" FontSize="12"
+                             IsVisible="{Binding Model.ModelSection.LoadError, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                  <StackPanel Spacing="4">
+                    <TextBlock Classes="field-label" Text="Mode"/>
+                    <ComboBox x:Name="ModeBox" ItemsSource="{Binding Model.ModelSection.ModeOptions}"
+                              SelectedItem="{Binding Model.ModelSection.SelectedModeOption}"
+                              DisplayMemberBinding="{Binding DisplayName}" HorizontalAlignment="Left" MinWidth="180"/>
+                    <TextBlock x:Name="ModeCaptionLine" Text="{Binding Model.ModelSection.ModeCaption}" FontSize="11" Opacity="0.6" TextWrapping="Wrap"/>
                   </StackPanel>
-                </Grid>
+                </StackPanel>
               </StackPanel>
             </Border>
 

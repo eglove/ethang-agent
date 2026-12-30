@@ -27,7 +27,7 @@ public class ModelSelectionTests
 
     Assert.Equal(
         /*lang=json,strict*/
-        """{"Models":["alpha/model"],"Variant":"Standard","Retention":"ZeroDataRetention"}""",
+        """{"Models":["alpha/model"],"Variant":"Standard","Retention":"ZeroDataRetention","Mode":"Priority"}""",
         serialized);
     Assert.Equal(original, ModelSelection.Parse(serialized).ValueOrNull);
   }
@@ -99,13 +99,13 @@ public class ModelSelectionTests
   }
 
   [Fact]
-  public void ACacheFloorSelection_CarriesTheVariantAndLeavesTheIdsBare()
+  public void ACheapestSelection_CarriesTheVariantAndLeavesTheIdsBare()
   {
-    ModelSelection cacheFloor = ModelSelection.Create(["alpha/model", "beta/other"],
-        ModelVariant.CacheFloor).ValueOrNull!;
+    ModelSelection cheapest = ModelSelection.Create(["alpha/model", "beta/other"],
+        ModelVariant.Cheapest).ValueOrNull!;
 
-    Assert.Equal(["alpha/model", "beta/other"], cacheFloor.ModelIds());
-    Assert.Equal(ModelVariant.CacheFloor, cacheFloor.Variant);
+    Assert.Equal(["alpha/model", "beta/other"], cheapest.ModelIds());
+    Assert.Equal(ModelVariant.Cheapest, cheapest.Variant);
   }
 
   [Fact]
@@ -432,5 +432,123 @@ public class ModelSelectionTests
 
     Assert.False(parsed.IsSuccess);
     Assert.Equal("InvalidModelChoice", parsed.Error.Code);
+  }
+
+  [Fact]
+  public void AModeSelection_RoundTripsThroughSerializeAndParse()
+  {
+    ModelSelection original = ModelSelection.Create(["alpha/model", "beta/other"],
+        ModelVariant.Standard, RetentionPolicy.ZeroDataRetention, ModelListMode.RoundRobin)
+        .ValueOrNull!;
+
+    ModelSelection parsed = ModelSelection.Parse(original.Serialize()).ValueOrNull!;
+
+    Assert.Equal(ModelListMode.RoundRobin, parsed.Mode);
+    Assert.Equal(original, parsed);
+  }
+
+  [Fact]
+  public void AStoredDocumentWithNoMode_RestoresAsPriority()
+  {
+    ModelSelection parsed = ModelSelection.Parse(
+        /*lang=json,strict*/
+        """{"Models":["alpha/model"],"Variant":"Nitro","Retention":"ZeroDataRetention"}""")
+        .ValueOrNull!;
+
+    Assert.Equal(ModelListMode.Priority, parsed.Mode);
+  }
+
+  [Fact]
+  public void AnUnknownMode_IsANamedFailure_NotASilentPriority()
+  {
+    Result<ModelSelection> parsed = ModelSelection.Parse(
+        /*lang=json,strict*/ """{"Models":["alpha/model"],"Mode":"Random"}""");
+
+    Assert.False(parsed.IsSuccess);
+    Assert.Equal("InvalidModelChoice", parsed.Error.Code);
+  }
+
+  [Fact]
+  public void ARetiredCacheFloorVariant_RestoresAsCheapest()
+  {
+    ModelSelection parsed = ModelSelection.Parse(
+        /*lang=json,strict*/ """{"Models":["alpha/model"],"Variant":"CacheFloor"}""").ValueOrNull!;
+
+    Assert.Equal(ModelVariant.Cheapest, parsed.Variant);
+  }
+
+  [Fact]
+  public void Equality_CoversTheVariantTheTierTheModeAndEachEntry()
+  {
+    ModelSelection baseline = ModelSelection.Create(
+        [new ModelSelectionEntry("alpha/model", ModelVendors.Cloudflare),
+         new ModelSelectionEntry("beta/other")],
+        ModelVariant.Nitro, RetentionPolicy.SafetyRetention, ModelListMode.RoundRobin).ValueOrNull!;
+    ModelSelection same = ModelSelection.Create(
+        [new ModelSelectionEntry("alpha/model", ModelVendors.Cloudflare),
+         new ModelSelectionEntry("beta/other")],
+        ModelVariant.Nitro, RetentionPolicy.SafetyRetention, ModelListMode.RoundRobin).ValueOrNull!;
+
+    Assert.Equal(baseline, same);
+    Assert.Equal(baseline.GetHashCode(), same.GetHashCode());
+    Assert.False(baseline.Equals(null));
+    Assert.NotEqual(baseline, baseline with { Variant = ModelVariant.Floor });
+    Assert.NotEqual(baseline, baseline with { Retention = RetentionPolicy.RetentionAndTraining });
+    Assert.NotEqual(baseline, baseline with { Mode = ModelListMode.Priority });
+    Assert.NotEqual(baseline, baseline with
+    {
+      Entries = [new ModelSelectionEntry("alpha/model"), new ModelSelectionEntry("beta/other")],
+    });
+    Assert.NotEqual(baseline, baseline with
+    {
+      Entries = [new ModelSelectionEntry("alpha/model", ModelVendors.Cloudflare),
+        new ModelSelectionEntry("gamma/third")],
+    });
+    Assert.NotEqual(baseline, baseline with
+    {
+      Entries = [new ModelSelectionEntry("alpha/model", ModelVendors.Cloudflare)],
+    });
+  }
+
+  [Fact]
+  public void Create_RefusesANullList_FromEitherOverload()
+  {
+    Result<ModelSelection> fromIds = ModelSelection.Create((IEnumerable<string>)null!);
+    Result<ModelSelection> fromEntries = ModelSelection.Create((IEnumerable<ModelSelectionEntry>)null!);
+
+    Assert.False(fromIds.IsSuccess);
+    Assert.Equal("InvalidModelChoice", fromIds.Error.Code);
+    Assert.False(fromEntries.IsSuccess);
+    Assert.Equal("InvalidModelChoice", fromEntries.Error.Code);
+  }
+
+  [Fact]
+  public void Create_RefusesABlankId_BeforeAnUnknownVendor()
+  {
+    Result<ModelSelection> created = ModelSelection.Create(
+        [new ModelSelectionEntry("  ", "gopher"), new ModelSelectionEntry("alpha/model")]);
+
+    Assert.False(created.IsSuccess);
+    Assert.Contains("no id at position 1", created.Error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Create_RefusesAnUnknownVendor_BeforeADuplicate()
+  {
+    Result<ModelSelection> created = ModelSelection.Create(
+        [new ModelSelectionEntry("alpha/model", "gopher"),
+         new ModelSelectionEntry("alpha/model", "gopher")]);
+
+    Assert.False(created.IsSuccess);
+    Assert.Contains("unknown provider", created.Error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Create_TrimsTheVendorsSurroundingWhitespace()
+  {
+    ModelSelection created = ModelSelection.Create(
+        [new ModelSelectionEntry("alpha/model", "  cloudflare  ")]).ValueOrNull!;
+
+    Assert.Equal("cloudflare", created.Entries[0].Vendor);
   }
 }

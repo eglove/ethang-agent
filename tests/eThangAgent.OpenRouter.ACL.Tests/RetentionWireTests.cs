@@ -14,8 +14,9 @@ public class RetentionWireTests
   private static readonly Uri BaseUrl = new("https://openrouter.test");
   private static OpenRouterConfiguration Config => new("test-key", BaseUrl);
 
-  private static ModelProviderEntry Endpoint(string slug, decimal? cacheRead = null)
-      => new(BaseModel, "Provider", 0.0000001m, cacheRead, 0.0000005m, 128_000, 8_192,
+  private static ModelProviderEntry Endpoint(string slug, decimal? cacheRead = null,
+      decimal prompt = 0.0000001m)
+      => new(BaseModel, "Provider", prompt, cacheRead, 0.0000005m, 128_000, 8_192,
           SupportsToolUse: true, SupportsVision: false, SupportsTextOutput: true,
           IntelligenceScore: null, CodingScore: null, AgenticScore: null,
           LatencyMs: null, ThroughputTokensPerSec: null, Description: null)
@@ -126,15 +127,15 @@ public class RetentionWireTests
   }
 
   [Fact]
-  public async Task Body_ZeroDataRetentionWithTheCacheFloorVariant_SharesOneProviderObject()
+  public async Task Body_ZeroDataRetentionWithTheCheapestVariant_SharesOneProviderObject()
   {
-    // The provider block is one member of the body, so the retention restriction and the Cache
-    // Floor order are assembled into it rather than each writing the key and overwriting the
+    // The provider block is one member of the body, so the retention restriction and the
+    // Cheapest order are assembled into it rather than each writing the key and overwriting the
     // other. The two lists answer different questions: only is the admitted endpoint set, order
-    // is the cache-price ranking of every priced endpoint.
-    (string body, _) = await SendAsync(Model(variant: ModelVariant.CacheFloor),
-        [Endpoint("alpha/zdr", cacheRead: 0.00000002m),
-         Endpoint("alpha/safety", cacheRead: 0.0000005m)],
+    // is the cost ranking of every priced endpoint.
+    (string body, _) = await SendAsync(Model(variant: ModelVariant.Cheapest),
+        [Endpoint("alpha/zdr", prompt: 0.00000002m),
+         Endpoint("alpha/safety", prompt: 0.0000005m)],
         Eligible(("alpha/zdr", false), ("alpha/safety", true))).ConfigureAwait(true);
 
     using JsonDocument doc = JsonDocument.Parse(body);

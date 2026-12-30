@@ -67,9 +67,8 @@ public class CheapestWireTests
   [Fact]
   public async Task Body_Cheapest_OrdersByTotalCost_NotByCacheReadPriceAlone()
   {
-    // The two orders disagree here: b/fp16 advertises the cheaper cache READ, but its input price
-    // is ten times a/fp4's, so total cost puts a/fp4 first. This is the whole reason the variant
-    // exists, and it is what tells a Cheapest request apart from a Cache Floor one.
+    // The two metrics disagree here: b/fp16 advertises the cheaper cache READ, but its input price
+    // is ten times a/fp4's, so total cost puts a/fp4 first.
     ModelProviderEntry[] rows =
     [
         Endpoint("a/fp4", 1e-8m, 5e-8m, 1e-7m),
@@ -78,15 +77,9 @@ public class CheapestWireTests
 
     string cheapest = await CaptureBodyAsync(ModelVariant.Cheapest, rows,
         new FakeUsageQueries(WorkspaceShape)).ConfigureAwait(true);
-    string cacheFloor = await CaptureBodyAsync(ModelVariant.CacheFloor, rows,
-        new FakeUsageQueries(WorkspaceShape)).ConfigureAwait(true);
 
     using JsonDocument cheapestDoc = JsonDocument.Parse(cheapest);
     Assert.Equal(["a/fp4", "b/fp16"], cheapestDoc.RootElement.GetProperty("provider")
-        .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
-
-    using JsonDocument floorDoc = JsonDocument.Parse(cacheFloor);
-    Assert.Equal(["b/fp16", "a/fp4"], floorDoc.RootElement.GetProperty("provider")
         .GetProperty("order").EnumerateArray().Select(e => e.GetString()));
   }
 
