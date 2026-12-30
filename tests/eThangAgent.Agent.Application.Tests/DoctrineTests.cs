@@ -957,13 +957,17 @@ public sealed partial class DoctrineTests
     YamlMappingNode root = LoadWorkflow(Path.Combine(RepoRoot(), ".github", "workflows", "ci.yml"));
     YamlMappingNode job = MappingEntries(root, "jobs").Single(entry => entry.Name == "mutation").Node;
     Dictionary<string, int> baselines = MutationBaselines();
-    List<string> violations = [.. BaselineViolations(job, baselines), .. ThresholdViolations(job, baselines)];
+    List<string> violations = [
+      .. BaselineViolations(baselines),
+      .. ThresholdViolations(job, baselines),
+      .. MatrixSourceViolations(root, job),
+    ];
     Assert.True(violations.Count == 0,
         "the mutation job's thresholds contradict mutation-baseline.json, so Stryker refuses to run: "
         + string.Join("; ", violations));
   }
 
-  private static IEnumerable<string> BaselineViolations(YamlMappingNode job, Dictionary<string, int> baselines)
+  private static IEnumerable<string> BaselineViolations(Dictionary<string, int> baselines)
   {
     foreach ((string project, int minimum) in baselines.OrderBy(entry => entry.Key, StringComparer.Ordinal))
     {
@@ -972,13 +976,34 @@ public sealed partial class DoctrineTests
         yield return $"mutation-baseline.json holds {project} at {minimum}, not a percentage";
       }
     }
+  }
 
-    foreach (string project in MatrixProjects(job))
+  private static IEnumerable<string> MatrixSourceViolations(YamlMappingNode root, YamlMappingNode job)
+  {
+    if (!NeededJobs(job).Contains("mutation-plan", StringComparer.Ordinal))
     {
-      if (!baselines.ContainsKey(project))
-      {
-        yield return $"the mutation matrix mutates {project}, which mutation-baseline.json does not carry";
-      }
+      yield return "the mutation job does not need the mutation-plan job";
+    }
+
+    string matrix = Child(job, "strategy") is YamlMappingNode strategy ? Scalar(strategy, "matrix") ?? string.Empty : string.Empty;
+    if (!matrix.Contains("fromJSON(needs.mutation-plan.outputs.matrix)", StringComparison.Ordinal))
+    {
+      yield return "the mutation job's matrix is not taken from the mutation-plan job's matrix output";
+    }
+
+    YamlMappingNode? plan = MappingEntries(root, "jobs")
+        .Where(entry => entry.Name == "mutation-plan")
+        .Select(entry => (YamlMappingNode?)entry.Node)
+        .FirstOrDefault();
+    if (plan is null)
+    {
+      yield return "the mutation-plan job is missing";
+      yield break;
+    }
+
+    if (!StepRun(plan, "Plan the mutation matrix").Contains("--plan", StringComparison.Ordinal))
+    {
+      yield return "the Plan the mutation matrix step does not run the mutation gate's --plan mode";
     }
   }
 
@@ -1107,12 +1132,6 @@ public sealed partial class DoctrineTests
     return document.RootElement.GetProperty("projects").EnumerateObject()
         .ToDictionary(entry => entry.Name, entry => entry.Value.GetInt32(), StringComparer.Ordinal);
   }
-
-  private static IEnumerable<string> MatrixProjects(YamlMappingNode job)
-      => Child(job, "strategy") is YamlMappingNode strategy
-          && Child(strategy, "matrix") is YamlMappingNode matrix
-          ? SequenceMappings(matrix, "include").Select(entry => Scalar(entry, "project")).OfType<string>()
-          : [];
 
   private static string StepRun(YamlMappingNode job, string stepName)
       => SequenceMappings(job, "steps")

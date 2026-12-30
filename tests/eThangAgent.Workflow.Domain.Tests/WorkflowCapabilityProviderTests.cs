@@ -83,6 +83,18 @@ public sealed class WorkflowCapabilityProviderTests
   }
 
   [Fact]
+  public void EveryAction_DeclaresNonEmptyKeywords()
+  {
+    WorkflowCapabilityProvider provider = New(out _, out _, out _);
+
+    Assert.All(provider.Actions, action =>
+    {
+      Assert.NotEmpty(action.Keywords);
+      Assert.All(action.Keywords, keyword => Assert.False(string.IsNullOrWhiteSpace(keyword)));
+    });
+  }
+
+  [Fact]
   public async Task AnUnknownAction_IsRefusedByName()
   {
     WorkflowCapabilityProvider provider = New(out _, out _, out _);
