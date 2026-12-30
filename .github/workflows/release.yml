@@ -110,24 +110,25 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" "dist/eThangAgent-${VERSION}-win-x64.zip.intoto.jsonl"
 
       # Runs only once the package exists in microsoft/winget-pkgs and the
-      # WINGET_TOKEN secret is set. The first submission is a manual pull
-      # request built from the manifests artifact above.
+      # WINGET_TOKEN secret is set: a classic personal access token carrying the
+      # public_repo scope, the only kind wingetcreate accepts. wingetcreate is a
+      # standalone executable, not a .NET tool, and it reads its token from
+      # WINGET_CREATE_GITHUB_TOKEN, so the credential stays off the command line.
       - name: Submit winget update
         shell: bash
         env:
-          WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
           VERSION: ${{ steps.version.outputs.value }}
         run: |
-          if [ -z "$WINGET_TOKEN" ]; then
+          if [ -z "$WINGET_CREATE_GITHUB_TOKEN" ]; then
             echo 'WINGET_TOKEN is not set; skipping the winget submission.'
             exit 0
           fi
           ARCHIVE="eThangAgent-${VERSION}-win-x64.zip"
-          HOST="https://github.com"
-          URL="${HOST}/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${ARCHIVE}"
-          dotnet tool install --global wingetcreate
-          wingetcreate update eThang.agent \
+          URL="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${ARCHIVE}"
+          curl -sSfL -o wingetcreate.exe https://aka.ms/wingetcreate/latest
+          ./wingetcreate.exe update eThang.agent \
             --version "$VERSION" \
             --urls "$URL" \
             --submit \
-            --token "$WINGET_TOKEN"
+            --no-open

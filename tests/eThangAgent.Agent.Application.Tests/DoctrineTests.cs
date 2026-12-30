@@ -1031,6 +1031,53 @@ public sealed partial class DoctrineTests
         + string.Join("; ", violations));
   }
 
+  /// <summary>The winget submission runs wingetcreate, which ships as a standalone executable
+  ///     from aka.ms/wingetcreate/latest and is not a NuGet package: a
+  ///     <c>dotnet tool install --global wingetcreate</c> fails before the tool runs. The token
+  ///     travels in WINGET_CREATE_GITHUB_TOKEN rather than on the command line, where
+  ///     wingetcreate warns it may be logged, and --no-open keeps a headless runner from
+  ///     trying to launch a browser.</summary>
+  [Fact]
+  public void ReleaseWorkflow_WingetSubmission_UsesTheStandaloneExeAndAnEnvironmentToken()
+  {
+    YamlMappingNode root = LoadWorkflow(Path.Combine(RepoRoot(), ".github", "workflows", "release.yml"));
+    YamlMappingNode job = MappingEntries(root, "jobs").Single(entry => entry.Name == "release").Node;
+    YamlMappingNode step = SequenceMappings(job, "steps")
+        .Single(candidate => Scalar(candidate, "name") == "Submit winget update");
+    string run = Scalar(step, "run") ?? string.Empty;
+    string? token = Child(step, "env") is YamlMappingNode env
+        ? Scalar(env, "WINGET_CREATE_GITHUB_TOKEN")
+        : null;
+    List<string> violations = [];
+    if (!run.Contains("https://aka.ms/wingetcreate/latest", StringComparison.Ordinal))
+    {
+      violations.Add("the step does not fetch wingetcreate from https://aka.ms/wingetcreate/latest");
+    }
+
+    if (run.Contains("dotnet tool install", StringComparison.Ordinal))
+    {
+      violations.Add("the step installs wingetcreate as a .NET tool, which does not exist on NuGet");
+    }
+
+    if (run.Contains("--token", StringComparison.Ordinal))
+    {
+      violations.Add("the step passes --token on the command line");
+    }
+
+    if (!run.Contains("--submit", StringComparison.Ordinal) || !run.Contains("--no-open", StringComparison.Ordinal))
+    {
+      violations.Add("the step does not submit with --submit --no-open");
+    }
+
+    if (token != "${{ secrets.WINGET_TOKEN }}")
+    {
+      violations.Add("WINGET_CREATE_GITHUB_TOKEN is " + (token ?? "(unset)") + " rather than ${{ secrets.WINGET_TOKEN }}");
+    }
+
+    Assert.True(violations.Count == 0,
+        "the winget submission step cannot submit a release update: " + string.Join("; ", violations));
+  }
+
   private static IEnumerable<string> BaselineViolations(Dictionary<string, int> baselines)
   {
     foreach ((string project, int minimum) in baselines.OrderBy(entry => entry.Key, StringComparer.Ordinal))
