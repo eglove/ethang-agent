@@ -130,15 +130,35 @@ public class CapabilitySearchTests
   [InlineData("   ")]
   [InlineData("!!")]
   public void Find_QueryWithNoSearchableToken_ThrowsArgumentException(string query)
-      => Assert.Throws<ArgumentException>(() => CapabilitySearch.Find(
-          One("agent", Action("read")), query));
+  {
+    ArgumentException exception = Assert.Throws<ArgumentException>(() => CapabilitySearch.Find(
+        One("agent", Action("read")), query));
+
+    Assert.Contains("searchable word", exception.Message, StringComparison.Ordinal);
+  }
 
   [Theory]
   [InlineData(0)]
   [InlineData(51)]
   public void Find_LimitOutOfRange_Throws(int limit)
-      => Assert.Throws<ArgumentOutOfRangeException>(() => CapabilitySearch.Find(
-          One("agent", Action("read")), "read", limit));
+  {
+    ArgumentOutOfRangeException exception = Assert.Throws<ArgumentOutOfRangeException>(() =>
+        CapabilitySearch.Find(One("agent", Action("read")), "read", limit));
+
+    Assert.Contains("Limit must be within 1..50", exception.Message, StringComparison.Ordinal);
+  }
+
+  [Theory]
+  [InlineData(1)]
+  [InlineData(50)]
+  public void Find_LimitAtTheBounds_IsAccepted(int limit)
+  {
+    IReadOnlyList<CapabilitySearchMatch> matches = CapabilitySearch.Find(
+        One("agent", Action("read")), "read", limit);
+
+    CapabilitySearchMatch match = Assert.Single(matches);
+    Assert.Equal("read", match.Action.Name);
+  }
 
   [Fact]
   public void Render_ListsNameSummaryAndFullContractHint()
@@ -173,6 +193,71 @@ public class CapabilitySearchTests
     string text = CapabilitySearch.Render(One("agent", Action("read")), query);
 
     Assert.StartsWith("Error [InvalidParameterValue]", text, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Find_WholeKeywordPhrase_OutranksSeparateHigherTokenHits()
+  {
+    ICapabilityRegistry registry = One("agent",
+        Action("alpha", "Something.", "Description text.", keywords: ["beta"]),
+        Action("phrase", "Something.", "Description text.", keywords: ["alpha beta"]));
+
+    IReadOnlyList<CapabilitySearchMatch> matches = CapabilitySearch.Find(registry, "alpha beta");
+
+    Assert.Equal(["phrase", "alpha"], matches.Select(m => m.Action.Name));
+  }
+
+  [Fact]
+  public void Find_WholeKeywordToken_OutranksANameSubstring()
+  {
+    ICapabilityRegistry registry = One("agent",
+        Action("betamax", "Something.", "Description text."),
+        Action("tool", "Something.", "Description text.", keywords: ["beta tool"]));
+
+    IReadOnlyList<CapabilitySearchMatch> matches = CapabilitySearch.Find(registry, "beta");
+
+    Assert.Equal("tool", matches[0].Action.Name);
+  }
+
+  [Fact]
+  public void Find_KeywordSubstring_OutranksADescriptionMention()
+  {
+    ICapabilityRegistry registry = One("agent",
+        Action("mention", "Something.", "A tool that helps with apps."),
+        Action("keyworded", "Something.", "Unrelated text.", keywords: ["apple pie"]));
+
+    IReadOnlyList<CapabilitySearchMatch> matches = CapabilitySearch.Find(registry, "app");
+
+    Assert.Equal("keyworded", matches[0].Action.Name);
+  }
+
+  [Fact]
+  public void Find_NameSpanningTheQuery_AwardsTheWholeNamePhraseBonus()
+  {
+    ICapabilityRegistry registry = One("agent", Action("alpha_beta", "Something.", "Description text."));
+
+    CapabilitySearchMatch match = Assert.Single(CapabilitySearch.Find(registry, "alpha beta"));
+
+    Assert.Equal(320, match.Score);
+  }
+
+  [Fact]
+  public void Find_NullQuery_ThrowsArgumentException()
+      => Assert.Throws<ArgumentException>(() => CapabilitySearch.Find(One("agent", Action("read")), null!));
+
+  [Fact]
+  public void Render_NullRegistry_Throws()
+      => Assert.Throws<ArgumentNullException>(() => CapabilitySearch.Render(null!, "read"));
+
+  [Fact]
+  public void Render_TwoMatches_SeparatesEachMatchWithANewline()
+  {
+    ICapabilityRegistry registry = One("agent",
+        Action("alpha", "Find it."), Action("beta", "Find it."));
+
+    string text = CapabilitySearch.Render(registry, "find");
+
+    Assert.StartsWith("alpha — Find it.\nbeta — Find it.\n\n", text, StringComparison.Ordinal);
   }
 
   private sealed class StubRegistry(params ProviderCapabilities[] providers) : ICapabilityRegistry

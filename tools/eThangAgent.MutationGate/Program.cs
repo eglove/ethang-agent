@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace eThangAgent.MutationGate;
@@ -7,7 +8,8 @@ namespace eThangAgent.MutationGate;
 internal static class Program
 {
   private const string Usage =
-      "usage: eThangAgent.MutationGate --baseline <file> --scores <dir> [--previous <dir>]";
+      "usage: eThangAgent.MutationGate --baseline <file> --scores <dir> [--previous <dir>]\n"
+      + "       eThangAgent.MutationGate --plan <repository-root> [--changed-files <file>]";
 
   private const string Clean = "mutation gate: no raise";
 
@@ -17,12 +19,22 @@ internal static class Program
     PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
   };
 
+  private static readonly JsonSerializerOptions MatrixJson = new()
+  {
+    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+  };
+
   private static int Main(string[] args)
   {
     if (!TryParse(args, out Options options))
     {
       WriteError(Usage);
       return 2;
+    }
+
+    if (options.PlanRoot.Length > 0)
+    {
+      return RunPlan(options);
     }
 
     if (!TryReadBaseline(options.Baseline, out Dictionary<string, int> baseline, out string baselineError))
@@ -66,9 +78,37 @@ internal static class Program
     return 0;
   }
 
+  private static int RunPlan(Options options)
+  {
+    IReadOnlyCollection<string>? changed = null;
+    if (options.ChangedFiles.Length > 0)
+    {
+      if (!File.Exists(options.ChangedFiles))
+      {
+        WriteError($"changed files list not found: {options.ChangedFiles}");
+        return 1;
+      }
+
+      changed = [.. File.ReadAllLines(options.ChangedFiles).Where(line => !string.IsNullOrWhiteSpace(line))];
+    }
+
+    if (!MutationPlan.TryBuild(options.PlanRoot, changed, out IReadOnlyList<MutationTarget> targets,
+        out IReadOnlyList<string> uncovered, out string error))
+    {
+      WriteError(error);
+      return 1;
+    }
+
+    MatrixFile matrix = new([.. targets.Select(target => new MatrixEntry(target.Project, target.TestDirectory))]);
+    Write(string.Create(CultureInfo.InvariantCulture, $"count={targets.Count}"));
+    Write("matrix=" + JsonSerializer.Serialize(matrix, MatrixJson));
+    Write("uncovered=" + string.Join(",", uncovered));
+    return 0;
+  }
+
   private static bool TryParse(string[] args, out Options options)
   {
-    options = new Options(string.Empty, string.Empty, string.Empty);
+    options = new Options(string.Empty, string.Empty, string.Empty, string.Empty, string.Empty);
     Parsed parsed = new();
     int index = 0;
     while (index < args.Length)
@@ -89,17 +129,36 @@ internal static class Program
           parsed.Previous = args[index + 1];
           index += 2;
           break;
+        case "--plan" when hasValue:
+          parsed.PlanRoot = args[index + 1];
+          index += 2;
+          break;
+        case "--changed-files" when hasValue:
+          parsed.ChangedFiles = args[index + 1];
+          index += 2;
+          break;
         default:
           return false;
       }
     }
 
-    if (parsed.Baseline.Length == 0 || parsed.Scores.Length == 0)
+    if (parsed.PlanRoot.Length > 0)
+    {
+      if (parsed.Baseline.Length > 0 || parsed.Scores.Length > 0 || parsed.Previous.Length > 0)
+      {
+        return false;
+      }
+
+      options = new Options(string.Empty, string.Empty, string.Empty, parsed.PlanRoot, parsed.ChangedFiles);
+      return true;
+    }
+
+    if (parsed.Baseline.Length == 0 || parsed.Scores.Length == 0 || parsed.ChangedFiles.Length > 0)
     {
       return false;
     }
 
-    options = new Options(parsed.Baseline, parsed.Scores, parsed.Previous);
+    options = new Options(parsed.Baseline, parsed.Scores, parsed.Previous, string.Empty, string.Empty);
     return true;
   }
 
@@ -197,7 +256,11 @@ internal static class Program
     File.WriteAllText(path, JsonSerializer.Serialize(file, BaselineJson) + Environment.NewLine);
   }
 
-  private sealed record Options(string Baseline, string Scores, string Previous);
+  private sealed record Options(string Baseline, string Scores, string Previous, string PlanRoot, string ChangedFiles);
+
+  private sealed record MatrixFile(IReadOnlyList<MatrixEntry> Include);
+
+  private sealed record MatrixEntry(string Project, string TestDirectory);
 
   private sealed record BaselineFile(Dictionary<string, int> Projects);
 
@@ -214,5 +277,9 @@ internal static class Program
     public string Scores { get; set; } = string.Empty;
 
     public string Previous { get; set; } = string.Empty;
+
+    public string PlanRoot { get; set; } = string.Empty;
+
+    public string ChangedFiles { get; set; } = string.Empty;
   }
 }

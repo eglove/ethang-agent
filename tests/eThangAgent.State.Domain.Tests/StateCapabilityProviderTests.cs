@@ -23,6 +23,18 @@ public class StateCapabilityProviderTests
   }
 
   [Fact]
+  public void EveryAction_DeclaresNonEmptyKeywords()
+  {
+    StateCapabilityProvider provider = Create();
+
+    Assert.All(provider.Actions, action =>
+    {
+      Assert.NotEmpty(action.Keywords);
+      Assert.All(action.Keywords, keyword => Assert.False(string.IsNullOrWhiteSpace(keyword)));
+    });
+  }
+
+  [Fact]
   public async Task Get_Delegates_AndReturnsContent()
   {
     FakeStateService service = new()
