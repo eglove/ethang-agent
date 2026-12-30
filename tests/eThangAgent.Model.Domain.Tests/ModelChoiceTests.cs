@@ -20,6 +20,7 @@ public class ModelChoiceTests
     Assert.Equal(["a/b"], created.Value.Entries!.Select(entry => entry.ModelId));
     Assert.Null(created.Value.Variant);
     Assert.Null(created.Value.Retention);
+    Assert.Null(created.Value.Mode);
   }
 
   [Fact]
@@ -71,6 +72,59 @@ public class ModelChoiceTests
     Assert.False(created.IsSuccess);
     Assert.Equal("InvalidModel", created.Error.Code);
   }
+  [Fact]
+  public void Create_WithNoEntries_IsAChoiceThatNamesNoModel()
+  {
+    ModelChoice choice = Ok(ModelChoice.Create());
+
+    Assert.Null(choice.Entries);
+    Assert.Null(choice.Mode);
+    Assert.False(choice.NamesAModel);
+  }
+
+  [Fact]
+  public void NamesAModel_IsTrue_OnlyWhenTheChoiceCarriesAtLeastOneEntry()
+  {
+    Assert.True(ModelChoice.For("a/b").NamesAModel);
+    Assert.False(new ModelChoice { Entries = [] }.NamesAModel);
+  }
+
+  [Fact]
+  public void Create_RefusesANonPositiveTokenBudget_ByName()
+  {
+    Result<ModelChoice> created = ModelChoice.Create(maxTokens: 0);
+
+    Assert.False(created.IsSuccess);
+    Assert.Equal("InvalidModel", created.Error.Code);
+    Assert.Equal("MaxTokens must be positive.", created.Error.Message);
+  }
+
+  [Fact]
+  public void Create_AcceptsATokenBudgetOfOne()
+  {
+    Result<ModelChoice> created = ModelChoice.Create(maxTokens: 1);
+
+    Assert.True(created.IsSuccess, created.Error?.Message);
+    Assert.Equal(1, created.Value.MaxTokens);
+  }
+
+  [Fact]
+  public void Create_ReportsTheTemperature_WhenBothItAndTheTokenBudgetAreOutOfRange()
+  {
+    Result<ModelChoice> created = ModelChoice.Create(temperature: 5f, maxTokens: 0);
+
+    Assert.False(created.IsSuccess);
+    Assert.Equal("Temperature must be between 0 and 2.", created.Error.Message);
+  }
+
+  [Fact]
+  public void Create_ReportsTheTokenBudget_WhenItAndASamplingKnobAreOutOfRange()
+  {
+    Result<ModelChoice> created = ModelChoice.Create(maxTokens: 0, topP: 5f);
+
+    Assert.False(created.IsSuccess);
+    Assert.Equal("MaxTokens must be positive.", created.Error.Message);
+  }
 
   [Fact]
   public void ApplyTo_SetsOnlyTheMembersTheChoiceStates()
@@ -80,6 +134,7 @@ public class ModelChoiceTests
       Entries = [new ModelSelectionEntry("old/model")],
       ModelVariant = ModelVariant.Nitro,
       Retention = RetentionPolicy.SafetyRetention,
+      ModelListMode = ModelListMode.RoundRobin,
       ReasoningEffort = ReasoningEffort.High,
       Temperature = 0.4f,
     };
@@ -90,6 +145,7 @@ public class ModelChoiceTests
     Assert.Equal(["new/model"], target.ModelIds);
     Assert.Equal(ModelVariant.Nitro, target.ModelVariant);
     Assert.Equal(RetentionPolicy.SafetyRetention, target.Retention);
+    Assert.Equal(ModelListMode.RoundRobin, target.ModelListMode);
     Assert.Equal(ReasoningEffort.High, target.ReasoningEffort);
     Assert.Equal(0.4f, target.Temperature);
   }
@@ -102,6 +158,7 @@ public class ModelChoiceTests
         entries: [new ModelSelectionEntry("a/b", ModelVendors.Cloudflare)],
         variant: ModelVariant.Cheapest,
         retention: RetentionPolicy.RetentionAndTraining,
+        mode: ModelListMode.RoundRobin,
         effort: ReasoningEffort.Low,
         temperature: 0.2f,
         maxTokens: 2048,
@@ -122,6 +179,7 @@ public class ModelChoiceTests
     Assert.Equal([new ModelSelectionEntry("a/b", ModelVendors.Cloudflare)], target.Entries);
     Assert.Equal(ModelVariant.Cheapest, target.ModelVariant);
     Assert.Equal(RetentionPolicy.RetentionAndTraining, target.Retention);
+    Assert.Equal(ModelListMode.RoundRobin, target.ModelListMode);
     Assert.Equal(ReasoningEffort.Low, target.ReasoningEffort);
     Assert.Equal(0.2f, target.Temperature);
     Assert.Equal(2048, target.MaxTokens);
@@ -146,6 +204,7 @@ public class ModelChoiceTests
       Entries = [new ModelSelectionEntry("a/b", ModelVendors.Cloudflare)],
       ModelVariant = ModelVariant.Floor,
       Retention = RetentionPolicy.SafetyRetention,
+      ModelListMode = ModelListMode.RoundRobin,
       ReasoningEffort = ReasoningEffort.Medium,
       Temperature = 0.3f,
       Seed = 11,
@@ -159,6 +218,7 @@ public class ModelChoiceTests
     Assert.Equal(preferences.Entries, choice.Entries);
     Assert.Equal(ModelVariant.Floor, choice.Variant);
     Assert.Equal(RetentionPolicy.SafetyRetention, choice.Retention);
+    Assert.Equal(ModelListMode.RoundRobin, choice.Mode);
     Assert.Equal(ReasoningEffort.Medium, choice.Effort);
     Assert.Equal(0.3f, choice.Temperature);
     Assert.Equal(11, choice.Seed);
@@ -213,6 +273,32 @@ public class ModelChoiceTests
   }
 
   [Fact]
+  public void Over_FillsTheListModeFromTheFallback()
+  {
+    ModelChoice fallback = Ok(ModelChoice.Create(
+        entries: [new ModelSelectionEntry("stored/model")],
+        mode: ModelListMode.RoundRobin));
+    ModelChoice named = Ok(ModelChoice.Create(entries: [new ModelSelectionEntry("named/model")]));
+
+    ModelChoice merged = named.Over(fallback);
+
+    Assert.Equal(ModelListMode.RoundRobin, merged.Mode);
+  }
+
+  [Fact]
+  public void Equals_IsFalse_WhenOnlyTheListModeDiffers()
+  {
+    ModelChoice priority = Ok(ModelChoice.Create(
+        entries: [new ModelSelectionEntry("a/b")],
+        mode: ModelListMode.Priority));
+    ModelChoice roundRobin = Ok(ModelChoice.Create(
+        entries: [new ModelSelectionEntry("a/b")],
+        mode: ModelListMode.RoundRobin));
+
+    Assert.NotEqual(priority, roundRobin);
+  }
+
+  [Fact]
   public void Equals_ComparesTheEntriesByValue()
   {
     ModelChoice left = Ok(ModelChoice.Create(entries: [new ModelSelectionEntry("a/b")]));
@@ -222,6 +308,204 @@ public class ModelChoiceTests
     Assert.Equal(left.GetHashCode(), right.GetHashCode());
   }
 
+  [Fact]
+  public void Over_WithNoFallback_ReturnsTheSameChoice()
+  {
+    ModelChoice choice = FullyStated();
+
+    Assert.Same(choice, choice.Over(null));
+  }
+
+  [Fact]
+  public void Over_FillsAnEmptyChoiceWithEveryFallbackMember()
+  {
+    ModelChoice fallback = FullyStated();
+
+    ModelChoice merged = Ok(ModelChoice.Create()).Over(fallback);
+
+    Assert.Equal(fallback, merged);
+  }
+
+  [Fact]
+  public void Over_KeepsEveryMemberTheNamedChoiceStates()
+  {
+    ModelChoice fallback = Ok(ModelChoice.Create(
+        entries: [new ModelSelectionEntry("stored/model")],
+        variant: ModelVariant.Floor,
+        retention: RetentionPolicy.RetentionAndTraining,
+        mode: ModelListMode.Priority,
+        effort: ReasoningEffort.Low,
+        temperature: 0.1f,
+        maxTokens: 512,
+        topP: 0.5f,
+        topK: 20,
+        frequencyPenalty: 0.3f,
+        presencePenalty: 0.4f,
+        repetitionPenalty: 1.2f,
+        minP: 0.02f,
+        topA: 0.6f,
+        seed: 3,
+        verbosity: VerbosityLevel.Low,
+        parallelToolCalls: false,
+        providerSettings: /*lang=json,strict*/ "{\"stored\":true}"));
+    ModelChoice named = FullyStated();
+
+    ModelChoice merged = named.Over(fallback);
+
+    Assert.Equal(named, merged);
+  }
+
+  [Fact]
+  public void Equals_IsFalse_WhenAnyOneStatedMemberDiffers()
+  {
+    ModelChoice baseline = FullyStated();
+    ModelChoice[] differing =
+    [
+      baseline with
+      {
+        Entries = [new ModelSelectionEntry("other/model", ModelVendors.Cloudflare),
+          new ModelSelectionEntry("c/d")],
+      },
+      baseline with
+      {
+        Entries = [new ModelSelectionEntry("a/b"), new ModelSelectionEntry("c/d")],
+      },
+      baseline with
+      {
+        Entries = [new ModelSelectionEntry("a/b", ModelVendors.Cloudflare),
+          new ModelSelectionEntry("other/model")],
+      },
+      baseline with { Entries = [new ModelSelectionEntry("a/b", ModelVendors.Cloudflare)] },
+      baseline with { Entries = null },
+      baseline with { Variant = ModelVariant.Floor },
+      baseline with { Retention = RetentionPolicy.RetentionAndTraining },
+      baseline with { Mode = ModelListMode.Priority },
+      baseline with { Effort = ReasoningEffort.Low },
+      baseline with { Temperature = 0.25f },
+      baseline with { Temperature = null },
+      baseline with { MaxTokens = 2048 },
+      baseline with { TopP = 0.7f },
+      baseline with { TopK = 20 },
+      baseline with { FrequencyPenalty = 0.2f },
+      baseline with { PresencePenalty = 0.3f },
+      baseline with { RepetitionPenalty = 1.2f },
+      baseline with { MinP = 0.04f },
+      baseline with { TopA = 0.6f },
+      baseline with { Seed = 8 },
+      baseline with { Verbosity = VerbosityLevel.Low },
+      baseline with { ParallelToolCalls = false },
+      baseline with { ProviderSettings = /*lang=json,strict*/ "{\"b\":2}" },
+    ];
+
+    foreach (ModelChoice other in differing)
+    {
+      Assert.NotEqual(baseline, other);
+    }
+
+    ModelChoice same = FullyStated();
+    Assert.True(baseline.Equals(same));
+    Assert.Equal(baseline.GetHashCode(), same.GetHashCode());
+    Assert.False(baseline.Equals(null));
+  }
+
+  [Fact]
+  public void Equals_TreatsNullEntriesAsEqualOnlyToNull()
+  {
+    ModelChoice unlisted = new();
+    ModelChoice listed = FullyStated();
+
+    Assert.Equal(unlisted, new ModelChoice());
+    Assert.False(unlisted.Equals(listed));
+    Assert.False(listed.Equals(unlisted));
+    Assert.Equal(new ModelChoice().GetHashCode(), unlisted.GetHashCode());
+  }
+
+  [Fact]
+  public void Equals_ComparesTheFloatsBitForBit_SoZeroAndNegativeZeroDiffer()
+  {
+    ModelChoice positive = new() { Temperature = 0.0f };
+    ModelChoice negative = new() { Temperature = -0.0f };
+
+    Assert.NotEqual(positive, negative);
+    Assert.Equal(new ModelChoice { Temperature = 0.2f }, new ModelChoice { Temperature = 0.2f });
+  }
+
+  [Fact]
+  public void From_RefusesANullSource()
+      => Assert.Throws<ArgumentNullException>(() => ModelChoice.From(null!));
+
+  [Fact]
+  public void ApplyTo_RefusesANullTarget()
+      => Assert.Throws<ArgumentNullException>(() => FullyStated().ApplyTo(null!));
+
+  [Fact]
+  public void ApplyTo_WithEveryMemberUnstated_LeavesTheTargetAsItWas()
+  {
+    SessionModelPreferences target = new()
+    {
+      Entries = [new ModelSelectionEntry("old/model", ModelVendors.Cloudflare)],
+      ModelVariant = ModelVariant.Nitro,
+      Retention = RetentionPolicy.SafetyRetention,
+      ModelListMode = ModelListMode.RoundRobin,
+      ReasoningEffort = ReasoningEffort.High,
+      Temperature = 0.4f,
+      MaxTokens = 2048,
+      TopP = 0.8f,
+      TopK = 40,
+      FrequencyPenalty = 0.1f,
+      PresencePenalty = 0.2f,
+      RepetitionPenalty = 1.1f,
+      MinP = 0.05f,
+      TopA = 0.7f,
+      Seed = 7,
+      Verbosity = VerbosityLevel.High,
+      ParallelToolCalls = true,
+      ProviderSettings = "{}",
+    };
+
+    Ok(ModelChoice.Create()).ApplyTo(target);
+
+    Assert.Equal([new ModelSelectionEntry("old/model", ModelVendors.Cloudflare)], target.Entries);
+    Assert.Equal(ModelVariant.Nitro, target.ModelVariant);
+    Assert.Equal(RetentionPolicy.SafetyRetention, target.Retention);
+    Assert.Equal(ModelListMode.RoundRobin, target.ModelListMode);
+    Assert.Equal(ReasoningEffort.High, target.ReasoningEffort);
+    Assert.Equal(0.4f, target.Temperature);
+    Assert.Equal(2048, target.MaxTokens);
+    Assert.Equal(0.8f, target.TopP);
+    Assert.Equal(40, target.TopK);
+    Assert.Equal(0.1f, target.FrequencyPenalty);
+    Assert.Equal(0.2f, target.PresencePenalty);
+    Assert.Equal(1.1f, target.RepetitionPenalty);
+    Assert.Equal(0.05f, target.MinP);
+    Assert.Equal(0.7f, target.TopA);
+    Assert.Equal(7, target.Seed);
+    Assert.Equal(VerbosityLevel.High, target.Verbosity);
+    Assert.True(target.ParallelToolCalls);
+    Assert.Equal("{}", target.ProviderSettings);
+  }
+
+  private static ModelChoice FullyStated()
+      => Ok(ModelChoice.Create(
+          entries: [new ModelSelectionEntry("a/b", ModelVendors.Cloudflare),
+            new ModelSelectionEntry("c/d")],
+          variant: ModelVariant.Nitro,
+          retention: RetentionPolicy.SafetyRetention,
+          mode: ModelListMode.RoundRobin,
+          effort: ReasoningEffort.High,
+          temperature: 0.3f,
+          maxTokens: 1024,
+          topP: 0.8f,
+          topK: 40,
+          frequencyPenalty: 0.15f,
+          presencePenalty: 0.25f,
+          repetitionPenalty: 1.15f,
+          minP: 0.06f,
+          topA: 0.75f,
+          seed: 7,
+          verbosity: VerbosityLevel.High,
+          parallelToolCalls: true,
+          providerSettings: /*lang=json,strict*/ "{\"a\":1}"));
   private static ModelChoice Ok(Result<ModelChoice> result)
       => result.IsSuccess
           ? result.Value

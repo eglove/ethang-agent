@@ -476,4 +476,79 @@ public class ModelSelectionTests
 
     Assert.Equal(ModelVariant.Cheapest, parsed.Variant);
   }
+
+  [Fact]
+  public void Equality_CoversTheVariantTheTierTheModeAndEachEntry()
+  {
+    ModelSelection baseline = ModelSelection.Create(
+        [new ModelSelectionEntry("alpha/model", ModelVendors.Cloudflare),
+         new ModelSelectionEntry("beta/other")],
+        ModelVariant.Nitro, RetentionPolicy.SafetyRetention, ModelListMode.RoundRobin).ValueOrNull!;
+    ModelSelection same = ModelSelection.Create(
+        [new ModelSelectionEntry("alpha/model", ModelVendors.Cloudflare),
+         new ModelSelectionEntry("beta/other")],
+        ModelVariant.Nitro, RetentionPolicy.SafetyRetention, ModelListMode.RoundRobin).ValueOrNull!;
+
+    Assert.Equal(baseline, same);
+    Assert.Equal(baseline.GetHashCode(), same.GetHashCode());
+    Assert.False(baseline.Equals(null));
+    Assert.NotEqual(baseline, baseline with { Variant = ModelVariant.Floor });
+    Assert.NotEqual(baseline, baseline with { Retention = RetentionPolicy.RetentionAndTraining });
+    Assert.NotEqual(baseline, baseline with { Mode = ModelListMode.Priority });
+    Assert.NotEqual(baseline, baseline with
+    {
+      Entries = [new ModelSelectionEntry("alpha/model"), new ModelSelectionEntry("beta/other")],
+    });
+    Assert.NotEqual(baseline, baseline with
+    {
+      Entries = [new ModelSelectionEntry("alpha/model", ModelVendors.Cloudflare),
+        new ModelSelectionEntry("gamma/third")],
+    });
+    Assert.NotEqual(baseline, baseline with
+    {
+      Entries = [new ModelSelectionEntry("alpha/model", ModelVendors.Cloudflare)],
+    });
+  }
+
+  [Fact]
+  public void Create_RefusesANullList_FromEitherOverload()
+  {
+    Result<ModelSelection> fromIds = ModelSelection.Create((IEnumerable<string>)null!);
+    Result<ModelSelection> fromEntries = ModelSelection.Create((IEnumerable<ModelSelectionEntry>)null!);
+
+    Assert.False(fromIds.IsSuccess);
+    Assert.Equal("InvalidModelChoice", fromIds.Error.Code);
+    Assert.False(fromEntries.IsSuccess);
+    Assert.Equal("InvalidModelChoice", fromEntries.Error.Code);
+  }
+
+  [Fact]
+  public void Create_RefusesABlankId_BeforeAnUnknownVendor()
+  {
+    Result<ModelSelection> created = ModelSelection.Create(
+        [new ModelSelectionEntry("  ", "gopher"), new ModelSelectionEntry("alpha/model")]);
+
+    Assert.False(created.IsSuccess);
+    Assert.Contains("no id at position 1", created.Error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Create_RefusesAnUnknownVendor_BeforeADuplicate()
+  {
+    Result<ModelSelection> created = ModelSelection.Create(
+        [new ModelSelectionEntry("alpha/model", "gopher"),
+         new ModelSelectionEntry("alpha/model", "gopher")]);
+
+    Assert.False(created.IsSuccess);
+    Assert.Contains("unknown provider", created.Error.Message, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Create_TrimsTheVendorsSurroundingWhitespace()
+  {
+    ModelSelection created = ModelSelection.Create(
+        [new ModelSelectionEntry("alpha/model", "  cloudflare  ")]).ValueOrNull!;
+
+    Assert.Equal("cloudflare", created.Entries[0].Vendor);
+  }
 }

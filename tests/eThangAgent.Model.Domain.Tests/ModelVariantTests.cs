@@ -146,4 +146,38 @@ public class ModelVariantTests
     Assert.Equal(Enum.GetValues<ModelVariant>().Length, ModelVariants.All.Count);
     Assert.Equal(ModelVariant.Standard, ModelVariants.All[0]);
   }
+
+  [Fact]
+  public void Describe_RefusesAMemberThisBuildDoesNotKnow()
+  {
+    ArgumentOutOfRangeException thrown = Assert.Throws<ArgumentOutOfRangeException>(
+        () => ModelVariants.Describe((ModelVariant)99));
+
+    Assert.Contains("Every variant must state its own wire suffix and label", thrown.Message,
+        StringComparison.Ordinal);
+    Assert.Contains("routing intent the user did not choose", thrown.Message,
+        StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Suffix_RefusesAMemberThisBuildDoesNotKnow()
+      => Assert.Throws<ArgumentOutOfRangeException>(() => ModelVariants.Suffix((ModelVariant)99));
+
+  [Theory]
+  [InlineData(null)]
+  [InlineData("  ")]
+  public void TryParseName_RefusesAMissingName(string? stated)
+      => Assert.False(ModelVariants.TryParseName(stated, out _));
+
+  [Fact]
+  public void ApplyTo_RefusesAnEmptyModelId()
+      => Assert.Throws<ArgumentException>(() => ModelVariants.ApplyTo(ModelVariant.Standard, "  "));
+
+  [Fact]
+  public void BaseOf_RefusesAnEmptyModelId()
+      => Assert.Throws<ArgumentException>(() => ModelVariants.BaseOf(" "));
+
+  [Fact]
+  public void FromModelId_RefusesAnEmptyModelId()
+      => Assert.Throws<ArgumentException>(() => ModelVariants.FromModelId(""));
 }

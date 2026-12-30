@@ -204,8 +204,8 @@ public sealed record ModelChoice
     ApplyOutput(target);
   }
 
-  /// <summary>The selection members: the ordered list, the routing variant, and the retention
-  ///     tier.</summary>
+  /// <summary>The selection members: the ordered list, the routing variant, the retention tier,
+  ///     and the list mode.</summary>
   private void ApplySelection(SessionModelPreferences target)
   {
     if (Entries is not null)
@@ -324,6 +324,7 @@ public sealed record ModelChoice
     Entries = Entries ?? fallback.Entries,
     Variant = Variant ?? fallback.Variant,
     Retention = Retention ?? fallback.Retention,
+    Mode = Mode ?? fallback.Mode,
   };
 
   /// <summary>The core sampling knobs filled from the fallback where this choice is silent.
@@ -369,7 +370,7 @@ public sealed record ModelChoice
   /// <summary>The selection members compare equal.</summary>
   private bool SelectionEquals(ModelChoice other)
       => Variant == other.Variant && Retention == other.Retention
-          && SameEntries(Entries, other.Entries);
+          && Mode == other.Mode && SameEntries(Entries, other.Entries);
 
   /// <summary>The sampling knobs compare equal, bit for bit on the floats.</summary>
   private bool SamplingEquals(ModelChoice other)
@@ -392,6 +393,7 @@ public sealed record ModelChoice
     HashCode hash = new();
     hash.Add(Variant);
     hash.Add(Retention);
+    hash.Add(Mode);
     hash.Add(Effort);
     hash.Add(Temperature is { } temperature ? BitConverter.SingleToInt32Bits(temperature) : 0);
     hash.Add(MaxTokens);

@@ -17,7 +17,8 @@ public static class ModelListModes
   public static IReadOnlyList<ModelListMode> All { get; } =
       [ModelListMode.Priority, ModelListMode.RoundRobin];
 
-  /// <summary>The mode's name in the picker, the status surfaces, and the stored document.</summary>
+  /// <summary>The mode's label in the picker. The stored document carries the enum name instead,
+  ///     which <see cref="TryParseName"/> reads back.</summary>
   public static string Describe(ModelListMode mode) => mode switch
   {
     ModelListMode.Priority => "Priority",
