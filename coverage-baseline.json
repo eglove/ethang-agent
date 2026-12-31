@@ -39,6 +39,8 @@
     "eThangAgent.Workflow.ACL": 85.35,
     "eThangAgent.Workflow.Domain": 79.96,
     "eThangAgent.WorkspaceUi.ACL": 88.43,
-    "eThangAgent.WorkspaceUi.Domain": 100
+    "eThangAgent.WorkspaceUi.Domain": 100,
+    "eThangAgent.Hook.Domain": 100,
+    "eThangAgent.Hook.ACL": 98.81
   }
 }
