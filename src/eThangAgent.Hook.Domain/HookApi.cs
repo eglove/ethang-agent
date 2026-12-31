@@ -1,4 +1,3 @@
-using System.Globalization;
 using eThangAgent.ConversationDomain;
 
 namespace eThangAgent.HookDomain;
@@ -22,14 +21,13 @@ public sealed class HookApi(Conversation conversation, HookTurn turn)
     ArgumentException.ThrowIfNullOrWhiteSpace(text);
     Guid id = Guid.NewGuid();
     HookMessage message = HookMessage.User(text, id);
-    _conversation.AddUserMessage(text, userMessageId: id.ToString("D", CultureInfo.InvariantCulture));
+    _conversation.AddUserMessage(text, userMessageId: id.ToString());
     _posted.Add(message);
   }
 
   /// <summary>Posts <paramref name="text"/> as a system message to the conversation.</summary>
   public void System(string text)
   {
-    ArgumentException.ThrowIfNullOrWhiteSpace(text);
     HookMessage message = HookMessage.System(text);
     _conversation.AddSystemMessage(text);
     _posted.Add(message);
