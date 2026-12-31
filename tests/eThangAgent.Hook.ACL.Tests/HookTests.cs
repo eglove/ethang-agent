@@ -31,6 +31,8 @@ public class HookScriptLocatorTests
     await File.WriteAllTextAsync(Path.Combine(hooksDir, "end-turn.cs"), "", ct);
     await File.WriteAllTextAsync(Path.Combine(hooksDir, "start-turn.cs"), "", ct);
     await File.WriteAllTextAsync(Path.Combine(hooksDir, "unknown-hook.cs"), "", ct);
+    await File.WriteAllTextAsync(Path.Combine(hooksDir, "another-hook.cs"), "", ct);
+    await File.WriteAllTextAsync(Path.Combine(hooksDir, "notes.txt"), "", ct);
     HookScriptLocator locator = new(temp);
 
     Result<HookScriptListing> result = await locator.ListAsync(ct);
@@ -39,7 +41,7 @@ public class HookScriptLocatorTests
     Assert.Equal(2, result.Value.Scripts.Count);
     Assert.Equal(HookPoint.EndTurn.Name, result.Value.Scripts[0].Point.Name);
     Assert.Equal(HookPoint.StartTurn.Name, result.Value.Scripts[1].Point.Name);
-    Assert.Equal("unknown-hook", Assert.Single(result.Value.UnknownNames));
+    Assert.Equal(["another-hook", "unknown-hook"], result.Value.UnknownNames);
   }
 }
 
@@ -243,6 +245,47 @@ public class HookScriptRunnerTests
 
     Assert.True(outcome.IsSuccess);
     Assert.Equal("hook 'end-turn' stopped (EngineFailure): one; two",
+        Assert.Single(outcome.Value.Notices));
+  }
+
+  [Fact]
+  public async Task CompletedRunWithErrorLines_IsReportedAsFailedNotice()
+  {
+    (HookScriptRunner _, Conversation conversation, string temp) = CreateRunner();
+    await WriteHookAsync(temp, "end-turn", "Hook.User(\"x\");");
+    StubEngine engine = new(
+        Result.Success<IReadOnlyList<ExecParseError>>([]),
+        new ExecRunResult(ExecRunStatus.Completed, string.Empty, ["one", "two"]));
+    HookScriptRunner runner = new(engine, new HookScriptLocator(temp), conversation);
+
+    Result<HookRunOutcome> outcome = await runner.RunAsync(HookPoint.EndTurn,
+        new HookTurn("success", 1, 1), TestContext.Current.CancellationToken);
+
+    Assert.True(outcome.IsSuccess);
+    Assert.Empty(outcome.Value.Posted);
+    Assert.Equal("hook 'end-turn' failed: one; two",
+        Assert.Single(outcome.Value.Notices));
+  }
+
+  [Fact]
+  public async Task MultipleCompileErrors_AreReportedJoinedBySemicolons()
+  {
+    (HookScriptRunner _, Conversation conversation, string temp) = CreateRunner();
+    await WriteHookAsync(temp, "end-turn", "Hook.User(\"x\");");
+    StubEngine engine = new(
+        Result.Success<IReadOnlyList<ExecParseError>>([
+            new ExecParseError(1, 4, "first"),
+            new ExecParseError(2, 7, "second"),
+        ]),
+        null);
+    HookScriptRunner runner = new(engine, new HookScriptLocator(temp), conversation);
+
+    Result<HookRunOutcome> outcome = await runner.RunAsync(HookPoint.EndTurn,
+        new HookTurn("success", 1, 1), TestContext.Current.CancellationToken);
+
+    Assert.True(outcome.IsSuccess);
+    Assert.Empty(outcome.Value.Posted);
+    Assert.Equal("hook 'end-turn' did not compile: line 1: first; line 2: second",
         Assert.Single(outcome.Value.Notices));
   }
 

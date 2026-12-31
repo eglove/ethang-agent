@@ -20,4 +20,16 @@ public class PlanSkillTests
     Assert.DoesNotContain("plan mode", body, StringComparison.Ordinal);
     Assert.DoesNotContain("Error [PlanMode]", body, StringComparison.Ordinal);
   }
+
+  [Fact]
+  public async Task Get_ReusesTheParsedSkillFromTheCache()
+  {
+    EmbeddedSkillCatalog catalog = new();
+    CancellationToken ct = TestContext.Current.CancellationToken;
+    Result<SkillDefinition> first = await catalog.GetAsync("plan", ct: ct);
+    Result<SkillDefinition> second = await catalog.GetAsync("plan", ct: ct);
+    Assert.True(first.IsSuccess, first.Error?.Message);
+    Assert.True(second.IsSuccess, second.Error?.Message);
+    Assert.Same(first.Value, second.Value);
+  }
 }
