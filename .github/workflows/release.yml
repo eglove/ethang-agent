@@ -111,9 +111,41 @@ jobs:
 
       # Runs only once the package exists in microsoft/winget-pkgs and the
       # WINGET_TOKEN secret is set: a classic personal access token carrying the
-      # public_repo scope, the only kind wingetcreate accepts. wingetcreate is a
-      # standalone executable, not a .NET tool, and it reads its token from
-      # WINGET_CREATE_GITHUB_TOKEN, so the credential stays off the command line.
+      # public_repo and workflow scopes, the only kind wingetcreate accepts.
+      # wingetcreate is a standalone executable, not a .NET tool, and it reads its
+      # token from WINGET_CREATE_GITHUB_TOKEN, so the credential stays off the
+      # command line. A submission fast-forwards the token owner's fork of
+      # microsoft/winget-pkgs to upstream master, whose commits change
+      # .github/workflows files: GitHub answers that update with 422 for a token
+      # without the workflow scope, so the sync runs as its own step ahead of the
+      # submission, where the refusal names the scope the token is missing.
+      - name: Sync winget fork
+        shell: bash
+        env:
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          if [ -z "$WINGET_CREATE_GITHUB_TOKEN" ]; then
+            echo 'WINGET_TOKEN is not set; skipping the winget fork sync.'
+            exit 0
+          fi
+          export GH_TOKEN="$WINGET_CREATE_GITHUB_TOKEN"
+          FORK="$(gh api user --jq .login)/winget-pkgs"
+          if ! gh api "repos/$FORK" >/dev/null 2>&1; then
+            echo "$FORK does not exist; wingetcreate creates the fork when it submits."
+            exit 0
+          fi
+          HEAD_SHA=$(gh api "repos/$FORK/branches/master" --jq .commit.sha)
+          UPSTREAM_SHA=$(gh api repos/microsoft/winget-pkgs/branches/master --jq .commit.sha)
+          if [ "$HEAD_SHA" = "$UPSTREAM_SHA" ]; then
+            echo "$FORK master already matches microsoft/winget-pkgs master."
+            exit 0
+          fi
+          if ! gh api --method POST "repos/$FORK/merge-upstream" -f branch=master; then
+            echo "GitHub refused to sync $FORK master with microsoft/winget-pkgs master."
+            echo 'WINGET_TOKEN must be a classic personal access token carrying the public_repo and workflow scopes.'
+            exit 1
+          fi
+
       - name: Submit winget update
         shell: bash
         env:
