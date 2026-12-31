@@ -14,9 +14,8 @@ using Microsoft.CodeAnalysis.Scripting;
 namespace eThangAgent.Roslyn.ACL;
 
 /// <summary>The per-execution refusal predicates: whether this execution belongs to a
-///     context-handoff turn (which spawns nothing) and whether its session is in plan mode
-///     (which refuses Shell and mutating file or process APIs). Both null refuses nothing.</summary>
-public sealed record ExecGates(Func<bool>? HandoffTurn = null, Func<bool>? PlanMode = null);
+///     context-handoff turn (which spawns nothing). Null refuses nothing.</summary>
+public sealed record ExecGates(Func<bool>? HandoffTurn = null);
 
 public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     Func<string>? workspaceRoot = null, Func<IVerificationLedger>? verificationSink = null,
@@ -50,7 +49,6 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   // their own turn. Optional: a host that wires none refuses nothing.
   private readonly ExecGates? _gates = gates;
   private readonly Func<bool>? _handoffTurn = gates?.HandoffTurn;
-  private readonly Func<bool>? _planMode = gates?.PlanMode;
 
   // System.Threading.Tasks is imported because a workflow script's fan-out body is a
   // Func<T, int, Task<TResult>>: the API's own signature names Task, so a script that cannot
@@ -135,13 +133,6 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
     // because that is the part it must not retry.
     errors.AddRange(NativeInteropPolicy.Analyze(compilation, ct));
 
-    // The plan-mode gate runs on the same compilation: a session in plan mode refuses a
-    // program that names a mutating file or process API, with the same line-located shape.
-    if (_planMode?.Invoke() == true)
-    {
-      errors.AddRange(PlanModeScriptPolicy.Analyze(compilation, ct));
-    }
-
     return Task.FromResult(Result.Success<IReadOnlyList<ExecParseError>>(errors));
   }
 
@@ -179,16 +170,6 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       {
         return new ExecRunResult(ExecRunStatus.Completed, string.Empty,
             [.. interopViolations.Select(v => v.Message)],
-            NestedDispatchCount: host.NestedDispatchCount,
-            WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
-            Images: host.Images(), DroppedImageCount: host.DroppedImageCount);
-      }
-
-      if (_planMode?.Invoke() == true
-          && PlanModeScriptPolicy.Analyze(compilation, ct) is { Count: > 0 } planViolations)
-      {
-        return new ExecRunResult(ExecRunStatus.Completed, string.Empty,
-            [.. planViolations.Select(v => v.Message)],
             NestedDispatchCount: host.NestedDispatchCount,
             WorkspaceRoot: _workspaceRoot(), LaunchDirectory: launchDirectory,
             Images: host.Images(), DroppedImageCount: host.DroppedImageCount);
@@ -258,8 +239,7 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
           ScriptCeilings.Default,
           program.Progress,
           _handoffTurn,
-          cts.Token,
-          _planMode));
+          cts.Token));
 
   /// <summary>Compile-diagnostic failure result, or null when the compilation is
   ///     clean. Validation reads GetDiagnostics only — pure analysis, never

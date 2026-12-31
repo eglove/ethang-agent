@@ -44,10 +44,7 @@ internal sealed record ScriptedOptions(
     bool ToolFaults = false,
     // The serving model's context window in tokens: the bound a tool result is sized
     // against. Null is the rig's default window.
-    int? ContextWindow = null,
-    // The session's plan-mode flag the runner relays to the app. Null (the default) keeps
-    // the container without one, the shape every pre-existing test relies on.
-    PlanModeState? PlanMode = null);
+    int? ContextWindow = null);
 
 #pragma warning disable CA1812 // Instantiated by the gate tests, not by this file.
 /// <summary>The optional mid-turn park a streaming test needs: an ASYNC hook that runs
@@ -164,11 +161,6 @@ internal sealed class ScriptedRootHost : IDisposable
     if (options?.Inbox is { } rootInbox)
     {
       _ = registrations.AddSingleton(rootInbox);
-    }
-
-    if (options?.PlanMode is { } planMode)
-    {
-      _ = registrations.AddSingleton(planMode);
     }
 
     ServiceProvider services = registrations.BuildServiceProvider();

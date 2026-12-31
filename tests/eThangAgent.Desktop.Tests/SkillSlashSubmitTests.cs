@@ -139,6 +139,20 @@ public class SkillSlashSubmitTests
   }
 
   [Fact]
+  public async Task Slash_Approve_IsAPlainMessage_NotACommand()
+  {
+    (AgentSessionViewModel vm, Conversation _, List<string> turns) = Build(Skill("deploy"));
+
+    await vm.SubmitAsync("/approve");
+    await vm.WaitForTurnAsync();
+
+    Assert.DoesNotContain(vm.Transcript.Notices(), n => n.Contains("plan mode", StringComparison.Ordinal));
+    UserMessageEntry user = Assert.IsType<UserMessageEntry>(vm.Transcript.Entries[1]);
+    Assert.Equal("/approve", user.Text);
+    Assert.Equal(["/approve"], turns);
+  }
+
+  [Fact]
   public void Popup_AtTrigger_NeverOffersTheNewCommand()
   {
     // '@new' is not a reference: the command registry is a disjoint list reached only by '/'.
@@ -159,7 +173,7 @@ public class SkillSlashSubmitTests
     vm.UpdateReferenceCompletions("/", 1);
     Assert.True(popup.IsOpen);
     Assert.All(popup.Options, o => Assert.Equal(ReferenceKind.Command, o.Kind));
-    Assert.Equal(["approve", "new"], popup.Options.Select(o => o.Name).Order(StringComparer.Ordinal));
+    Assert.Equal(["new"], popup.Options.Select(o => o.Name).Order(StringComparer.Ordinal));
   }
 
   [Fact]

@@ -58,24 +58,6 @@ public class DispatchSynchronizationContextTests
     Assert.Equal(0, context.Posts);
   }
 
-  [Fact]
-  public async Task PlanModeCapabilityRegistry_InvokeAsync_DoesNotCaptureTheCallersContext()
-  {
-    TaskCompletionSource<CapabilityInvocationResult> gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    GatedProvider provider = new("agent", gate.Task);
-    PlanModeCapabilityRegistry registry = new(CapabilityRegistry.Create([provider]), () => false, static () => { });
-    ResolvedCapability capability = registry.Resolve("read").Value!;
-    CountingSynchronizationContext context = new();
-
-    Task<CapabilityInvocationResult> pending = RunUnder(context,
-        () => registry.InvokeAsync(capability, "{}", TestContext.Current.CancellationToken));
-    gate.SetResult(CapabilityInvocationResult.Ok("ok"));
-    CapabilityInvocationResult result = await pending.ConfigureAwait(true);
-
-    Assert.False(result.IsError);
-    Assert.Equal(0, context.Posts);
-  }
-
   private static Task<T> RunUnder<T>(SynchronizationContext context, Func<Task<T>> call)
   {
     SynchronizationContext? previous = SynchronizationContext.Current;

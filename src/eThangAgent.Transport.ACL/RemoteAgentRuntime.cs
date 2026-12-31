@@ -216,15 +216,6 @@ public sealed class RemoteAgentRuntime : IAgentRuntime
         new AgentId(Guid.NewGuid()), CancellationToken.None);
   }
 
-  /// <summary>Sends one plan-mode change to the conversation host, which applies it to
-  ///     its own session flag and persists it. The returned task completes when the envelope
-  ///     has been written to the wire, so a caller can order a following turn behind it;
-  ///     false means the connection refused the send.</summary>
-  public Task<bool> SetPlanModeAsync(bool enabled, CancellationToken ct = default)
-      => SendEnvelopeAsync("plan-mode",
-          JsonSerializer.Serialize(new PlanModeCommand(enabled)),
-          new AgentId(Guid.NewGuid()), ct);
-
   /// <summary>Delivers one steering message to a LIVE root turn IN THE HOST (issue #253).
   ///     <para>WHY IT RIDES THE WIRE: the app's container runs no agent work (spec D6), so
   ///     its steering inbox is a mailbox nothing drains. A message typed during a turn was
@@ -1055,10 +1046,6 @@ public sealed record RootSteerCommand(string TurnId, string Text, string Sender,
 ///     which has no record id of its own. A stop button sends both: the subtree and the
 ///     root turn the user is actually watching.</summary>
 public sealed record InterruptCommand(Guid? RecordId, string? TurnId = null);
-
-/// <summary>One plan-mode change addressed to the conversation's root session.
-///     <paramref name="Enabled"/> is the state the host applies to its own session flag.</summary>
-public sealed record PlanModeCommand(bool? Enabled);
 
 /// <summary>One resume-after-settle request (issue #305). A settled agent is re-entered on the SAME
 ///     id with <paramref name="Message"/> as its continuation prompt; the persisted transcript,

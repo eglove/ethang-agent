@@ -19,16 +19,15 @@ namespace eThangAgent.Roslyn.ACL;
 /// <param name="ceilings">Resource ceilings for spawned programs.</param>
 /// <param name="progress">Where printed lines are published.</param>
 /// <param name="handoffTurn">Context-handoff turn flag, or null.</param>
-/// <param name="planMode">Plan mode flag, or null.</param>
 /// <param name="shellToken">Cancellation token for synchronous surfaces.</param>
 public sealed class HookScriptGlobals(ICapabilityRegistry registry, string workspace, string temp,
     Conversation conversation, HookTurn turn, bool captureStdout = true,
     IVerificationLedger? verificationSink = null, TimeSpan? execBudget = null,
     ScriptCeilings? ceilings = null, ExecOutputProgress? progress = null,
-    Func<bool>? handoffTurn = null, Func<bool>? planMode = null,
+     Func<bool>? handoffTurn = null,
     CancellationToken shellToken = default)
     : ScriptGlobals(registry, workspace, temp, captureStdout, verificationSink, execBudget, ceilings,
-        progress: progress, handoffTurn: handoffTurn, shellToken: shellToken, planMode: planMode)
+         progress: progress, handoffTurn: handoffTurn, shellToken: shellToken)
 {
   /// <summary>The hook surface: Hook.User(text), Hook.System(text), Hook.Turn.</summary>
   public HookApi Hook { get; } = new(conversation, turn);

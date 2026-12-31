@@ -14,7 +14,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229140417_AddPlanMode";
+    public override string LastMigrationId => "20261231201903_DropPlanMode";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -89,7 +89,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnName("id");
 
                 b.Property<int>("Attempts")
+                    .ValueGeneratedOnAdd()
                     .HasColumnType("INTEGER")
+                    .HasDefaultValue(0)
                     .HasColumnName("attempts");
 
                 b.Property<string>("CompletedAt")
@@ -133,10 +135,6 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<int?>("Phase")
                     .HasColumnType("INTEGER")
                     .HasColumnName("phase");
-
-                b.Property<bool>("PlanMode")
-                    .HasColumnType("INTEGER")
-                    .HasColumnName("plan_mode");
 
                 b.Property<string>("Provider")
                     .HasColumnType("TEXT")

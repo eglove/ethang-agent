@@ -253,8 +253,6 @@ public sealed class RootRunHost : IDisposable
       return refused;
     }
 
-    ApplyPlanMode(request);
-
     // The new-session channel (issue #234) rides the LIVE turn: connected here, before
     // the handler runs, and disconnected in RunTurnAsync's finally. A container without
     // the channel (a test rig) skips silently — the port is an optional capability.
@@ -303,26 +301,10 @@ public sealed class RootRunHost : IDisposable
         OnModelDropped: (modelId, vendor, code, reason) => emitter.Emit("model-dropped",
             RootTurnModelDropPayload.Serialize(modelId, vendor, code, reason)));
 
-    // The plan-mode flag lives in this process and is reported to the app both at turn
-    // start (so a resumed session converges) and on every change made while the turn runs.
-    Action? stopPlanModeRelay = RelayPlanMode(emitter);
-
-    Result<string> result;
-    try
-    {
-      result = await handler
-          .Handle(new SendMessageCommand(request.Input, BuildImageParts(request),
-                  request.UserMessageId), callbacks, text => emitter.Emit("notice", text), ct)
-          .ConfigureAwait(false);
-    }
-    catch (Exception ex) when (ex is not OperationCanceledException)
-    {
-      throw;
-    }
-    finally
-    {
-      stopPlanModeRelay?.Invoke();
-    }
+    Result<string> result = await handler
+        .Handle(new SendMessageCommand(request.Input, BuildImageParts(request),
+                request.UserMessageId), callbacks, text => emitter.Emit("notice", text), ct)
+        .ConfigureAwait(false);
 
     // THE UNIVERSAL FLOOR'S CONSEQUENCE (issue #323, wiring #304 D4). The ledger is
     // PER-CONTAINER and the acts are refused HERE - an exec script's Shell runs in this
@@ -504,36 +486,6 @@ public sealed class RootRunHost : IDisposable
       throw;
     }
 #pragma warning restore CA1031 // Do not catch general exception types
-  }
-
-  /// <summary>Emits the container's current plan-mode flag and subscribes to changes for the
-  ///     life of the turn, returning the unsubscribe action (null when the container has no
-  ///     flag registered).</summary>
-  private Action? RelayPlanMode(TurnEmitter emitter)
-  {
-    if (Services.GetService(typeof(PlanModeState)) is not PlanModeState planMode)
-    {
-      return null;
-    }
-
-    emitter.Emit("plan-mode", RootTurnPlanModePayload.Serialize(planMode.Enabled));
-    void OnPlanModeChanged(object? sender, PlanModeChangedEventArgs changed) =>
-        emitter.Emit("plan-mode", RootTurnPlanModePayload.Serialize(changed.Enabled));
-    planMode.Changed += OnPlanModeChanged;
-    return () => planMode.Changed -= OnPlanModeChanged;
-  }
-
-  /// <summary>Applies the app's live plan-mode flag when the request carries one. A turn
-  ///     carrying none leaves the container's flag unchanged.</summary>
-  private void ApplyPlanMode(RootTurnRequest request)
-  {
-    if (request.PlanMode is not { } enabled
-        || Services.GetService(typeof(PlanModeState)) is not PlanModeState planMode)
-    {
-      return;
-    }
-
-    planMode.Load(enabled);
   }
 
   /// <summary>Reads AND clears the per-turn seed refusal, so it can never outlive the turn
