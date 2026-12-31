@@ -744,7 +744,9 @@ jobs:
   tag:
     name: Tag release
     needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    # A skipped mutation counts as a green check here: the tag carries its own check-run gate,
+    # which tolerates the mutation job skipping a change with no C# in it.
+    if: ${{ !cancelled() && !failure() && github.event_name == 'push' && github.ref == 'refs/heads/master' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -910,7 +912,9 @@ jobs:
   approve:
     name: Approve
     needs: [build-test-batch, build-test-composition, build-test-storage, coverage, mutation, property-coverage, format, nuget-audit, zizmor, build-site, release-label]
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot'
+    # A skipped mutation counts as a green check here: the approve job carries its own check-run
+    # gate, which tolerates the mutation job skipping a change with no C# in it.
+    if: ${{ !cancelled() && !failure() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
