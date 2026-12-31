@@ -222,8 +222,7 @@ public sealed class ToolRepeatGuard
       || errorContent.StartsWith("Error [InvalidParameterValue]:", StringComparison.Ordinal)
       || errorContent.StartsWith("Error [InvalidParameterType]:", StringComparison.Ordinal)
       || errorContent.StartsWith("Error [InvalidJsonArguments]:", StringComparison.Ordinal)
-      || errorContent.StartsWith("exec error [ExecParseError]:", StringComparison.Ordinal)
-      || errorContent.StartsWith("exec error [PlanModeBlocked]:", StringComparison.Ordinal);
+      || errorContent.StartsWith("exec error [ExecParseError]:", StringComparison.Ordinal);
 
   /// <summary>The breaker's nudge text. A compile error is a self-correcting iteration of the
   ///     one tool the model has: it says fix the program and retry, never 'stop using this

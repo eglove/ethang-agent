@@ -505,15 +505,6 @@ internal sealed class FakeRootTurnChannel(IReadOnlyList<string> deltas, bool hol
   ///     cancelled' from 'the caller abandoned its local wait'.</summary>
   public List<string> InterruptedTurnIds { get; } = [];
 
-  /// <summary>Plan-mode changes the app sent to the host.</summary>
-  public List<bool> PlanModeRequests { get; } = [];
-
-  public Task<bool> SetPlanModeAsync(bool enabled, CancellationToken ct = default)
-  {
-    PlanModeRequests.Add(enabled);
-    return Task.FromResult(true);
-  }
-
   public void InterruptRootTurn(string turnId) => InterruptedTurnIds.Add(turnId);
 
   /// <summary>Steering the app sent to a LIVE host turn (issue #253). Before this the app

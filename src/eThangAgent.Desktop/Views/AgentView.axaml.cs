@@ -19,16 +19,6 @@ internal partial class AgentView : UserControl
 {
   private AgentSessionViewModel? Vm => DataContext as AgentSessionViewModel;
 
-  /// <summary>The user's exit-plan click: the clear, the persist and the approval submit all
-  ///     live on the view-model so the control owns no policy here.</summary>
-  private void OnExitPlanMode(object? sender, RoutedEventArgs e)
-  {
-    if (Vm is { } vm)
-    {
-      _ = vm.ExitPlanModeAsync();
-    }
-  }
-
   // The VM whose events are currently subscribed. A view instance may see several
   // DataContexts (TabControl recycles controls); wiring follows DataContext, and
   // the previous VM is always unsubscribed first - no orphaned handlers.

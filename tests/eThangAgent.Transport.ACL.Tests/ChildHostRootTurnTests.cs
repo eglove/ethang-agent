@@ -352,6 +352,9 @@ public class ChildHostRootTurnTests
 
     Assert.False(result.IsSuccess);
     Assert.Equal("TurnUnaddressable", result.Error.Code);
+    // The idle budget can lapse before the host's pump has recorded the frame under load:
+    // wait for the receipt instead of racing it.
+    await WaitUntil.Async(() => host.Received.Count == 1, "the host should have received the turn").ConfigureAwait(true);
     _ = Assert.Single(host.Received);
   }
 

@@ -73,8 +73,7 @@ public sealed class HookScriptRunner(IExecEngine engine, HookScriptLocator locat
                   ceilings: context.Ceilings,
                   progress: context.Progress,
                   handoffTurn: context.HandoffTurn,
-                  shellToken: context.ShellToken,
-                  planMode: context.PlanMode);
+                   shellToken: context.ShellToken);
               return createdGlobals;
             }, typeof(HookScriptGlobals))
         : _engine;

@@ -136,14 +136,6 @@ public sealed record RootTurnRequest(string TurnId, string Input, IReadOnlyList<
   ///     string verbatim and NEVER interprets it; the host decodes it.</para></summary>
   public string? ModelPreferences { get; init; }
 
-  /// <summary>The app's live plan-mode flag, or null when the sender does not name one.
-  ///     The host applies it before running the turn, so a resumed session's flag and the
-  ///     exit that precedes an approval turn travel with the turn itself. Omitted from the
-  ///     wire when null, so a turn carrying none serializes as it did before this existed.
-  ///     </summary>
-  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-  public bool? PlanMode { get; init; }
-
   /// <summary>The IDENTITY of the user message this turn delivers, or null when the sender
   ///     does not name one. The host treats it as the business key of the turn's input: a
   ///     hydrated conversation that already holds a message with this identity has ALREADY
@@ -176,7 +168,6 @@ public sealed record RootTurnRequest(string TurnId, string Input, IReadOnlyList<
           && string.Equals(Input, other.Input, StringComparison.Ordinal)
           && Generation == other.Generation
           && string.Equals(ModelPreferences, other.ModelPreferences, StringComparison.Ordinal)
-          && Nullable.Equals(PlanMode, other.PlanMode)
           && string.Equals(UserMessageId, other.UserMessageId, StringComparison.Ordinal)
           && Nullable.Equals(IdleTimeout, other.IdleTimeout)
           && CollectionsEqual(other);
@@ -205,7 +196,6 @@ public sealed record RootTurnRequest(string TurnId, string Input, IReadOnlyList<
     hash.Add(Input, StringComparer.Ordinal);
     hash.Add(Generation);
     hash.Add(ModelPreferences, StringComparer.Ordinal);
-    hash.Add(PlanMode);
     hash.Add(UserMessageId, StringComparer.Ordinal);
     hash.Add(IdleTimeout);
     foreach (string entry in Seed ?? [])
@@ -242,9 +232,7 @@ public sealed record RootTurnRequest(string TurnId, string Input, IReadOnlyList<
 ///     in the workspace (issue #234), emitted by a model's own launch;
 ///     `context` carries the session's context accounting (issue #255) as a
 ///     <see cref="RootTurnContextPayload"/> JSON object, so the status bar's CTX line
-///     advances for a host-run turn exactly as it did in-process; `plan-mode` carries the
-///     host session's plan-mode flag as a <see cref="RootTurnPlanModePayload"/> JSON object,
-///     so the status bar's readout and exit control follow the host; `usage` carries one
+///     advances for a host-run turn exactly as it did in-process; `usage` carries one
 ///     recorded provider call's spend (issue #24) as a <see cref="RootTurnUsagePayload"/>
 ///     JSON object, so the status bar's session cost advances the same way; `rewind` carries
 ///     an EMPTY payload and means the text the failed attempt streamed is withdrawn before
@@ -274,7 +262,7 @@ public static class RootTurnProtocol
   public static readonly IReadOnlySet<string> EventKinds = new HashSet<string>(StringComparer.Ordinal)
   {
     "delta", "reasoning", "notice", "tool", "settled", "progress", "session-request", "context",
-    "usage", "rewind", "model-dropped", "plan-mode",
+    "usage", "rewind", "model-dropped",
   };
 
   public static string SerializeRequest(RootTurnRequest request)

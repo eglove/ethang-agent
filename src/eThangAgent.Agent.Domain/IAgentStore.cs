@@ -39,19 +39,6 @@ public interface IAgentStore
     return named;
   }
 
-  /// <summary>Writes the session's plan-mode flag to the root-agent row. Implementations
-  ///     that can answer cheaply must; the default reads the record and updates it.</summary>
-  /// <param name="id">The session's root agent.</param>
-  /// <param name="enabled">True to enter plan mode, false to exit it.</param>
-  /// <param name="ct">Cancellation for the write.</param>
-  async Task<Result<string>> SetPlanModeAsync(AgentId id, bool enabled, CancellationToken ct = default)
-  {
-    Result<AgentRecord> record = await GetAsync(id, ct).ConfigureAwait(false);
-    return record.IsSuccess
-        ? await UpdateAsync(record.Value with { PlanMode = enabled }, ct).ConfigureAwait(false)
-        : Result.Failure<string>(record.Error);
-  }
-
   /// <summary>Atomically replaces an agent's whole persisted transcript (prune
   ///     survival): the previous rows go and the given messages become the transcript.
   ///     An empty replacement is rejected — the transcript never becomes empty.</summary>
