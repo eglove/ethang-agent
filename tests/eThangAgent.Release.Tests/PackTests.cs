@@ -4,8 +4,7 @@ using eThangAgent.TestSupport;
 
 namespace eThangAgent.Release.Tests;
 
-/// <summary>The pack command: a published directory becomes the release archive, its checksum
-///     and the winget manifests that describe it.</summary>
+/// <summary>The pack command: a published directory becomes the release archive and its checksum.</summary>
 public sealed class PackTests : IDisposable
 {
   private readonly string _root = TestTempRoot.CreateDirectory("ethang-release").FullName;
@@ -56,14 +55,6 @@ public sealed class PackTests : IDisposable
     string sha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(archive)));
     Assert.Contains("sha256=" + sha256, printed, StringComparison.Ordinal);
     Assert.Equal(sha256 + "  eThangAgent-1.2.3-win-x64.zip\n", File.ReadAllText(archive + ".sha256"));
-
-    string winget = Path.Combine(dist, "winget");
-    Assert.Contains("PackageVersion: 1.2.3", File.ReadAllText(Path.Combine(winget, "eThang.agent.yaml")), StringComparison.Ordinal);
-    Assert.Contains("PackageVersion: 1.2.3", File.ReadAllText(Path.Combine(winget, "eThang.agent.locale.en-US.yaml")), StringComparison.Ordinal);
-    string installer = File.ReadAllText(Path.Combine(winget, "eThang.agent.installer.yaml"));
-    Assert.Contains("PackageVersion: 1.2.3", installer, StringComparison.Ordinal);
-    Assert.Contains("InstallerSha256: " + sha256, installer, StringComparison.Ordinal);
-    Assert.Contains("releases/download/v1.2.3/eThangAgent-1.2.3-win-x64.zip", installer, StringComparison.Ordinal);
   }
 
   [Fact]

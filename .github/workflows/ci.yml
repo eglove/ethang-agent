@@ -567,7 +567,7 @@ jobs:
           Write-Host "Built $($outside.Count) project(s) outside the solution."
 
   # The workflows are the highest-privilege code in the repository: they hold the Cloudflare
-  # deploy token, the winget token, and a PAT, and they can push commits. online-audits is off
+  # deploy token and a PAT, and they can push commits. online-audits is off
   # because the online audits query the GitHub API and fail without an API token.
   zizmor:
     name: Workflow audit (zizmor)

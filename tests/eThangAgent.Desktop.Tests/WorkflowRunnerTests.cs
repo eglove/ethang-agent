@@ -655,7 +655,6 @@ public class WorkflowRunnerTests
     Assert.False(started.IsError, started.Content);
     int runId = int.Parse(started.Content.Split('#')[1].Split(' ')[0], CultureInfo.InvariantCulture);
 
-    _ = await runner.AdvanceAsync(runId, "started", ct).ConfigureAwait(true);
     await second.GetRequiredService<WorkflowChangePublisher>().WhenRecordedAsync(runId, ct)
         .ConfigureAwait(true);
 
