@@ -13,7 +13,7 @@ public partial class EmbeddedSkillCatalogTests
       "commit-style-conventional", "commit-style-gitmoji",
         "commit-style-none", "dispatching-parallel-agents", "exec-guide",
         "experiment-driven-development",
-        "finishing-a-development-branch", "plan", "property-based-testing",
+        "finishing-a-development-branch", "hooks", "plan", "property-based-testing",
         "receiving-code-review", "requesting-code-review", "reviewing-workflows", "scientific-method",
         "systematic-debugging",
         "test-driven-development", "using-git-worktrees", "using-skills",
@@ -398,6 +398,29 @@ public partial class EmbeddedSkillCatalogTests
     Assert.Contains("--ui-check", body, StringComparison.Ordinal);
     Assert.DoesNotContain("not a writer", body, StringComparison.Ordinal);
     Assert.DoesNotContain("read-mostly", body, StringComparison.Ordinal);
+  }
+
+  /// <summary>The hooks skill is the map a session reads before authoring a hook.</summary>
+  /// <para>It names the declaration directory, the hook points, the Hook API members,</para>
+  /// <para>and the guards that keep a hook from looping forever.</para>
+  [Fact]
+  public async Task TheHooksSkill_NamesTheDeclarationTheHookPointsAndTheHookApi()
+  {
+    Result<SkillDefinition> r = await _catalog.GetAsync("hooks",
+        ct: TestContext.Current.CancellationToken);
+    Assert.True(r.IsSuccess, r.Error?.Message);
+    string body = r.Value.Body;
+
+    Assert.Contains(".ethang/hooks", body, StringComparison.Ordinal);
+    Assert.Contains("end-turn", body, StringComparison.Ordinal);
+    Assert.Contains("start-turn", body, StringComparison.Ordinal);
+    Assert.Contains("turn-failed", body, StringComparison.Ordinal);
+    Assert.Contains("Hook.User", body, StringComparison.Ordinal);
+    Assert.Contains("Hook.System", body, StringComparison.Ordinal);
+    Assert.Contains("Hook.Turn", body, StringComparison.Ordinal);
+    Assert.Contains("Hook.Turn.Outcome", body, StringComparison.Ordinal);
+    Assert.Contains("capped at 10", body, StringComparison.Ordinal);
+    Assert.Contains("root conversation", body, StringComparison.Ordinal);
   }
 
   [Fact]

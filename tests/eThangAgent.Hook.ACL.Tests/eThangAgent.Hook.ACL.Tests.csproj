@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../../src/eThangAgent.Hook.ACL/eThangAgent.Hook.ACL.csproj" />
+    <ProjectReference Include="../../src/eThangAgent.Hook.Domain/eThangAgent.Hook.Domain.csproj" />
+    <ProjectReference Include="../../src/eThangAgent.Agent.Application/eThangAgent.Agent.Application.csproj" />
+    <ProjectReference Include="../../src/eThangAgent.Capability.Domain/eThangAgent.Capability.Domain.csproj" />
+    <ProjectReference Include="../../src/eThangAgent.Conversation.Domain/eThangAgent.Conversation.Domain.csproj" />
+    <ProjectReference Include="../../src/eThangAgent.Tool.Domain/eThangAgent.Tool.Domain.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../eThangAgent.TestSupport/eThangAgent.TestSupport.csproj" />
+  </ItemGroup>
+</Project>
