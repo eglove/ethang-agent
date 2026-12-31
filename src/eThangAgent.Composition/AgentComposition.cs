@@ -8,6 +8,8 @@ using eThangAgent.ComputerUse.ACL;
 using eThangAgent.ConversationDomain;
 using eThangAgent.Documents.ACL;
 using eThangAgent.FileSystem.ACL;
+using eThangAgent.Hook.ACL;
+using eThangAgent.HookDomain;
 using eThangAgent.ImageComposition.ACL;
 using eThangAgent.Local.ACL;
 using eThangAgent.Markdown.ACL;
@@ -1112,6 +1114,13 @@ public static class AgentComposition
                 sp.GetRequiredService<IContextWindowSource>(),
                 sp.GetRequiredService<IModelProviderResolver>()),
             sp.GetRequiredService<SessionModelPreferences>()))
+        // Hooks: workspace-authored scripts in .ethang/hooks run at turn hook points.
+        .AddSingleton(sp => new HookScriptLocator(
+            sp.GetRequiredService<IWorkspaceContext>().WorkspaceRoot))
+        .AddSingleton<IHookRunner>(sp => new HookScriptRunner(
+            engine: sp.GetRequiredService<IExecEngine>(),
+            locator: sp.GetRequiredService<HookScriptLocator>(),
+            conversation: sp.GetRequiredService<Conversation>()))
         .AddSingleton(sp => new SendMessageCommandHandler(
             agent: null,
             sp.GetRequiredService<Conversation>(),
@@ -1122,7 +1131,8 @@ public static class AgentComposition
             verification: new VerificationCollaborators(
                 sp.GetRequiredService<VerificationGate>(),
                 ChangedFilesResolver(sp)),
-            experimentGate: sp.GetRequiredService<ExperimentGate>()))
+            experimentGate: sp.GetRequiredService<ExperimentGate>(),
+            hookRunner: sp.GetRequiredService<IHookRunner>()))
         .AddSingleton<IConversationContextService>(sp => new ConversationContextServiceAdapter(sp.GetRequiredService<Conversation>()))
         // The end-of-turn append shares the container's sink, so its skip boundary IS what
         // the continuous write already persisted.

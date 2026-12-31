@@ -16,6 +16,8 @@
     "eThangAgent.Desktop": 0,
     "eThangAgent.Documents.ACL": 0,
     "eThangAgent.FileSystem.ACL": 0,
+    "eThangAgent.Hook.ACL": 82,
+    "eThangAgent.Hook.Domain": 88,
     "eThangAgent.ImageComposition.ACL": 0,
     "eThangAgent.Local.ACL": 0,
     "eThangAgent.Lsp.ACL": 0,

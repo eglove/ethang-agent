@@ -12,6 +12,8 @@
     <ProjectReference Include="../eThangAgent.Agent.Application/eThangAgent.Agent.Application.csproj" />
     <ProjectReference Include="../eThangAgent.Agent.Infrastructure/eThangAgent.Agent.Infrastructure.csproj" />
     <ProjectReference Include="../eThangAgent.Agent.Domain/eThangAgent.Agent.Domain.csproj" />
+    <ProjectReference Include="../eThangAgent.Hook.ACL/eThangAgent.Hook.ACL.csproj" />
+    <ProjectReference Include="../eThangAgent.Hook.Domain/eThangAgent.Hook.Domain.csproj" />
     <ProjectReference Include="../eThangAgent.OpenRouter.ACL/eThangAgent.OpenRouter.ACL.csproj" />
     <ProjectReference Include="../eThangAgent.Cloudflare.ACL/eThangAgent.Cloudflare.ACL.csproj" />
     <ProjectReference Include="../eThangAgent.Local.ACL/eThangAgent.Local.ACL.csproj" />

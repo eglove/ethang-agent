@@ -34,6 +34,7 @@ public sealed partial class DoctrineTests
       "eThangAgent.Mcp.ACL -> eThangAgent.Windows.ACL",
       "eThangAgent.Roslyn.ACL -> eThangAgent.Windows.ACL",
       "eThangAgent.Workflow.ACL -> eThangAgent.Roslyn.ACL",
+      "eThangAgent.Hook.ACL -> eThangAgent.Roslyn.ACL",
   ];
 
   /// <summary>The packages a domain may reference: the provider-neutral AI abstractions and

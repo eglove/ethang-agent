@@ -30,7 +30,6 @@ internal sealed class ComposedHostHarness : IDisposable
   private readonly ServiceProvider _services;
   private readonly TestAppDatabase _db;
   private readonly string _root;
-  private readonly string _workspace;
 
   private ComposedHostHarness(ServiceProvider services, TestAppDatabase db, string root,
       string workspace, MockProviderServer provider)
@@ -38,7 +37,7 @@ internal sealed class ComposedHostHarness : IDisposable
     _services = services;
     _db = db;
     _root = root;
-    _workspace = workspace;
+    WorkspaceRoot = workspace;
     Provider = provider;
     Preference = services.GetRequiredService<SessionModelPreferences>();
     Conversation = services.GetRequiredService<Conversation>();
@@ -56,6 +55,9 @@ internal sealed class ComposedHostHarness : IDisposable
 
   /// <summary>The turn handler every assertion drives.</summary>
   public SendMessageCommandHandler Handler { get; }
+
+  /// <summary>The workspace root this session anchors at.</summary>
+  public string WorkspaceRoot { get; }
 
   /// <summary>The stored preference document this session was opened from, exactly as the
   ///      desktop's save path writes it.</summary>
@@ -126,7 +128,7 @@ internal sealed class ComposedHostHarness : IDisposable
   /// <summary>The stored preference document as it stands now, re-read from the store.</summary>
   public async Task<string?> ReadStoredValueAsync()
       => await _services.GetRequiredService<IAppPreferenceStore>()
-          .GetAsync(PreferenceKey(_workspace), TestContext.Current.CancellationToken)
+          .GetAsync(PreferenceKey(WorkspaceRoot), TestContext.Current.CancellationToken)
           .ConfigureAwait(true);
 
   /// <summary>Writes the selection under the key the desktop's save path uses, so this rig
