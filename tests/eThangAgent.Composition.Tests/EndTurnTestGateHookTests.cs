@@ -13,8 +13,8 @@ namespace eThangAgent.Composition.Tests;
 ///     mock provider. A production change without tests makes the hook post one gap message that
 ///     names the five tiers and settle after one extra turn; a production change carrying all
 ///     five tiers settles silently when the simulated gate passes and posts one failure when it
-///     fails. The repository's own test project names are checked against the classification
-///     rules the hook reads from .ethang/hooks/test-gate.json.</summary>
+///     fails. The repository's own test projects are checked for the naming and project-reference
+///     shape the hook's classification derives from.</summary>
 [Collection("EnvironmentSensitive")]
 [Trait("Category", "Process")]
 public sealed class EndTurnTestGateHookTests
@@ -121,57 +121,95 @@ public sealed class EndTurnTestGateHookTests
   }
 
   [Fact]
-  public void TestProjectNames_MapToATierOrKnownSupportProject()
+  public void TestProjects_AreNamedTestsAndReferenceProductionProjects()
   {
     string repo = RepoRoot();
-    string configPath = Path.Combine(repo, ".ethang", "hooks", "test-gate.json");
-    using JsonDocument config = JsonDocument.Parse(File.ReadAllText(configPath));
-    string[] suffixes = ReadStringArray(config.RootElement, "integrationProjectSuffixes");
-    string[] integrationProjects = ReadStringArray(config.RootElement, "integrationProjects");
-    string[] supportProjects = ReadStringArray(config.RootElement, "supportProjects");
     List<string> projectFiles =
     [
         .. Directory.EnumerateFiles(Path.Combine(repo, "tests"), "*.csproj", SearchOption.AllDirectories)
             .Where(file => !file.Contains("\\bin\\", StringComparison.Ordinal)
                 && !file.Contains("\\obj\\", StringComparison.Ordinal)),
     ];
-    List<string> names = [.. projectFiles.Select(file => Path.GetFileNameWithoutExtension(file) ?? string.Empty)];
-    foreach (string integrationProject in integrationProjects)
-    {
-      Assert.Contains(integrationProject, names);
-    }
-
-    foreach (string suffix in suffixes)
-    {
-      Assert.Contains(names, name => name.EndsWith(suffix, StringComparison.Ordinal));
-    }
-
+    int unitProjects = 0;
+    int integrationProjects = 0;
     foreach (string projectFile in projectFiles)
     {
-      string name = Path.GetFileNameWithoutExtension(projectFile);
+      string name = Path.GetFileNameWithoutExtension(projectFile) ?? string.Empty;
       if (!name.EndsWith(".Tests", StringComparison.Ordinal))
       {
-        Assert.Contains(name, supportProjects);
+        bool containsTest = Directory.EnumerateFiles(Path.GetDirectoryName(projectFile)!, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !file.Contains("\\bin\\", StringComparison.Ordinal)
+                && !file.Contains("\\obj\\", StringComparison.Ordinal))
+            .Any(file => ContainsTestAttribute(File.ReadAllText(file)));
+        Assert.False(containsTest,
+            Path.GetRelativePath(repo, projectFile).Replace('\\', '/')
+            + " holds test code but does not end in .Tests; the hook classifies test projects by the .Tests suffix");
         continue;
       }
 
-      bool integration = integrationProjects.Contains(name, StringComparer.Ordinal)
-          || suffixes.Any(suffix => name.EndsWith(suffix, StringComparison.Ordinal));
-      bool testsAclSide = XDocument.Load(projectFile).Descendants("ProjectReference")
-          .Select(element => Path.GetFileNameWithoutExtension(
-              ((string)element.Attribute("Include")!).Replace('\\', '/').Split('/')[^1]))
-          .Any(reference => reference.EndsWith(".ACL", StringComparison.Ordinal)
-              || reference.EndsWith(".Infrastructure", StringComparison.Ordinal)
-              || reference.EndsWith(".Host", StringComparison.Ordinal));
-      if (testsAclSide)
+      List<string> productionReferences = [.. ProductionReferences(repo, projectFile)];
+      Assert.True(productionReferences.Count > 0,
+          name + " references no production project; the hook infers unit and integration tests from what a test project references");
+      foreach (string reference in productionReferences)
       {
-        Assert.True(integration,
-            name + " references an ACL, Infrastructure or Host project but does not match an "
-            + "integration project pattern in .ethang/hooks/test-gate.json");
+        Assert.True(File.Exists(reference), name + " references a missing project: " + reference);
+      }
+
+      bool integration = productionReferences.Any(reference => !IsUnitSideProject(reference));
+      if (integration)
+      {
+        integrationProjects++;
+      }
+      else
+      {
+        unitProjects++;
       }
     }
+
+    Assert.True(unitProjects > 0, "no test project classifies as a unit test project");
+    Assert.True(integrationProjects > 0, "no test project classifies as an integration test project");
   }
 
+  private static bool ContainsTestAttribute(string text) =>
+      text.Contains("[Fact", StringComparison.Ordinal)
+      || text.Contains("[Theory", StringComparison.Ordinal)
+      || text.Contains("[AvaloniaFact", StringComparison.Ordinal)
+      || text.Contains("[AvaloniaTheory", StringComparison.Ordinal);
+
+  private static List<string> ProjectReferences(string projectFile)
+  {
+    List<string> references = [];
+    string directory = Path.GetDirectoryName(projectFile)!;
+    foreach (XElement element in XDocument.Load(projectFile).Descendants("ProjectReference"))
+    {
+      string? include = (string?)element.Attribute("Include");
+      if (string.IsNullOrWhiteSpace(include))
+      {
+        continue;
+      }
+
+      references.Add(Path.GetFullPath(Path.Combine(directory,
+          include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar))));
+    }
+
+    return references;
+  }
+
+  private static List<string> ProductionReferences(string repo, string projectFile) =>
+      [.. ProjectReferences(projectFile).Where(reference =>
+      {
+        string relative = Path.GetRelativePath(repo, reference).Replace('\\', '/');
+        return !relative.StartsWith("tests/", StringComparison.OrdinalIgnoreCase)
+            && !Path.GetFileNameWithoutExtension(reference).EndsWith(".Tests", StringComparison.Ordinal);
+      })];
+
+  private static bool IsUnitSideProject(string projectFile)
+  {
+    string name = Path.GetFileNameWithoutExtension(projectFile);
+    return name.EndsWith(".Domain", StringComparison.Ordinal)
+        || name.EndsWith(".Application", StringComparison.Ordinal)
+        || ProjectReferences(projectFile).Count == 0;
+  }
   private static string RepoRoot()
   {
     DirectoryInfo? directory = new(typeof(EndTurnTestGateHookTests).Assembly.Location);
@@ -182,9 +220,6 @@ public sealed class EndTurnTestGateHookTests
 
     return directory!.FullName;
   }
-
-  private static string[] ReadStringArray(JsonElement root, string name) =>
-      [.. root.GetProperty(name).EnumerateArray().Select(item => item.GetString()!)];
 
   private static List<string> UserMessages(ComposedHostHarness session) =>
       [.. session.Conversation.Messages
@@ -206,8 +241,12 @@ public sealed class EndTurnTestGateHookTests
     WriteFile(workspace, "src/eThangAgent.Alpha/Alpha.cs", AlphaSource(1));
     WriteFile(workspace, "tests/eThangAgent.Alpha.Tests/eThangAgent.Alpha.Tests.csproj",
         Csproj("eThangAgent.Alpha.Tests", "../../src/eThangAgent.Alpha/eThangAgent.Alpha.csproj"));
+    WriteFile(workspace, "src/eThangAgent.Alpha.ACL/eThangAgent.Alpha.ACL.csproj",
+        Csproj("eThangAgent.Alpha.ACL", "../eThangAgent.Alpha/eThangAgent.Alpha.csproj"));
+    WriteFile(workspace, "src/eThangAgent.Alpha.ACL/AlphaAdapter.cs",
+        "namespace eThangAgent.Alpha.ACL;\npublic sealed class AlphaAdapter { }\n");
     WriteFile(workspace, "tests/eThangAgent.Alpha.ACL.Tests/eThangAgent.Alpha.ACL.Tests.csproj",
-        Csproj("eThangAgent.Alpha.ACL.Tests", null));
+        Csproj("eThangAgent.Alpha.ACL.Tests", "../../src/eThangAgent.Alpha.ACL/eThangAgent.Alpha.ACL.csproj"));
 #pragma warning disable JSON002 // The fixture writes a literal mutation-baseline.json document.
     WriteFile(workspace, "mutation-baseline.json",
         "{\"projects\":{\"eThangAgent.Alpha\":0}}\n");

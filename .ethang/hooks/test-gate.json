@@ -1,7 +1,0 @@
-{
-  "productionRoots": ["src", "tools"],
-  "testRoot": "tests",
-  "integrationProjectSuffixes": [".ACL.Tests", ".Infrastructure.Tests", ".Host.Tests"],
-  "integrationProjects": ["eThangAgent.Composition.Tests", "eThangAgent.Api.Tests", "eThangAgent.Cli.Tests"],
-  "supportProjects": ["eThangAgent.TestSupport", "eThangAgent.Tests.Shared", "StubLspServer", "FakeLspServer", "stub", "orphan-host"]
-}

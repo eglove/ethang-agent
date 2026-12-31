@@ -134,99 +134,29 @@ void WriteState(string path, string baseCommit, Dictionary<string, string> verif
   File.WriteAllText(path, Encoding.UTF8.GetString(stream.ToArray()));
 }
 
-void ReadStringArray(JsonElement root, string name, List<string> target)
-{
-  if (root.TryGetProperty(name, out JsonElement array) && array.ValueKind == JsonValueKind.Array)
-  {
-    foreach (JsonElement item in array.EnumerateArray())
-    {
-      if (item.ValueKind == JsonValueKind.String)
-      {
-        string value = item.GetString();
-        if (!string.IsNullOrWhiteSpace(value))
-        {
-          target.Add(value);
-        }
-      }
-    }
-  }
-}
-
-bool TryReadConfig(string path, out List<string> productionRoots, out string testRoot,
-    out List<string> integrationSuffixes, out List<string> integrationProjects, out string error)
-{
-  productionRoots = new List<string>();
-  integrationSuffixes = new List<string>();
-  integrationProjects = new List<string>();
-  testRoot = "tests";
-  error = "";
-  if (!File.Exists(path))
-  {
-    error = ".ethang/hooks/test-gate.json is missing";
-    return false;
-  }
-  try
-  {
-    using JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
-    JsonElement root = document.RootElement;
-    if (root.ValueKind != JsonValueKind.Object)
-    {
-      error = ".ethang/hooks/test-gate.json must be a JSON object";
-      return false;
-    }
-    ReadStringArray(root, "productionRoots", productionRoots);
-    ReadStringArray(root, "integrationProjectSuffixes", integrationSuffixes);
-    ReadStringArray(root, "integrationProjects", integrationProjects);
-    if (root.TryGetProperty("testRoot", out JsonElement testRootElement)
-        && testRootElement.ValueKind == JsonValueKind.String
-        && !string.IsNullOrWhiteSpace(testRootElement.GetString()))
-    {
-      testRoot = testRootElement.GetString();
-    }
-    if (productionRoots.Count == 0)
-    {
-      error = ".ethang/hooks/test-gate.json declares no productionRoots";
-      return false;
-    }
-  }
-  catch (Exception ex)
-  {
-    error = ".ethang/hooks/test-gate.json is not readable: " + ex.Message;
-    return false;
-  }
-  return true;
-}
-
-bool IsProduction(string relativePath, List<string> productionRoots)
+bool IsProduction(string relativePath)
 {
   if (!relativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
   {
     return false;
   }
-  bool underRoot = false;
-  foreach (string productionRoot in productionRoots)
-  {
-    if (relativePath.StartsWith(productionRoot.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase))
-    {
-      underRoot = true;
-      break;
-    }
-  }
-  if (!underRoot)
+  if (relativePath.StartsWith("tests/", StringComparison.OrdinalIgnoreCase)
+      || relativePath.StartsWith(".ethang/", StringComparison.OrdinalIgnoreCase))
   {
     return false;
   }
   foreach (string segment in relativePath.Split('/'))
   {
-    if (segment.Equals("bin", StringComparison.OrdinalIgnoreCase)
+    if (segment.StartsWith('.')
+        || segment.Equals("bin", StringComparison.OrdinalIgnoreCase)
         || segment.Equals("obj", StringComparison.OrdinalIgnoreCase))
     {
       return false;
     }
   }
-  return true;
+  return TryResolveProject(relativePath, out string unusedFile, out string projectName, out string unusedDir)
+      && !projectName.EndsWith(".Tests", StringComparison.Ordinal);
 }
-
 bool TryResolveProject(string relativePath, out string projectFile, out string projectName, out string projectDir)
 {
   projectFile = "";
@@ -266,17 +196,12 @@ bool TryResolveProject(string relativePath, out string projectFile, out string p
   return false;
 }
 
-bool IsTestSource(string relativePath, string testRoot, out string projectFile, out string projectName,
-    out string projectDir)
+bool IsTestSource(string relativePath, out string projectFile, out string projectName, out string projectDir)
 {
   projectFile = "";
   projectName = "";
   projectDir = "";
   if (!relativePath.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
-  {
-    return false;
-  }
-  if (!relativePath.StartsWith(testRoot.TrimEnd('/') + "/", StringComparison.OrdinalIgnoreCase))
   {
     return false;
   }
@@ -286,13 +211,57 @@ bool IsTestSource(string relativePath, string testRoot, out string projectFile, 
   }
   return projectName.EndsWith(".Tests", StringComparison.Ordinal);
 }
-
 bool HasTestAttribute(string text) =>
     text.Contains("[Fact") || text.Contains("[Theory")
     || text.Contains("[AvaloniaFact") || text.Contains("[AvaloniaTheory");
 
-string Classify(string text, string projectName, List<string> integrationSuffixes,
-    List<string> integrationProjects)
+List<string> ProjectReferences(string projectFile)
+{
+  List<string> references = new List<string>();
+  try
+  {
+    XDocument document = XDocument.Load(projectFile);
+    string directory = Path.GetDirectoryName(projectFile) ?? "";
+    foreach (XElement element in document.Descendants("ProjectReference"))
+    {
+      string include = (string)element.Attribute("Include");
+      if (string.IsNullOrWhiteSpace(include))
+      {
+        continue;
+      }
+      references.Add(Path.GetFullPath(Path.Combine(directory,
+          include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar))));
+    }
+  }
+  catch (Exception)
+  {
+  }
+  return references;
+}
+
+bool IsProductionProject(string projectFile)
+{
+  string relative = Path.GetRelativePath(Path.GetFullPath(Workspace), Path.GetFullPath(projectFile)).Replace('\\', '/');
+  if (relative.StartsWith("tests/", StringComparison.OrdinalIgnoreCase)
+      || relative.StartsWith(".ethang/", StringComparison.OrdinalIgnoreCase))
+  {
+    return false;
+  }
+  return !Path.GetFileNameWithoutExtension(projectFile).EndsWith(".Tests", StringComparison.Ordinal);
+}
+
+bool IsUnitSideProject(string projectFile)
+{
+  string name = Path.GetFileNameWithoutExtension(projectFile);
+  if (name.EndsWith(".Domain", StringComparison.Ordinal)
+      || name.EndsWith(".Application", StringComparison.Ordinal))
+  {
+    return true;
+  }
+  return ProjectReferences(projectFile).Count == 0;
+}
+
+string Classify(string text, string testProjectFile)
 {
   bool propertyTrait = Regex.IsMatch(
       text, "\\[Trait\\s*\\(\\s*\"Category\"\\s*,\\s*\"Property\"\\s*\\)\\]");
@@ -312,20 +281,17 @@ string Classify(string text, string projectName, List<string> integrationSuffixe
   {
     return "e2e";
   }
-  foreach (string suffix in integrationSuffixes)
+  foreach (string reference in ProjectReferences(testProjectFile))
   {
-    if (projectName.EndsWith(suffix, StringComparison.Ordinal))
+    if (File.Exists(reference)
+        && IsProductionProject(reference)
+        && !IsUnitSideProject(reference))
     {
       return "integration";
     }
   }
-  if (integrationProjects.Contains(projectName, StringComparer.Ordinal))
-  {
-    return "integration";
-  }
   return "unit";
 }
-
 List<string> ExtractTestClasses(string text)
 {
   Match namespaceMatch = Regex.Match(text, "\\bnamespace\\s+([A-Za-z_]\\w*(?:\\.[A-Za-z_]\\w*)*)");
@@ -349,36 +315,19 @@ List<string> ExtractTestClasses(string text)
 
 bool ReferencesProject(string testProjectFile, string productionProjectFile)
 {
-  try
+  foreach (string reference in ProjectReferences(testProjectFile))
   {
-    XDocument document = XDocument.Load(testProjectFile);
-    string directory = Path.GetDirectoryName(testProjectFile);
-    foreach (XElement element in document.Descendants("ProjectReference"))
+    if (string.Equals(reference, productionProjectFile, StringComparison.OrdinalIgnoreCase))
     {
-      string include = (string)element.Attribute("Include");
-      if (string.IsNullOrWhiteSpace(include))
-      {
-        continue;
-      }
-      string resolved = Path.GetFullPath(Path.Combine(directory,
-          include.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar)));
-      if (string.Equals(resolved, productionProjectFile, StringComparison.OrdinalIgnoreCase))
-      {
-        return true;
-      }
+      return true;
     }
-  }
-  catch (Exception)
-  {
-    return false;
   }
   return false;
 }
-
 string TierHint(string tier) => tier switch
 {
   "unit" => "add a changed test file in a unit test project under tests/<Project>.Tests (not property, e2e or integration).",
-  "integration" => "add a changed test file in a *.ACL.Tests, *.Infrastructure.Tests, *.Host.Tests, eThangAgent.Composition.Tests, eThangAgent.Api.Tests or eThangAgent.Cli.Tests project.",
+  "integration" => "add a changed test file in a test project that references a boundary project (any production project other than *.Domain, *.Application or a project with no project references).",
   "e2e" => "add a changed e2e test file using E2E.HostHarness / MockOpenRouterServer (mock provider, temp SQLite via ETHANG_AGENT_DB) or ComposedHostHarness / MockProviderServer (mock provider, temp SQLite via TestAppDatabase).",
   "property" => "add a changed test file carrying [Trait(\"Category\", \"Property\")] that uses CsCheck or FsCheck.",
   _ => "add the missing test."
@@ -523,19 +472,6 @@ void Run()
   {
     return;
   }
-  string configPath = WorkspaceFile(".ethang/hooks/test-gate.json");
-  if (!TryReadConfig(configPath, out List<string> productionRoots, out string testRoot,
-      out List<string> integrationSuffixes, out List<string> integrationProjects, out string configError))
-  {
-    string configSignature = HashText("config:" + configError);
-    if (posted != configSignature)
-    {
-      WriteState(statePath, baseCommit, verified, configSignature);
-      Hook.User("Test gate cannot run: " + configError);
-    }
-    return;
-  }
-
   List<string> changed = ChangedPaths(baseCommit);
   if (changed.Count == 0)
   {
@@ -553,7 +489,7 @@ void Run()
   List<string> pendingProduction = new List<string>();
   foreach (string path in changed)
   {
-    if (IsProduction(path, productionRoots)
+    if (IsProduction(path)
         && (!verified.TryGetValue(path, out string prior) || prior != hashes[path]))
     {
       pendingProduction.Add(path);
@@ -572,7 +508,7 @@ void Run()
   Dictionary<string, string> productionProjectFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
   foreach (string path in changed)
   {
-    if (!IsProduction(path, productionRoots))
+    if (!IsProduction(path))
     {
       continue;
     }
@@ -602,11 +538,9 @@ void Run()
   Dictionary<string, List<string>> classFilters = new Dictionary<string, List<string>>(StringComparer.Ordinal);
   HashSet<string> fullRunProjects = new HashSet<string>(StringComparer.Ordinal);
   HashSet<string> propertyProjects = new HashSet<string>(StringComparer.Ordinal);
-  string testPrefix = testRoot.TrimEnd('/') + "/";
   foreach (string path in changed)
   {
-    if (path.StartsWith(testPrefix, StringComparison.OrdinalIgnoreCase)
-        && path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
+    if (path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase)
         && Path.GetFileNameWithoutExtension(path).EndsWith(".Tests", StringComparison.Ordinal))
     {
       string full = Path.GetFullPath(WorkspaceFile(path));
@@ -618,7 +552,7 @@ void Run()
       }
       continue;
     }
-    if (!IsTestSource(path, testRoot, out string projectFile, out string projectName, out string projectDir))
+    if (!IsTestSource(path, out string projectFile, out string projectName, out string projectDir))
     {
       continue;
     }
@@ -637,7 +571,7 @@ void Run()
     {
       continue;
     }
-    string tier = Classify(text, projectName, integrationSuffixes, integrationProjects);
+    string tier = Classify(text, projectFile);
     if (!presentTiers.Contains(tier))
     {
       presentTiers.Add(tier);
