@@ -120,9 +120,9 @@ An ACL exists because its seam earns its keep. ACLs share no domain code with ea
 
 ### Packaging & Release
 
-- **The package is a portable archive, not an installer**: winget extracts it under `%LOCALAPPDATA%\Microsoft\WinGet\Packages` and puts that folder on PATH; nothing requires elevation.
+- **The package is a portable archive, not an installer**: the self-contained `win-x64` zip carries its own runtime and extracts to a folder with nothing to elevate.
 - **The installer is a script over that archive**: `install.ps1` verifies the published SHA-256, extracts to `%LOCALAPPDATA%\Programs\eThangAgent`, puts it on PATH and creates a Start Menu shortcut. It updates an older install, leaves a current one alone, and refuses to touch one that is running.
-- **A release is a tag, and the tag is the version**: `v<version>` on a trunk branch runs the release workflow, which publishes the self-contained `win-x64` archive, attaches it to a GitHub Release, emits the winget manifests and submits the new version to `microsoft/winget-pkgs` when the `WINGET_TOKEN` secret is set, which holds a classic personal access token carrying the `public_repo` and `workflow` scopes; the pack step refuses a tag that disagrees with `<Version>`. CI creates the tag once every check on a commit whose `<Version>` carries no tag yet is green.
+- **A release is a tag, and the tag is the version**: `v<version>` on a trunk branch runs the release workflow, which publishes the self-contained `win-x64` archive and attaches it to a GitHub Release with its checksum, SBOM and provenance. CI creates the tag once every check on a commit whose `<Version>` carries no tag yet is green.
 
 ## Development Conventions
 

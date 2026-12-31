@@ -6,9 +6,6 @@ it takes; this page states where the work is now.
 
 ## Where the work is
 
-- **The winget package.** `eThang.agent` is published in `microsoft/winget-pkgs`,
-  and every release updates it: the release workflow submits the new version
-  through wingetcreate once the `WINGET_TOKEN` secret is set.
 - **A workspace that carries its own tools.** `.ethang/ui` holds a project's own
   interface and `.ethang/workflows` its own workflow scripts, both versioned with
   the project and both reachable from workspace settings.
