@@ -7,6 +7,7 @@ namespace eThangAgent.Composition.Tests;
 /// <summary>End to end over the composed container and the local mock provider: a scripted
 ///     turn runs an exec that writes one file and then an exec that changes nothing, and the
 ///     tool result answering each call carries its own workspace change report.</summary>
+[Trait("Category", "Process")]
 public sealed class ExecChangeReportE2ETests
 {
   private const string Model = "alpha/model";
