@@ -14,7 +14,7 @@ public class ExecGuideTests
   [Fact]
   public void Guide_IsVersionedAndCompact()
   {
-    Assert.Equal("2.34", ExecGuide.Version);
+    Assert.Equal("2.35", ExecGuide.Version);
     Assert.True(ExecGuide.Text.Length >= 500);
     Assert.True(ExecGuide.Text.Length <= CharacterCeiling,
         $"the always-on exec guide is {ExecGuide.Text.Length} characters, over the "
@@ -38,6 +38,16 @@ public class ExecGuideTests
     Assert.Contains("Workspace", ExecGuide.Text, StringComparison.Ordinal);
     Assert.Contains("ResolvePath(", ExecGuide.Text, StringComparison.Ordinal);
     Assert.Contains("Error [Code]", ExecGuide.Text, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Guide_TeachesTheMarkdownTemplate_WithNoJsonEscaping()
+  {
+    Assert.Contains("Write the call arguments as a markdown template", ExecGuide.Text, StringComparison.Ordinal);
+    Assert.Contains("no JSON escaping", ExecGuide.Text, StringComparison.Ordinal);
+    Assert.Contains("`---` front matter", ExecGuide.Text, StringComparison.Ordinal);
+    Assert.Contains("`title` and `timeoutSeconds`", ExecGuide.Text, StringComparison.Ordinal);
+    Assert.Contains("code block holding the program", ExecGuide.Text, StringComparison.Ordinal);
   }
 
   [Fact]

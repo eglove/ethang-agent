@@ -11,6 +11,8 @@ A tool gives the model a defined way to read information or make a change. Tools
 
 Every tool has an input contract. Invalid input returns an error to the model as a tool result, where the model can read it and correct the call. Expected tool failures do not crash the session.
 
+The `exec` tool takes its call as a literal markdown template: `---` front matter carrying a title and a timeout, then a fenced code block holding the C# program. The harness converts the template to the tool's JSON arguments, so the model writes quotes, backslashes, tabs and newlines as-is instead of JSON-escaping them.
+
 Each tool declares keywords for the tasks it serves, so `Tools.Search` finds it by what you want to do rather than by its name alone. The always-on instructions carry only the compact exec contract and point at the exec-guide skill for the long-form guide; tool discovery costs a search call rather than a tool list in every prompt.
 
 The [tool catalog](/docs/tools) groups the available tools by task. Host settings and configured services can change the exact set available to a session.

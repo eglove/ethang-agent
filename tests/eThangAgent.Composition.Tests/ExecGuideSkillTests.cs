@@ -34,6 +34,16 @@ public partial class ExecGuideSkillTests
   }
 
   [Fact]
+  public void Guide_TeachesTheMarkdownTemplate_ForTheExecCall()
+  {
+    Assert.Contains("Write the call arguments as a markdown template", Guide, StringComparison.Ordinal);
+    Assert.Contains("no JSON escaping", Guide, StringComparison.Ordinal);
+    Assert.Contains("```csharp", Guide, StringComparison.Ordinal);
+    Assert.Contains("title: <short imperative label", Guide, StringComparison.Ordinal);
+    Assert.Contains("timeoutSeconds: <whole seconds, 1..3600>", Guide, StringComparison.Ordinal);
+  }
+
+  [Fact]
   public void Guide_DocumentsWorkflowCapabilityProvider()
   {
     int calling = Guide.IndexOf("### Calling tools", StringComparison.Ordinal);

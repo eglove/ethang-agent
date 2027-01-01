@@ -6,7 +6,6 @@ namespace eThangAgent.Tool.Domain.Tests;
 public class ExecToolInputTests
 {
   [Theory]
-  [InlineData("not json")]
   [InlineData("[]")]
   [InlineData("\"hi\"")]
   public void NonObjectJson_IsRejected_InvalidJsonArguments(string json)
@@ -14,6 +13,15 @@ public class ExecToolInputTests
     Result<ExecToolInput> result = ExecToolInput.Create(json);
     Assert.False(result.IsSuccess);
     Assert.Equal("InvalidJsonArguments", result.Error.Code);
+  }
+
+  [Fact]
+  public void UnusableText_IsRejected_InvalidArgumentsTemplate()
+  {
+    Result<ExecToolInput> result = ExecToolInput.Create("not json");
+    Assert.False(result.IsSuccess);
+    Assert.Equal("InvalidArgumentsTemplate", result.Error.Code);
+    Assert.Contains("title:", result.Error.Message, StringComparison.Ordinal);
   }
 
   [Fact]

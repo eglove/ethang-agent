@@ -80,6 +80,17 @@ public class FilteredToolRegistryTests
   }
 
   [Fact]
+  public void Peek_DeniedTool_ReturnsNull_WithoutAudit()
+  {
+    List<string> denied = [];
+    FilteredToolRegistry registry = new(Inner(), Set("read"), onDenial: denied.Add);
+
+    Assert.NotNull(registry.Peek("read"));
+    Assert.Null(registry.Peek("exec"));
+    Assert.Empty(denied);
+  }
+
+  [Fact]
   public async Task AgentLoop_DeniedDispatch_ReceivesStructuredRefusal_NotUnknownTool()
   {
     // Full-loop contract (R1.3): a child whose registry is the filtered view gets the

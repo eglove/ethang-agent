@@ -27,7 +27,12 @@ public class ExecToolTests
     Assert.Contains("THIS IS THE ONLY TOOL", tool.Definition.Description, StringComparison.Ordinal);
     Assert.Contains("Tools.Search(", tool.Definition.Description, StringComparison.Ordinal);
     Assert.Contains("Tools.Describe(", tool.Definition.Description, StringComparison.Ordinal);
-    Assert.Contains("timeoutSeconds (1..3600) is the only execution budget", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("WRITE THE ARGUMENTS AS THIS MARKDOWN TEMPLATE", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("title: <short imperative label", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("timeoutSeconds: <whole seconds, 1..3600>", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("```csharp", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("no JSON escaping", tool.Definition.Description, StringComparison.Ordinal);
+    Assert.Contains("timeoutSeconds is the only execution budget", tool.Definition.Description, StringComparison.Ordinal);
     Assert.Contains("skill_view(\"exec-guide\")", tool.Definition.Description, StringComparison.Ordinal);
   }
 
@@ -37,7 +42,7 @@ public class ExecToolTests
     FakeExecEngine engine = new();
     ExecTool tool = CreateTool(engine);
 
-    ToolResult result = await tool.ExecuteAsync(new RawToolInput("exec", "not json"), ct: TestContext.Current.CancellationToken);
+    ToolResult result = await tool.ExecuteAsync(new RawToolInput("exec", "{\"title\":"), ct: TestContext.Current.CancellationToken);
 
     Assert.True(result.IsError);
     Assert.Contains("Error [InvalidJsonArguments]:", result.Content, StringComparison.Ordinal);
