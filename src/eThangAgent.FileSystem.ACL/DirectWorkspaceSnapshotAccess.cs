@@ -1,10 +1,11 @@
 using System.Security.Cryptography;
 using eThangAgent.ToolDomain;
 
-// Named decision (CA1849): a workspace snapshot is local-disk enumeration and small-file
-// hashing. Sync APIs inside the async wrapper keep the walk simple without meaningful
-// thread blocking - the exec path already runs off the UI thread, and the measured cost
-// on this workspace (1,850 files, 35 MB hashed) is ~135 ms.
+// Named decision (CA1849): a workspace snapshot is local-disk directory enumeration and
+// small-file hashing. Sync APIs inside the async wrapper keep the walk simple without
+// meaningful thread blocking - the exec path already runs off the UI thread, and the walk
+// reads length and last-write time from the directory listing itself, hashing only files
+// whose metadata moved since the previous snapshot.
 #pragma warning disable CA1849 // Call async methods when in an async method
 namespace eThangAgent.FileSystem.ACL;
 
@@ -60,86 +61,80 @@ public sealed class DirectWorkspaceSnapshotAccess : IWorkspaceSnapshotAccess
             ? previous.Files
             : null;
     Dictionary<string, WorkspaceFileFingerprint> files = [with(StringComparer.OrdinalIgnoreCase)];
-    bool complete = Walk(workspaceRoot, workspaceRoot, files, known, ct);
+    bool complete = Walk(new DirectoryInfo(workspaceRoot), string.Empty, files, known, ct);
     return Task.FromResult(WorkspaceSnapshot.Create(workspaceRoot, files, complete));
   }
 
-  /// <summary>Depth-first walk with segment-aware pruning. Returns false when the walk
-  ///     stopped early - the file cap was reached or a subtree could not be read - so the
-  ///     snapshot never claims to be complete when it is not. <paramref name="known"/> is the
-  ///     earlier walk's evidence, reused for a file whose metadata has not moved.</summary>
-  private static bool Walk(string root, string directory,
+  /// <summary>Depth-first walk with segment-aware pruning. Each directory is enumerated
+  ///     through <see cref="DirectoryInfo"/>: the entries carry length and last-write time
+  ///     from the directory listing itself, with no stat per file. Returns false when the
+  ///     walk stopped early - the file cap was reached or a subtree could not be read - so
+  ///     the snapshot never claims to be complete when it is not. <paramref name="known"/> is
+  ///     the earlier walk's evidence, reused for a file whose metadata has not moved.
+  ///     <paramref name="relativePrefix"/> is the directory's '/'-separated path relative to
+  ///     the workspace root, empty at the root.</summary>
+  private static bool Walk(DirectoryInfo directory, string relativePrefix,
       Dictionary<string, WorkspaceFileFingerprint> files,
       IReadOnlyDictionary<string, WorkspaceFileFingerprint>? known, CancellationToken ct)
   {
     ct.ThrowIfCancellationRequested();
     bool complete = true;
 
-    IEnumerable<string> entries;
     try
     {
-      entries = Directory.EnumerateFiles(directory);
+      foreach (FileInfo file in directory.EnumerateFiles())
+      {
+        if (files.Count >= WorkspaceSnapshotLimits.MaxFiles)
+        {
+          return false;
+        }
+
+        string relative = relativePrefix + file.Name;
+        if (Fingerprint(file, known, relative) is { } fingerprint)
+        {
+          files[relative] = fingerprint;
+        }
+      }
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
       return false;
     }
 
-    foreach (string file in entries)
-    {
-      if (files.Count >= WorkspaceSnapshotLimits.MaxFiles)
-      {
-        return false;
-      }
-
-      string relative = Relative(root, file);
-      if (Fingerprint(file, known, relative) is { } fingerprint)
-      {
-        files[relative] = fingerprint;
-      }
-    }
-
-    IEnumerable<string> subdirectories;
+    List<DirectoryInfo> subdirectories;
     try
     {
-      subdirectories = Directory.EnumerateDirectories(directory);
+      subdirectories = [.. directory.EnumerateDirectories()];
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
       return false;
     }
 
-    foreach (string child in subdirectories)
+    foreach (DirectoryInfo child in subdirectories)
     {
-      if (ExcludedDirectories.Contains(Path.GetFileName(child), StringComparer.OrdinalIgnoreCase))
+      if (ExcludedDirectories.Contains(child.Name, StringComparer.OrdinalIgnoreCase))
       {
         continue;
       }
 
-      complete &= Walk(root, child, files, known, ct);
+      complete &= Walk(child, relativePrefix + child.Name + "/", files, known, ct);
     }
 
     return complete;
   }
 
-  /// <summary>One file's fingerprint, or null when it vanished mid-walk or could not be
-  ///     read. A file that disappears between enumeration and stat is an ordinary race
-  ///     (a build cleaning up after itself), not a failure.
+  /// <summary>One file's fingerprint, or null when it could not be read. The length and
+  ///     last-write time come from <paramref name="info"/>'s directory-listing data.
   ///     <para>The hash is reused when <paramref name="known"/> holds this path at the same
   ///     length and last-write time, since identical metadata means the file has not been
   ///     written since. Anything else is hashed, so the fingerprint is always true of the bytes
   ///     on disk.</para></summary>
-  private static WorkspaceFileFingerprint? Fingerprint(string path,
+  private static WorkspaceFileFingerprint? Fingerprint(FileInfo info,
       IReadOnlyDictionary<string, WorkspaceFileFingerprint>? known, string relative)
   {
     try
     {
-      FileInfo info = new(path);
-      if (!info.Exists)
-      {
-        return null;
-      }
-
       long length = info.Length;
       DateTime lastWrite = info.LastWriteTimeUtc;
       if (known is not null && known.TryGetValue(relative, out WorkspaceFileFingerprint earlier)
@@ -148,7 +143,7 @@ public sealed class DirectWorkspaceSnapshotAccess : IWorkspaceSnapshotAccess
         return new WorkspaceFileFingerprint(length, lastWrite, earlier.ContentHash);
       }
 
-      ulong? hash = length <= WorkspaceSnapshotLimits.MaxHashedBytes ? Hash(path) : null;
+      ulong? hash = length <= WorkspaceSnapshotLimits.MaxHashedBytes ? Hash(info.FullName) : null;
       return new WorkspaceFileFingerprint(length, lastWrite, hash);
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -175,9 +170,4 @@ public sealed class DirectWorkspaceSnapshotAccess : IWorkspaceSnapshotAccess
       return null;
     }
   }
-
-  /// <summary>The '/'-separated workspace-relative path. Always '/', so a report reads
-  ///     the same whatever separator the platform produced.</summary>
-  private static string Relative(string root, string path) =>
-      Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
 }
