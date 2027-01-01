@@ -25,8 +25,8 @@ public class SerializerRetentionProbe
   /// <summary>The control: a collectible assembly loaded and unloaded with no serializer call is
   ///     reclaimed, so the probes below measure the serializer and not the probe.</summary>
   [Fact]
-  public void Control_LoadAndUnload_IsReclaimed() =>
-      AssertCollected(Probe(static (_, _) => { }), "loading and unloading with no serializer call");
+  public async Task Control_LoadAndUnload_IsReclaimed() =>
+      await AssertCollectedAsync(Probe(static (_, _) => { }), "loading and unloading with no serializer call");
 
   /// <summary>The failure the journal must avoid, recorded so the constraint cannot be
   ///     rediscovered the expensive way.</summary>
@@ -39,8 +39,8 @@ public class SerializerRetentionProbe
   /// <summary>The shape the journal uses: project to default-context types, then serialize.
   ///     </summary>
   [Fact]
-  public void ProjectThenSerialize_IsReclaimed() =>
-      AssertCollected(Probe((type, instance) =>
+  public async Task ProjectThenSerialize_IsReclaimed() =>
+      await AssertCollectedAsync(Probe((type, instance) =>
       {
         Dictionary<string, object?> projected = [];
         foreach (PropertyInfo property in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
@@ -65,13 +65,17 @@ public class SerializerRetentionProbe
   // Named decision (S1215): the assertion is about collectibility, which is observable only
   // after a forced collection.
 #pragma warning disable S1215 // Do not force garbage collection
-  private static void AssertCollected(WeakReference assembly, string operation)
+  private static async Task AssertCollectedAsync(WeakReference assembly, string operation)
   {
     for (int attempt = 0; attempt < 20 && assembly.IsAlive; attempt++)
     {
       GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
       GC.WaitForPendingFinalizers();
       GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+      if (assembly.IsAlive)
+      {
+        await Task.Delay(100, TestContext.Current.CancellationToken).ConfigureAwait(false);
+      }
     }
 
     Assert.False(assembly.IsAlive,
