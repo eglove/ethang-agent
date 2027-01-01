@@ -50,6 +50,10 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   private readonly ExecGates? _gates = gates;
   private readonly Func<bool>? _handoffTurn = gates?.HandoffTurn;
 
+  // The most recent snapshot this engine captured, with the root it describes. It is the
+  // previous evidence the next capture of that root hands to the snapshot seam.
+  private volatile SnapshotBaseline? _previous;
+
   // System.Threading.Tasks is imported because a workflow script's fan-out body is a
   // Func<T, int, Task<TResult>>: the API's own signature names Task, so a script that cannot
   // name it cannot call the API.
@@ -358,9 +362,18 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
   }
 
   /// <summary>The BEFORE snapshot, or null when the host supplied no seam or the tree
-  ///     could not be read. Cancellation is honoured so a stopped run does not pay for a
-  ///     walk it will never report.</summary>
-  private async Task<WorkspaceSnapshot?> CaptureAsync(CancellationToken ct)
+  ///     could not be read. The engine's own last capture for the same root is handed back
+  ///     as the previous evidence, so the seam answers an unchanged file from its metadata
+  ///     and reuses the recorded hash instead of reading the file again. Cancellation is
+  ///     honoured so a stopped run does not pay for a walk it will never report.</summary>
+  private Task<WorkspaceSnapshot?> CaptureAsync(CancellationToken ct) =>
+      CaptureAsync(PreviousFor, ct);
+
+  /// <summary>One capture of the ambient workspace's tree with <paramref name="previousFor"/>
+  ///     supplying the earlier evidence for that root, and the capture becomes the engine's
+  ///     last one. Null when the host supplied no seam or the tree could not be read.</summary>
+  private async Task<WorkspaceSnapshot?> CaptureAsync(
+      Func<string, WorkspaceSnapshot?> previousFor, CancellationToken ct)
   {
     if (_snapshots is null)
     {
@@ -369,7 +382,11 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
 
     try
     {
-      return await _snapshots.CaptureAsync(_workspaceRoot(), ct).ConfigureAwait(false);
+      string root = _workspaceRoot();
+      WorkspaceSnapshot snapshot = await _snapshots.CaptureAsync(root, previousFor(root), ct)
+          .ConfigureAwait(false);
+      _previous = new SnapshotBaseline(root, snapshot);
+      return snapshot;
     }
     catch (OperationCanceledException)
     {
@@ -385,8 +402,16 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
 #pragma warning restore CA1031 // Do not catch general exception types
   }
 
+  /// <summary>The earlier evidence for <paramref name="root"/>: the engine's most recent
+  ///     capture when it describes the same root, and null otherwise.</summary>
+  private WorkspaceSnapshot? PreviousFor(string root) =>
+      _previous is { } previous && string.Equals(previous.Root, root, StringComparison.OrdinalIgnoreCase)
+          ? previous.Snapshot
+          : null;
+
   /// <summary>The AFTER snapshot diffed against <paramref name="before"/>, or null when
-  ///     either half is unavailable.</summary>
+  ///     either half is unavailable. The capture carries <paramref name="before"/> as its
+  ///     previous evidence, so files the program did not touch are confirmed from metadata.</summary>
   private async Task<WorkspaceChangeSet?> DiffAsync(WorkspaceSnapshot? before, CancellationToken ct)
   {
     if (before is null)
@@ -394,9 +419,12 @@ public sealed class CSharpScriptExecEngine(Func<ICapabilityRegistry> registry,
       return null;
     }
 
-    WorkspaceSnapshot? after = await CaptureAsync(ct).ConfigureAwait(false);
+    WorkspaceSnapshot? after = await CaptureAsync(_ => before, ct).ConfigureAwait(false);
     return after is null ? null : before.DiffTo(after);
   }
+
+  /// <summary>The root a capture describes and the snapshot it produced.</summary>
+  private sealed record SnapshotBaseline(string Root, WorkspaceSnapshot Snapshot);
 
   private ExecRunResult CompletedResult(object? returnValue, ScriptGlobals globals,
       string launchDirectory, WorkspaceChangeSet? changes)

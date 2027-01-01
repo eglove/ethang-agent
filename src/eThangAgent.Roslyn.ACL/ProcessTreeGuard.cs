@@ -19,6 +19,7 @@ internal sealed class ProcessTreeGuard : IDisposable
   private readonly int _processCeiling;
   private readonly Timer _timer;
   private readonly int _rootId;
+  private readonly DateTime _rootStartedAt;
   private int _peakProcesses;
   private int _sampling;
   private int _breached;
@@ -31,6 +32,7 @@ internal sealed class ProcessTreeGuard : IDisposable
 
     _root = root;
     _rootId = root.Id;
+    _rootStartedAt = RootStartTime(root);
     _processCeiling = processCeiling;
     _timer = new Timer(static state => ((ProcessTreeGuard)state!).Sample(), this, sampleInterval, sampleInterval);
   }
@@ -83,19 +85,35 @@ internal sealed class ProcessTreeGuard : IDisposable
     }
   }
 
-  /// <summary>The size of the tree rooted at the guarded process, one sample deep.
-  ///     Parent ids are read ONCE per process per sample and the tree is then
-  ///     resolved entirely in memory: walking each candidate's ancestor chain instead
-  ///     would re-query the same parents once per candidate per hop — on the order of
-  ///     thousands of P/Invoke round-trips per tick on a busy machine.</summary>
+  /// <summary>The guarded process's start time; DateTime.MinValue when it cannot be read,
+  ///     which turns the parent-presence check off rather than rejecting real children.</summary>
+  private static DateTime RootStartTime(Process root)
+  {
+    try
+    {
+      return root.StartTime;
+    }
+    catch (Exception ex) when (ex is InvalidOperationException
+        or System.ComponentModel.Win32Exception or NotSupportedException)
+    {
+      return DateTime.MinValue;
+    }
+  }
+
+  /// <summary>One live process as one sample observed it: its id, the id recorded as its
+  ///     parent, and when it started.</summary>
+  internal readonly record struct ProcessSample(int Id, int ParentId, DateTime StartedAt);
+
+  /// <summary>The size of the tree rooted at the guarded process, one sample deep.</summary>
   private int CountTree()
   {
-    Dictionary<int, int> parentOf = [];
+    List<ProcessSample> processes = [];
     foreach (Process candidate in Process.GetProcesses())
     {
       try
       {
-        parentOf[candidate.Id] = ProcessTree.ParentOf(candidate.Id);
+        processes.Add(new ProcessSample(candidate.Id, ProcessTree.ParentOf(candidate.Id),
+            candidate.StartTime));
       }
       // Named decision (CA1031): a process that exits mid-enumeration is expected.
 #pragma warning disable CA1031 // Do not catch general exception types
@@ -110,45 +128,78 @@ internal sealed class ProcessTreeGuard : IDisposable
       }
     }
 
-    return TreeMembers(parentOf, _rootId).Count;
+    return TreeMembers(processes, _rootId, _rootStartedAt).Count;
   }
 
-  /// <summary>The root plus every process whose parent chain reaches it, resolved over
-  ///     the already-read edge map. The closure is bounded by the edge count, so a
-  ///     pid-reuse cycle cannot loop forever.</summary>
-  private static HashSet<int> TreeMembers(Dictionary<int, int> parentOf, int rootId)
+  /// <summary>The root plus every sampled process whose parent chain reaches it. A recorded
+  ///     parent id is only a number: once a parent exits its id can be reused by a member of
+  ///     this tree, and unrelated processes still name that id as their parent. A child can
+  ///     never have started before its parent, so an edge whose child predates the member it
+  ///     names is stale and joins nothing. The closure is bounded by the sample's edge count,
+  ///     so a pid-reuse cycle cannot loop forever.</summary>
+  internal static HashSet<int> TreeMembers(
+      IReadOnlyList<ProcessSample> processes, int rootId, DateTime rootStartedAt)
   {
-    Dictionary<int, List<int>> childrenOf = [];
-    foreach ((int id, int parentId) in parentOf)
-    {
-      if (!childrenOf.TryGetValue(parentId, out List<int>? children))
-      {
-        children = [];
-        childrenOf[parentId] = children;
-      }
-
-      children.Add(id);
-    }
-
+    Dictionary<int, List<ProcessSample>> childrenOf = ChildrenByParent(processes, rootId);
     HashSet<int> members = [rootId];
-    Queue<int> frontier = new();
-    frontier.Enqueue(rootId);
+    Queue<(int Id, DateTime StartedAt)> frontier = new();
+    frontier.Enqueue((rootId, rootStartedAt));
     while (frontier.Count > 0)
     {
-      if (!childrenOf.TryGetValue(frontier.Dequeue(), out List<int>? children))
+      (int id, DateTime startedAt) = frontier.Dequeue();
+      if (!childrenOf.TryGetValue(id, out List<ProcessSample>? children))
       {
         continue;
       }
 
       // members.Add is the filter AND the bookkeeping: only a newly discovered child
       // joins the frontier, so each process is visited exactly once.
-      foreach (int agentId in children.Where(members.Add))
+      foreach (ProcessSample child in children)
       {
-        frontier.Enqueue(agentId);
+        if (child.StartedAt < startedAt)
+        {
+          continue;
+        }
+
+        if (members.Add(child.Id))
+        {
+          frontier.Enqueue((child.Id, child.StartedAt));
+        }
       }
     }
 
     return members;
+  }
+
+  /// <summary>The sampled children of each parent id; the root is never a child, and a pid
+  ///     listed more than once counts once (its newest observation).</summary>
+  private static Dictionary<int, List<ProcessSample>> ChildrenByParent(
+      IReadOnlyList<ProcessSample> processes, int rootId)
+  {
+    Dictionary<int, ProcessSample> nodes = [];
+    foreach (ProcessSample sample in processes)
+    {
+      nodes[sample.Id] = sample;
+    }
+
+    Dictionary<int, List<ProcessSample>> childrenOf = [];
+    foreach (ProcessSample sample in nodes.Values)
+    {
+      if (sample.Id == rootId)
+      {
+        continue;
+      }
+
+      if (!childrenOf.TryGetValue(sample.ParentId, out List<ProcessSample>? children))
+      {
+        children = [];
+        childrenOf[sample.ParentId] = children;
+      }
+
+      children.Add(sample);
+    }
+
+    return childrenOf;
   }
 
   private void KillTree()
