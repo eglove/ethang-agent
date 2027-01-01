@@ -41,6 +41,7 @@ public sealed class LspJsonRpcTransport
   private JsonRpc? _rpc;
   private volatile bool _closed;
   private bool _scriptedMode;
+  private MessageWriteSignal? _outgoingSignal;
 
   public LspJsonRpcTransport(Stream input, Stream output, TimeSpan timeout)
   {
@@ -99,7 +100,13 @@ public sealed class LspJsonRpcTransport
     {
       using JsonDocument document = JsonDocument.Parse(paramsJson);
       JsonElement parameters = document.RootElement.Clone();
+      Task? written = _outgoingSignal?.ArmNextMessage();
       Task<JsonElement> pending = rpc.InvokeWithParameterObjectAsync<JsonElement>(method, parameters, deadline.Token);
+      if (written is not null)
+      {
+        await written.WaitAsync(deadline.Token).ConfigureAwait(false);
+      }
+
       await FlushScriptedAsync().ConfigureAwait(false);
       // The deadline bounds the CALLER's wait, not the connection's. A cancelled invoke also
       // asks the server to stop, and a server that never answers that asks forever, so the
@@ -130,7 +137,13 @@ public sealed class LspJsonRpcTransport
     ct.ThrowIfCancellationRequested();
     JsonRpc rpc = EnsureRpc();
     using JsonDocument document = JsonDocument.Parse(paramsJson);
+    Task? written = _outgoingSignal?.ArmNextMessage();
     Task pending = rpc.NotifyWithParameterObjectAsync(method, document.RootElement.Clone());
+    if (written is not null)
+    {
+      await written.WaitAsync(ct).ConfigureAwait(false);
+    }
+
     await FlushScriptedAsync().ConfigureAwait(false);
     await pending.ConfigureAwait(false);
   }
@@ -179,7 +192,14 @@ public sealed class LspJsonRpcTransport
         JsonSerializerOptions = new JsonSerializerOptions { PropertyNameCaseInsensitive = true },
       };
       Stream inbound = _scriptedMode ? _scriptedInbound.Reader.AsStream() : _input;
-      HeaderDelimitedMessageHandler handler = new(_output, inbound, formatter);
+      Stream outgoing = _output;
+      if (_scriptedMode)
+      {
+        _outgoingSignal = new MessageWriteSignal(_output);
+        outgoing = _outgoingSignal;
+      }
+
+      HeaderDelimitedMessageHandler handler = new(outgoing, inbound, formatter);
       JsonRpc rpc = new LspJsonRpc(handler, _target)
       {
         // Handlers run on the thread pool: a server request must never be marshalled onto
@@ -233,6 +253,134 @@ public sealed class LspJsonRpcTransport
     _ = await writer.FlushAsync().ConfigureAwait(false);
   }
 
+  /// <summary>A pass-through over the outgoing stream in scripted mode: it recognises a
+  ///     complete Content-Length framed message and completes the armed task, so the scripted
+  ///     peer answers only after the client's message has actually been written.</summary>
+  private sealed class MessageWriteSignal(Stream inner) : Stream
+  {
+    private readonly Stream _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+    private readonly Lock _gate = new();
+    private readonly StringBuilder _header = new();
+    private TaskCompletionSource? _armed;
+    private int _remaining = -1;
+
+    public override bool CanRead => _inner.CanRead;
+    public override bool CanSeek => _inner.CanSeek;
+    public override bool CanWrite => _inner.CanWrite;
+    public override long Length => _inner.Length;
+
+    public override long Position
+    {
+      get => _inner.Position;
+      set => _inner.Position = value;
+    }
+
+    /// <summary>Arms a task that completes when the next complete message reaches the inner
+    ///     stream. Arm before starting the send so the write cannot slip past the wait.</summary>
+    public Task ArmNextMessage()
+    {
+      lock (_gate)
+      {
+        _armed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        return _armed.Task;
+      }
+    }
+
+    public override void Write(byte[] buffer, int offset, int count)
+    {
+      _inner.Write(buffer, offset, count);
+      Observe(buffer.AsSpan(offset, count));
+    }
+
+    public override void Write(ReadOnlySpan<byte> buffer)
+    {
+      _inner.Write(buffer);
+      Observe(buffer);
+    }
+
+    public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+        WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+    public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+    {
+      await _inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+      Observe(buffer.Span);
+    }
+
+    public override void Flush() => _inner.Flush();
+    public override Task FlushAsync(CancellationToken cancellationToken) => _inner.FlushAsync(cancellationToken);
+    public override int Read(byte[] buffer, int offset, int count) => _inner.Read(buffer, offset, count);
+    public override long Seek(long offset, SeekOrigin origin) => _inner.Seek(offset, origin);
+    public override void SetLength(long value) => _inner.SetLength(value);
+
+    protected override void Dispose(bool disposing)
+    {
+      if (disposing)
+      {
+        _inner.Dispose();
+      }
+
+      base.Dispose(disposing);
+    }
+
+    private void Observe(ReadOnlySpan<byte> buffer)
+    {
+      lock (_gate)
+      {
+        int index = 0;
+        while (index < buffer.Length)
+        {
+          if (_remaining >= 0)
+          {
+            int take = Math.Min(_remaining, buffer.Length - index);
+            _remaining -= take;
+            index += take;
+            if (_remaining == 0)
+            {
+              Complete();
+            }
+
+            continue;
+          }
+
+          _ = _header.Append((char)buffer[index]);
+          index++;
+          if (_header.ToString().EndsWith("\r\n\r\n", StringComparison.Ordinal))
+          {
+            _remaining = ContentLength(_header.ToString());
+            _header.Clear();
+            if (_remaining <= 0)
+            {
+              _remaining = -1;
+              Complete();
+            }
+          }
+        }
+      }
+    }
+
+    private void Complete()
+    {
+      _remaining = -1;
+      TaskCompletionSource? armed = _armed;
+      _armed = null;
+      _ = armed?.TrySetResult();
+    }
+
+    private static int ContentLength(string header)
+    {
+      foreach (string line in header.Split("\r\n"))
+      {
+        if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(line["Content-Length:".Length..].Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int length))
+        {
+          return length;
+        }
+      }
+
+      return 0;
+    }
+  }
   /// <summary>The connection, with request ids numbered from one. A language server treats
   ///     the id as opaque, so numbering from one costs nothing and keeps a scripted peer's
   ///     answer paired with the request it was written for.</summary>

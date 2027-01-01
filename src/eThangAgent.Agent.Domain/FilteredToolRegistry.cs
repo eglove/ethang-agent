@@ -47,6 +47,14 @@ public sealed class FilteredToolRegistry : IToolRegistry
     return null;
   }
 
+  /// <summary>The non-auditing lookup: a denied name resolves to null without firing
+  ///     <c>onDenial</c>, so an inspection never records a grant violation.</summary>
+  public ITool? Peek(string name)
+  {
+    ArgumentNullException.ThrowIfNull(name);
+    return _effective.Contains(name) ? _inner.Peek(name) : null;
+  }
+
   public IReadOnlyList<ToolDefinition> Definitions { get; }
 
   /// <summary>The structured refusal for a denied dispatch (R1.3): the exact contract

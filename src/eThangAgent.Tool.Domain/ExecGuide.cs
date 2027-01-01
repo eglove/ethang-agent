@@ -2,7 +2,7 @@ namespace eThangAgent.ToolDomain;
 
 public static class ExecGuide
 {
-  public const string Version = "2.34";
+  public const string Version = "2.35";
 
   public const string Text = """
     ## exec — writing C# programs
@@ -13,10 +13,11 @@ public static class ExecGuide
     then call it: `Tools.<name>(new { ... })` or `Tools.Invoke("<name>", new { ... })`.
     `Tools.List()` prints every action name with its parameters.
 
-    `exec` runs a C# program you write: `timeoutSeconds` (whole seconds, 1..3600) and `program`.
-    Return a value for the result (strings verbatim, other values one-line JSON); `Output()` adds
-    intermediate lines; `Console.WriteLine()` is captured too. A nested call with no
-    `timeoutSeconds` of its own inherits this call's budget.
+    `exec` runs a C# program you write. Write the call arguments as a markdown template, literally —
+    no JSON escaping: `---` front matter with `title` and `timeoutSeconds` (1..3600), then a fenced
+    code block holding the program as-is. Return the result (strings verbatim, other values one-line
+    JSON); `Output()` adds intermediate lines; `Console.WriteLine()` is captured too. A nested call
+    with no `timeoutSeconds` of its own inherits this call's budget.
 
         var found = Tools.Search("delete a file");    // matching tools, best first
         var how = Tools.Describe("edit");             // parameters and contract
@@ -31,8 +32,7 @@ public static class ExecGuide
     workspace root; a relative path in a raw File.* call resolves at the app's launch directory,
     so build paths with `Path.Combine(Workspace, "...")` or `ResolvePath("...")`.
 
-    `skill_view("exec-guide")` carries the full contract when you need it: in-band error classes,
-    Shell and budget rules, the image channel, edit hunks, the workspace-change report, workflows,
-    agents, and the C# writing rules.
+    `skill_view("exec-guide")` carries the full contract when you need it: errors, Shell, budgets,
+    images, edits, workflows, agents, C# rules.
     """;
 }

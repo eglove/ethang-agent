@@ -5,7 +5,30 @@ namespace eThangAgent.ToolDomain;
 
 public sealed record ExecToolInput(string Title, string Program)
 {
+  /// <summary>Parses the arguments body the model sent: a JSON object, or the literal markdown
+  ///     template (<see cref="ExecCallTemplate"/>), which needs no JSON escaping for the program.
+  ///     A JSON value that is not an object keeps the JSON error; any other text is read as the
+  ///     template and reports its typed error.</summary>
   public static Result<ExecToolInput> Create(string jsonArguments)
+  {
+    ArgumentNullException.ThrowIfNull(jsonArguments);
+    if (jsonArguments.TrimStart().StartsWith('{', StringComparison.Ordinal))
+    {
+      return FromJson(jsonArguments);
+    }
+
+    if (IsJsonValue(jsonArguments))
+    {
+      return Failure(new DomainError("InvalidJsonArguments", "Arguments must be a JSON object."));
+    }
+
+    Result<ExecCallTemplate> template = ExecCallTemplate.Parse(jsonArguments);
+    return template.IsSuccess
+        ? Result.Success(new ExecToolInput(template.Value.Title, template.Value.Program))
+        : Failure(template.Error);
+  }
+
+  private static Result<ExecToolInput> FromJson(string jsonArguments)
   {
     Result<JsonElement> baseParse = ToolArguments.ParseObject(jsonArguments);
     if (!baseParse.IsSuccess)
@@ -61,6 +84,19 @@ public sealed record ExecToolInput(string Title, string Program)
       ? Failure(new DomainError("InvalidParameterValue",
           "'program' must be a non-empty string."))
       : Result.Success(new ExecToolInput(title, program));
+  }
+
+  private static bool IsJsonValue(string text)
+  {
+    try
+    {
+      using JsonDocument document = JsonDocument.Parse(text);
+      return true;
+    }
+    catch (JsonException)
+    {
+      return false;
+    }
   }
 
   private static Result<ExecToolInput> Failure(DomainError error)

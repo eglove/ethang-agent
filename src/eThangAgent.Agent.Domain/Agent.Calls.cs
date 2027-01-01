@@ -33,7 +33,7 @@ public partial class Agent
     if (response.ToolCalls.Count > 0)
     {
       Conversation.AddAssistantMessage(response.Content ?? "",
-          [.. response.ToolCalls.Select(call => new ToolCall(call.Id, call.Name, call.Arguments))],
+          [.. response.ToolCalls.Select(call => new ToolCall(call.Id, call.Name, RecordedArguments(call)))],
           reasoningJson: response.ReasoningItemJson);
     }
 
@@ -83,6 +83,13 @@ public partial class Agent
     _ = DrainInbox(state.Inbox);
   }
 
+  /// <summary>The arguments a tool call records: a tool whose arguments may be written as a
+  ///     literal template normalizes the body to canonical JSON, so history replay, the
+  ///     transcript card, the repeat guard and the tool itself all read the same JSON.</summary>
+  private string RecordedArguments(ToolCallRequest call) =>
+      _tools.Peek(call.Name) is IToolCallArgumentsTemplate templated
+          ? templated.NormalizeArguments(call.Arguments)
+          : call.Arguments;
   /// <summary>Executes one resolved tool call under the serving model's ambient scope, so a tool
   ///     that attributes its work names the model that actually ran and no other flow sees it.
   ///     </summary>

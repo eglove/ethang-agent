@@ -1,5 +1,6 @@
 {
   "stryker-config": {
+    "concurrency": 4,
     "since": {
       "ignore-changes-in": [
         "**/*.csproj",

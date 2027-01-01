@@ -12,10 +12,25 @@ description: Tool discovery and the full exec contract: Search/Describe, errors,
 program. Find a tool by what you want to do with `Tools.Search("query")`, read its contract
 with `Tools.Describe("<name>")`, and print every action name with `Tools.List()`.
 
-`exec` runs a C# program you write. Its parameters are `timeoutSeconds` (required execution
-budget in whole seconds, 1..3600) and `program`, a string of C# text. The script runs in-process
-with Roslyn scripting. The return value becomes the output: strings verbatim, other values as
-one-line JSON. Write exactly what you want back and nothing else.
+`exec` runs a C# program you write. Write the call arguments as a markdown template, literally —
+quotes, backslashes, tabs and newlines in the program need no JSON escaping (the harness converts
+the template to the call's JSON arguments):
+
+    ---
+    title: <short imperative label, for example count failing tests>
+    timeoutSeconds: <whole seconds, 1..3600>
+    ---
+
+    ```csharp
+    var r = Shell("dotnet", "test", "--filter", "Retry");
+    return Tail(r.Stdout, 2000);
+    ```
+
+The front matter carries `title` (required, names the run for the session UI, not the program text)
+and `timeoutSeconds` (required, whole seconds, 1..3600). The fenced code block holds the program
+verbatim; a program that itself contains a line of triple backticks is fenced with four or more
+backticks. The script runs in-process with Roslyn scripting. The return value becomes the output:
+strings verbatim, other values as one-line JSON. Write exactly what you want back and nothing else.
 
 ### Writing output
 
