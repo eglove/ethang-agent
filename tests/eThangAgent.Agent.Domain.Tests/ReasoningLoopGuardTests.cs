@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text;
+
 namespace eThangAgent.AgentDomain.Tests;
 
 /// <summary>The reasoning loop detector: one sentence, or one sentence opening, recurring three
@@ -177,6 +180,8 @@ public class ReasoningLoopGuardTests
     ReasoningLoopGuard guard = new();
 
     Assert.True(guard.Observe(OscillatingInOtherWords()));
+    Assert.Equal(30, guard.RepeatedCount);
+    Assert.Equal("Wait let me think whether the sweep covers that.", guard.RepeatedText);
   }
 
   [Fact]
@@ -212,7 +217,7 @@ public class ReasoningLoopGuardTests
 
     Assert.True(guard.Observe(Oscillating()));
     Assert.Equal(30, guard.RepeatedCount);
-    Assert.Contains("Wait let me think about the retention window again.", guard.RepeatedText, StringComparison.Ordinal);
+    Assert.Equal("Wait let me think about the retention window again.", guard.RepeatedText);
   }
 
   [Fact]
@@ -225,5 +230,185 @@ public class ReasoningLoopGuardTests
 
     Assert.Null(guard.RepeatedText);
     Assert.Equal(0, guard.RepeatedCount);
+  }
+
+  private static string Repeat(string text, int times) => string.Concat(Enumerable.Repeat(text, times));
+
+  private const string RetentionLine = "Wait let me think about the retention window again.";
+
+  private const string Filler =
+      " and record it for the review of the retention policy across every table of the workspace database ";
+
+  [Fact]
+  public void Observe_NullFragment_Throws()
+  {
+    ReasoningLoopGuard guard = new();
+
+    _ = Assert.Throws<ArgumentNullException>(() => guard.Observe(null!));
+  }
+
+  [Fact]
+  public void Reset_ClearsTheAccumulatedSentences()
+  {
+    ReasoningLoopGuard guard = new();
+    Assert.False(guard.Observe(Looping(2)));
+
+    guard.Reset();
+
+    Assert.False(guard.Observe(Looping(2) + Distinct(15)));
+  }
+
+  [Fact]
+  public void LoopBeforeTheTotalLengthFloor_DoesNotTrip()
+  {
+    string text = Repeat(RetentionLine + "\n\nOk just write the tests.\n\n", 10);
+    ReasoningLoopGuard guard = new();
+    bool tripped = false;
+    for (int i = 0; i < text.Length; i += 80)
+    {
+      tripped |= guard.Observe(text.Substring(i, Math.Min(80, text.Length - i)));
+    }
+
+    Assert.False(tripped);
+  }
+
+  [Fact]
+  public void LoopStreamedInStrideSizedFragments_Trips()
+  {
+    string text = Looping(4);
+    ReasoningLoopGuard guard = new();
+    bool tripped = false;
+    for (int i = 0; i < text.Length; i += ReasoningLoopGuard.CheckStride)
+    {
+      int size = Math.Min(ReasoningLoopGuard.CheckStride, text.Length - i);
+      tripped |= guard.Observe(text.Substring(i, size));
+    }
+
+    Assert.True(tripped);
+  }
+
+  [Fact]
+  public void SentenceLoopAtExactlyTheLengthFloor_Trips()
+  {
+    string loop = Repeat(RetentionLine + "\n", 3);
+    StringBuilder lead = new();
+    int index = 0;
+    while (lead.Length + 120 < ReasoningLoopGuard.MinTotalLength - loop.Length)
+    {
+      _ = lead.Append(CultureInfo.InvariantCulture, $"Marker {index:000}: the inspector records finding number {index:000} for the retention review.\n");
+      index++;
+    }
+
+    int pad = ReasoningLoopGuard.MinTotalLength - loop.Length - lead.Length - "Tail .\n".Length;
+    _ = lead.Append(CultureInfo.InvariantCulture, $"Tail {new string('q', pad)}.\n");
+    string text = lead + loop;
+    Assert.Equal(ReasoningLoopGuard.MinTotalLength, text.Length);
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(text));
+    Assert.Equal(3, guard.RepeatedCount);
+  }
+
+  [Fact]
+  public void SentenceAtTheMinimumUnitLength_Counts()
+  {
+    string unit = "ab cd ef gh ij kl mn.";
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(Distinct(40) + Repeat(unit + "\n", 3)));
+    Assert.Equal(unit, guard.RepeatedText);
+  }
+
+  [Fact]
+  public void SentencesSplitAtTheMinimumSentenceLength_AreCountedSeparately()
+  {
+    string stem = "Wait let me think about retention ";
+    string sentence = stem + new string('x', ReasoningLoopGuard.MinSentenceLength - stem.Length - 2);
+    string lead = string.Join(' ', Enumerable.Range(0, 40)
+        .Select(i => $"Block {i} step {i}: examine item {i} and record the finding for section {i}."));
+    string repeated = sentence + ".";
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(lead + " " + string.Join(' ', Enumerable.Repeat(repeated, 3)) + "\n"));
+    Assert.Equal(3, guard.RepeatedCount);
+    Assert.Equal(repeated, guard.RepeatedText);
+  }
+
+  [Fact]
+  public void ThreeSentencesOfTheSameText_Trip()
+  {
+    string sentence = RetentionLine[..^1] + ": " + new string('a', 640) + ".";
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(Repeat(sentence + "\n", 3)));
+    Assert.Equal(3, guard.RepeatedCount);
+  }
+
+  [Fact]
+  public void TheStrongestRecurringSentence_IsTheOneNamed()
+  {
+    string first = "The fallback chooses the cheaper model for every retry attempt in the session when the "
+        + "primary one refuses to serve the request" + Filler + "and returns a terminal failure.";
+    string second = "The reminder fires once the utilization passes the soft threshold and names the pruned "
+        + "middle of the context so the model knows what it can no longer read" + Filler + "from history.";
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(Repeat(first + "\n", 3) + Repeat(second + "\n", 5)));
+    Assert.Equal(5, guard.RepeatedCount);
+    Assert.Equal(second[..ReasoningLoopGuard.ExcerptLength] + "...", guard.RepeatedText);
+  }
+
+  [Fact]
+  public void ASentenceThatRecurs_AmongDistinctSentencesSharingItsOpening_StillTrips()
+  {
+    StringBuilder lead = new();
+    for (int i = 0; i < 12; i++)
+    {
+      _ = lead.Append(CultureInfo.InvariantCulture, $"Wait let me examine variant {i} of the sweep classification and record its outcome "
+          + $"for the report number {i}{Filler}under review {i}.\n");
+    }
+
+    const string RepeatedLine = "Wait let me write the assertion checks for the retention sweep tables now.";
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(lead.ToString() + Repeat(RepeatedLine + "\n", 3)));
+    Assert.Equal(3, guard.RepeatedCount);
+    Assert.Equal(RepeatedLine, guard.RepeatedText);
+  }
+
+  [Fact]
+  public void DistinctShareAtTheCeiling_Trips()
+  {
+    string[] order = ["alpha", "alpha", "alpha", "bravo", "bravo", "charlie", "charlie", "delta", "delta",
+      "echo", "echo", "foxtrot", "foxtrot", "golf", "golf", "hotel", "hotel", "india", "charlie", "bravo"];
+    string text = string.Concat(order.Select(tag =>
+        $"{tag} report step: inspect the {tag} table and record every finding for the annual retention "
+        + "review of the workspace database.\n"));
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(text));
+    Assert.Equal(3, guard.RepeatedCount);
+  }
+
+  [Fact]
+  public void SentenceWhoseCollapsedTextFillsTheExcerpt_IsQuotedInFull()
+  {
+    string stem = "Wait let me think about ";
+    string sentence = stem + new string('x', ReasoningLoopGuard.ExcerptLength - stem.Length - 1) + ".";
+    Assert.Equal(ReasoningLoopGuard.ExcerptLength, sentence.Length);
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(Distinct(30) + Repeat(sentence + "\n", 3)));
+    Assert.Equal(sentence, guard.RepeatedText);
+  }
+
+  [Fact]
+  public void SentenceLongerThanTheExcerpt_IsQuotedWithAnEllipsis()
+  {
+    string sentence = "Wait let me think about " + new string('y', 200) + ".";
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(Distinct(30) + Repeat(sentence + "\n", 3)));
+    Assert.Equal(sentence[..ReasoningLoopGuard.ExcerptLength] + "...", guard.RepeatedText);
   }
 }

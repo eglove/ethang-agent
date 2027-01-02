@@ -632,6 +632,55 @@ internal sealed partial class MockOpenRouterServer(string responsesPath = "/api/
     {
       EmitFunctionCall(sse, outputIndex, item);
     }
+    else if (type == "reasoning")
+    {
+      EmitReasoningDeltas(sse, ReasoningTextOf(item));
+    }
+  }
+
+  /// <summary>One reasoning item's trace text: its reasoning_text parts, or its summary_text
+  ///     parts when the item carries no raw trace.</summary>
+  private static string ReasoningTextOf(JsonElement item)
+  {
+    string text = PartsText(item, "content", "reasoning_text");
+    return text.Length > 0 ? text : PartsText(item, "summary", "summary_text");
+  }
+
+  private static string PartsText(JsonElement item, string member, string partType)
+  {
+    if (!item.TryGetProperty(member, out JsonElement parts) || parts.ValueKind != JsonValueKind.Array)
+    {
+      return string.Empty;
+    }
+
+    StringBuilder text = new();
+    foreach (JsonElement part in parts.EnumerateArray())
+    {
+      if (part.ValueKind == JsonValueKind.Object
+          && part.TryGetProperty("type", out JsonElement type) && type.ValueKind == JsonValueKind.String
+          && type.GetString() == partType
+          && part.TryGetProperty("text", out JsonElement value) && value.ValueKind == JsonValueKind.String)
+      {
+        _ = text.Append(value.GetString());
+      }
+    }
+
+    return text.ToString();
+  }
+
+  /// <summary>The trace text as reasoning_text.delta frames, the shape a live model streams.
+  ///     </summary>
+  private static void EmitReasoningDeltas(StringBuilder sse, string text)
+  {
+    const int DeltaSize = 400;
+    for (int i = 0; i < text.Length; i += DeltaSize)
+    {
+      Chunk(sse, new
+      {
+        type = "response.reasoning_text.delta",
+        delta = text[i..Math.Min(i + DeltaSize, text.Length)],
+      });
+    }
   }
 
   private static void EmitMessageText(StringBuilder sse, JsonElement item)

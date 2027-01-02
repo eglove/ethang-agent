@@ -201,8 +201,38 @@ public class AgentReasoningLoopTests
 
     Assert.True(result.IsSuccess, result.Error?.Message);
     Assert.Equal("done", result.Value);
-    Assert.DoesNotContain(agent.Conversation.Messages,
-        m => m.Role is Role.System && m.Content == Agent.ReasoningLoopNudge);
+    Assert.DoesNotContain(agent.Conversation.Messages, m => m.Role is Role.System
+        && m.Content.StartsWith(Agent.ReasoningLoopNudge, StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task LoopingStream_CancelsTheAttemptMidStream()
+  {
+    bool cancelledMidway = false;
+    Attempt attempt = new((_, onReasoningDelta, ct) =>
+    {
+      for (int i = 0; i < LoopText.Length; i += 50)
+      {
+        onReasoningDelta?.Invoke(LoopText[i..Math.Min(i + 50, LoopText.Length)]);
+        if (ct.IsCancellationRequested)
+        {
+          cancelledMidway = true;
+          break;
+        }
+      }
+
+      return Result.Success(new ModelResponse("looped but finished", []));
+    });
+    ScriptedStreamProvider provider = new(attempt, Answering("done"));
+    Agent agent = new(provider, new Conversation(), DefaultConfig, new ToolRegistry([]));
+
+    Result<string> result = await agent.SendMessage("go",
+        new TurnCallbacks(OnReasoningDelta: _ => { }),
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.True(result.IsSuccess, result.Error?.Message);
+    Assert.Equal("done", result.Value);
+    Assert.True(cancelledMidway, "the attempt's token was cancelled while the reasoning streamed");
   }
 
   private static Attempt ToolCallWithCleanReasoning(string callId) => new((_, _, _) =>
