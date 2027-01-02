@@ -10,14 +10,16 @@ namespace eThangAgent.Storage.ACL;
 
 /// <summary>The app-level retention sweep (issue #246): rows older than a configured window,
 ///     from a named set of tables, followed by a reclaim that returns the space to the disk.
-///     <para>THE TABLE LIST IS EXACT AND NAMED. <c>agent_messages</c> goes through its
-///     <c>agents</c> row; <c>agents</c>, <c>tool_output_archive</c>, <c>command_runs</c>,
-///     <c>state_keys</c> and <c>watchdog_events</c> are swept independently. Nothing else is
-///     touched, and no table joins the list without a measurement of what it holds.</para>
-///     <para><c>chains</c> AND <c>chain_steps</c> ARE EXCLUDED BY TABLE, NOT RETAINED LONGER: a
-///     chain is the record of which sessions ran, what each step concluded and what it cost, and
-///     when a workspace directory is gone it is the only surviving evidence of that work. A chain
-///     is deleted only by an explicit user action on a specific chain, never by a timer.</para>
+///     <para>THE TABLE LIST IS EXACT AND NAMED. <c>agents</c> takes <c>agent_messages</c>,
+///     <c>agent_events</c> and <c>background_agents</c> with it; <c>workflow_runs</c> takes
+///     <c>workflow_nodes</c>, <c>workflow_steps</c> and <c>workflow_run_log</c> with it.
+///     <c>command_runs</c>, <c>state_keys</c>, <c>state_events</c>, <c>transitions</c>,
+///     <c>watchdog_events</c>, <c>mcp_decisions</c>, <c>workflow_reviews</c> and
+///     <c>tool_output_archive</c> are swept independently by their own timestamp. Tables that
+///     hold current state rather than history — <c>workflows</c>, <c>app_preferences</c>,
+///     <c>mcp_servers</c>, <c>mcp_oauth_tokens</c>, <c>recent_workspaces</c>,
+///     <c>workspace_identities</c>, <c>skill_installations</c>, <c>file_claims</c>,
+///     <c>model_catalog_cache</c> and <c>migration_reports</c> — are not touched.</para>
 ///     <para>THE RECLAIM IS NOT OPTIONAL. A plain DELETE leaves free pages and the file does not
 ///     move: the same database measured 2,364.1 MiB before a strip and after it, with the
 ///     VACUUM that followed taking it to 1,466.7 MiB. So the check is <c>freelist_count</c>
@@ -80,8 +82,6 @@ public sealed class RetentionSweep(AppDatabase database, IAppPreferenceStore pre
     string stamp = cutoff.ToString("o", CultureInfo.InvariantCulture);
     long bytesBefore = await ScalarAsync("PRAGMA page_count;", ct).ConfigureAwait(false)
         * await ScalarAsync("PRAGMA page_size;", ct).ConfigureAwait(false);
-    Dictionary<string, int> deleted = [];
-
     // ONE TRANSACTION: a sweep that deleted transcripts and then could not delete their agents
     // would leave rows pointing at records nobody can find. All of it lands or none of it does.
     // Named decision (CA2007): 'await using' cannot carry ConfigureAwait.
@@ -89,6 +89,29 @@ public sealed class RetentionSweep(AppDatabase database, IAppPreferenceStore pre
     await using AppDbContext context = _database.CreateDbContext();
     await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync(ct);
 #pragma warning restore CA2007
+
+    Dictionary<string, int> deleted = await DeleteExpiredAsync(context, cutoff, stamp, ct)
+        .ConfigureAwait(false);
+
+    await transaction.CommitAsync(ct).ConfigureAwait(false);
+
+    string? reclaimFailure = await ReclaimAsync(ct).ConfigureAwait(false);
+    long bytesAfter = await ScalarAsync("PRAGMA page_count;", ct).ConfigureAwait(false)
+        * await ScalarAsync("PRAGMA page_size;", ct).ConfigureAwait(false);
+    long freePages = await ScalarAsync("PRAGMA freelist_count;", ct).ConfigureAwait(false);
+    return Result.Success(new RetentionRun(window, cutoff, deleted, bytesBefore, bytesAfter,
+        freePages, reclaimFailure, _clock.GetUtcNow()));
+  }
+
+  /// <summary>Deletes every row older than the cutoff inside the caller's transaction and returns
+  ///     the count by table. <c>agent_messages</c>, <c>agent_events</c> and <c>background_agents</c>
+  ///     go before the <c>agents</c> rows they belong to, and <c>workflow_run_log</c>,
+  ///     <c>workflow_nodes</c> and <c>workflow_steps</c> before the <c>workflow_runs</c> rows they
+  ///     belong to, so no child row outlives its parent.</summary>
+  private static async Task<Dictionary<string, int>> DeleteExpiredAsync(AppDbContext context,
+      DateTimeOffset cutoff, string stamp, CancellationToken ct)
+  {
+    Dictionary<string, int> deleted = [];
 
     // THE TRANSCRIPTS GO FIRST, BEFORE THE AGENTS THEY BELONG TO, so no message row is left
     // pointing at an agent that is gone. agent_messages has no foreign key to enforce that, so
@@ -101,6 +124,14 @@ public sealed class RetentionSweep(AppDatabase database, IAppPreferenceStore pre
     deleted["agent_messages"] = await context.AgentMessages
         .Where(row => expired.Contains(row.AgentId))
         .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["agent_events"] = await context.AgentEvents
+        .Where(row => row.OccurredAt < cutoff || expired.Contains(row.AgentId))
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["background_agents"] = await context.BackgroundAgents
+        .Where(row => row.CreatedAt < cutoff
+            || expired.Contains(row.AgentSessionId)
+            || expired.Contains(row.ParentSessionId))
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
     deleted["agents"] = await context.Agents
         .Where(row => row.CreatedAt < cutoff)
         .ExecuteDeleteAsync(ct).ConfigureAwait(false);
@@ -110,8 +141,38 @@ public sealed class RetentionSweep(AppDatabase database, IAppPreferenceStore pre
     deleted["state_keys"] = await context.StateKeys
         .Where(row => row.UpdatedAt < cutoff)
         .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["state_events"] = await context.StateEvents
+        .Where(row => row.OccurredAt < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["transitions"] = await context.Transitions
+        .Where(row => row.CreatedAt < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
     deleted["watchdog_events"] = await context.WatchdogEvents
         .Where(row => (row.LastSeenAt ?? row.CreatedAt) < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["mcp_decisions"] = await context.McpDecisions
+        .Where(row => row.CreatedAt < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+
+    List<int> expiredRuns = await context.WorkflowRuns
+        .AsNoTracking()
+        .Where(row => row.StartedAt < cutoff)
+        .Select(row => row.Id)
+        .ToListAsync(ct).ConfigureAwait(false);
+    deleted["workflow_run_log"] = await context.WorkflowRunLogs
+        .Where(row => row.At < cutoff || expiredRuns.Contains(row.RunId))
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["workflow_nodes"] = await context.WorkflowNodes
+        .Where(row => row.StartedAt < cutoff || expiredRuns.Contains(row.RunId))
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["workflow_steps"] = await context.WorkflowSteps
+        .Where(row => row.StartedAt < cutoff || expiredRuns.Contains(row.RunId))
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["workflow_runs"] = await context.WorkflowRuns
+        .Where(row => row.StartedAt < cutoff)
+        .ExecuteDeleteAsync(ct).ConfigureAwait(false);
+    deleted["workflow_reviews"] = await context.WorkflowReviews
+        .Where(row => row.CreatedAt < cutoff)
         .ExecuteDeleteAsync(ct).ConfigureAwait(false);
 
     // tool_output_archive IS NOT IN THE EF MODEL - it was created by a build the migration table
@@ -123,16 +184,8 @@ public sealed class RetentionSweep(AppDatabase database, IAppPreferenceStore pre
             $"DELETE FROM tool_output_archive WHERE created_at < {stamp};", ct).ConfigureAwait(false)
         : 0;
 
-    await transaction.CommitAsync(ct).ConfigureAwait(false);
-
-    string? reclaimFailure = await ReclaimAsync(ct).ConfigureAwait(false);
-    long bytesAfter = await ScalarAsync("PRAGMA page_count;", ct).ConfigureAwait(false)
-        * await ScalarAsync("PRAGMA page_size;", ct).ConfigureAwait(false);
-    long freePages = await ScalarAsync("PRAGMA freelist_count;", ct).ConfigureAwait(false);
-    return Result.Success(new RetentionRun(window, cutoff, deleted, bytesBefore, bytesAfter,
-        freePages, reclaimFailure, _clock.GetUtcNow()));
+    return deleted;
   }
-
   /// <summary>The port the app-level loop drives: the configured window, or null when retention
   ///     is disabled, and then the sweep itself.
   ///     <para>A DISABLED WINDOW IS NOT A FAILURE: it is the user's own instruction, and the
