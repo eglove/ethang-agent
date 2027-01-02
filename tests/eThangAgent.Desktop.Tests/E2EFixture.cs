@@ -361,6 +361,24 @@ internal static class E2E
         status = "completed",
       });
 
+  /// <summary>Scripted assistant response carrying a reasoning trace ahead of one tool call:
+  ///     the trace streams as reasoning deltas, and the tool call keeps the turn going past a
+  ///     nudge the trace earned.</summary>
+  public static string ReasoningToolCall(string id, string reasoning, string toolName, string arguments) =>
+      JsonSerializer.Serialize(new
+      {
+        output = new object[]
+        {
+          new
+          {
+            type = "reasoning",
+            content = new object[] { new { type = "reasoning_text", text = reasoning } },
+          },
+          new { type = "function_call", call_id = id, name = toolName, arguments },
+        },
+        status = "completed",
+      });
+
   /// <summary>Scripted assistant response performing one tool call with the given tool name
   ///     (a Responses-API function_call output item).</summary>
   public static string ToolCall(string id, string toolName, string arguments) =>

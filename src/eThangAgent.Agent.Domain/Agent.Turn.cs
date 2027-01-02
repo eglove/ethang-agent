@@ -211,12 +211,14 @@ public partial class Agent
   {
     WithdrawStreamedText(callbacks, state);
     state.RetryAttempts = 0;
-    HandleReasoningLoop(state, callbacks);
+    HandleReasoningLoop(state, callbacks, state.ReasoningGuard);
   }
 
-  /// <summary>States the loop-guard nudge for a model whose reasoning repeated itself, or ends
-  ///     the turn once the turn's nudge budget is spent.</summary>
-  internal void HandleReasoningLoop(TurnState state, TurnCallbacks? callbacks)
+  /// <summary>States the loop-guard nudge for a model whose reasoning repeated itself — naming the
+  ///     sentence that recurred when the guard that tripped is known — or ends the turn once the
+  ///     turn's nudge budget is spent.</summary>
+  internal void HandleReasoningLoop(TurnState state, TurnCallbacks? callbacks,
+      ReasoningLoopGuard? guard = null)
   {
     if (state.ReasoningLoopNudges >= MaxReasoningLoopNudges)
     {
@@ -225,7 +227,7 @@ public partial class Agent
     }
 
     state.ReasoningLoopNudges++;
-    InjectSystemLine(ReasoningLoopNudge, callbacks);
+    InjectSystemLine(ReasoningLoopNudgeFor(guard), callbacks);
   }
 
   /// <summary>Withdraws the text a failed attempt streamed: the retry carries the same request, so a

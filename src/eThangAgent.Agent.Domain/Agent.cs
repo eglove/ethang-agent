@@ -94,10 +94,18 @@ public partial class Agent(IModelProvider provider, Conversation conversation, M
   ///     reasoning kept repeating past the nudge budget.</summary>
   public const string ReasoningLoopStopCode = "ReasoningLoopStop";
 
-  /// <summary>Appended as a System message when the model's reasoning repeats itself: the
+  /// <summary>Prefix of the System line stated when the model's reasoning repeats itself: the
   ///     looping text was withdrawn and the model is told to take the next concrete step.</summary>
   public const string ReasoningLoopNudge =
       "[loop guard] Your reasoning repeated the same passage several times without making progress. Stop re-checking what you already know and take the next concrete step now.";
+
+  /// <summary>The System line stated when the model's reasoning repeats itself: the nudge, then
+  ///     the sentence that recurred and how often, when the tripping guard recorded one, so the
+  ///     model can drop that sentence and act.</summary>
+  internal static string ReasoningLoopNudgeFor(ReasoningLoopGuard? guard)
+      => guard is { RepeatedText: { Length: > 0 } repeated }
+          ? $"{ReasoningLoopNudge} The line that recurred: \"{repeated}\" ({guard.RepeatedCount} times)."
+          : ReasoningLoopNudge;
 
   /// <summary>Verbatim final System line appended when the reasoning loop breaker ends the turn.</summary>
   public const string ReasoningLoopStopLine = "[loop guard] turn ended: the model's reasoning kept repeating itself";
