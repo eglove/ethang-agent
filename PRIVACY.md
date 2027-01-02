@@ -60,8 +60,12 @@ Your provider's own privacy policy governs what it does with what it receives.
 ## Retention and deletion
 
 Records are kept for **30 days by default**, after which a retention sweep removes them. The
-window is configurable in settings. Some records — workflow chain history among them — are
-retained until you delete them explicitly.
+window is configurable in settings. The sweep covers conversation transcripts, agent events and
+usage records, command runs, state keys with their events and transitions, watchdog events,
+workflow run history and reviews, MCP decisions, and archived tool output. Records that are
+current state rather than history — workflow definitions, preferences, MCP servers and their
+OAuth tokens, installed skills, workspace identities, the recent-workspace list, file claims,
+the model catalog cache and migration reports — are kept until you change or delete them.
 
 To delete everything, close the application and delete `%LOCALAPPDATA%\eThangAgent`.
 Uninstalling removes the application; your data directory is yours to remove separately.

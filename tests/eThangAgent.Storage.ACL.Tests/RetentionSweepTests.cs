@@ -141,6 +141,260 @@ public sealed class RetentionSweepTests : IDisposable
     Assert.Equal(RetentionSweep.DefaultWindow, window);
   }
 
+  /// <summary>The append-only event and audit logs follow the window: old rows go, newer ones
+  ///     stay, and each table's count is reported under its own name.</summary>
+  [Fact]
+  public async Task CumulativeEventAndAuditTables_SweepOldRows_AndKeepNewOnes()
+  {
+    DateTimeOffset old = _clock.GetUtcNow().AddDays(-40);
+    DateTimeOffset recent = _clock.GetUtcNow().AddDays(-1);
+    await SeedAgentAsync("new", recent).ConfigureAwait(true);
+    string agentId = await AgentIdAsync("new").ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO agent_events (agent_id, occurred_at, type, payload_json) VALUES ($a, $at, 'usage', '{}');",
+        ("$a", agentId), ("$at", old.ToString("o", System.Globalization.CultureInfo.InvariantCulture)))
+        .ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO agent_events (agent_id, occurred_at, type, payload_json) VALUES ($a, $at, 'usage', '{}');",
+        ("$a", agentId), ("$at", recent.ToString("o", System.Globalization.CultureInfo.InvariantCulture)))
+        .ConfigureAwait(true);
+    await SeedStateEventAsync("old", old).ConfigureAwait(true);
+    await SeedStateEventAsync("new", recent).ConfigureAwait(true);
+    await SeedTransitionAsync("old", old).ConfigureAwait(true);
+    await SeedTransitionAsync("new", recent).ConfigureAwait(true);
+    await SeedMcpDecisionAsync(old).ConfigureAwait(true);
+    await SeedMcpDecisionAsync(recent).ConfigureAwait(true);
+
+    Result<RetentionRun> run = await _sweep.RunAsync(TimeSpan.FromDays(30),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Assert.True(run.IsSuccess, run.Error?.Message);
+    Assert.Equal(1, run.Value.Deleted["agent_events"]);
+    Assert.Equal(1, run.Value.Deleted["state_events"]);
+    Assert.Equal(1, run.Value.Deleted["transitions"]);
+    Assert.Equal(1, run.Value.Deleted["mcp_decisions"]);
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM agent_events;").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM state_events;").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM transitions;").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM mcp_decisions;").ConfigureAwait(true));
+  }
+
+  /// <summary>Workflow run history follows the window, and a run's nodes, steps and log lines
+  ///     go with it even when their own timestamps are inside the window.</summary>
+  [Fact]
+  public async Task WorkflowRunHistory_SweepsWithItsChildren_AndKeepsFreshRuns()
+  {
+    DateTimeOffset old = _clock.GetUtcNow().AddDays(-40);
+    DateTimeOffset recent = _clock.GetUtcNow().AddDays(-1);
+    await SeedWorkflowAsync(1, recent).ConfigureAwait(true);
+    await SeedWorkflowRunAsync(1, old).ConfigureAwait(true);
+    await SeedWorkflowRunAsync(2, recent).ConfigureAwait(true);
+    await SeedWorkflowChildRowsAsync(1, recent, recent).ConfigureAwait(true);
+    await SeedWorkflowChildRowsAsync(1, null, recent).ConfigureAwait(true);
+    await SeedWorkflowChildRowsAsync(2, recent, recent).ConfigureAwait(true);
+    await SeedWorkflowReviewAsync(1, old).ConfigureAwait(true);
+    await SeedWorkflowReviewAsync(1, recent).ConfigureAwait(true);
+
+    Result<RetentionRun> run = await _sweep.RunAsync(TimeSpan.FromDays(30),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Assert.True(run.IsSuccess, run.Error?.Message);
+    Assert.Equal(1, run.Value.Deleted["workflow_runs"]);
+    Assert.Equal(2, run.Value.Deleted["workflow_nodes"]);
+    Assert.Equal(2, run.Value.Deleted["workflow_steps"]);
+    Assert.Equal(2, run.Value.Deleted["workflow_run_log"]);
+    Assert.Equal(1, run.Value.Deleted["workflow_reviews"]);
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM workflow_runs;").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM workflow_nodes;").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM workflow_steps;").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM workflow_run_log;").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM workflow_reviews;").ConfigureAwait(true));
+    Assert.Equal(0L, await ScalarAsync(
+        "SELECT COUNT(*) FROM workflow_nodes WHERE run_id NOT IN (SELECT id FROM workflow_runs);")
+        .ConfigureAwait(true));
+    Assert.Equal(0L, await ScalarAsync(
+        "SELECT COUNT(*) FROM workflow_steps WHERE run_id NOT IN (SELECT id FROM workflow_runs);")
+        .ConfigureAwait(true));
+    Assert.Equal(0L, await ScalarAsync(
+        "SELECT COUNT(*) FROM workflow_run_log WHERE run_id NOT IN (SELECT id FROM workflow_runs);")
+        .ConfigureAwait(true));
+  }
+
+  /// <summary>No event or background-agent link outlives the agent it belongs to, even when its
+  ///     own timestamp is inside the window.</summary>
+  [Fact]
+  public async Task TheCascade_LeavesNoOrphanedEventOrLinkRows()
+  {
+    DateTimeOffset old = _clock.GetUtcNow().AddDays(-40);
+    DateTimeOffset recent = _clock.GetUtcNow().AddDays(-1);
+    await SeedAgentAsync("old", old).ConfigureAwait(true);
+    await SeedAgentAsync("new", recent).ConfigureAwait(true);
+    string oldId = await AgentIdAsync("old").ConfigureAwait(true);
+    string newId = await AgentIdAsync("new").ConfigureAwait(true);
+    await SeedAgentEventAsync(oldId, recent).ConfigureAwait(true);
+    await SeedAgentEventAsync(newId, recent).ConfigureAwait(true);
+    await SeedBackgroundLinkAsync(oldId, newId, recent).ConfigureAwait(true);
+    await SeedBackgroundLinkAsync(newId, oldId, recent).ConfigureAwait(true);
+
+    Result<RetentionRun> run = await _sweep.RunAsync(TimeSpan.FromDays(30),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Assert.True(run.IsSuccess, run.Error?.Message);
+    Assert.Equal(1, run.Value.Deleted["agent_events"]);
+    Assert.Equal(2, run.Value.Deleted["background_agents"]);
+    Assert.Equal(0L, await ScalarAsync(
+        "SELECT COUNT(*) FROM agent_events WHERE agent_id NOT IN (SELECT id FROM agents);")
+        .ConfigureAwait(true));
+    Assert.Equal(0L, await ScalarAsync(
+        "SELECT COUNT(*) FROM background_agents WHERE agent_session_id NOT IN (SELECT id FROM agents) "
+        + "OR parent_session_id NOT IN (SELECT id FROM agents);").ConfigureAwait(true));
+  }
+
+  /// <summary>Tables that hold current state rather than history are untouched by the sweep,
+  ///     however old their rows are.</summary>
+  [Fact]
+  public async Task BoundedTables_AreUntouchedByTheSweep()
+  {
+    DateTimeOffset old = _clock.GetUtcNow().AddDays(-400);
+    string stamp = old.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+    await ExecuteRawAsync("INSERT INTO app_preferences (key, value, updated_at) VALUES ('k', 'v', $at);",
+        ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync("INSERT INTO recent_workspaces (root, opened_at) VALUES ('C:\\ws', $at);",
+        ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync("INSERT INTO workspace_identities (id, root, bound_at) VALUES ('i', 'C:\\ws', $at);",
+        ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO mcp_servers (name, transport, command_or_url, args_json, env_json, headers_json, "
+        + "workspace_id, approval_state, pinned_version, created_at) "
+        + "VALUES ('m', 'stdio', 'cmd', '[]', '{}', '{}', NULL, 'approved', NULL, $at);",
+        ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO skill_installations (kind, name, scope, workspace_id, target_path, source_address, "
+        + "installed_by, installed_at) VALUES ('k', 'n', 's', NULL, NULL, 'src', 'user', $at);",
+        ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO file_claims (workspace_id, path, session_id, expiry) VALUES ('w', 'p', 's', $at);",
+        ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO model_catalog_cache (provider, payload_json, fetched_at) VALUES ('p', '{}', $at);",
+        ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO migration_reports (migration_version, payload_json, recorded_at) VALUES (999, '{}', $at);",
+        ("$at", stamp)).ConfigureAwait(true);
+    await SeedWorkflowAsync(1, old).ConfigureAwait(true);
+
+    Result<RetentionRun> run = await _sweep.RunAsync(TimeSpan.FromDays(30),
+        TestContext.Current.CancellationToken).ConfigureAwait(true);
+
+    Assert.True(run.IsSuccess, run.Error?.Message);
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM app_preferences WHERE key = 'k';").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM recent_workspaces WHERE root = 'C:\\ws';").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM workspace_identities WHERE id = 'i';").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM mcp_servers WHERE name = 'm';").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM skill_installations WHERE name = 'n';").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM file_claims WHERE path = 'p';").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM model_catalog_cache WHERE provider = 'p';").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM migration_reports WHERE migration_version = 999;").ConfigureAwait(true));
+    Assert.Equal(1L, await ScalarAsync("SELECT COUNT(*) FROM workflows WHERE id = 1;").ConfigureAwait(true));
+    Assert.False(run.Value.Deleted.ContainsKey("workflows"));
+  }
+
+  private async Task<string> AgentIdAsync(string label)
+  {
+#pragma warning disable CA2007
+    await using SqliteConnection connection = _database.Open();
+#pragma warning restore CA2007
+    using SqliteCommand command = connection.CreateCommand();
+    command.CommandText = "SELECT id FROM agents WHERE label = $label;";
+    _ = command.Parameters.AddWithValue("$label", label);
+    return (string)(await command.ExecuteScalarAsync(TestContext.Current.CancellationToken)
+        .ConfigureAwait(true))!;
+  }
+
+  private Task SeedAgentEventAsync(string agentId, DateTimeOffset at)
+    => ExecuteRawAsync(
+        "INSERT INTO agent_events (agent_id, occurred_at, type, payload_json) VALUES ($a, $at, 'usage', '{}');",
+        ("$a", agentId), ("$at", at.ToString("o", System.Globalization.CultureInfo.InvariantCulture)));
+
+  private Task SeedBackgroundLinkAsync(string childId, string parentId, DateTimeOffset at)
+    => ExecuteRawAsync(
+        "INSERT INTO background_agents (agent_session_id, parent_session_id, created_at) VALUES ($c, $p, $at);",
+        ("$c", childId), ("$p", parentId),
+        ("$at", at.ToString("o", System.Globalization.CultureInfo.InvariantCulture)));
+
+  private Task SeedStateEventAsync(string kind, DateTimeOffset at)
+    => ExecuteRawAsync(
+        "INSERT INTO state_events (workspace_id, kind, payload_json, occurred_at) VALUES ('w', $k, '{}', $at);",
+        ("$k", kind), ("$at", at.ToString("o", System.Globalization.CultureInfo.InvariantCulture)));
+
+  private Task SeedTransitionAsync(string status, DateTimeOffset at)
+    => ExecuteRawAsync(
+        "INSERT INTO transitions (id, workspace_id, from_state, to_state, summary, evidence_json, status, created_at) "
+        + "VALUES ($id, 'w', 'a', 'b', 's', '{}', $s, $at);",
+        ("$id", Guid.NewGuid().ToString()), ("$s", status),
+        ("$at", at.ToString("o", System.Globalization.CultureInfo.InvariantCulture)));
+
+  private Task SeedMcpDecisionAsync(DateTimeOffset at)
+    => ExecuteRawAsync(
+        "INSERT INTO mcp_decisions (server_id, decision, detail, created_at) VALUES (1, 'allow', NULL, $at);",
+        ("$at", at.ToString("o", System.Globalization.CultureInfo.InvariantCulture)));
+
+  private Task SeedWorkflowAsync(int id, DateTimeOffset at)
+    => ExecuteRawAsync(
+        "INSERT INTO workflows (id, workspace_id, name, description, yaml, version, evidence_json, "
+        + "max_concurrency, created_at, updated_at, script_path) "
+        + "VALUES ($id, 'w', 'wf', NULL, 'name: wf', 1, NULL, 1, $at, $at, NULL);",
+        ("$id", id), ("$at", at.ToString("o", System.Globalization.CultureInfo.InvariantCulture)));
+
+  private Task SeedWorkflowRunAsync(int id, DateTimeOffset startedAt)
+    => ExecuteRawAsync(
+        "INSERT INTO workflow_runs (id, workspace_id, workflow_id, definition_version, status, started_at, "
+        + "ended_at, session_id, script_fingerprint, exit_value) "
+        + "VALUES ($id, 'w', 1, 1, 'completed', $at, $at, NULL, NULL, NULL);",
+        ("$id", id), ("$at", startedAt.ToString("o", System.Globalization.CultureInfo.InvariantCulture)));
+
+  private async Task SeedWorkflowChildRowsAsync(int runId, DateTimeOffset? at, DateTimeOffset logAt)
+  {
+    string suffix = at is null ? "null" : "set";
+    object? stamp = at?.ToString("o", System.Globalization.CultureInfo.InvariantCulture);
+    await ExecuteRawAsync(
+        "INSERT INTO workflow_nodes (run_id, action_id, status, started_at, ended_at, detail) "
+        + "VALUES ($r, $a, 'completed', $at, NULL, NULL);",
+        ("$r", runId), ("$a", suffix), ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO workflow_steps (run_id, step_id, kind, status, value_json, started_at, ended_at, detail, ordinal) "
+        + "VALUES ($r, $s, 'k', 'completed', NULL, $at, NULL, NULL, 0);",
+        ("$r", runId), ("$s", suffix), ("$at", stamp)).ConfigureAwait(true);
+    await ExecuteRawAsync(
+        "INSERT INTO workflow_run_log (run_id, at, kind, text, step_id) VALUES ($r, $at, 'k', 't', NULL);",
+        ("$r", runId),
+        ("$at", logAt.ToString("o", System.Globalization.CultureInfo.InvariantCulture))).ConfigureAwait(true);
+  }
+
+  private Task SeedWorkflowReviewAsync(int workflowId, DateTimeOffset at)
+    => ExecuteRawAsync(
+        "INSERT INTO workflow_reviews (workflow_id, workflow_version, verdict, reviewer_session_id, "
+        + "reviewer_model, requirement_coverage, testability, blast_radius, step_design, findings_json, notes, created_at) "
+        + "VALUES ($w, 1, 'approve', 's', NULL, 1, 1, 1, 1, '[]', NULL, $at);",
+        ("$w", workflowId), ("$at", at.ToString("o", System.Globalization.CultureInfo.InvariantCulture)));
+
+  private async Task ExecuteRawAsync(string sql, params (string Name, object? Value)[] parameters)
+  {
+#pragma warning disable CA2007
+    await using SqliteConnection connection = _database.Open();
+#pragma warning restore CA2007
+    using SqliteCommand command = connection.CreateCommand();
+    // Named decision (CA2100): the caller passes a literal from this test file.
+#pragma warning disable CA2100 // Review SQL query for security vulnerabilities
+    command.CommandText = sql;
+#pragma warning restore CA2100
+    foreach ((string name, object? value) in parameters)
+    {
+      _ = command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+    }
+
+    _ = await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken).ConfigureAwait(true);
+  }
   private async Task SeedAgentAsync(string label, DateTimeOffset createdAt, int bodySize = 256)
   {
     string id = Guid.NewGuid().ToString();
