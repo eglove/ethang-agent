@@ -104,11 +104,11 @@ public class AgentReasoningLoopTests
     Assert.Equal("done", result.Value);
     Assert.Equal(2, provider.Calls);
     Assert.Equal(1, rewinds);
-    Assert.Contains(Agent.ReasoningLoopNudge, system);
+    Assert.Contains(system, line => line.StartsWith(Agent.ReasoningLoopNudge, StringComparison.Ordinal));
     Assert.Contains(agent.Conversation.Messages,
-        m => m.Role is Role.System && m.Content == Agent.ReasoningLoopNudge);
+        m => m.Role is Role.System && m.Content.StartsWith(Agent.ReasoningLoopNudge, StringComparison.Ordinal));
     Assert.Contains(provider.Requests[1].Messages,
-        m => m.Role is Role.System && m.Content == Agent.ReasoningLoopNudge);
+        m => m.Role is Role.System && m.Content.StartsWith(Agent.ReasoningLoopNudge, StringComparison.Ordinal));
   }
 
   [Fact]
@@ -149,7 +149,7 @@ public class AgentReasoningLoopTests
     Assert.Equal("done", result.Value);
     Assert.Equal(2, provider.Calls);
     Assert.Contains(agent.Conversation.Messages,
-        m => m.Role is Role.System && m.Content == Agent.ReasoningLoopNudge);
+        m => m.Role is Role.System && m.Content.StartsWith(Agent.ReasoningLoopNudge, StringComparison.Ordinal));
   }
 
   [Fact]
@@ -167,7 +167,7 @@ public class AgentReasoningLoopTests
     Assert.Equal("done", result.Value);
     Assert.Equal(2, provider.Calls);
     Assert.Contains(provider.Requests[1].Messages,
-        m => m.Role is Role.System && m.Content == Agent.ReasoningLoopNudge);
+        m => m.Role is Role.System && m.Content.StartsWith(Agent.ReasoningLoopNudge, StringComparison.Ordinal));
   }
 
   [Fact]
@@ -203,5 +203,48 @@ public class AgentReasoningLoopTests
     Assert.Equal("done", result.Value);
     Assert.DoesNotContain(agent.Conversation.Messages,
         m => m.Role is Role.System && m.Content == Agent.ReasoningLoopNudge);
+  }
+
+  private static Attempt ToolCallWithCleanReasoning(string callId) => new((_, _, _) =>
+      Result.Success(new ModelResponse(null, [new ToolCallRequest(callId, "exec", "{}")])
+      {
+        Reasoning = "The sweep runs on its own timer, so the next step is the test for the new tables.",
+      }));
+
+  [Fact]
+  public async Task Nudge_NamesTheLineThatRecurred()
+  {
+    List<string> system = [];
+    ScriptedStreamProvider provider = new(Looping(honorCancellation: true), Answering("done"));
+    Agent agent = new(provider, new Conversation(), DefaultConfig, new ToolRegistry([]));
+
+    Result<string> result = await agent.SendMessage("go", new TurnCallbacks(
+        OnReasoningDelta: _ => { },
+        OnSystemMessage: system.Add),
+        ct: TestContext.Current.CancellationToken);
+
+    Assert.True(result.IsSuccess, result.Error?.Message);
+    Assert.Contains(system, line => line.StartsWith(Agent.ReasoningLoopNudge, StringComparison.Ordinal)
+        && line.Contains("ReportUsage", StringComparison.Ordinal));
+  }
+
+  [Fact]
+  public async Task NudgeBudget_IsSpentAgainAfterAReplyWhoseReasoningDidNotRecur()
+  {
+    ScriptedStreamProvider provider = new(
+        ToolCallWithLoopingReasoning("c1"),
+        ToolCallWithCleanReasoning("c2"),
+        ToolCallWithLoopingReasoning("c3"),
+        ToolCallWithLoopingReasoning("c4"),
+        ToolCallWithLoopingReasoning("c5"),
+        Answering("never reached"));
+    Agent agent = new(provider, new Conversation(), DefaultConfig,
+        new ToolRegistry([new EchoTool()]));
+
+    Result<string> result = await agent.SendMessage("go", ct: TestContext.Current.CancellationToken);
+
+    Assert.False(result.IsSuccess);
+    Assert.Equal(Agent.ReasoningLoopStopCode, result.Error.Code);
+    Assert.Equal(Agent.MaxReasoningLoopNudges + 3, provider.Calls);
   }
 }

@@ -1,8 +1,10 @@
 namespace eThangAgent.AgentDomain.Tests;
 
-/// <summary>The reasoning loop detector: a substantial passage recurring three times in the
-///     recent window trips it; distinct reasoning, short repetition, and two occurrences do
-///     not; the trip latches until reset.</summary>
+/// <summary>The reasoning loop detector: one sentence, or one sentence opening, recurring three
+///     times inside a short stretch of reasoning that carries little else trips it. A passage
+///     restated across a long stretch of new reasoning, short structural lines, two occurrences and
+///     distinct reasoning do not. A trip names the line that recurred and latches until reset.
+///     </summary>
 public class ReasoningLoopGuardTests
 {
   private static readonly string[] CycleItems =
@@ -24,6 +26,45 @@ public class ReasoningLoopGuardTests
     return string.Concat(Enumerable.Range(0, lines)
         .Select(i => $"Block {_block} step {i}: examine item {i} and record the finding for section {i}.\n"));
   }
+
+  /// <summary>The two-line oscillation a stuck model writes: think about it, decide to act, think
+  ///     about it again. Thirty cycles is the length a stalled attempt reaches.</summary>
+  private static string Oscillating()
+      => string.Concat(Enumerable.Repeat(
+          "Wait let me think about the retention window again.\n\nOk just write the tests.\n\n", 30));
+
+  /// <summary>The same oscillation in different words each time: the opening returns, the rest of
+  ///     the sentence does not.</summary>
+  private static string OscillatingInOtherWords()
+      => string.Concat(Enumerable.Repeat(
+          "Wait let me think about the retention window once more.\n\nOk just write the tests already.\n\n"
+          + "Wait, let me reconsider the retention window.\n\nAlright, just write the tests.\n\n"
+          + "Wait let me think whether the sweep covers that.\n\nOk just write the code.\n\n", 10));
+
+  /// <summary>A test plan: one generated test per table, each with its own assertions and the
+  ///     structural lines every test carries.</summary>
+  private static string TestPlan()
+  {
+    string[] tables =
+    [
+      "agents", "agent_messages", "agent_events", "state_keys", "command_runs", "watchdog_events",
+      "mcp_decisions", "workflow_runs", "workflow_nodes", "workflow_steps", "workflow_run_log",
+      "workflow_reviews", "state_events", "transitions", "mcp_servers",
+    ];
+    return string.Concat(tables.Select(table =>
+        $"[Fact]\npublic async Task The{table}Table_SweepsOldRows()\n{{\n"
+        + $"  await Seed{table}Async(old).ConfigureAwait(true);\n"
+        + $"  Assert.Equal(1, run.Value.Deleted[\"{table}\"]);\n"
+        + $"  Assert.True(run.IsSuccess, run.Error?.Message);\n"
+        + $"  Assert.Equal(1L, await ScalarAsync(\"SELECT COUNT(*) FROM {table};\").ConfigureAwait(true));\n}}\n\n"));
+  }
+
+  /// <summary>An assertion line repeated beside a new one on every test, which is what a plan of
+  ///     thirty tests looks like when one check is the same everywhere.</summary>
+  private static string RepeatedAssertionAmongNewOnes()
+      => string.Concat(Enumerable.Range(0, 30).Select(i =>
+          $"Assert.Equal({i}, run.Value.Deleted[\"table_{i}\"]);\n"
+          + "Assert.True(run.IsSuccess, run.Error?.Message);\n"));
 
   [Fact]
   public void RepeatedCycle_Trips()
@@ -120,5 +161,69 @@ public class ReasoningLoopGuardTests
 
     Assert.False(guard.Observe(Distinct(1_200)));
     Assert.True(guard.Observe(Looping(4)));
+  }
+
+  [Fact]
+  public void OscillatingBetweenThinkingAndActing_Trips()
+  {
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(Oscillating()));
+  }
+
+  [Fact]
+  public void OscillatingInOtherWords_Trips()
+  {
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(OscillatingInOtherWords()));
+  }
+
+  [Fact]
+  public void TestPlan_WithItsRepeatedStructuralLines_DoesNotTrip()
+  {
+    ReasoningLoopGuard guard = new();
+
+    Assert.False(guard.Observe(TestPlan()));
+  }
+
+  [Fact]
+  public void OneAssertionLineRepeatedAmongNewOnes_DoesNotTrip()
+  {
+    ReasoningLoopGuard guard = new();
+
+    Assert.False(guard.Observe(RepeatedAssertionAmongNewOnes()));
+  }
+
+  [Fact]
+  public void PlanWrittenBeforeALoop_DelaysTheTripToTheLoop()
+  {
+    ReasoningLoopGuard guard = new();
+
+    Assert.False(guard.Observe(Distinct(60)));
+    Assert.False(guard.Observe(TestPlan()));
+    Assert.True(guard.Observe(Oscillating()));
+  }
+
+  [Fact]
+  public void Trip_NamesTheLineThatRecurred()
+  {
+    ReasoningLoopGuard guard = new();
+
+    Assert.True(guard.Observe(Oscillating()));
+    Assert.Equal(30, guard.RepeatedCount);
+    Assert.Contains("Wait let me think about the retention window again.", guard.RepeatedText, StringComparison.Ordinal);
+  }
+
+  [Fact]
+  public void Reset_ClearsTheNamedLine()
+  {
+    ReasoningLoopGuard guard = new();
+    Assert.True(guard.Observe(Oscillating()));
+
+    guard.Reset();
+
+    Assert.Null(guard.RepeatedText);
+    Assert.Equal(0, guard.RepeatedCount);
   }
 }
